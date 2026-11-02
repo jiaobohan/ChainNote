@@ -35,6 +35,7 @@ struct Shared {
     preview_generation: Rc<Cell<u64>>,
     preview_resize_generation: Rc<Cell<u64>>,
     last_preview_width: Rc<Cell<f32>>,
+    preview_auto_hidden: Rc<Cell<bool>>,
 }
 
 impl Shared {
@@ -49,6 +50,7 @@ impl Shared {
             preview_generation: Rc::new(Cell::new(0)),
             preview_resize_generation: Rc::new(Cell::new(0)),
             last_preview_width: Rc::new(Cell::new(0.0)),
+            preview_auto_hidden: Rc::new(Cell::new(false)),
         }
     }
 }
@@ -235,6 +237,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             };
             let visible = !ui.get_preview_visible();
             ui.set_preview_visible(visible);
+            shared.preview_auto_hidden.set(false);
             if visible {
                 refresh_preview_now(&ui, &shared);
             }
@@ -845,6 +848,7 @@ fn redo(ui: &AppWindow, shared: &Shared) {
 fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {
     let was_visible = ui.get_search_visible();
     if !was_visible {
+        ensure_search_fits(ui, shared);
         let selected = shared
             .controller
             .borrow()
@@ -924,6 +928,7 @@ fn step_search(ui: &AppWindow, shared: &Shared, backwards: bool) {
 fn close_search(ui: &AppWindow, shared: &Shared) {
     ui.set_search_visible(false);
     shared.controller.borrow_mut().clear_search();
+    restore_preview_after_search(ui, shared);
     ui.invoke_focus_editor();
     refresh_status(ui, &shared.controller.borrow());
 }
@@ -934,6 +939,7 @@ fn reset_search_ui(ui: &AppWindow, shared: &Shared) {
     ui.set_search_query("".into());
     ui.set_search_replacement("".into());
     shared.controller.borrow_mut().clear_search();
+    restore_preview_after_search(ui, shared);
 }
 
 fn replace_current(ui: &AppWindow, shared: &Shared) {
@@ -1014,6 +1020,20 @@ fn replace_key(ui: &AppWindow, shared: &Shared, text: &str, control: bool, shift
         }
     }
     false
+}
+
+fn ensure_search_fits(ui: &AppWindow, shared: &Shared) {
+    if ui.get_preview_visible() && ui.get_editor_width() < 600.0 {
+        ui.set_preview_visible(false);
+        shared.preview_auto_hidden.set(true);
+    }
+}
+
+fn restore_preview_after_search(ui: &AppWindow, shared: &Shared) {
+    if shared.preview_auto_hidden.replace(false) && !ui.get_preview_visible() {
+        ui.set_preview_visible(true);
+        refresh_preview_now(ui, shared);
+    }
 }
 
 fn schedule_preview(ui: &AppWindow, shared: &Shared) {

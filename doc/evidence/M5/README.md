@@ -28,6 +28,9 @@
 | [`preview-split-drag.png`](preview-split-drag.png) | 拖动分隔条：编辑区缩到约 430 px，预览变宽并重新排版 |
 | [`preview-hidden.png`](preview-hidden.png) | `Primary+Shift+V` 隐藏预览，编辑区占满窗口 |
 | [`preview-800x600.png`](preview-800x600.png) | 800×600 最小窗口：换行行高正确，无重叠 |
+| [`preview-find-800x600.png`](preview-find-800x600.png) | 窄窗口打开查找时自动隐藏预览，查找栏完整可用 |
+| [`preview-search-restore-800.png`](preview-search-restore-800.png) | 关闭查找后自动恢复预览 |
+| [`preview-find-1200.png`](preview-find-1200.png) | 1200 宽窗口下查找栏与预览同时可用 |
 | [`preview-150pct.png`](preview-150pct.png) | `SLINT_SCALE_FACTOR=1.5`（1816×1239 物理像素） |
 | [`preview-1mb.png`](preview-1mb.png) | 1 MB / 29,655 块：窗口化源码 + 虚拟化预览 |
 | [`performance.txt`](performance.txt) | 1 MB 解析耗时、预览内存与块数 |
@@ -72,6 +75,7 @@
 | 拖动分隔条，两侧最小 320 px，预览重新排版 | 通过（`preview-split-drag.png`） |
 | 工具栏/`Primary+Shift+V` 隐藏与显示预览 | 通过（`preview-hidden.png`） |
 | 800×600 下标题/中文/引用换行不重叠 | 通过（`preview-800x600.png`） |
+| 800×600 下查找栏自动隐藏预览，Esc 后恢复 | 通过（`preview-find-800x600.png` / `preview-search-restore-800.png`） |
 | 150% 缩放下布局与字体回退 | 通过（`preview-150pct.png`） |
 | 输入 `# 新标题`、`**粗体**`、列表后预览更新 | 通过（`preview-live-update.png`） |
 | 表格对齐；宽表出现水平滚动条 | 通过（`preview-tables.png` / `preview-tables-800x600.png`） |
@@ -121,7 +125,8 @@ markdown_parse_1mb: bytes=1048850 blocks=29655 elapsed_ms=22.244
    实际浏览器/邮件客户端打开留最终人工复核。
 11. **无网络监控截图**：代码审查确认没有图片下载或网络请求；仅用户在确认框点击“打开”后
     调用 `app::platform::opener`。
-12. **三平台 UI/字体/IME** 在 M9 复核；当前证据仅 Windows。
+12. **窄窗口查找会临时隐藏预览**：编辑区宽度 <600 px 时打开查找/替换会自动隐藏预览，避免查找栏溢出；关闭查找后恢复。
+13. **三平台 UI/字体/IME** 在 M9 复核；当前证据仅 Windows。
 
 ## 6. 复现命令
 
