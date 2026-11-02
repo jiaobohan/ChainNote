@@ -1,0 +1,752 @@
+//! Markdown parser: `pulldown-cmark` events into the stable preview model.
+
+use std::ops::Range;
+
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Parser, Tag, TagEnd};
+
+use super::model::{Block, ListItem, MarkdownDoc, StyledRun, TableAlignment, is_allowed_link};
+
+/// Parse Markdown with the v0.1 CommonMark + GFM subset.
+///
+/// The parser is infallible: malformed input yields the best-effort model and
+/// never panics.
+pub fn parse(source: &str) -> MarkdownDoc {
+    let mut builder = Builder::new(source);
+    for (event, range) in Parser::new_ext(source, super::options()).into_offset_iter() {
+        builder.handle(event, range);
+    }
+    builder.finish()
+}
+
+struct Builder<'a> {
+    source: &'a str,
+    containers: Vec<Container>,
+    inline: Option<Inline>,
+    heading_level: Option<u8>,
+    code: Option<CodeBuild>,
+    raw_html: Option<RawBuild>,
+    table: Option<TableBuild>,
+}
+
+enum Container {
+    Root {
+        blocks: Vec<Block>,
+    },
+    Quote {
+        start: usize,
+        blocks: Vec<Block>,
+    },
+    List {
+        start: usize,
+        ordered: bool,
+        start_number: u64,
+        items: Vec<ListItem>,
+        loose: bool,
+    },
+    Item {
+        start: usize,
+        blocks: Vec<Block>,
+        task: Option<bool>,
+        explicit_paragraphs: bool,
+    },
+}
+
+struct CodeBuild {
+    start: usize,
+    language: Option<String>,
+    text: String,
+}
+
+struct RawBuild {
+    start: usize,
+    text: String,
+}
+
+struct TableBuild {
+    start: usize,
+    alignments: Vec<TableAlignment>,
+    header: Vec<Vec<StyledRun>>,
+    rows: Vec<Vec<Vec<StyledRun>>>,
+    current_row: Vec<Vec<StyledRun>>,
+    in_head: bool,
+}
+
+struct Inline {
+    start: usize,
+    end: usize,
+    runs: Vec<StyledRun>,
+    bold: usize,
+    italic: usize,
+    strikethrough: usize,
+    links: Vec<Option<String>>,
+    image_alt: Option<String>,
+    image_start: usize,
+    image_range: Option<Range<usize>>,
+    image_only_alt: Option<String>,
+    explicit_paragraph: bool,
+}
+
+impl Inline {
+    fn new(start: usize) -> Self {
+        Self {
+            start,
+            end: start,
+            runs: Vec::new(),
+            bold: 0,
+            italic: 0,
+            strikethrough: 0,
+            links: Vec::new(),
+            image_alt: None,
+            image_start: start,
+            image_range: None,
+            image_only_alt: None,
+            explicit_paragraph: false,
+        }
+    }
+
+    fn current_link(&self) -> Option<String> {
+        self.links.last().and_then(Clone::clone)
+    }
+
+    fn push_text(&mut self, text: &str, range: Range<usize>, code: bool) {
+        if text.is_empty() {
+            return;
+        }
+        self.image_only_alt = None;
+        self.push_run(
+            StyledRun {
+                text: text.to_owned(),
+                bold: self.bold > 0,
+                italic: self.italic > 0,
+                strikethrough: self.strikethrough > 0,
+                code,
+                link: self.current_link(),
+                range,
+            },
+            true,
+        );
+    }
+
+    fn push_run(&mut self, run: StyledRun, merge: bool) {
+        if merge
+            && let Some(last) = self.runs.last_mut()
+            && last.bold == run.bold
+            && last.italic == run.italic
+            && last.strikethrough == run.strikethrough
+            && last.code == run.code
+            && last.link == run.link
+            && last.range.end == run.range.start
+        {
+            last.text.push_str(&run.text);
+            last.range.end = run.range.end;
+            self.end = self.end.max(run.range.end);
+            return;
+        }
+        self.end = self.end.max(run.range.end);
+        self.runs.push(run);
+    }
+
+    fn begin_image(&mut self, start: usize) {
+        self.image_start = start;
+        self.image_alt = Some(String::new());
+    }
+
+    fn image_text(&mut self, text: &str) {
+        if let Some(alt) = self.image_alt.as_mut() {
+            alt.push_str(text);
+        }
+    }
+
+    fn finish_image(&mut self, end: usize) {
+        let Some(alt) = self.image_alt.take() else {
+            return;
+        };
+        let only = self.runs.is_empty();
+        let range = self.image_start..end.max(self.image_start);
+        self.push_run(
+            StyledRun {
+                text: format!("[图片: {alt}]"),
+                bold: self.bold > 0,
+                italic: self.italic > 0,
+                strikethrough: self.strikethrough > 0,
+                code: false,
+                link: self.current_link(),
+                range: range.clone(),
+            },
+            false,
+        );
+        self.image_range = Some(range);
+        if only && self.runs.len() == 1 {
+            self.image_only_alt = Some(alt);
+        }
+    }
+}
+
+impl<'a> Builder<'a> {
+    fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            containers: vec![Container::Root { blocks: Vec::new() }],
+            inline: None,
+            heading_level: None,
+            code: None,
+            raw_html: None,
+            table: None,
+        }
+    }
+
+    fn handle(&mut self, event: Event<'_>, range: Range<usize>) {
+        match event {
+            Event::Start(tag) => self.start(tag, range),
+            Event::End(tag) => self.end(tag, range),
+            Event::Text(text) => self.text(&text, range),
+            Event::Code(text) => self.code_text(&text, range),
+            Event::Html(text) => self.html(&text, range),
+            Event::InlineHtml(text) => self.inline_html(&text, range),
+            Event::SoftBreak => self.text(" ", range),
+            Event::HardBreak => self.text("\n", range),
+            Event::Rule => {
+                self.flush_inline(None);
+                self.push_block(Block::Rule { range });
+            }
+            Event::TaskListMarker(checked) => self.task_marker(checked),
+            Event::InlineMath(_) | Event::DisplayMath(_) | Event::FootnoteReference(_) => {}
+        }
+    }
+
+    fn start(&mut self, tag: Tag<'_>, range: Range<usize>) {
+        match tag {
+            Tag::Paragraph => {
+                self.flush_inline(None);
+                let mut inline = Inline::new(range.start);
+                inline.explicit_paragraph = true;
+                self.inline = Some(inline);
+            }
+            Tag::Heading { level, .. } => {
+                self.flush_inline(None);
+                self.heading_level = Some(heading_level(level));
+                let mut inline = Inline::new(range.start);
+                inline.explicit_paragraph = true;
+                self.inline = Some(inline);
+            }
+            Tag::BlockQuote(_) => {
+                self.flush_inline(None);
+                self.containers.push(Container::Quote {
+                    start: range.start,
+                    blocks: Vec::new(),
+                });
+            }
+            Tag::CodeBlock(kind) => {
+                self.flush_inline(None);
+                self.code = Some(CodeBuild {
+                    start: range.start,
+                    language: code_language(kind),
+                    text: String::new(),
+                });
+            }
+            Tag::HtmlBlock => {
+                self.flush_inline(None);
+                self.raw_html = Some(RawBuild {
+                    start: range.start,
+                    text: String::new(),
+                });
+            }
+            Tag::List(start) => {
+                self.flush_inline(None);
+                self.containers.push(Container::List {
+                    start: range.start,
+                    ordered: start.is_some(),
+                    start_number: start.unwrap_or(1),
+                    items: Vec::new(),
+                    loose: false,
+                });
+            }
+            Tag::Item => {
+                self.flush_inline(None);
+                self.containers.push(Container::Item {
+                    start: range.start,
+                    blocks: Vec::new(),
+                    task: None,
+                    explicit_paragraphs: false,
+                });
+            }
+            Tag::Table(alignments) => {
+                self.flush_inline(None);
+                self.table = Some(TableBuild {
+                    start: range.start,
+                    alignments: alignments.into_iter().map(table_alignment).collect(),
+                    header: Vec::new(),
+                    rows: Vec::new(),
+                    current_row: Vec::new(),
+                    in_head: false,
+                });
+            }
+            Tag::TableHead => {
+                if let Some(table) = self.table.as_mut() {
+                    table.in_head = true;
+                }
+            }
+            Tag::TableRow => {
+                if let Some(table) = self.table.as_mut() {
+                    table.current_row.clear();
+                }
+            }
+            Tag::TableCell => {
+                self.inline = Some(Inline::new(range.start));
+            }
+            Tag::Emphasis => {
+                self.ensure_inline(range.start);
+                if let Some(inline) = self.inline.as_mut() {
+                    inline.italic += 1;
+                }
+            }
+            Tag::Strong => {
+                self.ensure_inline(range.start);
+                if let Some(inline) = self.inline.as_mut() {
+                    inline.bold += 1;
+                }
+            }
+            Tag::Strikethrough => {
+                self.ensure_inline(range.start);
+                if let Some(inline) = self.inline.as_mut() {
+                    inline.strikethrough += 1;
+                }
+            }
+            Tag::Link { dest_url, .. } => {
+                self.ensure_inline(range.start);
+                if let Some(inline) = self.inline.as_mut() {
+                    let url = dest_url.to_string();
+                    inline.links.push(is_allowed_link(&url).then_some(url));
+                }
+            }
+            Tag::Image { .. } => {
+                self.ensure_inline(range.start);
+                if let Some(inline) = self.inline.as_mut() {
+                    inline.begin_image(range.start);
+                }
+            }
+            Tag::FootnoteDefinition(_)
+            | Tag::DefinitionList
+            | Tag::DefinitionListTitle
+            | Tag::DefinitionListDefinition
+            | Tag::MetadataBlock(_)
+            | Tag::Superscript
+            | Tag::Subscript => {}
+        }
+    }
+
+    fn end(&mut self, tag: TagEnd, range: Range<usize>) {
+        match tag {
+            TagEnd::Paragraph => self.flush_inline(Some(range)),
+            TagEnd::Heading(_) => {
+                if let Some(level) = self.heading_level.take() {
+                    self.flush_heading(level, Some(range));
+                }
+            }
+            TagEnd::BlockQuote(_) => {
+                self.flush_inline(None);
+                self.end_quote(range);
+            }
+            TagEnd::CodeBlock => self.end_code(range),
+            TagEnd::HtmlBlock => self.end_raw_html(range),
+            TagEnd::List(_) => self.end_list(range),
+            TagEnd::Item => {
+                self.flush_inline(None);
+                self.end_item(range);
+            }
+            TagEnd::Table => self.end_table(range),
+            TagEnd::TableHead => {
+                if let Some(table) = self.table.as_mut() {
+                    table.header = std::mem::take(&mut table.current_row);
+                    table.in_head = false;
+                }
+            }
+            TagEnd::TableRow => {
+                if let Some(table) = self.table.as_mut()
+                    && !table.in_head
+                {
+                    let row = std::mem::take(&mut table.current_row);
+                    table.rows.push(row);
+                }
+            }
+            TagEnd::TableCell => {
+                if let (Some(table), Some(inline)) = (self.table.as_mut(), self.inline.take()) {
+                    table.current_row.push(inline.runs);
+                }
+            }
+            TagEnd::Emphasis => {
+                if let Some(inline) = self.inline.as_mut() {
+                    inline.italic = inline.italic.saturating_sub(1);
+                }
+            }
+            TagEnd::Strong => {
+                if let Some(inline) = self.inline.as_mut() {
+                    inline.bold = inline.bold.saturating_sub(1);
+                }
+            }
+            TagEnd::Strikethrough => {
+                if let Some(inline) = self.inline.as_mut() {
+                    inline.strikethrough = inline.strikethrough.saturating_sub(1);
+                }
+            }
+            TagEnd::Link => {
+                if let Some(inline) = self.inline.as_mut() {
+                    inline.links.pop();
+                }
+            }
+            TagEnd::Image => {
+                if let Some(inline) = self.inline.as_mut() {
+                    inline.finish_image(range.end);
+                }
+            }
+            TagEnd::FootnoteDefinition
+            | TagEnd::DefinitionList
+            | TagEnd::DefinitionListTitle
+            | TagEnd::DefinitionListDefinition
+            | TagEnd::MetadataBlock(_)
+            | TagEnd::Superscript
+            | TagEnd::Subscript => {}
+        }
+    }
+
+    fn text(&mut self, text: &str, range: Range<usize>) {
+        if let Some(code) = self.code.as_mut() {
+            code.text.push_str(text);
+            return;
+        }
+        if let Some(raw) = self.raw_html.as_mut() {
+            raw.text.push_str(text);
+            return;
+        }
+        self.ensure_inline(range.start);
+        if let Some(inline) = self.inline.as_mut() {
+            if inline.image_alt.is_some() {
+                inline.image_text(text);
+            } else {
+                inline.push_text(text, range, false);
+            }
+        }
+    }
+
+    fn code_text(&mut self, text: &str, range: Range<usize>) {
+        if let Some(code) = self.code.as_mut() {
+            code.text.push_str(text);
+        } else {
+            self.ensure_inline(range.start);
+            if let Some(inline) = self.inline.as_mut() {
+                if inline.image_alt.is_some() {
+                    inline.image_text(text);
+                } else {
+                    inline.push_text(text, range, true);
+                }
+            }
+        }
+    }
+
+    fn html(&mut self, text: &str, range: Range<usize>) {
+        if let Some(raw) = self.raw_html.as_mut() {
+            raw.text.push_str(text);
+        } else {
+            self.inline_html(text, range);
+        }
+    }
+
+    fn inline_html(&mut self, text: &str, range: Range<usize>) {
+        self.ensure_inline(range.start);
+        if let Some(inline) = self.inline.as_mut() {
+            if inline.image_alt.is_some() {
+                inline.image_text(text);
+            } else {
+                inline.push_text(text, range, false);
+            }
+        }
+    }
+
+    fn task_marker(&mut self, checked: bool) {
+        if let Some(Container::Item { task, .. }) = self.containers.last_mut() {
+            *task = Some(checked);
+        }
+    }
+
+    fn ensure_inline(&mut self, start: usize) {
+        if self.inline.is_none() {
+            self.inline = Some(Inline::new(start));
+        }
+    }
+
+    fn flush_inline(&mut self, range: Option<Range<usize>>) {
+        let Some(inline) = self.inline.take() else {
+            return;
+        };
+        if inline.runs.is_empty() {
+            return;
+        }
+        let start = inline.start;
+        let end = range
+            .map(|range| range.end)
+            .unwrap_or(inline.end)
+            .max(inline.end)
+            .max(start);
+        if let Some(alt) = inline.image_only_alt
+            && inline.runs.len() == 1
+        {
+            self.push_block(Block::Image {
+                alt,
+                range: inline.image_range.unwrap_or(start..end),
+            });
+            return;
+        }
+        if inline.explicit_paragraph
+            && let Some(Container::Item {
+                explicit_paragraphs,
+                ..
+            }) = self.containers.last_mut()
+        {
+            *explicit_paragraphs = true;
+        }
+        self.push_block(Block::Paragraph {
+            runs: inline.runs,
+            range: start..end,
+        });
+    }
+
+    fn flush_heading(&mut self, level: u8, range: Option<Range<usize>>) {
+        let Some(inline) = self.inline.take() else {
+            return;
+        };
+        if inline.runs.is_empty() {
+            return;
+        }
+        let start = inline.start;
+        let end = range
+            .map(|range| range.end)
+            .unwrap_or(inline.end)
+            .max(inline.end)
+            .max(start);
+        if inline.explicit_paragraph
+            && let Some(Container::Item {
+                explicit_paragraphs,
+                ..
+            }) = self.containers.last_mut()
+        {
+            *explicit_paragraphs = true;
+        }
+        self.push_block(Block::Heading {
+            level,
+            runs: inline.runs,
+            range: start..end,
+        });
+    }
+
+    fn end_quote(&mut self, range: Range<usize>) {
+        let Some(Container::Quote { start, blocks }) = self.containers.pop() else {
+            return;
+        };
+        self.push_block(Block::BlockQuote {
+            blocks,
+            range: start..range.end.max(start),
+        });
+    }
+
+    fn end_code(&mut self, range: Range<usize>) {
+        let Some(code) = self.code.take() else {
+            return;
+        };
+        let mut text = code.text;
+        while text.ends_with('\n') {
+            text.pop();
+        }
+        self.push_block(Block::CodeBlock {
+            language: code.language,
+            text,
+            range: code.start..range.end.max(code.start),
+        });
+    }
+
+    fn end_raw_html(&mut self, range: Range<usize>) {
+        let Some(raw) = self.raw_html.take() else {
+            return;
+        };
+        let mut text = raw.text;
+        while text.ends_with('\n') {
+            text.pop();
+        }
+        if text.is_empty() {
+            return;
+        }
+        self.push_block(Block::RawHtml {
+            text,
+            range: raw.start..range.end.max(raw.start),
+        });
+    }
+
+    fn end_item(&mut self, range: Range<usize>) {
+        let Some(Container::Item {
+            start,
+            blocks,
+            task,
+            explicit_paragraphs,
+        }) = self.containers.pop()
+        else {
+            return;
+        };
+        let item = ListItem {
+            task,
+            blocks,
+            range: start..range.end.max(start),
+        };
+        if let Some(Container::List { items, loose, .. }) = self.containers.last_mut() {
+            *loose |= explicit_paragraphs;
+            items.push(item);
+        } else {
+            for block in item.blocks {
+                self.push_block(block);
+            }
+        }
+    }
+
+    fn end_list(&mut self, range: Range<usize>) {
+        let Some(Container::List {
+            start,
+            ordered,
+            start_number,
+            items,
+            loose,
+        }) = self.containers.pop()
+        else {
+            return;
+        };
+        self.push_block(Block::List {
+            ordered,
+            start: start_number,
+            tight: !loose,
+            items,
+            range: start..range.end.max(start),
+        });
+    }
+
+    fn end_table(&mut self, range: Range<usize>) {
+        let Some(table) = self.table.take() else {
+            return;
+        };
+        self.push_block(Block::Table {
+            alignments: table.alignments,
+            header: table.header,
+            rows: table.rows,
+            range: table.start..range.end.max(table.start),
+        });
+    }
+
+    fn push_block(&mut self, block: Block) {
+        for container in self.containers.iter_mut().rev() {
+            match container {
+                Container::Root { blocks } | Container::Quote { blocks, .. } => {
+                    blocks.push(block);
+                    return;
+                }
+                Container::Item { blocks, .. } => {
+                    blocks.push(block);
+                    return;
+                }
+                Container::List { .. } => {}
+            }
+        }
+    }
+
+    fn finish(mut self) -> MarkdownDoc {
+        self.flush_inline(None);
+        if self.code.is_some() {
+            self.end_code(0..self.source.len());
+        }
+        if self.raw_html.is_some() {
+            self.end_raw_html(0..self.source.len());
+        }
+        if self.table.is_some() {
+            self.end_table(0..self.source.len());
+        }
+        while self.containers.len() > 1 {
+            match self.containers.pop() {
+                Some(Container::Item {
+                    start,
+                    blocks,
+                    task,
+                    explicit_paragraphs,
+                }) => {
+                    let item = ListItem {
+                        task,
+                        blocks,
+                        range: start..self.source.len(),
+                    };
+                    if let Some(Container::List { items, loose, .. }) = self.containers.last_mut() {
+                        *loose |= explicit_paragraphs;
+                        items.push(item);
+                    } else {
+                        for block in item.blocks {
+                            self.push_block(block);
+                        }
+                    }
+                }
+                Some(Container::List {
+                    start,
+                    ordered,
+                    start_number,
+                    items,
+                    loose,
+                }) => {
+                    self.push_block(Block::List {
+                        ordered,
+                        start: start_number,
+                        tight: !loose,
+                        items,
+                        range: start..self.source.len(),
+                    });
+                }
+                Some(Container::Quote { start, blocks }) => {
+                    self.push_block(Block::BlockQuote {
+                        blocks,
+                        range: start..self.source.len(),
+                    });
+                }
+                _ => {}
+            }
+        }
+        let blocks = match self.containers.pop() {
+            Some(Container::Root { blocks }) => blocks,
+            _ => Vec::new(),
+        };
+        MarkdownDoc {
+            blocks,
+            source_len: self.source.len(),
+        }
+    }
+}
+
+fn heading_level(level: HeadingLevel) -> u8 {
+    match level {
+        HeadingLevel::H1 => 1,
+        HeadingLevel::H2 => 2,
+        HeadingLevel::H3 => 3,
+        HeadingLevel::H4 => 4,
+        HeadingLevel::H5 => 5,
+        HeadingLevel::H6 => 6,
+    }
+}
+
+fn code_language(kind: CodeBlockKind<'_>) -> Option<String> {
+    match kind {
+        CodeBlockKind::Fenced(info) => {
+            let language = info.split_whitespace().next().unwrap_or("");
+            (!language.is_empty()).then(|| language.to_owned())
+        }
+        CodeBlockKind::Indented => None,
+    }
+}
+
+fn table_alignment(alignment: pulldown_cmark::Alignment) -> TableAlignment {
+    match alignment {
+        pulldown_cmark::Alignment::None => TableAlignment::None,
+        pulldown_cmark::Alignment::Left => TableAlignment::Left,
+        pulldown_cmark::Alignment::Center => TableAlignment::Center,
+        pulldown_cmark::Alignment::Right => TableAlignment::Right,
+    }
+}

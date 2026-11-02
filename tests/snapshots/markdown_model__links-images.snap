@@ -1,0 +1,50 @@
+---
+source: tests/markdown_model.rs
+expression: doc.debug_text()
+---
+source_len=713
+paragraph range=0..62
+  run text="行内链接：" bold=false italic=false strike=false code=false link=- range=0..15
+  run text="示例" bold=false italic=false strike=false code=false link=https://example.com/path?q=1&x=2 range=16..22
+  run text="。" bold=false italic=false strike=false code=false link=- range=57..60
+paragraph range=64..131
+  run text="带标题的链接：" bold=false italic=false strike=false code=false link=- range=64..85
+  run text="带标题" bold=false italic=false strike=false code=false link=https://example.com range=86..95
+  run text="。" bold=false italic=false strike=false code=false link=- range=126..129
+paragraph range=133..166
+  run text="引用链接：" bold=false italic=false strike=false code=false link=- range=133..148
+  run text="引用" bold=false italic=false strike=false code=false link=https://example.com/ref range=149..155
+  run text="。" bold=false italic=false strike=false code=false link=- range=161..164
+paragraph range=202..276
+  run text="自动链接：" bold=false italic=false strike=false code=false link=- range=202..217
+  run text="https://example.com/auto" bold=false italic=false strike=false code=false link=https://example.com/auto range=218..242
+  run text="、" bold=false italic=false strike=false code=false link=- range=243..246
+  run text="mailto:test@example.com" bold=false italic=false strike=false code=false link=mailto:test@example.com range=247..270
+  run text="。" bold=false italic=false strike=false code=false link=- range=271..274
+paragraph range=278..314
+  run text="裸 URL：https://example.com/bare" bold=false italic=false strike=false code=false link=- range=278..312
+paragraph range=316..364
+  run text="图片：" bold=false italic=false strike=false code=false link=- range=316..325
+  run text="[图片: 架构图]" bold=false italic=false strike=false code=false link=- range=325..362
+paragraph range=366..389
+  run text="远程图片占位：" bold=false italic=false strike=false code=false link=- range=366..387
+image range=391..441
+  alt="远程像素"
+paragraph range=445..512
+  run text="带强调的链接：" bold=false italic=false strike=false code=false link=- range=445..466
+  run text="加粗链接" bold=true italic=false strike=false code=false link=https://example.com/bold range=469..481
+paragraph range=514..627
+  run text="危险协议：" bold=false italic=false strike=false code=false link=- range=514..529
+  run text="javascript" bold=false italic=false strike=false code=false link=- range=530..540
+  run text="、" bold=false italic=false strike=false code=false link=- range=562..565
+  run text="file" bold=false italic=false strike=false code=false link=- range=566..570
+  run text="、" bold=false italic=false strike=false code=false link=- range=594..597
+  run text="data" bold=false italic=false strike=false code=false link=- range=598..602
+  run text="。" bold=false italic=false strike=false code=false link=- range=622..625
+paragraph range=629..672
+  run text="相对链接：" bold=false italic=false strike=false code=false link=- range=629..644
+  run text="本地" bold=false italic=false strike=false code=false link=- range=645..651
+  run text="。" bold=false italic=false strike=false code=false link=- range=667..670
+paragraph range=674..713
+  run text="邮件：" bold=false italic=false strike=false code=false link=- range=674..683
+  run text="mailto:someone@example.com" bold=false italic=false strike=false code=false link=mailto:someone@example.com range=684..710

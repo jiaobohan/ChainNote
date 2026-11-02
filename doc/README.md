@@ -1,6 +1,6 @@
 # ChainNote 路标文档
 
-> 状态：M0–M4 已完成；M5 进行中；CI 门禁暂缓
+> 状态：M0–M4 已完成；M5 实现完成，待验收；CI 门禁暂缓
 >
 > 更新日期：2026-11-02
 >
@@ -28,7 +28,8 @@ M2 已完成：两个渲染原型与 `TextInput` 偏移探针，证据见
 [`evidence/M2/`](evidence/M2/README.md)；ADR-0001 接受“窗口化原生编辑器”，
 ADR-0002 接受“块级布局 + 内联 `StyledText`”。M3 已完成，证据见
 [`evidence/M3/`](evidence/M3/README.md)。M4 编辑命令层已完成（2026-11-02），证据见
-[`evidence/M4/`](evidence/M4/README.md)；M5 Markdown 解析与实时预览已启动。
+[`evidence/M4/`](evidence/M4/README.md)；M5 Markdown 解析与实时预览已实现，
+证据见 [`evidence/M5/`](evidence/M5/README.md)，待最终人工验收。
 三平台 CI 门禁已按 2026-11-02 的范围变更暂缓，详见 [roadmap.md](roadmap.md) 第 6 节。
 
 ## 2. 产品定义
@@ -208,7 +209,7 @@ ChainNote/
 | `rfd` | 原生打开/保存对话框 | M3 |
 | `pulldown-cmark` | Markdown 解析 | M5 |
 | `regex` | 字面量搜索的大小写/整词匹配 | M4 |
-| `serde` / `serde_json` | 会话、设置、快照序列化 | M5/M8/M9 |
+| `serde` / `serde_json` | 会话、设置序列化 | M8/M9 |
 | `open`（或等价 crate） | 用户确认后打开外部链接 | M5 |
 | `unicode-segmentation` | 字数统计 | M7 |
 | `directories` | 配置/恢复目录定位 | M8 |
@@ -307,7 +308,7 @@ M1 与 M2 可以在 M0 完成后并行。M2 是决策门：M3/M5/M6 的具体实
 
 ## 9. 下一步
 
-1. 执行 [M5](milestones/M5-markdown-preview.md)：Markdown 解析与实时预览（进行中）；
+1. 完成 [M5](milestones/M5-markdown-preview.md) 最终人工复核（视觉矩阵、链接确认、1 MB 预览）；
 2. 确认 3.5 的 Tier 1 平台组合与发布产物（Windows/macOS/Linux）；
 3. 确认 M2 的决策门是否接受“可能降级语法高亮/预览实现”的风险；
 4. M9 前重新评估三平台验证方式（恢复 CI 或手工/VM），并补齐 M0/M1 未跑的三平台证据；

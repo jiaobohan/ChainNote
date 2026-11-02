@@ -5,7 +5,33 @@
 // `app::editor_controller`; the Slint bridge in `src/ui_bridge` owns the
 // controller and file dialogs.
 
-import { Button, LineEdit, ScrollView } from "std-widgets.slint";
+import { Button, LineEdit, ListView, ScrollView } from "std-widgets.slint";
+
+export struct PreviewCell {
+    text: string,
+    styled: styled-text,
+    align: string,
+    header: bool,
+}
+
+export struct PreviewTableRow {
+    header: bool,
+    cells: [PreviewCell],
+}
+
+export struct PreviewRow {
+    kind: string,
+    level: int,
+    indent: length,
+    quote: int,
+    marker: string,
+    language: string,
+    text: string,
+    styled: styled-text,
+    height: length,
+    columns: int,
+    table-rows: [PreviewTableRow],
+}
 
 export component AppWindow inherits Window {
     title: root.window-title;
@@ -43,6 +69,14 @@ export component AppWindow inherits Window {
     in-out property <length> caret-y: 0px;
     in-out property <bool> unsaved-visible: false;
     in-out property <string> unsaved-action: "";
+    in-out property <[PreviewRow]> preview-rows;
+    in-out property <bool> preview-visible: true;
+    in-out property <length> split-position: 0px;
+    in-out property <string> preview-status: "Markdown 预览";
+    in-out property <bool> link-visible: false;
+    in-out property <string> link-url: "";
+    in-out property <length> preview-scroll-y <=> preview-view.content-y;
+    out property <length> preview-content-width: preview-view.visible-width;
 
     out property <int> editor-cursor: editor.cursor-position-byte-offset;
     out property <int> editor-anchor: editor.anchor-position-byte-offset;
@@ -68,6 +102,11 @@ export component AppWindow inherits Window {
     callback unsaved-save();
     callback unsaved-discard();
     callback unsaved-cancel();
+    callback preview-toggled();
+    callback preview-link-clicked(string);
+    callback link-open-confirmed();
+    callback link-cancel();
+    callback preview-resized();
     callback shortcut(string, bool, bool) -> bool;
     callback edited(string);
     callback cursor-changed();
@@ -80,6 +119,7 @@ export component AppWindow inherits Window {
     callback focus-search();
     callback focus-search-input();
     callback focus-unsaved();
+    callback focus-link();
     callback scroll-top();
     callback scroll-bottom();
     callback scroll-to-caret();
@@ -155,10 +195,10 @@ export component AppWindow inherits Window {
                 }
 
                 Button {
-                    text: "Preview";
-                    width: 78px;
+                    text: root.preview-visible ? "隐藏预览" : "显示预览";
+                    width: 86px;
                     height: 28px;
-                    enabled: false;
+                    clicked => { root.preview-toggled(); }
                 }
             }
         }
@@ -356,63 +396,324 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Source editor. The controller owns the full document; this control
-        // only ever contains the current line window (ADR-0001).
+        // Editor + Markdown preview split (M5). The controller owns the full
+        // document; the text control only contains the current line window.
         Rectangle {
             vertical-stretch: 1;
-            background: #ffffff;
+            background: #f2f2f2;
 
-            VerticalLayout {
-                padding: 8px;
-                spacing: 0;
+            editor-pane := Rectangle {
+                x: 0;
+                y: 0;
+                width: root.editor-pane-width();
+                height: parent.height;
+                background: #ffffff;
+                clip: true;
 
-                Rectangle {
-                    vertical-stretch: 1;
-                    background: transparent;
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 0;
 
-                    scroll := ScrollView {
-                        x: 0;
-                        y: 0;
-                        width: parent.width;
-                        height: parent.height;
-                        content-width: scroll.visible-width;
-                        content-height: editor.preferred-height;
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: transparent;
 
-                    editor := TextInput {
-                        width: scroll.visible-width;
-                        // Native PageUp/PageDown use page-height; TextInput's
-                        // default is 0, which makes those keys no-ops.
-                        page-height: scroll.visible-height;
-                        enabled: !root.unsaved-visible;
-                        text <=> root.editor-text;
-                        single-line: false;
-                        wrap: TextWrap.word-wrap;
-                        font-family: "Noto Sans SC";
-                        font-size: 14px;
-                        line-height-factor: 1.25;
-                        edited => { root.edited(editor.text); }
-                        key-pressed(event) => {
-                            if (root.shortcut(event.text, event.modifiers.control, event.modifiers.shift)) {
-                                accept
-                            } else {
-                                reject
+                        scroll := ScrollView {
+                            x: 0;
+                            y: 0;
+                            width: parent.width;
+                            height: parent.height;
+                            content-width: scroll.visible-width;
+                            content-height: editor.preferred-height;
+
+                        editor := TextInput {
+                            width: scroll.visible-width;
+                            // Native PageUp/PageDown use page-height; TextInput's
+                            // default is 0, which makes those keys no-ops.
+                            page-height: scroll.visible-height;
+                            enabled: !root.unsaved-visible;
+                            text <=> root.editor-text;
+                            single-line: false;
+                            wrap: TextWrap.word-wrap;
+                            font-family: "Noto Sans SC";
+                            font-size: 14px;
+                            line-height-factor: 1.25;
+                            edited => { root.edited(editor.text); }
+                            key-pressed(event) => {
+                                if (root.shortcut(event.text, event.modifiers.control, event.modifiers.shift)) {
+                                    accept
+                                } else {
+                                    reject
+                                }
+                            }
+                            cursor-position-changed(cpos) => {
+                                root.caret-y = cpos.y;
+                                // Keep the caret visible inside the window.
+                                if (cpos.y + scroll.content-y < 0px) {
+                                    scroll.content-y = min(0px, -cpos.y);
+                                } else if (cpos.y + scroll.content-y > scroll.visible-height - 24px) {
+                                    scroll.content-y = min(0px, scroll.visible-height - cpos.y - 24px);
+                                }
+                                root.cursor-changed();
                             }
                         }
-                        cursor-position-changed(cpos) => {
-                            root.caret-y = cpos.y;
-                            // Keep the caret visible inside the window.
-                            if (cpos.y + scroll.content-y < 0px) {
-                                scroll.content-y = min(0px, -cpos.y);
-                            } else if (cpos.y + scroll.content-y > scroll.visible-height - 24px) {
-                                scroll.content-y = min(0px, scroll.visible-height - cpos.y - 24px);
+
+                        scrolled => {
+                            root.scroll-changed(scroll.content-y, scroll.content-height, scroll.visible-height);
+                        }
+                        }
+                    }
+                }
+            }
+
+            split-handle := Rectangle {
+                x: editor-pane.width;
+                y: 0;
+                width: 6px;
+                height: parent.height;
+                visible: root.preview-visible;
+                background: split-drag.has-hover ? #b6d7ff : #eaeef2;
+
+                split-drag := TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    moved => {
+                        root.split-position = clamp(
+                            self.absolute-position.x + self.mouse-x,
+                            320px,
+                            max(320px, root.width - 326px)
+                        );
+                    }
+                    double-clicked => {
+                        root.split-position = root.width / 2;
+                    }
+                }
+            }
+
+            preview-pane := Rectangle {
+                x: split-handle.x + 6px;
+                y: 0;
+                width: root.preview-visible ? root.width - self.x : 0px;
+                height: parent.height;
+                visible: root.preview-visible;
+                background: #ffffff;
+                border-width: 1px;
+                border-color: #d0d7de;
+                clip: true;
+
+                VerticalLayout {
+                    Rectangle {
+                        height: 30px;
+                        background: #f6f8fa;
+                        border-color: #d0d7de;
+                        border-width: 1px;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 6px;
+                            spacing: 6px;
+
+                            Text {
+                                text: root.preview-status;
+                                color: #57606a;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
                             }
-                            root.cursor-changed();
+                            Button {
+                                text: "隐藏";
+                                width: 54px;
+                                height: 22px;
+                                clicked => { root.preview-toggled(); }
+                            }
                         }
                     }
 
-                    scrolled => {
-                        root.scroll-changed(scroll.content-y, scroll.content-height, scroll.visible-height);
-                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: #ffffff;
+
+                        preview-view := ListView {
+                            x: 0;
+                            y: 0;
+                            width: parent.width;
+                            height: parent.height;
+
+                            changed width => { root.preview-resized(); }
+
+                            for row in root.preview-rows : Rectangle {
+                                width: parent.width;
+                                height: row.height + 12px;
+                                background: transparent;
+
+                                content := VerticalLayout {
+                                    x: 16px;
+                                    y: 6px;
+                                    width: preview-view.visible-width - 32px;
+                                    spacing: 2px;
+
+                                    if row.kind == "rule" : Rectangle {
+                                        height: 1px;
+                                        background: #d0d7de;
+                                    }
+
+                                    if row.kind == "table" : HorizontalLayout {
+                                        spacing: 6px;
+                                        if row.marker != "" : Text {
+                                            text: row.marker;
+                                            width: 24px;
+                                            font-size: 14px;
+                                            color: #57606a;
+                                            vertical-alignment: top;
+                                        }
+                                        table-scroll := ScrollView {
+                                            horizontal-stretch: 1;
+                                            height: table-content.preferred-height + 2px;
+                                            content-width: max(self.visible-width, row.columns * 140px);
+                                            content-height: self.visible-height;
+
+                                            table-content := VerticalLayout {
+                                                width: max(table-scroll.visible-width, row.columns * 140px);
+                                                spacing: 0;
+                                                for table-row in row.table-rows : HorizontalLayout {
+                                                    spacing: 0;
+                                                    for cell in table-row.cells : Rectangle {
+                                                        width: 140px;
+                                                        min-height: 26px;
+                                                        border-width: 1px;
+                                                        border-color: #d0d7de;
+                                                        background: table-row.header ? #f6f8fa : #ffffff;
+
+                                                        VerticalLayout {
+                                                            padding: 5px;
+                                                            if cell.header : Text {
+                                                                text: cell.text;
+                                                                font-size: 14px;
+                                                                font-weight: 700;
+                                                                color: #24292f;
+                                                                wrap: TextWrap.word-wrap;
+                                                                horizontal-alignment: cell.align == "center" ? center : (cell.align == "right" ? right : left);
+                                                            }
+                                                            if !cell.header : StyledText {
+                                                                text: cell.styled;
+                                                                default-font-size: 14px;
+                                                                default-color: #24292f;
+                                                                link-color: #0969da;
+                                                                horizontal-alignment: cell.align == "center" ? center : (cell.align == "right" ? right : left);
+                                                                link-clicked(link) => { root.preview-link-clicked(link); }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if row.kind != "rule" && row.kind != "table" : HorizontalLayout {
+                                        padding-left: row.indent + (row.quote * 12px);
+                                        spacing: 6px;
+                                        if row.quote > 0 : Rectangle {
+                                            width: 3px;
+                                            vertical-stretch: 1;
+                                            background: #d0d7de;
+                                        }
+                                        if row.marker != "" : Text {
+                                            text: row.marker;
+                                            min-width: 24px;
+                                            font-size: 14px;
+                                            color: #57606a;
+                                            vertical-alignment: top;
+                                        }
+                                        if row.kind == "heading" : StyledText {
+                                            text: row.styled;
+                                            horizontal-stretch: 1;
+                                            default-font-size: root.heading-size(row.level);
+                                            default-color: #24292f;
+                                            link-color: #0969da;
+                                            link-clicked(link) => { root.preview-link-clicked(link); }
+                                        }
+                                        if row.kind == "paragraph" : StyledText {
+                                            text: row.styled;
+                                            horizontal-stretch: 1;
+                                            default-font-size: 14px;
+                                            default-color: row.quote > 0 ? #57606a : #24292f;
+                                            link-color: #0969da;
+                                            link-clicked(link) => { root.preview-link-clicked(link); }
+                                        }
+                                        if row.kind == "code" : Rectangle {
+                                            horizontal-stretch: 1;
+                                            background: #f6f8fa;
+                                            border-radius: 3px;
+
+                                            VerticalLayout {
+                                                padding: 8px;
+                                                spacing: 2px;
+                                                if row.language != "" : Text {
+                                                    text: row.language;
+                                                    font-size: 11px;
+                                                    color: #57606a;
+                                                }
+                                                code-scroll := ScrollView {
+                                                    height: code-text.preferred-height + 2px;
+                                                    content-width: max(self.visible-width, code-text.preferred-width + 2px);
+                                                    content-height: self.visible-height;
+                                                    code-text := Text {
+                                                        x: 0;
+                                                        y: 0;
+                                                        text: row.text;
+                                                        font-family: "Cascadia Mono";
+                                                        font-size: 13px;
+                                                        color: #24292f;
+                                                        wrap: TextWrap.no-wrap;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if row.kind == "raw-html" : Rectangle {
+                                            horizontal-stretch: 1;
+                                            background: #fff8c5;
+                                            border-radius: 3px;
+
+                                            VerticalLayout {
+                                                padding: 8px;
+                                                Text {
+                                                    text: "原始 HTML（仅文本）：" + row.text;
+                                                    font-family: "Cascadia Mono";
+                                                    font-size: 12px;
+                                                    color: #24292f;
+                                                    wrap: TextWrap.word-wrap;
+                                                }
+                                            }
+                                        }
+                                        if row.kind == "image" : Rectangle {
+                                            horizontal-stretch: 1;
+                                            height: 44px;
+                                            background: #f6f8fa;
+                                            border-radius: 3px;
+                                            Text {
+                                                text: "图片：" + row.text + "（不加载远程资源）";
+                                                font-size: 12px;
+                                                color: #57606a;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.preview-rows.length == 0 : Text {
+                            text: "空文档";
+                            color: #8c959f;
+                            font-size: 13px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            x: 0;
+                            y: 0;
+                            width: parent.width;
+                            height: parent.height;
+                        }
                     }
                 }
             }
@@ -562,6 +863,81 @@ export component AppWindow inherits Window {
         }
     }
 
+    // External-link confirmation (M5). Links are never opened automatically.
+    Rectangle {
+        visible: root.link-visible;
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: #00000055;
+        z: 110;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            clicked => {}
+        }
+
+        link-dialog := Rectangle {
+            width: 520px;
+            height: 190px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: #ffffff;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: #d0d7de;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 14px;
+
+                Text {
+                    text: "打开外部链接？";
+                    font-size: 16px;
+                    font-weight: 600;
+                    color: #24292f;
+                }
+                Text {
+                    text: root.link-url;
+                    font-size: 13px;
+                    color: #0969da;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "仅支持 http、https 和 mailto 链接；确认后将使用系统默认程序打开。";
+                    font-size: 12px;
+                    color: #57606a;
+                    wrap: word-wrap;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: transparent;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+
+                    link-cancel-button := Button {
+                        text: "取消";
+                        width: 84px;
+                        height: 28px;
+                        clicked => { root.link-cancel(); }
+                    }
+                    Button {
+                        text: "打开";
+                        width: 84px;
+                        height: 28px;
+                        clicked => { root.link-open-confirmed(); }
+                    }
+                }
+            }
+        }
+    }
+
     // Bridge helpers.
     apply-selection(anchor, focus) => {
         editor.set-selection-offsets(anchor, focus);
@@ -579,6 +955,9 @@ export component AppWindow inherits Window {
     focus-unsaved => {
         cancel-button.focus();
     }
+    focus-link => {
+        link-cancel-button.focus();
+    }
     scroll-top => {
         scroll.content-y = 0px;
     }
@@ -591,6 +970,27 @@ export component AppWindow inherits Window {
         } else if (root.caret-y + scroll.content-y > scroll.visible-height - 24px) {
             scroll.content-y = min(0px, scroll.visible-height - root.caret-y - 24px);
         }
+    }
+
+    pure function editor-pane-width() -> length {
+        if (!root.preview-visible) {
+            return root.width;
+        }
+        let preferred = root.split-position <= 0px ? root.width / 2 : root.split-position;
+        return clamp(preferred, 320px, max(320px, root.width - 326px));
+    }
+
+    pure function heading-size(level: int) -> length {
+        if (level <= 1) {
+            return 26px;
+        } else if (level == 2) {
+            return 21px;
+        } else if (level == 3) {
+            return 18px;
+        } else if (level == 4) {
+            return 16px;
+        }
+        return 14px;
     }
 
     init => {

@@ -1,0 +1,22 @@
+---
+source: tests/markdown_model.rs
+expression: doc.debug_text()
+---
+source_len=516
+heading range=0..19
+  level=1
+  run text="中文与 emoji" bold=false italic=false strike=false code=false link=- range=2..17
+paragraph range=21..137
+  run text="这是一段中文文本，用于验证中文断行、标点挤压、全角标点“测试”与《书名号》。" bold=false italic=false strike=false code=false link=- range=21..135
+paragraph range=139..203
+  run text="Emoji：😀 🚀 👨\u{200d}👩\u{200d}👧\u{200d}👦 🇨🇳 ❤\u{fe0f}。" bold=false italic=false strike=false code=false link=- range=139..201
+paragraph range=205..258
+  run text="组合字符：e\u{301}、a\u{308}、한국어、日本語。" bold=false italic=false strike=false code=false link=- range=205..256
+paragraph range=260..354
+  run text="超长英文单词：supercalifragilisticexpialidocioussupercalifragilisticexpialidocious。" bold=false italic=false strike=false code=false link=- range=260..352
+paragraph range=356..438
+  run text="中英混排：ChainNote 是一个 local-first Markdown editor，支持 UTF-8。" bold=false italic=false strike=false code=false link=- range=356..436
+paragraph range=440..476
+  run text="软换行： 第一行 第二行" bold=false italic=false strike=false code=false link=- range=440..474
+paragraph range=478..516
+  run text="硬换行： 第一行\n第二行" bold=false italic=false strike=false code=false link=- range=478..514

@@ -2,11 +2,19 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 未开始 |
+| 状态 | 待验收（2026-11-02 实现完成） |
 | 阶段 | v0.1 / MVP |
 | 依赖 | M2、M3 |
 | 验收方式 | 解析快照 + 当前平台视觉冒烟（三平台 CI 暂缓） |
 | 关联决策 | G4 Markdown 子集、ADR-0002 预览方案 |
+
+> **实现记录（2026-11-02）**：`core::markdown` 已实现稳定块/行内模型、源范围、
+> CommonMark + GFM 子集解析、链接协议白名单和 `StyledText` 重建；控制器增加
+> 预览缓存、`refresh_preview` 与链接确认状态；UI 增加 50/50 分栏、可拖动分隔条、
+> 显示/隐藏、`ListView` 块级虚拟化、150 ms 防抖、链接确认框与错误提示。
+> 证据见 [../evidence/M5/README.md](../evidence/M5/README.md)。当前为“待验收”，
+> 等待最终人工复核。已知限制（裸 URL、图片、HTML、标题行内样式、行高估算等）
+> 记录在证据文档第 5 节。
 
 ## 1. 目标
 
@@ -266,16 +274,31 @@ fixtures/markdown/
 
 ## 11. 完成定义
 
-- [ ] 所有 M5-AC 验收项通过；
-- [ ] 支持矩阵与快照一致；
-- [ ] 预览安全策略有测试；
-- [ ] 1 MB 性能与内存记录（注明平台，口径见 `verification.md` 7.1）；
-- [ ] 当前平台（Windows）视觉冒烟通过；
-- [ ] 手工视觉脚本留证；
-- [ ] 已知限制写入文档；
-- [ ] roadmap 状态更新。
+- [ ] 所有 M5-AC 验收项通过（实现与证据已完成，最终人工复核待确认）；
+- [x] 支持矩阵与快照一致；
+- [x] 预览安全策略有测试；
+- [x] 1 MB 性能与内存记录（注明平台，口径见 `verification.md` 7.1）；
+- [x] 当前平台（Windows）视觉冒烟通过；
+- [x] 手工视觉脚本留证；
+- [x] 已知限制写入文档；
+- [x] roadmap 状态更新为“待验收”。
 
-## 12. 后续衔接
+## 12. 实现记录（2026-11-02）
+
+| 内容 | 位置 |
+| --- | --- |
+| 块/行内模型、range、调试文本 | `src/core/markdown/model.rs` |
+| pulldown-cmark 事件到模型 | `src/core/markdown/parse.rs` |
+| 解析选项、链接白名单、`StyledText` 重建 | `src/core/markdown/mod.rs`、`model.rs` |
+| 控制器预览缓存/链接确认状态 | `src/app/editor_controller.rs` |
+| 跨平台外部链接 opener | `src/app/platform/opener.rs` |
+| Markdown 模型 → Slint 预览行/表格/行高 | `src/ui_bridge/preview_model.rs` |
+| 150 ms 防抖、resize 重建、链接确认回调 | `src/ui_bridge/mod.rs` |
+| 分栏、拖动分隔条、显示/隐藏、预览样式 | `ui/app-window.slint` |
+| 夹具与快照 | `fixtures/markdown/`、`tests/markdown_model.rs`、`tests/snapshots/` |
+| 控制器/性能测试 | `tests/markdown_preview.rs`、`tests/markdown_performance.rs` |
+
+## 13. 后续衔接
 
 - M6 复用 Markdown 语义/夹具做源码高亮，避免两套规则漂移；
 - M7 使用块/标题的源范围实现大纲跳转；

@@ -1,0 +1,25 @@
+---
+source: tests/markdown_model.rs
+expression: doc.debug_text()
+---
+source_len=260
+heading range=0..24
+  level=1
+  run text="未闭合与坏语法" bold=false italic=false strike=false code=false link=- range=2..23
+paragraph range=25..61
+  run text="未闭合强调：**这里是粗体" bold=false italic=false strike=false code=false link=- range=25..60
+paragraph range=62..86
+  run text="未闭合代码：`code" bold=false italic=false strike=false code=false link=- range=62..85
+paragraph range=87..132
+  run text="未闭合链接：[text](https://example.com" bold=false italic=false strike=false code=false link=- range=87..131
+paragraph range=133..171
+  run text="未闭合图片：![alt](images/x.png" bold=false italic=false strike=false code=false link=- range=133..170
+paragraph range=172..185
+  run text="坏表格：" bold=false italic=false strike=false code=false link=- range=172..184
+paragraph range=186..218
+  run text="| a | b | | --- | | 1 | 2 | 3 |" bold=false italic=false strike=false code=false link=- range=186..217
+paragraph range=219..238
+  run text="未闭合围栏：" bold=false italic=false strike=false code=false link=- range=219..237
+code-block range=239..260
+  language=rust
+  text="fn main() {}"

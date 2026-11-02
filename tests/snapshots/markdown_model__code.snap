@@ -1,0 +1,30 @@
+---
+source: tests/markdown_model.rs
+expression: doc.debug_text()
+---
+source_len=393
+paragraph range=0..19
+  run text="围栏代码块：" bold=false italic=false strike=false code=false link=- range=0..18
+code-block range=20..82
+  language=rust
+  text="fn main() {\n    let x = 1;\n\n    println!(\"{x}\");\n}"
+paragraph range=84..103
+  run text="无语言标签：" bold=false italic=false strike=false code=false link=- range=84..102
+code-block range=104..122
+  language=-
+  text="plain code"
+paragraph range=124..143
+  run text="缩进代码块：" bold=false italic=false strike=false code=false link=- range=124..142
+code-block range=148..200
+  language=-
+  text="fn indented() {\n    println!(\"indented\");\n}"
+paragraph range=201..217
+  run text="长行代码：" bold=false italic=false strike=false code=false link=- range=201..216
+code-block range=218..320
+  language=text
+  text="ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss"
+paragraph range=322..347
+  run text="含反引号的围栏：" bold=false italic=false strike=false code=false link=- range=322..346
+code-block range=348..392
+  language=markdown
+  text="```rust\nfn nested() {}\n```"

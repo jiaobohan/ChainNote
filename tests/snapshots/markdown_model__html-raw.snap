@@ -1,0 +1,17 @@
+---
+source: tests/markdown_model.rs
+expression: doc.debug_text()
+---
+source_len=324
+raw-html range=0..61
+  text="<div class=\"raw-html\">块级 HTML，只显示文本。</div>"
+raw-html range=62..92
+  text="<script>alert(\"xss\")</script>"
+raw-html range=93..158
+  text="<img src=\"https://tracker.example/pixel.png\" onerror=\"alert(1)\">"
+paragraph range=159..230
+  run text="行内 HTML：<span onclick=\"alert(1)\">click</span> 与 <b>bold</b>。" bold=false italic=false strike=false code=false link=- range=159..229
+raw-html range=231..262
+  text="<!-- 注释也不应执行 -->"
+paragraph range=263..324
+  run text="自定义标签：<custom-tag data-x=\"1\">内容</custom-tag>" bold=false italic=false strike=false code=false link=- range=263..323

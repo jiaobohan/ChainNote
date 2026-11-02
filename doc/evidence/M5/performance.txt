@@ -1,0 +1,39 @@
+M5 performance record (Windows 11 Pro 10.0.26100 x64, AMD Ryzen 5 7500F, 32 GB RAM, SSD)
+Release build, Slint 1.18.1, rustc/cargo 1.99.1 (2026-11-02)
+
+A. Markdown parse (M5-AC9)
+
+Command:
+  cargo test --release --test markdown_performance -- --ignored --nocapture
+
+Result:
+  markdown_parse_1mb: bytes=1048850 blocks=29655 elapsed_ms=22.244
+
+Target: 1 MB parse < 300 ms. PASS (single run).
+
+B. Preview memory / working set (M5-AC14)
+
+Method:
+  Start-Process target/release/chainnote.exe <fixture>; wait 12 s; read
+  WorkingSet64 and PeakWorkingSet64 once; kill the process. Memory includes the
+  Slint runtime, fonts and the editor window. Values are single runs, not p95.
+  Samples are generated in the system temp directory and are not committed.
+
+Fixture                                      bytes     blocks   WS MB   peak WS MB
+256 KB stress                               262160      7506      79.3    80.3
+1 MB typical (large paragraphs)            1048562      1949      79.3    80.3
+1 MB many blocks                           1048850     29655      79.5    80.5
+1 MB typical + 5 ASCII keys, wait 2 s      1048562      1949     117.9   133.5
+
+Targets from doc/verification.md 7.1:
+  <=256 KB preview <=100 MB: PASS
+  1 MB / 10k-20k lines preview <=200 MB: PASS
+  After an edit the transient peak is 133.5 MB; still below 200 MB.
+
+Notes:
+  - Preview rows are virtualized by Slint ListView; only visible rows are
+    instantiated. The model itself contains one row per block/list item/table.
+  - Row heights are estimated from the current preview width and rebuilt on
+    resize (120 ms debounce), so wrapped CJK/heading rows do not overlap.
+  - 1 MB parse is synchronous after the 150 ms debounce; M5-AC4 excludes 1 MB
+    from the 150 ms update budget. M9 should re-evaluate worker parsing.

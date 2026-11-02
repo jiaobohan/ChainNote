@@ -1,0 +1,284 @@
+//! Markdown parsing and the stable preview model (M5).
+//!
+//! `pulldown-cmark` is configured once in [`options`]; parsing is infallible and
+//! never performs I/O. Raw HTML is kept as literal text, images never load
+//! remote resources, and only `http`/`https`/`mailto` links survive parsing.
+
+mod model;
+mod parse;
+
+pub use model::{
+    Block, ListItem, MarkdownDoc, StyledRun, TableAlignment, is_allowed_link, plain_text,
+    styled_markdown,
+};
+pub use parse::parse;
+
+use pulldown_cmark::Options;
+
+/// The v0.1 CommonMark + GFM subset.
+///
+/// Smart punctuation, footnotes, math, metadata blocks and GFM alerts stay
+/// disabled. Tables, strikethrough and task lists are enabled.
+pub fn options() -> Options {
+    let mut options = Options::empty();
+    options.insert(Options::ENABLE_TABLES);
+    options.insert(Options::ENABLE_STRIKETHROUGH);
+    options.insert(Options::ENABLE_TASKLISTS);
+    options
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn first_block(doc: &MarkdownDoc) -> &Block {
+        doc.blocks.first().expect("expected at least one block")
+    }
+
+    #[test]
+    fn empty_document_has_no_blocks() {
+        let doc = parse("");
+        assert!(doc.blocks.is_empty());
+        assert_eq!(doc.source_len, 0);
+        assert_eq!(doc.block_count(), 0);
+    }
+
+    #[test]
+    fn heading_levels_and_ranges() {
+        let source = "# one\n\n### three\n";
+        let doc = parse(source);
+        assert_eq!(doc.blocks.len(), 2);
+        match &doc.blocks[0] {
+            Block::Heading { level, runs, range } => {
+                assert_eq!(*level, 1);
+                assert_eq!(plain_text(runs), "one");
+                assert_eq!(source[range.clone()].trim_end(), "# one");
+            }
+            other => panic!("unexpected block: {other:?}"),
+        }
+        match &doc.blocks[1] {
+            Block::Heading { level, .. } => assert_eq!(*level, 3),
+            other => panic!("unexpected block: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn setext_headings_are_h1_and_h2() {
+        let doc = parse("one\n===\n\ntwo\n---\n");
+        assert!(matches!(doc.blocks[0], Block::Heading { level: 1, .. }));
+        assert!(matches!(doc.blocks[1], Block::Heading { level: 2, .. }));
+    }
+
+    #[test]
+    fn inline_styles_nest_and_runs_keep_source_ranges() {
+        let source = "plain **bold *both*** and `code`\n";
+        let doc = parse(source);
+        let Block::Paragraph { runs, .. } = first_block(&doc) else {
+            panic!("expected paragraph");
+        };
+        assert_eq!(plain_text(runs), "plain bold both and code");
+        let both = runs
+            .iter()
+            .find(|run| run.text == "both")
+            .expect("bold+italic run");
+        assert!(both.bold && both.italic && !both.code);
+        assert!(source[both.range.clone()].contains("both"));
+        let code = runs.iter().find(|run| run.code).expect("code run");
+        assert_eq!(code.text, "code");
+    }
+
+    #[test]
+    fn links_are_whitelisted_and_invalid_links_are_plain_text() {
+        let doc = parse("[ok](https://example.com) [bad](javascript:alert(1)) [rel](docs/a.md)\n");
+        let Block::Paragraph { runs, .. } = first_block(&doc) else {
+            panic!("expected paragraph");
+        };
+        let ok = runs.iter().find(|run| run.text == "ok").expect("ok run");
+        assert_eq!(ok.link.as_deref(), Some("https://example.com"));
+        let bad = runs.iter().find(|run| run.text == "bad").expect("bad run");
+        assert!(bad.link.is_none());
+        let rel = runs.iter().find(|run| run.text == "rel").expect("rel run");
+        assert!(rel.link.is_none());
+    }
+
+    #[test]
+    fn standalone_image_becomes_placeholder_block() {
+        let doc = parse("![架构图](images/a.png)\n");
+        let Block::Image { alt, .. } = first_block(&doc) else {
+            panic!("expected image block: {:#?}", doc.blocks);
+        };
+        assert_eq!(alt, "架构图");
+    }
+
+    #[test]
+    fn inline_image_becomes_literal_placeholder() {
+        let doc = parse("before ![alt](x.png) after\n");
+        let Block::Paragraph { runs, .. } = first_block(&doc) else {
+            panic!("expected paragraph");
+        };
+        assert_eq!(plain_text(runs), "before [图片: alt] after");
+    }
+
+    #[test]
+    fn code_blocks_keep_language_and_text() {
+        let doc = parse("```rust\nfn main() {\n    run();\n}\n```\n");
+        let Block::CodeBlock {
+            language,
+            text,
+            range,
+        } = first_block(&doc)
+        else {
+            panic!("expected code block");
+        };
+        assert_eq!(language.as_deref(), Some("rust"));
+        assert_eq!(text, "fn main() {\n    run();\n}");
+        assert!(range.end > range.start);
+    }
+
+    #[test]
+    fn block_quote_and_nested_list_keep_children() {
+        let doc = parse("> quote\n>\n> > nested\n\n- a\n  - b\n");
+        assert!(matches!(&doc.blocks[0], Block::BlockQuote { blocks, .. } if blocks.len() == 2));
+        let Block::List { items, tight, .. } = &doc.blocks[1] else {
+            panic!("expected list");
+        };
+        assert!(*tight);
+        assert_eq!(items.len(), 1);
+        assert!(matches!(items[0].blocks.get(1), Some(Block::List { .. })));
+    }
+
+    #[test]
+    fn loose_list_is_not_tight() {
+        let doc = parse("- a\n\n- b\n");
+        let Block::List { tight, .. } = first_block(&doc) else {
+            panic!("expected list");
+        };
+        assert!(!tight);
+    }
+
+    #[test]
+    fn task_items_capture_checked_state() {
+        let doc = parse("- [ ] todo\n- [x] done\n");
+        let Block::List { items, .. } = first_block(&doc) else {
+            panic!("expected list");
+        };
+        assert_eq!(items[0].task, Some(false));
+        assert_eq!(items[1].task, Some(true));
+    }
+
+    #[test]
+    fn table_alignment_header_and_rows() {
+        let doc = parse("| a | b |\n| :- | -: |\n| 1 | 2 |\n");
+        let Block::Table {
+            alignments,
+            header,
+            rows,
+            ..
+        } = first_block(&doc)
+        else {
+            panic!("expected table");
+        };
+        assert_eq!(alignments, &[TableAlignment::Left, TableAlignment::Right]);
+        assert_eq!(header.len(), 2);
+        assert_eq!(plain_text(&header[0]), "a");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(plain_text(&rows[0][1]), "2");
+    }
+
+    #[test]
+    fn raw_html_is_literal_text() {
+        let doc = parse("<script>alert(1)</script>\n\ntext <b>inline</b>\n");
+        let Block::RawHtml { text, .. } = first_block(&doc) else {
+            panic!("expected raw html: {:#?}", doc.blocks);
+        };
+        assert!(text.contains("<script>"));
+        let Block::Paragraph { runs, .. } = &doc.blocks[1] else {
+            panic!("expected paragraph");
+        };
+        assert!(plain_text(runs).contains("<b>inline</b>"));
+    }
+
+    #[test]
+    fn malformed_markdown_does_not_panic() {
+        for source in [
+            "**unclosed",
+            "`unclosed",
+            "[text](https://example.com",
+            "![alt](x.png",
+            "| a | b |\n| --- |\n| 1 | 2 | 3 |",
+            "```rust\nfn main() {}\n",
+            "> ",
+            "",
+        ] {
+            let doc = parse(source);
+            assert_eq!(doc.source_len, source.len());
+        }
+    }
+
+    #[test]
+    fn all_ranges_are_char_boundaries() {
+        let source = "# 中文 😀 **粗体**\n\n> 引用\n\n- [x] 任务\n";
+        let doc = parse(source);
+        fn check(source: &str, range: &std::ops::Range<usize>) {
+            assert!(range.start <= range.end);
+            assert!(range.end <= source.len());
+            assert!(source.is_char_boundary(range.start));
+            assert!(source.is_char_boundary(range.end));
+        }
+        fn walk(source: &str, blocks: &[Block]) {
+            for block in blocks {
+                check(source, &block.range());
+                match block {
+                    Block::BlockQuote { blocks, .. } => walk(source, blocks),
+                    Block::List { items, .. } => {
+                        for item in items {
+                            check(source, &item.range);
+                            walk(source, &item.blocks);
+                        }
+                    }
+                    Block::Heading { runs, .. } | Block::Paragraph { runs, .. } => {
+                        for run in runs {
+                            check(source, &run.range);
+                        }
+                    }
+                    Block::Table { header, rows, .. } => {
+                        for cell in header {
+                            for run in cell {
+                                check(source, &run.range);
+                            }
+                        }
+                        for row in rows {
+                            for cell in row {
+                                for run in cell {
+                                    check(source, &run.range);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        walk(source, &doc.blocks);
+    }
+
+    #[test]
+    fn smart_punctuation_stays_disabled() {
+        let doc = parse("\"quotes\" -- dash ...\n");
+        let Block::Paragraph { runs, .. } = first_block(&doc) else {
+            panic!("expected paragraph");
+        };
+        assert_eq!(plain_text(runs), "\"quotes\" -- dash ...");
+    }
+
+    #[test]
+    fn reconstruction_escapes_literal_markup() {
+        let doc = parse("**bold** and <script>alert(1)</script>\n");
+        let Block::Paragraph { runs, .. } = first_block(&doc) else {
+            panic!("expected paragraph");
+        };
+        let markdown = styled_markdown(runs);
+        assert!(markdown.contains("\\<script\\>"));
+        assert!(markdown.contains("**bold**"));
+    }
+}

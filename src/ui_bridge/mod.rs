@@ -8,14 +8,21 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use slint::{CloseRequestResponse, ComponentHandle, Timer};
+use slint::{CloseRequestResponse, ComponentHandle, ModelRc, Timer, VecModel};
 
 use chainnote::app::editor_controller::{
-    ActionDecision, EditorController, PendingAction, UnsavedChoice, UnsavedResolution,
+    ActionDecision, EditorController, LinkDecision, PendingAction, UnsavedChoice, UnsavedResolution,
 };
-use chainnote::app::platform::{file_dialog, shortcut};
+use chainnote::app::platform::{file_dialog, opener, shortcut};
 
 use crate::AppWindow;
+
+mod preview_model;
+
+/// M5: parse the document 150 ms after the last edit.
+const PREVIEW_DEBOUNCE_MS: u64 = 150;
+/// Rebuild estimated row heights after the split/resize settles.
+const PREVIEW_RESIZE_DEBOUNCE_MS: u64 = 120;
 
 #[derive(Clone)]
 struct Shared {
@@ -25,6 +32,9 @@ struct Shared {
     edge_swap_scheduled: Rc<Cell<bool>>,
     rebalance_scheduled: Rc<Cell<bool>>,
     last_scroll_y: Rc<Cell<f32>>,
+    preview_generation: Rc<Cell<u64>>,
+    preview_resize_generation: Rc<Cell<u64>>,
+    last_preview_width: Rc<Cell<f32>>,
 }
 
 impl Shared {
@@ -36,6 +46,9 @@ impl Shared {
             edge_swap_scheduled: Rc::new(Cell::new(false)),
             rebalance_scheduled: Rc::new(Cell::new(false)),
             last_scroll_y: Rc::new(Cell::new(0.0)),
+            preview_generation: Rc::new(Cell::new(0)),
+            preview_resize_generation: Rc::new(Cell::new(0)),
+            last_preview_width: Rc::new(Cell::new(0.0)),
         }
     }
 }
@@ -213,6 +226,118 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
+    ui.on_preview_toggled({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let visible = !ui.get_preview_visible();
+            ui.set_preview_visible(visible);
+            if visible {
+                refresh_preview_now(&ui, &shared);
+            }
+            ui.invoke_focus_editor();
+        }
+    });
+
+    ui.on_preview_link_clicked({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |url| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let decision = shared.controller.borrow_mut().request_link(url.as_str());
+            match decision {
+                LinkDecision::Confirm => {
+                    ui.set_link_url(url);
+                    ui.set_link_visible(true);
+                    ui.invoke_focus_link();
+                }
+                LinkDecision::Rejected => {
+                    refresh_status(&ui, &shared.controller.borrow());
+                    ui.invoke_focus_editor();
+                }
+            }
+        }
+    });
+
+    ui.on_link_open_confirmed({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            ui.set_link_visible(false);
+            let url = shared.controller.borrow_mut().take_pending_link();
+            if let Some(url) = url
+                && let Err(error) = opener::open_external(&url)
+            {
+                shared.controller.borrow_mut().set_error(error.to_string());
+            }
+            ui.invoke_focus_editor();
+            refresh_status(&ui, &shared.controller.borrow());
+        }
+    });
+
+    ui.on_preview_resized({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if !ui.get_preview_visible() {
+                return;
+            }
+            let width = ui.get_preview_content_width();
+            if (width - shared.last_preview_width.get()).abs() < 1.0 {
+                return;
+            }
+            shared.last_preview_width.set(width);
+            let generation = shared.preview_resize_generation.get().wrapping_add(1);
+            shared.preview_resize_generation.set(generation);
+            let weak = weak.clone();
+            let shared = shared.clone();
+            Timer::single_shot(
+                Duration::from_millis(PREVIEW_RESIZE_DEBOUNCE_MS),
+                move || {
+                    if shared.preview_resize_generation.get() != generation {
+                        return;
+                    }
+                    let Some(ui) = weak.upgrade() else {
+                        return;
+                    };
+                    if !ui.get_preview_visible() {
+                        return;
+                    }
+                    if shared.controller.borrow().preview().is_some() {
+                        rebuild_preview(&ui, &shared, width);
+                    } else {
+                        refresh_preview_now(&ui, &shared);
+                    }
+                },
+            );
+        }
+    });
+
+    ui.on_link_cancel({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            shared.controller.borrow_mut().cancel_pending_link();
+            ui.set_link_visible(false);
+            ui.invoke_focus_editor();
+            refresh_status(&ui, &shared.controller.borrow());
+        }
+    });
+
     ui.on_search_key_pressed({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -328,6 +453,14 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                         request_action(&ui, &shared, PendingAction::Quit);
                         true
                     }
+                    "v" if shift => {
+                        let visible = !ui.get_preview_visible();
+                        ui.set_preview_visible(visible);
+                        if visible {
+                            refresh_preview_now(&ui, &shared);
+                        }
+                        true
+                    }
                     "z" if shift => {
                         redo(&ui, &shared);
                         true
@@ -408,6 +541,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                 refresh_status(&ui, &shared.controller.borrow());
                 schedule_edge_swap(&ui, &shared);
             }
+            schedule_preview(&ui, &shared);
         }
     });
 
@@ -882,6 +1016,65 @@ fn replace_key(ui: &AppWindow, shared: &Shared, text: &str, control: bool, shift
     false
 }
 
+fn schedule_preview(ui: &AppWindow, shared: &Shared) {
+    if !ui.get_preview_visible() {
+        return;
+    }
+    let generation = shared.preview_generation.get().wrapping_add(1);
+    shared.preview_generation.set(generation);
+    let weak = ui.as_weak();
+    let shared = shared.clone();
+    Timer::single_shot(Duration::from_millis(PREVIEW_DEBOUNCE_MS), move || {
+        if shared.preview_generation.get() != generation {
+            return;
+        }
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        refresh_preview_now(&ui, &shared);
+    });
+}
+
+fn refresh_preview_now(ui: &AppWindow, shared: &Shared) {
+    if !ui.get_preview_visible() {
+        return;
+    }
+    let width = ui.get_preview_content_width();
+    let width_changed = (width - shared.last_preview_width.get()).abs() >= 1.0;
+    let updated = shared.controller.borrow_mut().refresh_preview();
+    if !updated && !width_changed {
+        return;
+    }
+    shared.last_preview_width.set(width);
+    let status = {
+        let controller = shared.controller.borrow();
+        let Some(doc) = controller.preview() else {
+            return;
+        };
+        format!("Markdown 预览 · {} 块", doc.block_count())
+    };
+    rebuild_preview(ui, shared, width);
+    ui.set_preview_status(status.into());
+}
+
+fn rebuild_preview(ui: &AppWindow, shared: &Shared, width: f32) {
+    let scroll_y = ui.get_preview_scroll_y();
+    let rows = {
+        let controller = shared.controller.borrow();
+        let Some(doc) = controller.preview() else {
+            return;
+        };
+        preview_model::rows(doc, width)
+    };
+    ui.set_preview_rows(ModelRc::new(VecModel::from(rows)));
+    let weak = ui.as_weak();
+    Timer::single_shot(Duration::from_millis(0), move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_preview_scroll_y(scroll_y);
+        }
+    });
+}
+
 fn refresh_status(ui: &AppWindow, controller: &EditorController) {
     let status = controller.status();
     ui.set_window_title(controller.title().into());
@@ -960,6 +1153,7 @@ fn load_window_with_focus(
         ui.invoke_focus_editor();
     }
     refresh_status(ui, &shared.controller.borrow());
+    schedule_preview(ui, shared);
 
     let weak = ui.as_weak();
     let shared = shared.clone();

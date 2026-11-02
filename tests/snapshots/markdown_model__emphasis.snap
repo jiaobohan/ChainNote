@@ -1,0 +1,61 @@
+---
+source: tests/markdown_model.rs
+expression: doc.debug_text()
+---
+source_len=508
+paragraph range=0..59
+  run text="普通 " bold=false italic=false strike=false code=false link=- range=0..7
+  run text="粗体" bold=true italic=false strike=false code=false link=- range=9..15
+  run text=" 与 " bold=false italic=false strike=false code=false link=- range=17..22
+  run text="斜体" bold=false italic=true strike=false code=false link=- range=23..29
+  run text="，以及 " bold=false italic=false strike=false code=false link=- range=30..40
+  run text="粗斜体" bold=true italic=true strike=false code=false link=- range=43..52
+  run text="。" bold=false italic=false strike=false code=false link=- range=55..58
+paragraph range=60..111
+  run text="嵌套：" bold=false italic=false strike=false code=false link=- range=60..69
+  run text="粗体中的 " bold=true italic=false strike=false code=false link=- range=71..84
+  run text="斜体" bold=true italic=true strike=false code=false link=- range=85..91
+  run text=" 与 " bold=true italic=false strike=false code=false link=- range=92..97
+  run text="代码" bold=true italic=false strike=false code=true link=- range=97..105
+  run text="。" bold=false italic=false strike=false code=false link=- range=107..110
+paragraph range=112..182
+  run text="删除线：" bold=false italic=false strike=false code=false link=- range=112..124
+  run text="删除" bold=false italic=false strike=true code=false link=- range=126..132
+  run text="、" bold=false italic=false strike=false code=false link=- range=134..137
+  run text="粗体删除" bold=true italic=false strike=true code=false link=- range=141..153
+  run text="、" bold=false italic=false strike=false code=false link=- range=157..160
+  run text="斜体删除" bold=false italic=true strike=true code=false link=- range=163..175
+  run text="。" bold=false italic=false strike=false code=false link=- range=178..181
+paragraph range=183..260
+  run text="行内代码：" bold=false italic=false strike=false code=false link=- range=183..198
+  run text="`code`" bold=false italic=false strike=false code=true link=- range=198..210
+  run text="、" bold=false italic=false strike=false code=false link=- range=210..213
+  run text="a *b* c" bold=false italic=false strike=false code=true link=- range=213..222
+  run text="、" bold=false italic=false strike=false code=false link=- range=222..225
+  run text="带有 ` 反引号的代码" bold=false italic=false strike=false code=true link=- range=225..256
+  run text="。" bold=false italic=false strike=false code=false link=- range=256..259
+paragraph range=261..350
+  run text="转义：" bold=false italic=false strike=false code=false link=- range=261..270
+  run text="*不是斜体" bold=false italic=false strike=false code=false link=- range=271..284
+  run text="*、" bold=false italic=false strike=false code=false link=- range=285..289
+  run text="_不是下划线" bold=false italic=false strike=false code=false link=- range=290..306
+  run text="_、" bold=false italic=false strike=false code=false link=- range=307..311
+  run text="`不是代码" bold=false italic=false strike=false code=false link=- range=312..325
+  run text="`、" bold=false italic=false strike=false code=false link=- range=326..330
+  run text="[不是链接" bold=false italic=false strike=false code=false link=- range=331..344
+  run text="]。" bold=false italic=false strike=false code=false link=- range=345..349
+paragraph range=351..422
+  run text="中文强调：" bold=false italic=false strike=false code=false link=- range=351..366
+  run text="中文粗体" bold=true italic=false strike=false code=false link=- range=368..380
+  run text="、" bold=false italic=false strike=false code=false link=- range=382..385
+  run text="中文斜体" bold=false italic=true strike=false code=false link=- range=386..398
+  run text="、" bold=false italic=false strike=false code=false link=- range=399..402
+  run text="中文删除" bold=false italic=false strike=true code=false link=- range=404..416
+  run text="。" bold=false italic=false strike=false code=false link=- range=418..421
+paragraph range=423..467
+  run text="组合：" bold=false italic=false strike=false code=false link=- range=423..432
+  run text="加粗斜体删除线" bold=true italic=true strike=true code=false link=- range=437..458
+  run text="。" bold=false italic=false strike=false code=false link=- range=463..466
+paragraph range=468..508
+  run text="多行强调： " bold=false italic=false strike=false code=false link=- range=468..484
+  run text="第一行 第二行" bold=true italic=false strike=false code=false link=- range=486..505

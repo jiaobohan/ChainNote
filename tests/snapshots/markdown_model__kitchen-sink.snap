@@ -1,0 +1,127 @@
+---
+source: tests/markdown_model.rs
+expression: doc.debug_text()
+---
+source_len=1364
+heading range=0..34
+  level=1
+  run text="ChainNote Markdown kitchen-sink" bold=false italic=false strike=false code=false link=- range=2..33
+paragraph range=35..151
+  run text="普通段落：" bold=false italic=false strike=false code=false link=- range=35..50
+  run text="粗体" bold=true italic=false strike=false code=false link=- range=52..58
+  run text="、" bold=false italic=false strike=false code=false link=- range=60..63
+  run text="斜体" bold=false italic=true strike=false code=false link=- range=64..70
+  run text="、" bold=false italic=false strike=false code=false link=- range=71..74
+  run text="删除线" bold=false italic=false strike=true code=false link=- range=76..85
+  run text="、" bold=false italic=false strike=false code=false link=- range=87..90
+  run text="行内代码" bold=false italic=false strike=false code=true link=- range=90..104
+  run text="、" bold=false italic=false strike=false code=false link=- range=104..107
+  run text="示例链接" bold=false italic=false strike=false code=false link=https://example.com/docs range=108..120
+  run text="。" bold=false italic=false strike=false code=false link=- range=147..150
+paragraph range=152..235
+  run text="软换行第一行 软换行第二行；硬换行第一行\n硬换行第二行。" bold=false italic=false strike=false code=false link=- range=152..234
+heading range=236..252
+  level=2
+  run text="二级标题" bold=false italic=false strike=false code=false link=- range=239..251
+heading range=253..270
+  level=3
+  run text="三级标题" bold=false italic=false strike=false code=false link=- range=257..269
+heading range=271..289
+  level=4
+  run text="四级标题" bold=false italic=false strike=false code=false link=- range=276..288
+heading range=290..309
+  level=5
+  run text="五级标题" bold=false italic=false strike=false code=false link=- range=296..308
+heading range=310..330
+  level=6
+  run text="六级标题" bold=false italic=false strike=false code=false link=- range=317..329
+block-quote range=331..442
+  paragraph range=333..411
+    run text="引用段落：Markdown 引用只做块级样式，不执行其中的 HTML。" bold=false italic=false strike=false code=false link=- range=333..410
+  block-quote range=415..442
+    paragraph range=417..442
+      run text="嵌套引用第二层。" bold=false italic=false strike=false code=false link=- range=417..441
+list range=443..548
+  ordered=false start=1 tight=true
+  item[0] task=None range=443..464
+    paragraph range=445..463
+      run text="无序列表项一" bold=false italic=false strike=false code=false link=- range=445..463
+  item[1] task=None range=464..548
+    paragraph range=466..502
+      run text="无序列表项二，包含 " bold=false italic=false strike=false code=false link=- range=466..494
+      run text="粗体" bold=true italic=false strike=false code=false link=- range=496..502
+    list range=507..548
+      ordered=false start=1 tight=true
+      item[0] task=None range=507..525
+        paragraph range=509..524
+          run text="嵌套列表项" bold=false italic=false strike=false code=false link=- range=509..524
+      item[1] task=None range=527..548
+        paragraph range=529..547
+          run text="嵌套列表项二" bold=false italic=false strike=false code=false link=- range=529..547
+list range=548..615
+  ordered=true start=1 tight=true
+  item[0] task=None range=548..570
+    paragraph range=551..569
+      run text="有序列表项一" bold=false italic=false strike=false code=false link=- range=551..569
+  item[1] task=None range=570..592
+    paragraph range=573..591
+      run text="有序列表项二" bold=false italic=false strike=false code=false link=- range=573..591
+  item[2] task=None range=592..615
+    paragraph range=595..613
+      run text="有序列表项三" bold=false italic=false strike=false code=false link=- range=595..613
+list range=615..660
+  ordered=false start=1 tight=true
+  item[0] task=Some(false) range=615..637
+    paragraph range=621..636
+      run text="未完成任务" bold=false italic=false strike=false code=false link=- range=621..636
+  item[1] task=Some(true) range=637..660
+    paragraph range=643..658
+      run text="已完成任务" bold=false italic=false strike=false code=false link=- range=643..658
+code-block range=660..713
+  language=rust
+  text="fn main() {\n    println!(\"code block\");\n}"
+code-block range=715..810
+  language=text
+  text="宽代码行：aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+rule range=812..816
+table range=817..1031
+  alignments=[Left, Center, Right]
+  header:
+    cell[0]
+      run text="左对齐" bold=false italic=false strike=false code=false link=- range=819..828
+    cell[1]
+      run text="居中" bold=false italic=false strike=false code=false link=- range=831..837
+    cell[2]
+      run text="右对齐" bold=false italic=false strike=false code=false link=- range=840..849
+  rows:
+    row[0]:
+      cell[0]
+        run text="单元格 A" bold=false italic=false strike=false code=false link=- range=878..889
+      cell[1]
+        run text="中文内容" bold=false italic=false strike=false code=false link=- range=892..904
+      cell[2]
+        run text="123" bold=false italic=false strike=false code=false link=- range=907..910
+    row[1]:
+      cell[0]
+        run text="单元格 B" bold=false italic=false strike=false code=false link=- range=915..926
+      cell[1]
+        run text="😀 emoji" bold=false italic=false strike=false code=false link=- range=929..939
+      cell[2]
+        run text="456" bold=false italic=false strike=false code=false link=- range=942..945
+    row[2]:
+      cell[0]
+        run text="一个比较长的单元格内容，用于测试宽表格换行" bold=false italic=false strike=false code=false link=- range=950..1013
+      cell[1]
+        run text="居中" bold=false italic=false strike=false code=false link=- range=1016..1022
+      cell[2]
+        run text="789" bold=false italic=false strike=false code=false link=- range=1025..1028
+image range=1032..1075
+  alt="架构示意图"
+raw-html range=1077..1166
+  text="<div class=\"raw-html\">原始 HTML 块：应仅以文本显示，不执行脚本。</div>"
+paragraph range=1167..1243
+  run text="Inline HTML: <span onclick=\"alert(1)\">click</span> 也应仅显示文本。" bold=false italic=false strike=false code=false link=- range=1167..1242
+paragraph range=1244..1364
+  run text="最后一段：链接 " bold=false italic=false strike=false code=false link=- range=1244..1266
+  run text="ChainNote" bold=false italic=false strike=false code=false link=https://example.com/chainnote range=1267..1276
+  run text=" 不应自动打开；图片不应加载远程资源。" bold=false italic=false strike=false code=false link=- range=1308..1363

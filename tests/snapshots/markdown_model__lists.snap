@@ -1,0 +1,99 @@
+---
+source: tests/markdown_model.rs
+expression: doc.debug_text()
+---
+source_len=462
+paragraph range=0..16
+  run text="紧凑列表：" bold=false italic=false strike=false code=false link=- range=0..15
+list range=17..45
+  ordered=false start=1 tight=true
+  item[0] task=None range=17..26
+    paragraph range=19..25
+      run text="苹果" bold=false italic=false strike=false code=false link=- range=19..25
+  item[1] task=None range=26..35
+    paragraph range=28..34
+      run text="香蕉" bold=false italic=false strike=false code=false link=- range=28..34
+  item[2] task=None range=35..45
+    paragraph range=37..43
+      run text="橙子" bold=false italic=false strike=false code=false link=- range=37..43
+paragraph range=45..61
+  run text="宽松列表：" bold=false italic=false strike=false code=false link=- range=45..60
+list range=62..101
+  ordered=false start=1 tight=false
+  item[0] task=None range=62..75
+    paragraph range=64..74
+      run text="第一段" bold=false italic=false strike=false code=false link=- range=64..73
+  item[1] task=None range=75..88
+    paragraph range=77..87
+      run text="第二段" bold=false italic=false strike=false code=false link=- range=77..86
+  item[2] task=None range=88..101
+    paragraph range=90..100
+      run text="第三段" bold=false italic=false strike=false code=false link=- range=90..99
+paragraph range=101..117
+  run text="嵌套列表：" bold=false italic=false strike=false code=false link=- range=101..116
+list range=118..223
+  ordered=true start=1 tight=true
+  item[0] task=None range=118..200
+    paragraph range=121..130
+      run text="第一层" bold=false italic=false strike=false code=false link=- range=121..130
+    list range=134..200
+      ordered=false start=1 tight=true
+      item[0] task=None range=134..176
+        paragraph range=136..151
+          run text="第二层无序" bold=false italic=false strike=false code=false link=- range=136..151
+        list range=157..176
+          ordered=true start=1 tight=true
+          item[0] task=None range=157..176
+            paragraph range=160..175
+              run text="第三层有序" bold=false italic=false strike=false code=false link=- range=160..175
+      item[1] task=None range=179..200
+        paragraph range=181..199
+          run text="第二层第二项" bold=false italic=false strike=false code=false link=- range=181..199
+  item[1] task=None range=200..223
+    paragraph range=203..221
+      run text="第一层第二项" bold=false italic=false strike=false code=false link=- range=203..221
+paragraph range=223..254
+  run text="从 5 开始的有序列表：" bold=false italic=false strike=false code=false link=- range=223..253
+list range=255..277
+  ordered=true start=5 tight=true
+  item[0] task=None range=255..262
+    paragraph range=258..261
+      run text="五" bold=false italic=false strike=false code=false link=- range=258..261
+  item[1] task=None range=262..269
+    paragraph range=265..268
+      run text="六" bold=false italic=false strike=false code=false link=- range=265..268
+  item[2] task=None range=269..277
+    paragraph range=272..275
+      run text="七" bold=false italic=false strike=false code=false link=- range=272..275
+paragraph range=277..293
+  run text="任务列表：" bold=false italic=false strike=false code=false link=- range=277..292
+list range=294..364
+  ordered=false start=1 tight=true
+  item[0] task=Some(false) range=294..307
+    paragraph range=300..306
+      run text="待办" bold=false italic=false strike=false code=false link=- range=300..306
+  item[1] task=Some(true) range=307..323
+    paragraph range=313..322
+      run text="已完成" bold=false italic=false strike=false code=false link=- range=313..322
+  item[2] task=Some(true) range=323..364
+    paragraph range=329..341
+      run text="大写完成" bold=false italic=false strike=false code=false link=- range=329..341
+    list range=344..364
+      ordered=false start=1 tight=true
+      item[0] task=Some(false) range=344..364
+        paragraph range=350..362
+          run text="嵌套待办" bold=false italic=false strike=false code=false link=- range=350..362
+paragraph range=364..395
+  run text="列表中的引用与代码：" bold=false italic=false strike=false code=false link=- range=364..394
+list range=396..462
+  ordered=false start=1 tight=false
+  item[0] task=None range=396..462
+    paragraph range=398..405
+      run text="项目" bold=false italic=false strike=false code=false link=- range=398..404
+    block-quote range=407..430
+      paragraph range=409..430
+        run text="引用 " bold=false italic=false strike=false code=false link=- range=409..416
+        run text="第二行" bold=false italic=false strike=false code=false link=- range=420..429
+    code-block range=433..461
+      language=text
+      text="code in list"

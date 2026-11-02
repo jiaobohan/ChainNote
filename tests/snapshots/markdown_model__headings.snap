@@ -1,0 +1,38 @@
+---
+source: tests/markdown_model.rs
+expression: doc.debug_text()
+---
+source_len=277
+heading range=0..19
+  level=1
+  run text="ATX 一级标题" bold=false italic=false strike=false code=false link=- range=2..18
+heading range=20..40
+  level=2
+  run text="ATX 二级标题" bold=false italic=false strike=false code=false link=- range=23..39
+heading range=41..62
+  level=3
+  run text="ATX 三级标题" bold=false italic=false strike=false code=false link=- range=45..61
+heading range=63..85
+  level=4
+  run text="ATX 四级标题" bold=false italic=false strike=false code=false link=- range=68..84
+heading range=86..109
+  level=5
+  run text="ATX 五级标题" bold=false italic=false strike=false code=false link=- range=92..108
+heading range=110..134
+  level=6
+  run text="ATX 六级标题" bold=false italic=false strike=false code=false link=- range=117..133
+heading range=135..171
+  level=1
+  run text="Setext 一级标题" bold=false italic=false strike=false code=false link=- range=135..154
+heading range=172..208
+  level=2
+  run text="Setext 二级标题" bold=false italic=false strike=false code=false link=- range=172..191
+heading range=209..250
+  level=2
+  run text="带 " bold=false italic=false strike=false code=false link=- range=212..216
+  run text="强调" bold=true italic=false strike=false code=false link=- range=218..224
+  run text=" 和 " bold=false italic=false strike=false code=false link=- range=226..231
+  run text="代码" bold=false italic=false strike=false code=true link=- range=231..239
+  run text=" 的标题" bold=false italic=false strike=false code=false link=- range=239..249
+paragraph range=251..277
+  run text="#没有空格不是标题" bold=false italic=false strike=false code=false link=- range=251..276

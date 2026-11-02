@@ -1,0 +1,113 @@
+---
+source: tests/markdown_model.rs
+expression: doc.debug_text()
+---
+source_len=568
+table range=0..122
+  alignments=[None, Left, Center, Right]
+  header:
+    cell[0]
+      run text="默认" bold=false italic=false strike=false code=false link=- range=2..8
+    cell[1]
+      run text="左对齐" bold=false italic=false strike=false code=false link=- range=11..20
+    cell[2]
+      run text="居中" bold=false italic=false strike=false code=false link=- range=23..29
+    cell[3]
+      run text="右对齐" bold=false italic=false strike=false code=false link=- range=32..41
+  rows:
+    row[0]:
+      cell[0]
+        run text="a" bold=false italic=false strike=false code=false link=- range=76..77
+      cell[1]
+        run text="b" bold=false italic=false strike=false code=false link=- range=80..81
+      cell[2]
+        run text="c" bold=false italic=false strike=false code=false link=- range=84..85
+      cell[3]
+        run text="d" bold=false italic=false strike=false code=false link=- range=88..89
+    row[1]:
+      cell[0]
+        run text="中文" bold=false italic=false strike=false code=false link=- range=94..100
+      cell[1]
+        run text="😀" bold=false italic=false strike=false code=false link=- range=103..107
+      cell[2]
+        run text="123" bold=false italic=false strike=false code=false link=- range=110..113
+      cell[3]
+        run text="456" bold=false italic=false strike=false code=false link=- range=116..119
+table range=123..186
+  alignments=[None, None]
+  header:
+    cell[0]
+      run text="列一" bold=false italic=false strike=false code=false link=- range=125..131
+    cell[1]
+      run text="列二" bold=false italic=false strike=false code=false link=- range=134..140
+  rows:
+    row[0]:
+      cell[0]
+        run text="只有两列" bold=false italic=false strike=false code=false link=- range=159..171
+      cell[1]
+        run text="第二列" bold=false italic=false strike=false code=false link=- range=174..183
+paragraph range=187..203
+  run text="转义管道：" bold=false italic=false strike=false code=false link=- range=187..202
+table range=204..320
+  alignments=[None, None]
+  header:
+    cell[0]
+      run text="内容" bold=false italic=false strike=false code=false link=- range=206..212
+    cell[1]
+      run text="说明" bold=false italic=false strike=false code=false link=- range=215..221
+  rows:
+    row[0]:
+      cell[0]
+        run text="a | b" bold=false italic=false strike=false code=true link=- range=240..248
+      cell[1]
+        run text="行内代码中的管道" bold=false italic=false strike=false code=false link=- range=251..275
+    row[1]:
+      cell[0]
+        run text="文本 " bold=false italic=false strike=false code=false link=- range=280..287
+        run text="| 竖线" bold=false italic=false strike=false code=false link=- range=288..296
+      cell[1]
+        run text="转义后的竖线" bold=false italic=false strike=false code=false link=- range=299..317
+paragraph range=321..331
+  run text="宽表：" bold=false italic=false strike=false code=false link=- range=321..330
+table range=332..568
+  alignments=[None, None, None, None, None, None]
+  header:
+    cell[0]
+      run text="列一" bold=false italic=false strike=false code=false link=- range=334..340
+    cell[1]
+      run text="列二" bold=false italic=false strike=false code=false link=- range=343..349
+    cell[2]
+      run text="列三" bold=false italic=false strike=false code=false link=- range=352..358
+    cell[3]
+      run text="列四" bold=false italic=false strike=false code=false link=- range=361..367
+    cell[4]
+      run text="列五" bold=false italic=false strike=false code=false link=- range=370..376
+    cell[5]
+      run text="列六" bold=false italic=false strike=false code=false link=- range=379..385
+  rows:
+    row[0]:
+      cell[0]
+        run text="一段比较长的内容用于测试宽表格的横向滚动行为" bold=false italic=false strike=false code=false link=- range=428..494
+      cell[1]
+        run text="内容" bold=false italic=false strike=false code=false link=- range=497..503
+      cell[2]
+        run text="内容" bold=false italic=false strike=false code=false link=- range=506..512
+      cell[3]
+        run text="内容" bold=false italic=false strike=false code=false link=- range=515..521
+      cell[4]
+        run text="内容" bold=false italic=false strike=false code=false link=- range=524..530
+      cell[5]
+        run text="内容" bold=false italic=false strike=false code=false link=- range=533..539
+    row[1]:
+      cell[0]
+        run text="1" bold=false italic=false strike=false code=false link=- range=544..545
+      cell[1]
+        run text="2" bold=false italic=false strike=false code=false link=- range=548..549
+      cell[2]
+        run text="3" bold=false italic=false strike=false code=false link=- range=552..553
+      cell[3]
+        run text="4" bold=false italic=false strike=false code=false link=- range=556..557
+      cell[4]
+        run text="5" bold=false italic=false strike=false code=false link=- range=560..561
+      cell[5]
+        run text="6" bold=false italic=false strike=false code=false link=- range=564..565
