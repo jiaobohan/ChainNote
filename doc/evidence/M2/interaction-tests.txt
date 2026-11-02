@@ -1,0 +1,65 @@
+M2 source-editor interaction tests
+Platform: Windows 11 Pro 10.0.26100 x64, AMD Ryzen 5 7500F, 32 GB RAM
+Build: cargo build --release --example spike_source_editor
+Method: PowerShell Start-Process + AppActivate + Win32 mouse click + System.Windows.Forms.SendKeys
+Sample: 10,000 lines / 757,780 chars / 1,077,780 bytes
+
+1) Native typing + undo/redo
+   Keys: abc, Ctrl+Z, Ctrl+Y
+   Output:
+   [source-spike] startup: lines=10000 chars=757780 bytes=1077780 set_text_ms=0.84
+   [source-spike] edit=1 bytes=1077781 delta=+1 callback_us=13
+   [source-spike] edit=2 bytes=1077782 delta=+1 callback_us=9
+   [source-spike] edit=3 bytes=1077783 delta=+1 callback_us=6
+   [source-spike] key-pressed observed: Ctrl+ (observed)
+   [source-spike] key-pressed observed: Ctrl+z (observed)
+   [source-spike] edit=4 bytes=1077780 delta=-3 callback_us=8
+   [source-spike] key-pressed observed: Ctrl+ (observed)
+   [source-spike] key-pressed observed: Ctrl+y (observed)
+   [source-spike] edit=5 bytes=1077783 delta=+3 callback_us=6
+   Result: native editing, undo and redo work; key-pressed sees Ctrl+Z/Y first.
+
+2) Intercepted undo/redo (--consume-undo)
+   Keys: abc, Ctrl+Z, Ctrl+Y
+   Output:
+   [source-spike] startup: lines=10000 chars=757780 bytes=1077780 set_text_ms=0.89
+   [source-spike] edit=1 bytes=1077781 delta=+1 callback_us=11
+   [source-spike] edit=2 bytes=1077782 delta=+1 callback_us=11
+   [source-spike] edit=3 bytes=1077783 delta=+1 callback_us=10
+   [source-spike] key-pressed observed: Ctrl+ (observed)
+   [source-spike] key-pressed observed: Ctrl+z (consumed)
+   [source-spike] key-pressed observed: Ctrl+ (observed)
+   [source-spike] key-pressed observed: Ctrl+y (consumed)
+   Result: no edit after Ctrl+Z/Y; TextInput did not run native undo when accept was returned.
+
+3) Unicode paste
+   Clipboard: 中文😀
+   Keys: Ctrl+V
+   Output:
+   [source-spike] startup: lines=10000 chars=757780 bytes=1077780 set_text_ms=1.14
+   [source-spike] key-pressed observed: Ctrl+ (observed)
+   [source-spike] key-pressed observed: Ctrl+v (observed)
+   [source-spike] edit=1 bytes=1077790 delta=+10 callback_us=5
+   Result: UTF-8 paste correct (中文 = 6 bytes, 😀 = 4 bytes).
+
+4) Select all + copy
+   Keys: Ctrl+A, Ctrl+C
+   Output:
+   clipboard_chars=757780
+   Result: whole-document selection/copy works; cross-token drag selection still requires manual test.
+
+5) Scroll to end
+   Keys: Ctrl+End
+   Evidence: doc/evidence/M2/source-editor-end.png
+   Result: lines 9961..9999 visible; scrolling in a 1 MB TextEdit works.
+
+6) TextInput byte offsets
+   Prototype: examples/spike_text_input_offsets.rs
+   Sample bytes: 35
+   Keys: Ctrl+End
+   Evidence: doc/evidence/M2/textinput-offsets.png
+   Output on screen: cursor_byte_offset=35 anchor_byte_offset=35
+   Result: TextInput exposes UTF-8 byte offsets (internal API).
+
+Not verified here (manual): Microsoft Pinyin IME composition/candidate window,
+drag selection across tokens, key-to-screen latency, 150% scaling.

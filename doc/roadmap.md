@@ -1,6 +1,6 @@
 # ChainNote 路标总表
 
-> 状态：M0/M1 已完成（Windows 本地验收）；CI 门禁已暂缓，M2 可开始
+> 状态：M0/M1 已完成（Windows 本地验收）；M2 进行中；CI 门禁已暂缓
 >
 > 更新日期：2026-11-02
 
@@ -12,7 +12,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | M0 | [项目基线与可运行窗口](milestones/M0-project-baseline.md) | `cargo run` 打开 Slint 窗口；fmt/clippy/test/release 门禁通过（三平台构建暂缓至 M9 前） | 无 | 3–4 | v0.1 | 已完成 |
 | M1 | [文档核心与文件读写](milestones/M1-document-core.md) | 无 UI 的文档模型与文件服务；编码/换行/原子保存测试通过（本机；三平台运行暂缓） | M0 | 4–6 | v0.1 | 已完成 |
-| M2 | [渲染技术验证与架构决策](milestones/M2-rendering-spike.md) | 当前平台源码编辑与 Markdown 预览原型；两份 ADR 被接受 | M0 | 3–5 | v0.1 决策门 | 未开始 |
+| M2 | [渲染技术验证与架构决策](milestones/M2-rendering-spike.md) | 当前平台源码编辑与 Markdown 预览原型；两份 ADR 被接受 | M0 | 3–5 | v0.1 决策门 | 进行中 |
 | M3 | [单文档编辑器外壳](milestones/M3-editor-shell.md) | 可打开、编辑、保存、关闭保护的单文档应用 | M1, M2 | 5–8 | v0.1 | 未开始 |
 | M4 | [编辑命令层](milestones/M4-editing-commands.md) | 撤销/重做、查找/替换；核心与控制器测试通过 | M1, M3 | 5–8 | v0.1 | 未开始 |
 | M5 | [Markdown 解析与实时预览](milestones/M5-markdown-preview.md) | CommonMark/GFM 子集解析 + 分栏实时预览 | M2, M3 | 6–10 | v0.1 | 未开始 |
@@ -26,6 +26,10 @@
 > M7 的大纲/格式化不依赖语法着色；若 M6 因 G5 降级，M7 可在 M3 编辑器上先行实现，但需重新验证选区/IME/滚动。
 >
 > 跨平台仍是 v0.1 起的持续要求，但三平台 CI 门禁已按 2026-11-02 的范围变更**暂缓**：开发期只在本机（Windows 11 x64）运行 fmt/clippy/test/release；三平台构建、headless 测试与发布验收在 M9 前重新评估（恢复 CI 或改为手工/VM 流程）。平台矩阵见 `README.md` 3.5，变更记录见第 6 节。
+>
+> 内存目标是硬门禁：空载/≤256 KB 预览 ≤100 MB；1 MB/10k–20k 行 ≤200 MB；10 MB ≤300 MB；
+> 口径见 `verification.md` 7.1。M2 基线为空载 74 MB、1 MB 源码 206 MB、1 MB 预览 212 MB，
+> M3/M5/M9 必须通过视口化/块级虚拟化达标。超出 20k 行或 10 MB 不承诺固定上限。
 
 ## 2. 依赖图
 
@@ -128,8 +132,10 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 ## 7. 当前状态
 
 - 规划文档：完成；
-- 代码：M0 静态 Slint 外壳与 M1 文档/文件层已实现；
+- 代码：M0 静态 Slint 外壳、M1 文档/文件层已实现；M2 两个原型 + `TextInput` 偏移探针可运行；
 - 本地验收：Windows 11 x64 上 fmt/clippy/test/release/窗口冒烟通过，M0/M1 依证据转为“已完成”；
+- M2 证据：`doc/evidence/M2/` 已有截图、交互记录、debug/release 性能数据；对照内存目标，
+  空载/小文档达标，1 MB 源码/预览仍超出 200 MB，待 M3/M5/M9 优化；
 - 跨平台矩阵：Tier 1 已定义（Windows/macOS/Linux）；CI 门禁按 2026-11-02 变更暂缓；
 - 验证节奏：开发期只在本机（Windows）运行门禁和手工验收；三平台验证在 M9 前重新评估/补齐；
-- 下一步：开始 M2 渲染原型并写 `ADR-0001`/`ADR-0002`，决策通过后进入 M3。
+- 下一步：完成 M2 人工 IME/跨 token 选择/延迟验收，接受或修订 ADR-0001/0002，再进入 M3。

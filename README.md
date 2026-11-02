@@ -11,6 +11,8 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
 - **M0 项目基线**：静态 Slint 外壳、质量门禁、本地验证脚本。
 - **M1 文档核心与文件服务**：UTF-8 读取、BOM/换行符处理、脏状态 revision、行列索引、
   原子保存；当前 Windows 开发机上的 headless 测试全部通过。
+- **M2 渲染验证**：`TextEdit`/`TextInput` 源码编辑原型、块级 Markdown 预览原型和
+  截图/性能证据已在 `examples/`、`spikes/`、`doc/evidence/M2/`；ADR 草案待人工 IME 验收。
 - 三平台 CI 门禁已暂缓（2026-11-02 范围变更）。开发期只在本机运行质量门禁；
   三平台构建/测试在 M9 前重新评估并补齐，可复用 `scripts/check.sh`。
 
@@ -108,7 +110,8 @@ src/app/file_service.rs   UTF-8 读取、换行/BOM 策略、原子保存
 src/app/platform/fs.rs    平台相关的原子替换
 tests/                    文件服务、文档/文件往返、1 MB 大文件测试
 fixtures/files/           字节精确的 LF/CRLF/BOM/混合换行/非法 UTF-8 夹具
-examples/                 手工验收辅助工具
+examples/                 手工验收辅助工具与原型的可执行入口
+spikes/                   M2 渲染夹具与窗口捕获脚本（不进入正式构建）
 doc/                      路标、验收规范、ADR 与证据
 ```
 

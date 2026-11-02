@@ -2,12 +2,16 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 未开始 |
+| 状态 | 进行中 |
 | 阶段 | v0.1 / MVP 决策门 |
 | 依赖 | M0 |
 | 规模 | M（3–5 人日，时间盒） |
 | 验收方式 | 当前平台原型 + ADR（三平台 CI 暂缓） |
 | 关联决策 | G1 源码编辑器方案、G2 Markdown 预览方案 |
+
+> 进展（2026-11-02）：两个必需原型与 `TextInput` 偏移探针已可运行；截图、交互和性能证据见
+> [../evidence/M2/README.md](../evidence/M2/README.md)；ADR-0001/0002 已起草为 `proposed`。
+> 待人工 IME/跨 token 选择/真实延迟验收后转 `accepted`，再更新完成状态。
 
 ## 1. 目标
 
@@ -132,7 +136,9 @@ doc/decisions/ADR-0002-markdown-preview.md
 7. 降级/回退方案；
 8. 未解决问题。
 
-ADR 状态必须明确为 `accepted`、`rejected` 或 `superseded`；未接受的方案不能进入正式实现。
+ADR 状态必须明确为 `proposed`（起草/待人工验收）、`accepted`、`rejected` 或
+`superseded`。M2 完成时两份 ADR 必须为 `accepted`；`proposed` 的 ADR 不得作为
+M3/M5/M6 的实现依据。
 
 ## 7. 验收标准
 
@@ -192,13 +198,13 @@ cargo run --example spike_markdown_preview
 
 ## 11. 完成定义
 
-- [ ] 两个原型可运行，覆盖第 5 节要求；
+- [x] 两个原型可运行，覆盖第 5 节要求（另有 `TextInput` 偏移探针）；
 - [ ] 两份 ADR 被接受；
 - [ ] 所有 M2-AC 验收项通过；
 - [ ] 明确记录 M3/M5/M6 的实现约束；
 - [ ] ADR 包含平台差异与 M9 待验证项；
-- [ ] 原型隔离，不影响正式构建；
-- [ ] 更新 roadmap 状态。
+- [x] 原型隔离，不影响正式构建；
+- [x] 更新 roadmap 状态（进行中）。
 
 ## 12. 对后续路标的影响
 

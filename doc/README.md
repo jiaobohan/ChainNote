@@ -1,6 +1,6 @@
 # ChainNote 路标文档
 
-> 状态：M0 基线与 M1 文档核心已完成（Windows 本地验收）；CI 门禁暂缓，M2 可开始
+> 状态：M0/M1 已完成（Windows 本地验收）；M2 进行中；CI 门禁暂缓
 >
 > 更新日期：2026-11-02
 >
@@ -24,6 +24,8 @@
 
 M0 与 M1 已完成：M0 提供静态 Slint 外壳与质量门禁脚本，M1 提供无 UI 的文档模型、行索引、UTF-8/换行/BOM 处理和原子保存。本地 Windows 证据见
 [`evidence/M0/`](evidence/M0/README.md) 与 [`evidence/M1/`](evidence/M1/README.md)。
+M2 进行中：两个渲染原型与 `TextInput` 偏移探针已可运行，证据见
+[`evidence/M2/`](evidence/M2/README.md)，ADR-0001/0002 为 `proposed`。
 三平台 CI 门禁已按 2026-11-02 的范围变更暂缓，详见 [roadmap.md](roadmap.md) 第 6 节。
 
 ## 2. 产品定义
@@ -66,6 +68,8 @@ M0 与 M1 已完成：M0 提供静态 Slint 外壳与质量门禁脚本，M1 提
 - 未保存修改保护（关闭/打开/新建时提示）；
 - 撤销/重做、查找/替换；
 - 当前平台（Windows）完成 UI/功能验证；三平台构建与验证在 M9 前补齐（CI 暂缓）；
+- 内存目标：空载/≤256 KB 预览 ≤100 MB，1 MB/10k–20k 行 ≤200 MB，10 MB ≤300 MB
+  （测量口径见 [`verification.md` 7.1](verification.md)）；
 - Markdown 实时预览（CommonMark + 选定 GFM 子集）；
 - 基础状态栏（行列、字数、编码、换行符、脏状态）；
 - 文件错误、非法 UTF-8、保存失败不丢数据。
@@ -183,6 +187,8 @@ ChainNote/
 │  └─ ui_bridge/
 ├─ tests/                   # 集成测试
 ├─ fixtures/                # Markdown/编码/文件系统测试夹具
+├─ examples/                # 手工验收工具与 M2 原型入口
+├─ spikes/                  # M2 渲染夹具/截图脚本（不进入正式构建）
 ├─ scripts/                 # 本地质量门禁脚本
 └─ doc/                     # 本目录
 ```
@@ -296,7 +302,7 @@ M1 与 M2 可以在 M0 完成后并行。M2 是决策门：M3/M5/M6 的具体实
 
 ## 9. 下一步
 
-1. 从 [M2](milestones/M2-rendering-spike.md) 开始渲染验证并写 `ADR-0001`/`ADR-0002`，然后进入 M3；
+1. 完成 [M2](milestones/M2-rendering-spike.md) 的人工 IME/选择/延迟验收，接受或修订 `ADR-0001`/`ADR-0002`，然后进入 M3；
 2. 确认 3.5 的 Tier 1 平台组合与发布产物（Windows/macOS/Linux）；
 3. 确认 M2 的决策门是否接受“可能降级语法高亮/预览实现”的风险；
 4. M9 前重新评估三平台验证方式（恢复 CI 或手工/VM），并补齐 M0/M1 未跑的三平台证据；
