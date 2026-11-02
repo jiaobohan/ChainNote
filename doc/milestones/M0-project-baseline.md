@@ -2,16 +2,20 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 未开始 |
+| 状态 | 已完成 |
 | 阶段 | v0.1 / MVP |
 | 依赖 | 无 |
 | 规模 | S/M（3–4 人日） |
-| 验收方式 | 三平台 CI + 自动化命令 + 手工启动 |
+| 验收方式 | 自动化命令 + 手工启动（三平台 CI 暂缓） |
 | 关联决策 | 无 |
+
+> 完成日期：2026-11-02。本地 Windows 构建、窗口冒烟和门禁证据见
+> [../evidence/M0/README.md](../evidence/M0/README.md)。
+> 三平台 CI 已按 2026-11-02 范围变更暂缓（M0-AC11/AC12），M9 前补齐。
 
 ## 1. 目标
 
-建立一个可重复构建、可启动、可通过质量门禁的 Rust + Slint 项目骨架，并从第一天建立 Windows/macOS/Linux 三平台 CI 基线。此路标只证明“工程能跑起来”，不实现文件读写、编辑逻辑或 Markdown 功能。
+建立一个可重复构建、可启动、可通过质量门禁的 Rust + Slint 项目骨架。此路标只证明“工程能跑起来”，不实现文件读写、编辑逻辑或 Markdown 功能。三平台 CI 门禁已暂缓，跨平台构建在 M9 前补齐。
 
 完成后，后续所有路标都可以在这个骨架上增量开发，而不必再讨论构建方式或平台支持范围。
 
@@ -31,7 +35,7 @@
 - `src/lib.rs`：为后续 `core`/`app` 测试预留库入口；
 - `README.md`：开发环境、构建、运行、测试说明；
 - `scripts/check.ps1`（Windows）与 `scripts/check.sh`（macOS/Linux），二者同等重要；
-- CI 配置（如 `.github/workflows/ci.yml`）：Windows、macOS、Ubuntu 三平台矩阵，运行 fmt/clippy/test/release build；
+- CI 配置：暂缓（2026-11-02 范围变更），不新增流水线；`scripts/check.*` 作为本地门禁入口；
 - 本路标要求的截图与命令输出证据；
 - 更新 `doc/roadmap.md` 的状态。
 
@@ -56,7 +60,7 @@
 - 不创建 workspace，保持单 package + lib/bin；
 - 不在 UI 中写业务逻辑，所有占位控件保持无状态；
 - 不写 Windows-only 启动逻辑；平台相关代码从 M1/M3 起进入 `app::platform`；
-- CI 必须从 M0 起覆盖三平台，不能等到 M9 才首次构建 macOS/Linux。
+- CI 门禁暂缓：开发期只跑本机门禁；三平台构建/测试必须在 M9 前补齐，不能拖到发布当天。
 
 ## 5. 验收标准
 
@@ -72,8 +76,8 @@
 | M0-AC8 | `Cargo.lock` 已提交，Slint/Rust 版本可复现 | 检查文件 + 重新构建 |
 | M0-AC9 | `README.md` 包含 Windows/macOS/Linux 三平台构建前提，新开发者可按文档完成构建/运行 | 按文档走一遍 |
 | M0-AC10 | `doc/roadmap.md` 中 M0 状态更新为“待验收/已完成” | 文档检查 |
-| M0-AC11 | CI 在 Windows、macOS、Ubuntu 三平台构建并通过冒烟测试 | CI 日志 |
-| M0-AC12 | 三平台构建产物使用同一 Rust/Slint 版本，无平台专属补丁 | 版本检查 + 代码审查 |
+| M0-AC11 | **暂缓**：CI 在 Windows、macOS、Ubuntu 三平台构建并通过冒烟测试 | 2026-11-02 变更，M9 前补齐 |
+| M0-AC12 | **暂缓**：三平台构建产物使用同一 Rust/Slint 版本，无平台专属补丁 | 2026-11-02 变更，M9 前补齐 |
 
 ## 6. 验证步骤
 
@@ -87,7 +91,7 @@ cargo build --release
 cargo run
 ```
 
-CI 检查：
+暂缓项（CI，M9 前补齐）：
 
 1. 三平台 job 均成功；
 2. fmt/clippy/test/release build 在三个平台均通过；
@@ -104,7 +108,7 @@ CI 检查：
 ## 7. 证据
 
 - 上述四条命令的输出摘要；
-- 三平台 CI 日志（至少 Windows、macOS、Ubuntu 各一份）；
+- 三平台 CI 日志：暂缓（2026-11-02 变更，M9 前补齐）；
 - 窗口截图（默认尺寸 + 最小尺寸）；
 - `cargo run` 启动/关闭的终端记录；
 - `Cargo.toml` 中 Rust/Slint 版本说明；
@@ -115,20 +119,20 @@ CI 检查：
 | 风险 | 缓解 |
 | --- | --- |
 | 当前环境无法访问 crates.io（代理/离线） | 先配置可用的 Cargo 镜像/代理；或在有网络环境 `cargo fetch` 后 vendor；将方案写入 README |
-| Windows 缺少 MSVC/Windows SDK | README 明确安装 Visual Studio Build Tools 的组件；CI 使用 `windows-latest` |
-| macOS 缺少 Xcode Command Line Tools | README 说明 `xcode-select --install`；CI 使用 macOS runner |
-| Linux 缺少构建依赖（X11/Wayland、fontconfig 等） | README 列出 Ubuntu 依赖；CI 使用 `ubuntu-latest`；M9 用 AppImage 降低用户依赖 |
+| Windows 缺少 MSVC/Windows SDK | README 明确安装 Visual Studio Build Tools 的组件；M9 三平台验证时在干净 Windows 环境复核 |
+| macOS 缺少 Xcode Command Line Tools | README 说明 `xcode-select --install`；M9 前在 macOS 手工/VM 验证 |
+| Linux 缺少构建依赖（X11/Wayland、fontconfig 等） | README 列出 Ubuntu 依赖；M9 用 AppImage 降低用户依赖，并在干净环境验证 |
 | Slint 默认渲染后端在虚拟机/远程桌面不可用 | 记录平台/驱动；M2 评估 software renderer，不阻塞 M0 |
 | 过早设计业务 UI | 本路标只做静态占位，禁止加入文件/文本逻辑 |
 
 ## 9. 完成定义
 
-- [ ] 所有 M0-AC 通过；
-- [ ] 干净 checkout 能按 README 在 Windows/macOS/Linux 构建；
-- [ ] 三平台 CI 全绿；
-- [ ] 质量门禁脚本在 PowerShell 与 shell 下均可一条命令执行；
-- [ ] 截图和命令输出已归档；
-- [ ] M0 文档与 roadmap 状态已更新。
+- [x] M0-AC1–M0-AC10 本地检查通过；
+- [x] 干净 checkout 能按 README 在当前平台构建；
+- [x] M0-AC11/M0-AC12 已按 2026-11-02 范围变更暂缓（三平台证据 M9 前补齐）；
+- [x] 质量门禁脚本在 PowerShell 与 shell 下均已提供；
+- [x] 截图和命令输出已归档（`doc/evidence/M0/`）；
+- [x] M0 文档与 roadmap 状态已更新。
 
 ## 10. 后续衔接
 

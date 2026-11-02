@@ -1,0 +1,218 @@
+# AGENTS.md
+
+本文件是 ChainNote 仓库的 AI/自动化代理与贡献者约定。开始修改前，先阅读：
+
+1. `doc/README.md`（范围与架构约束）
+2. `doc/roadmap.md`（路标顺序与状态）
+3. `doc/verification.md`（质量门禁与证据规范）
+4. 当前路标对应的 `doc/milestones/Mx-*.md`
+
+## 1. 项目速览
+
+ChainNote 是一个本地优先的 Markdown 桌面编辑器：
+
+- 直接编辑 UTF-8 Markdown 源文件；
+- 单文档优先，后续增加多标签、大纲、语法高亮和会话恢复；
+- 不依赖云服务，不上传文档，不采集遥测；
+- 不嵌入 WebView，预览优先使用 Slint 原生元素。
+
+### 技术栈
+
+| 项目 | 当前选择 |
+| --- | --- |
+| 语言 | Rust 1.99.1，edition 2024 |
+| UI | Slint 1.18.1 |
+| 错误类型 | `thiserror` 2.x |
+| Windows 原子替换 | `windows-sys` 的 `MoveFileExW` |
+| 测试临时目录 | `tempfile` 3.x（dev） |
+| 工程形态 | 单 Cargo package，同时提供 lib 与 bin |
+| 目标平台 | Windows 10/11 x64、macOS 13+、Linux x86_64 |
+
+当前实现状态：M0 静态 Slint 外壳与 M1 文档/文件层已完成本地 Windows 验收。
+CI 门禁**已暂缓**（2026-11-02 范围变更）：开发期只在本机运行质量门禁，三平台验证在 M9 前重新评估并补齐。
+文档默认中文；`README.md` 为中文默认入口，`README.en.md` 为英文参考。
+
+常用命令：
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-targets
+cargo build --release
+```
+
+## 2. 分层与依赖方向
+
+```text
+ui/ (Slint .slint + ui_bridge)
+        ↓
+app/ (控制器、文件服务、会话、设置、platform)
+        ↓
+core/ (文档模型、编辑历史、搜索、Markdown 解析、纯算法)
+```
+
+强制规则：
+
+- `core` 不得依赖 `slint`、`rfd`，不得访问文件系统；
+- `app` 可以依赖 `core`，公开 API 尽量不出现 Slint 类型；
+- `ui` 依赖 `app`/`core`，只做展示、输入事件和属性绑定；
+- 文件读写集中在 `app::file_service`；
+- 平台差异集中在 `app::platform`，禁止把 `cfg(windows)` 散落到 UI 或 core；
+- 文档文本与脏状态以控制器为单一事实来源，Slint 控件不能成为唯一业务状态。
+
+## 3. 数据分层设计
+
+本项目**没有数据库外键模型**。数据按以下三层组织，禁止把持久化结构、UI 结构和领域模型混在一起。
+
+### 3.1 共享实体（Shared Entity）
+
+位置：`src/core/`，必要时由 `src/app/` 只读复用或重新导出。
+
+共享实体是跨层使用的纯数据/纯逻辑对象：
+
+- 不含数据库外键字段或外键约束；
+- 不包含 Slint 控件、文件句柄、窗口句柄、网络连接；
+- 不依赖具体存储格式（JSON、SQLite、配置文件等）；
+- 关系通过 app 层的业务标识（如路径、文档 ID）解析，不把关系约束塞进实体；
+- 不变量由实体自身的方法维护，例如 `Document::replace_all` 只在实际变化时递增 revision。
+
+现有示例：
+
+- `Document`、`LineIndex`、`LineCol`、`LineEnding`
+- `FileContent`、`SaveContent`（纯数据，由 `app::file_service` 重新导出）
+
+新增共享实体时必须：
+
+1. 说明它为什么需要跨层共享；
+2. 确认它不携带外键/存储约束；
+3. 在最低层写单元测试；
+4. 更新相关文档。
+
+### 3.2 应用层数据
+
+位置：`src/app/`。
+
+应用层负责编排，不把存储细节泄漏给 core：
+
+- 控制器状态、打开文档、会话、设置、最近文件；
+- 通过 `PathBuf`/`OsStr` 保留路径，不丢失非 UTF-8 路径；
+- 引用其他实体时按路径或业务 ID 解析，不引入数据库外键；
+- 引用缺失、会话损坏、路径失效时必须降级处理，不得 panic；
+- 持久化必须通过 DTO，不直接序列化 core 实体；
+- 保存必须走 `file_service::write_atomic` 或已封装的 `save_document*`。
+
+### 3.3 对外 DTO（External DTO）
+
+位置：边界层，例如未来的 `src/ui_bridge/`、会话/设置序列化模块、导入导出模块。
+
+“对外”在本项目中指：
+
+- UI 桥接层；
+- 设置/会话/最近文件的持久化格式；
+- 未来的进程间通信、导出或插件边界；
+- 不包含远程网络 API（当前没有服务端）。
+
+DTO 规则：
+
+- 只描述数据结构，不承载业务行为和外键约束；
+- 使用拥有所有权的字段，避免把借用生命周期泄漏到 UI/存储边界；
+- 需要跨版本保存时使用 `serde` + 版本字段 + 默认值/可选字段，保证旧数据可降级；
+- 字段命名稳定，修改必须考虑向后兼容；
+- 不包含 Slint 类型、`File`、窗口句柄等不可序列化对象；
+- 不把 DTO 当作内部领域模型使用，也不让 core 依赖 DTO；
+- DTO ↔ 实体的转换写成显式映射函数，放在边界层；
+- UI 展示需要的字段可以在 DTO 中裁剪/扁平化，但不能复制算法。
+
+推荐命名：
+
+```text
+DocumentEntity        core 内部实体
+DocumentSnapshotDto   对外/持久化 DTO
+UiDocumentState        UI 桥接 DTO
+SessionDocumentDto    会话文件 DTO
+```
+
+### 3.4 无外键关系的处理
+
+- 共享实体不写 `xxx_id` 数据库外键字段；需要关联时，由 app 层使用路径、文档标识或索引解析；
+- 会话/设置中的文档引用只保存路径或稳定标识，不保存实体对象指针；
+- 解析失败时跳过/降级并记录错误，不因一个失效引用破坏整个会话；
+- 将来若引入 SQLite 等存储，表结构和外键属于 repository 层，必须映射为共享实体/DTO，不得反向污染 core。
+
+## 4. 相同算法只写一个
+
+**一个算法只能有一个生产实现。**
+
+原则：
+
+- 纯算法放 `core`，例如行列换算、换行归一化、Markdown 解析、搜索匹配、脏状态规则；
+- 文件读写和原子替换放 `app`；
+- 操作系统差异放 `app::platform`；
+- UI/Slint 层只调用已有函数，不重新实现转换或校验；
+- 发现两处相似逻辑时，先提取共享函数，再合并调用点，禁止复制粘贴后各自演化；
+- 平台差异使用一个公共接口 + `cfg` 内部实现，不为每个平台复制一份上层流程；
+- 性能优化也必须修改唯一实现，不能为某个调用方保留第二份逻辑。
+
+可以保留的例外：
+
+- 测试中的独立参考实现（用于交叉验证）必须明确注释，且尽量小；
+- 第三方 crate 内部实现不算本仓库算法。
+
+典型唯一实现位置：
+
+| 算法/规则 | 唯一位置 |
+| --- | --- |
+| 字节偏移 ↔ 行列 | `src/core/document.rs::LineIndex` |
+| 换行归一化/BOM | `src/app/file_service.rs` |
+| 脏状态/revision | `src/core/document.rs::Document` |
+| 原子保存流程 | `src/app/file_service.rs` |
+| 平台替换差异 | `src/app/platform/fs.rs` |
+| 未来 Markdown 解析 | `src/core/markdown/`（按路标） |
+| 未来搜索匹配 | `src/core/search/`（按路标） |
+
+## 5. 编码与数据安全约定
+
+- 错误使用 `thiserror` 类型化，不把底层错误字符串当作唯一信息；
+- 生产代码避免无条件 `unwrap`/`expect`；测试可以；
+- 保存失败不得改变原文件字节、文档 revision 或路径；
+- 原子保存必须“同目录临时文件 → 写入 → sync → 替换”，禁止直接 `File::create(target)`；
+- 失败必须清理临时文件；
+- 内部文本统一 LF；保存时按原换行风格写回，混合换行归一化为 LF 并在 UI 提示；
+- 只支持 UTF-8；非法 UTF-8 返回字节偏移，不做 lossy 替换；
+- 路径使用 `PathBuf`/`OsStr`，core/逻辑层不得 lossy 丢路径；UI 展示可 lossy；
+- 测试使用 `tempfile::tempdir`，不得依赖网络、真实用户目录或仓库外文件；
+- fixtures 是字节精确输入，不得被编辑器或 Git 换行转换破坏。
+
+## 6. 修改流程与完成定义
+
+修改前：
+
+1. 确认对应路标和验收标准；不提前实现后续路标；
+2. 搜索是否已有相同算法/类型；
+3. 明确数据属于 core 实体、app 状态还是对外 DTO。
+
+修改中：
+
+1. 先写/更新失败测试，再实现；
+2. 只改与当前路标相关的文件，保持提交聚焦；
+3. 新增依赖必须说明理由，并更新 `Cargo.lock`；
+4. 不把 `.github/` 或其他 CI 配置重新加入，除非用户明确要求（三平台 CI 门禁当前已暂缓）。
+
+修改后：
+
+1. 运行 fmt/clippy/test/release 门禁；
+2. 检查是否引入前一路标回归；
+3. 更新对应路标文档、状态和证据；
+4. 没有证据不得把状态改为“已完成”；
+5. 文档默认中文，英文 README 仅作参考。
+
+## 7. 当前明确不做
+
+- WYSIWYG、协同编辑、云同步、插件市场；
+- WebView 预览、远程图片加载、HTML 脚本执行；
+- 多窗口、移动端、PDF/Word 导出；
+- 在 M1 引入撤销历史、Markdown 预览或文件监视；
+- 三平台 CI 流水线（2026-11-02 起暂缓，M9 前重新评估）；
+- 用 UI 占位控件伪造后续路标验收。
+
+如需求与上述约束冲突，先更新文档并说明范围变化，再改代码。

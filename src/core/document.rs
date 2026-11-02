@@ -1,0 +1,491 @@
+//! UI- and filesystem-independent document model.
+
+use std::path::{Path, PathBuf};
+
+/// The newline style used when a document is written back to disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LineEnding {
+    /// Unix-style `\n`.
+    #[default]
+    Lf,
+    /// Windows-style `\r\n`.
+    Crlf,
+}
+
+impl LineEnding {
+    /// The byte sequence used by this line ending.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Lf => "\n",
+            Self::Crlf => "\r\n",
+        }
+    }
+
+    /// A short label suitable for a status bar.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Lf => "LF",
+            Self::Crlf => "CRLF",
+        }
+    }
+}
+
+/// A 1-based line/column position.
+///
+/// Columns count Unicode scalar values (`char`), not bytes and not grapheme
+/// clusters. This is the M1 contract; changing it requires updating the
+/// tests and the UI bridge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineCol {
+    pub line: usize,
+    pub column: usize,
+}
+
+impl LineCol {
+    pub const fn new(line: usize, column: usize) -> Self {
+        Self { line, column }
+    }
+}
+
+/// Metadata and normalized text returned by the file service.
+///
+/// `text` is guaranteed by the file service to use `\n` internally. The type
+/// lives in `core` (rather than `app`) so that `Document` can accept it
+/// without `core` depending on `app`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FileContent {
+    pub text: String,
+    pub line_ending: LineEnding,
+    pub has_bom: bool,
+    pub mixed_line_endings: bool,
+}
+
+/// The content to serialize through [`crate::app::file_service::write_atomic`].
+#[derive(Debug, Clone, Copy)]
+pub struct SaveContent<'a> {
+    pub text: &'a str,
+    pub line_ending: LineEnding,
+    pub has_bom: bool,
+}
+
+/// Precomputed line start offsets for a normalized (`\n`-only) text.
+///
+/// `line_starts` always contains `0`, even for an empty document. A trailing
+/// newline therefore creates a final empty line, as required by M1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineIndex {
+    line_starts: Vec<usize>,
+    text_len: usize,
+}
+
+impl LineIndex {
+    pub fn new(text: &str) -> Self {
+        let mut line_starts = Vec::with_capacity(text.bytes().filter(|b| *b == b'\n').count() + 1);
+        line_starts.push(0);
+        for (offset, byte) in text.bytes().enumerate() {
+            if byte == b'\n' {
+                line_starts.push(offset + 1);
+            }
+        }
+        Self {
+            line_starts,
+            text_len: text.len(),
+        }
+    }
+
+    /// Number of lines. An empty document has one line; a document ending in
+    /// `\n` has one more line than it has newline characters.
+    pub fn line_count(&self) -> usize {
+        self.line_starts.len()
+    }
+
+    /// Byte length of the text this index was built for.
+    pub fn text_len(&self) -> usize {
+        self.text_len
+    }
+
+    /// The raw line start offsets, in ascending order.
+    pub fn line_starts(&self) -> &[usize] {
+        &self.line_starts
+    }
+
+    /// 1-based line start byte offset.
+    pub fn line_start(&self, line: usize) -> Option<usize> {
+        line.checked_sub(1)
+            .and_then(|index| self.line_starts.get(index).copied())
+    }
+
+    /// Text of a 1-based line, excluding its `\n` terminator.
+    pub fn line_text<'a>(&self, text: &'a str, line: usize) -> Option<&'a str> {
+        debug_assert_eq!(text.len(), self.text_len);
+        let start = self.line_start(line)?;
+        let end = self.line_end(line)?;
+        text.get(start..end)
+    }
+
+    /// Convert a UTF-8 byte offset into a 1-based line/column.
+    ///
+    /// Returns `None` for offsets past the end of the text or offsets that are
+    /// not on a UTF-8 character boundary.
+    pub fn line_col(&self, text: &str, byte_offset: usize) -> Option<LineCol> {
+        debug_assert_eq!(text.len(), self.text_len);
+        if byte_offset > text.len() || !text.is_char_boundary(byte_offset) {
+            return None;
+        }
+
+        let line_index = self
+            .line_starts
+            .partition_point(|start| *start <= byte_offset)
+            .saturating_sub(1);
+        let line_start = self.line_starts[line_index];
+        let column = text[line_start..byte_offset].chars().count() + 1;
+        Some(LineCol::new(line_index + 1, column))
+    }
+
+    /// Convert a 1-based line/column into a UTF-8 byte offset.
+    ///
+    /// A column immediately after the last character of a line is valid and
+    /// points at the line's terminating `\n` (or at the end of the text).
+    /// Returns `None` for out-of-range lines or columns.
+    pub fn byte_offset(&self, text: &str, line: usize, column: usize) -> Option<usize> {
+        debug_assert_eq!(text.len(), self.text_len);
+        let start = self.line_start(line)?;
+        let end = self.line_end(line)?;
+        if column == 0 {
+            return None;
+        }
+
+        let mut offset = start;
+        let mut current_column = 1;
+        for character in text.get(start..end)?.chars() {
+            if current_column == column {
+                return Some(offset);
+            }
+            offset += character.len_utf8();
+            current_column += 1;
+        }
+
+        (current_column == column).then_some(end)
+    }
+
+    fn line_end(&self, line: usize) -> Option<usize> {
+        self.line_start(line)?;
+        Some(
+            self.line_starts
+                .get(line)
+                .map_or(self.text_len, |next_start| next_start - 1),
+        )
+    }
+}
+
+/// An open document: normalized text plus path, revision and encoding metadata.
+///
+/// The internal text always uses `\n`. `revision` is bumped only when the text
+/// actually changes; `saved_revision` is the revision most recently written to
+/// disk. BOM flags are metadata and deliberately do not affect dirty state.
+#[derive(Debug, Clone)]
+pub struct Document {
+    text: String,
+    path: Option<PathBuf>,
+    revision: u64,
+    saved_revision: u64,
+    line_ending: LineEnding,
+    has_bom: bool,
+    mixed_line_endings: bool,
+    line_index: LineIndex,
+}
+
+impl Default for Document {
+    fn default() -> Self {
+        Self::untitled()
+    }
+}
+
+impl Document {
+    /// Create an empty, unmodified, path-less document.
+    pub fn untitled() -> Self {
+        Self::from_text(String::new())
+    }
+
+    /// Create an in-memory document with default metadata.
+    pub fn from_text(text: String) -> Self {
+        let line_index = LineIndex::new(&text);
+        Self {
+            text,
+            path: None,
+            revision: 0,
+            saved_revision: 0,
+            line_ending: LineEnding::Lf,
+            has_bom: false,
+            mixed_line_endings: false,
+            line_index,
+        }
+    }
+
+    /// Create a clean document from a successfully read file.
+    pub fn from_file(path: PathBuf, content: FileContent) -> Self {
+        let line_index = LineIndex::new(&content.text);
+        Self {
+            text: content.text,
+            path: Some(path),
+            revision: 0,
+            saved_revision: 0,
+            line_ending: content.line_ending,
+            has_bom: content.has_bom,
+            mixed_line_endings: content.mixed_line_endings,
+            line_index,
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn saved_revision(&self) -> u64 {
+        self.saved_revision
+    }
+
+    pub fn line_ending(&self) -> LineEnding {
+        self.line_ending
+    }
+
+    pub fn has_bom(&self) -> bool {
+        self.has_bom
+    }
+
+    pub fn mixed_line_endings(&self) -> bool {
+        self.mixed_line_endings
+    }
+
+    pub fn line_index(&self) -> &LineIndex {
+        &self.line_index
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.revision != self.saved_revision
+    }
+
+    /// Replace the full document text.
+    ///
+    /// Returns `true` only if the content actually changed. Replacing with
+    /// identical text is a no-op and does not bump the revision.
+    pub fn replace_all(&mut self, text: String) -> bool {
+        if self.text == text {
+            return false;
+        }
+        self.text = text;
+        self.line_index = LineIndex::new(&self.text);
+        self.revision = self.revision.saturating_add(1);
+        true
+    }
+
+    /// Mark the current revision as successfully saved.
+    ///
+    /// A successful save writes a single newline style, so a previously mixed
+    /// document is no longer mixed after this call.
+    pub fn mark_saved(&mut self) {
+        self.saved_revision = self.revision;
+        self.mixed_line_endings = false;
+    }
+
+    /// Mark the current revision as saved under a new path.
+    pub fn mark_saved_as(&mut self, path: PathBuf) {
+        self.path = Some(path);
+        self.mark_saved();
+    }
+
+    /// Metadata needed to write this document through the file service.
+    pub fn save_content(&self) -> SaveContent<'_> {
+        SaveContent {
+            text: &self.text,
+            line_ending: self.line_ending,
+            has_bom: self.has_bom,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn untitled_document_is_clean_with_one_empty_line() {
+        let document = Document::untitled();
+        assert_eq!(document.text(), "");
+        assert_eq!(document.path(), None);
+        assert!(!document.is_dirty());
+        assert_eq!(document.revision(), 0);
+        assert_eq!(document.saved_revision(), 0);
+        assert_eq!(document.line_ending(), LineEnding::Lf);
+        assert!(!document.has_bom());
+        assert!(!document.mixed_line_endings());
+        assert_eq!(document.line_index().line_count(), 1);
+        assert_eq!(
+            document.line_index().line_col(document.text(), 0),
+            Some(LineCol::new(1, 1))
+        );
+    }
+
+    #[test]
+    fn replace_all_tracks_revision_and_dirty_state() {
+        let mut document = Document::untitled();
+        assert!(document.replace_all("hello".to_owned()));
+        assert_eq!(document.revision(), 1);
+        assert!(document.is_dirty());
+
+        assert!(!document.replace_all("hello".to_owned()));
+        assert_eq!(document.revision(), 1);
+
+        assert!(document.replace_all("hello\nworld\n".to_owned()));
+        assert_eq!(document.revision(), 2);
+        assert_eq!(document.line_index().line_count(), 3);
+
+        document.mark_saved();
+        assert_eq!(document.saved_revision(), 2);
+        assert!(!document.is_dirty());
+
+        assert!(document.replace_all("changed".to_owned()));
+        assert!(document.is_dirty());
+    }
+
+    #[test]
+    fn mark_saved_as_updates_path_and_clears_mixed_flag() {
+        let content = FileContent {
+            text: "a\nb\n".to_owned(),
+            line_ending: LineEnding::Lf,
+            has_bom: false,
+            mixed_line_endings: true,
+        };
+        let mut document = Document::from_file(PathBuf::from("old.md"), content);
+        assert!(document.mixed_line_endings());
+        document.mark_saved_as(PathBuf::from("new.md"));
+        assert_eq!(document.path(), Some(Path::new("new.md")));
+        assert!(!document.mixed_line_endings());
+        assert!(!document.is_dirty());
+    }
+
+    #[test]
+    fn from_file_preserves_encoding_metadata() {
+        let content = FileContent {
+            text: "first\nsecond\n".to_owned(),
+            line_ending: LineEnding::Crlf,
+            has_bom: true,
+            mixed_line_endings: false,
+        };
+        let document = Document::from_file(PathBuf::from("notes.md"), content);
+        assert_eq!(document.path(), Some(Path::new("notes.md")));
+        assert_eq!(document.line_ending(), LineEnding::Crlf);
+        assert!(document.has_bom());
+        assert!(!document.mixed_line_endings());
+        assert!(!document.is_dirty());
+        assert_eq!(document.save_content().text, "first\nsecond\n");
+    }
+
+    #[test]
+    fn line_index_empty_text() {
+        let text = "";
+        let index = LineIndex::new(text);
+        assert_eq!(index.line_count(), 1);
+        assert_eq!(index.line_start(1), Some(0));
+        assert_eq!(index.line_start(2), None);
+        assert_eq!(index.byte_offset(text, 1, 1), Some(0));
+        assert_eq!(index.byte_offset(text, 1, 2), None);
+        assert_eq!(index.byte_offset(text, 2, 1), None);
+        assert_eq!(index.line_col(text, 0), Some(LineCol::new(1, 1)));
+    }
+
+    #[test]
+    fn line_index_trailing_newline_creates_empty_last_line() {
+        let text = "a\n";
+        let index = LineIndex::new(text);
+        assert_eq!(index.line_count(), 2);
+        assert_eq!(index.line_text(text, 1), Some("a"));
+        assert_eq!(index.line_text(text, 2), Some(""));
+        assert_eq!(index.byte_offset(text, 1, 1), Some(0));
+        assert_eq!(index.byte_offset(text, 1, 2), Some(1));
+        assert_eq!(index.byte_offset(text, 1, 3), None);
+        assert_eq!(index.byte_offset(text, 2, 1), Some(2));
+        assert_eq!(index.line_col(text, 2), Some(LineCol::new(2, 1)));
+    }
+
+    #[test]
+    fn line_index_without_trailing_newline_allows_end_position() {
+        let text = "abc";
+        let index = LineIndex::new(text);
+        assert_eq!(index.line_count(), 1);
+        assert_eq!(index.byte_offset(text, 1, 4), Some(3));
+        assert_eq!(index.byte_offset(text, 1, 5), None);
+        assert_eq!(index.line_col(text, 3), Some(LineCol::new(1, 4)));
+        assert_eq!(index.line_col(text, 4), None);
+    }
+
+    #[test]
+    fn line_index_counts_unicode_scalar_values() {
+        let text = "a😀é\n你好\n";
+        let index = LineIndex::new(text);
+        assert_eq!(index.line_count(), 3);
+
+        assert_eq!(index.byte_offset(text, 1, 1), Some(0));
+        assert_eq!(index.byte_offset(text, 1, 2), Some(1));
+        assert_eq!(index.byte_offset(text, 1, 3), Some(5));
+        assert_eq!(index.byte_offset(text, 1, 4), Some(7));
+        assert_eq!(index.byte_offset(text, 1, 5), None);
+
+        assert_eq!(index.byte_offset(text, 2, 1), Some(8));
+        assert_eq!(index.byte_offset(text, 2, 2), Some(11));
+        assert_eq!(index.byte_offset(text, 2, 3), Some(14));
+        assert_eq!(index.byte_offset(text, 3, 1), Some(15));
+
+        assert_eq!(index.line_col(text, 1), Some(LineCol::new(1, 2)));
+        assert_eq!(index.line_col(text, 5), Some(LineCol::new(1, 3)));
+        assert_eq!(index.line_col(text, 7), Some(LineCol::new(1, 4)));
+        assert_eq!(index.line_col(text, 8), Some(LineCol::new(2, 1)));
+        assert_eq!(index.line_col(text, 14), Some(LineCol::new(2, 3)));
+        assert_eq!(index.line_col(text, 15), Some(LineCol::new(3, 1)));
+    }
+
+    #[test]
+    fn line_index_rejects_non_boundary_offsets() {
+        let text = "a😀b";
+        let index = LineIndex::new(text);
+        assert_eq!(index.line_col(text, 2), None);
+        assert_eq!(index.line_col(text, 3), None);
+        assert_eq!(index.line_col(text, 4), None);
+        assert_eq!(index.line_col(text, 5), Some(LineCol::new(1, 3)));
+        assert_eq!(index.line_col(text, 6), Some(LineCol::new(1, 4)));
+        assert_eq!(index.line_col(text, 7), None);
+    }
+
+    #[test]
+    fn line_index_counts_combining_marks_as_separate_columns() {
+        let text = "e\u{301}";
+        let index = LineIndex::new(text);
+        assert_eq!(text.chars().count(), 2);
+        assert_eq!(index.byte_offset(text, 1, 2), Some(1));
+        assert_eq!(index.byte_offset(text, 1, 3), Some(3));
+        assert_eq!(index.line_col(text, 1), Some(LineCol::new(1, 2)));
+    }
+
+    #[test]
+    fn line_index_handles_consecutive_and_trailing_newlines() {
+        let text = "a\n\n";
+        let index = LineIndex::new(text);
+        assert_eq!(index.line_count(), 3);
+        assert_eq!(index.line_text(text, 1), Some("a"));
+        assert_eq!(index.line_text(text, 2), Some(""));
+        assert_eq!(index.line_text(text, 3), Some(""));
+        assert_eq!(index.byte_offset(text, 2, 1), Some(2));
+        assert_eq!(index.byte_offset(text, 2, 2), None);
+        assert_eq!(index.byte_offset(text, 3, 1), Some(3));
+        assert_eq!(index.line_col(text, 2), Some(LineCol::new(2, 1)));
+        assert_eq!(index.line_col(text, 3), Some(LineCol::new(3, 1)));
+    }
+}

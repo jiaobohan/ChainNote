@@ -1,0 +1,455 @@
+//! File reading and crash-safe saving.
+//!
+//! This module is the only place that performs document file I/O. The core
+//! document model never touches `std::fs`.
+//!
+//! Save protocol:
+//!
+//! 1. Reject deterministic failures (directory target, read-only target).
+//! 2. Create a uniquely named temporary file in the target's directory.
+//! 3. Write, preserve permissions and `sync_all` the temporary file.
+//! 4. Atomically replace the target (platform-specific implementation).
+//! 5. On any failure, delete the temporary file and leave the target intact.
+
+use std::ffi::OsString;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use thiserror::Error;
+
+use crate::app::platform::fs as platform_fs;
+use crate::core::document::{Document, LineEnding};
+
+pub use crate::core::document::{FileContent, SaveContent};
+
+const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
+const TEMP_PREFIX: &str = ".chainnote-tmp-";
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Typed failures from reading or saving files.
+#[derive(Debug, Error)]
+pub enum FileError {
+    #[error("I/O error for {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    #[error("file not found: {0}")]
+    NotFound(PathBuf),
+
+    #[error("path is a directory: {0}")]
+    IsDirectory(PathBuf),
+
+    #[error("file is read-only: {0}")]
+    ReadOnly(PathBuf),
+
+    #[error("permission denied: {path}")]
+    PermissionDenied {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    #[error("invalid UTF-8 in {path} at byte offset {offset}")]
+    InvalidUtf8 {
+        path: PathBuf,
+        offset: usize,
+        error_len: Option<usize>,
+    },
+
+    #[error("path has no usable file name: {0}")]
+    InvalidPath(PathBuf),
+}
+
+impl FileError {
+    fn from_io(path: &Path, source: io::Error) -> Self {
+        match source.kind() {
+            io::ErrorKind::NotFound => Self::NotFound(path.to_path_buf()),
+            io::ErrorKind::PermissionDenied => Self::PermissionDenied {
+                path: path.to_path_buf(),
+                source,
+            },
+            _ => Self::Io {
+                path: path.to_path_buf(),
+                source,
+            },
+        }
+    }
+}
+
+/// Errors from the document-level save orchestration.
+#[derive(Debug, Error)]
+pub enum SaveError {
+    #[error("document has no path; use save_as")]
+    NoPath,
+
+    #[error(transparent)]
+    File(#[from] FileError),
+}
+
+/// Save a document at its current path.
+///
+/// A document without a path returns [`SaveError::NoPath`]. The document is
+/// marked saved only after the atomic replacement succeeds; on failure its
+/// text, path and revision metadata are unchanged.
+pub fn save_document(document: &mut Document) -> Result<(), SaveError> {
+    let path = document.path().ok_or(SaveError::NoPath)?.to_path_buf();
+    write_atomic(&path, document.save_content())?;
+    document.mark_saved();
+    Ok(())
+}
+
+/// Save a document under a new path, updating its path only on success.
+///
+/// The original file is never modified by this operation.
+pub fn save_document_as(document: &mut Document, path: &Path) -> Result<(), SaveError> {
+    write_atomic(path, document.save_content())?;
+    document.mark_saved_as(path.to_path_buf());
+    Ok(())
+}
+
+/// Read a UTF-8 file, strip a leading BOM, normalize newlines to `\n`, and
+/// report the original encoding metadata.
+pub fn read(path: &Path) -> Result<FileContent, FileError> {
+    let metadata = fs::metadata(path).map_err(|error| FileError::from_io(path, error))?;
+    if metadata.is_dir() {
+        return Err(FileError::IsDirectory(path.to_path_buf()));
+    }
+
+    let bytes = fs::read(path).map_err(|error| FileError::from_io(path, error))?;
+    let (has_bom, body) = if bytes.starts_with(UTF8_BOM) {
+        (true, &bytes[UTF8_BOM.len()..])
+    } else {
+        (false, &bytes[..])
+    };
+
+    let text = std::str::from_utf8(body).map_err(|error| FileError::InvalidUtf8 {
+        path: path.to_path_buf(),
+        offset: error.valid_up_to() + if has_bom { UTF8_BOM.len() } else { 0 },
+        error_len: error.error_len(),
+    })?;
+
+    let (text, line_ending, mixed_line_endings) = normalize_newlines(text);
+    Ok(FileContent {
+        text,
+        line_ending,
+        has_bom,
+        mixed_line_endings,
+    })
+}
+
+/// Save content atomically.
+///
+/// `path` is only replaced after the complete new content has been written and
+/// synchronized. If any step fails, the original file is left untouched and
+/// the temporary file is removed.
+pub fn write_atomic(path: &Path, content: SaveContent<'_>) -> Result<(), FileError> {
+    write_atomic_with(path, content, platform_fs::replace_file)
+}
+
+fn write_atomic_with<F>(path: &Path, content: SaveContent<'_>, replace: F) -> Result<(), FileError>
+where
+    F: FnOnce(&Path, &Path) -> io::Result<()>,
+{
+    let existing_permissions = match fs::metadata(path) {
+        Ok(metadata) => {
+            if metadata.is_dir() {
+                return Err(FileError::IsDirectory(path.to_path_buf()));
+            }
+            if metadata.permissions().readonly() {
+                return Err(FileError::ReadOnly(path.to_path_buf()));
+            }
+            Some(metadata.permissions())
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(FileError::from_io(path, error)),
+    };
+
+    let bytes = render_bytes(content);
+    let (temporary_path, mut temporary_file) = create_temporary_file(path)?;
+    let mut cleanup = TemporaryFileGuard::new(temporary_path.clone());
+
+    temporary_file
+        .write_all(&bytes)
+        .map_err(|error| FileError::from_io(path, error))?;
+    if let Some(permissions) = existing_permissions {
+        fs::set_permissions(&temporary_path, permissions)
+            .map_err(|error| FileError::from_io(path, error))?;
+    }
+    temporary_file
+        .sync_all()
+        .map_err(|error| FileError::from_io(path, error))?;
+    drop(temporary_file);
+
+    replace(&temporary_path, path).map_err(|error| FileError::from_io(path, error))?;
+    cleanup.disarm();
+    Ok(())
+}
+
+fn normalize_newlines(text: &str) -> (String, LineEnding, bool) {
+    let bytes = text.as_bytes();
+    let mut normalized = String::with_capacity(text.len());
+    let mut crlf = 0usize;
+    let mut lone_lf = 0usize;
+    let mut lone_cr = 0usize;
+    let mut index = 0usize;
+
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\r' => {
+                if bytes.get(index + 1) == Some(&b'\n') {
+                    crlf += 1;
+                    index += 2;
+                } else {
+                    lone_cr += 1;
+                    index += 1;
+                }
+                normalized.push('\n');
+            }
+            b'\n' => {
+                lone_lf += 1;
+                normalized.push('\n');
+                index += 1;
+            }
+            _ => {
+                let start = index;
+                while index < bytes.len() && bytes[index] != b'\r' && bytes[index] != b'\n' {
+                    index += 1;
+                }
+                // `start..index` starts and ends on ASCII newline boundaries,
+                // so this slice is always valid UTF-8.
+                normalized.push_str(&text[start..index]);
+            }
+        }
+    }
+
+    let (line_ending, mixed_line_endings) = match (crlf > 0, lone_lf > 0, lone_cr > 0) {
+        (false, false, false) => (LineEnding::Lf, false),
+        (true, false, false) => (LineEnding::Crlf, false),
+        (false, true, false) => (LineEnding::Lf, false),
+        (false, false, true) => (LineEnding::Lf, true),
+        _ => (LineEnding::Lf, true),
+    };
+
+    (normalized, line_ending, mixed_line_endings)
+}
+
+fn render_bytes(content: SaveContent<'_>) -> Vec<u8> {
+    let added_line_bytes = match content.line_ending {
+        LineEnding::Lf => 0,
+        LineEnding::Crlf => content.text.bytes().filter(|byte| *byte == b'\n').count(),
+    };
+    let bom_bytes = if content.has_bom { UTF8_BOM.len() } else { 0 };
+    let mut bytes = Vec::with_capacity(content.text.len() + added_line_bytes + bom_bytes);
+
+    if content.has_bom {
+        bytes.extend_from_slice(UTF8_BOM);
+    }
+
+    match content.line_ending {
+        LineEnding::Lf => bytes.extend_from_slice(content.text.as_bytes()),
+        LineEnding::Crlf => {
+            for byte in content.text.bytes() {
+                if byte == b'\n' {
+                    bytes.extend_from_slice(b"\r\n");
+                } else {
+                    bytes.push(byte);
+                }
+            }
+        }
+    }
+
+    bytes
+}
+
+fn create_temporary_file(target: &Path) -> Result<(PathBuf, File), FileError> {
+    let parent = target
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = target
+        .file_name()
+        .ok_or_else(|| FileError::InvalidPath(target.to_path_buf()))?;
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+
+    let mut last_collision = None;
+    for _ in 0..100 {
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mut temporary_name = OsString::from(TEMP_PREFIX);
+        temporary_name.push(file_name);
+        temporary_name.push(format!("-{}-{counter}-{nonce}", process::id()));
+        let candidate = parent.join(temporary_name);
+
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => return Ok((candidate, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                last_collision = Some(error);
+            }
+            Err(error) => return Err(FileError::from_io(target, error)),
+        }
+    }
+
+    Err(FileError::Io {
+        path: target.to_path_buf(),
+        source: last_collision.unwrap_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "could not allocate a unique temporary file",
+            )
+        }),
+    })
+}
+
+struct TemporaryFileGuard {
+    path: Option<PathBuf>,
+}
+
+impl TemporaryFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    fn disarm(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for TemporaryFileGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn directory_file_names(path: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(path)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn injected_replace_failure_keeps_original_and_removes_temp() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("notes.md");
+        fs::write(&target, b"original bytes").unwrap();
+        let before = directory_file_names(directory.path());
+
+        let error = write_atomic_with(
+            &target,
+            SaveContent {
+                text: "replacement",
+                line_ending: LineEnding::Lf,
+                has_bom: false,
+            },
+            |_temporary, _target| Err(io::Error::other("injected replace failure")),
+        )
+        .unwrap_err();
+
+        assert!(matches!(error, FileError::Io { .. }));
+        assert_eq!(fs::read(&target).unwrap(), b"original bytes");
+        assert_eq!(directory_file_names(directory.path()), before);
+        assert!(!before.iter().any(|name| name.starts_with(TEMP_PREFIX)));
+    }
+
+    #[test]
+    fn temporary_file_is_created_next_to_target_and_replaced() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("notes.md");
+        fs::write(&target, b"old").unwrap();
+
+        write_atomic_with(
+            &target,
+            SaveContent {
+                text: "new\n",
+                line_ending: LineEnding::Lf,
+                has_bom: false,
+            },
+            |temporary, target| {
+                assert_eq!(temporary.parent(), target.parent());
+                assert!(temporary.exists());
+                platform_fs::replace_file(temporary, target)
+            },
+        )
+        .unwrap();
+
+        assert_eq!(fs::read(&target).unwrap(), b"new\n");
+        assert_eq!(
+            directory_file_names(directory.path()),
+            vec!["notes.md".to_owned()]
+        );
+    }
+
+    #[test]
+    fn newline_detection_matrix() {
+        assert_eq!(
+            normalize_newlines("a\nb\n"),
+            ("a\nb\n".to_owned(), LineEnding::Lf, false)
+        );
+        assert_eq!(
+            normalize_newlines("a\r\nb\r\n"),
+            ("a\nb\n".to_owned(), LineEnding::Crlf, false)
+        );
+        assert_eq!(
+            normalize_newlines("a\nb"),
+            ("a\nb".to_owned(), LineEnding::Lf, false)
+        );
+        assert_eq!(
+            normalize_newlines("a\r\nb\nc\r\n"),
+            ("a\nb\nc\n".to_owned(), LineEnding::Lf, true)
+        );
+        assert_eq!(
+            normalize_newlines("a\rb\r"),
+            ("a\nb\n".to_owned(), LineEnding::Lf, true)
+        );
+    }
+
+    #[test]
+    fn render_bytes_respects_bom_and_line_ending() {
+        assert_eq!(
+            render_bytes(SaveContent {
+                text: "a\nb\n",
+                line_ending: LineEnding::Lf,
+                has_bom: false,
+            }),
+            b"a\nb\n"
+        );
+        assert_eq!(
+            render_bytes(SaveContent {
+                text: "a\nb\n",
+                line_ending: LineEnding::Crlf,
+                has_bom: false,
+            }),
+            b"a\r\nb\r\n"
+        );
+        assert_eq!(
+            render_bytes(SaveContent {
+                text: "a\n",
+                line_ending: LineEnding::Lf,
+                has_bom: true,
+            }),
+            b"\xEF\xBB\xBFa\n"
+        );
+    }
+}

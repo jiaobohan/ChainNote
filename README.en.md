@@ -1,0 +1,133 @@
+# ChainNote
+
+[简体中文](README.md) | English
+
+> Chinese is the primary documentation language for this project; this English README is secondary.
+
+ChainNote is a local-first Markdown desktop editor built with Rust and Slint.
+
+Current implementation status:
+
+- **M0** project baseline: static Slint shell, quality gates and local verification scripts.
+- **M1** document core and file service: UTF-8 reading, BOM/line-ending handling, dirty
+  revisions, line/column indexing and atomic saves. Headless tests pass on the current
+  Windows development machine.
+- Cross-platform CI gating is temporarily deferred (scope change 2026-11-02). Run the
+  quality gates locally during development; three-platform build/test verification must
+  be restored before M9, reusing `scripts/check.*`.
+
+## Requirements
+
+Common:
+
+- Rust **1.99.1** (pinned in `rust-toolchain.toml`)
+- `rustfmt` and `clippy` components (`rustup component add rustfmt clippy`)
+- Cargo network access to crates.io, or a configured mirror/vendored registry
+
+### Windows 10/11 x64
+
+- Visual Studio Build Tools 2019/2022 with the **Desktop development with C++** workload
+  (MSVC toolchain and Windows SDK).
+- The repository targets `x86_64-pc-windows-msvc`.
+
+### macOS 13+
+
+- Xcode Command Line Tools: `xcode-select --install`.
+- Any supported Rust target for Intel or Apple Silicon.
+
+### Ubuntu 22.04/24.04
+
+Install the native libraries used by the Slint backend:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y \
+  libxkbcommon-dev libxkbcommon-x11-dev \
+  libfontconfig1-dev libfreetype6-dev \
+  libx11-dev libxcb1-dev libxi-dev libxcursor-dev \
+  libxrandr-dev libxinerama-dev \
+  libgl1-mesa-dev libegl1-mesa-dev libwayland-dev \
+  pkg-config
+```
+
+## Build and run
+
+```bash
+cargo build
+cargo run
+```
+
+The M0 shell opens a static 1200x800 window (minimum 800x600) with toolbar, source/preview
+placeholders and a status bar. All controls are intentionally inactive until M3.
+
+## Tests and quality gates
+
+Run from the repository root:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-targets
+cargo build --release
+```
+
+M1-specific checks:
+
+```bash
+cargo test --test file_service
+cargo test document
+cargo test --release large_file
+```
+
+Convenience scripts run the full gate:
+
+```powershell
+# Windows PowerShell
+.\scripts\check.ps1
+```
+
+```bash
+# macOS / Linux
+./scripts/check.sh
+```
+
+## Offline or mirrored registries
+
+If crates.io is unreachable, configure a Cargo mirror in `~/.cargo/config.toml` (for
+example a sparse mirror) or vendor dependencies with `cargo vendor`. Cargo's `http.proxy`
+setting can also inherit a stale system proxy; in that case run Cargo with an explicit
+proxy or clear the Cargo proxy setting. Do not commit local mirror configuration.
+
+## Repository layout
+
+```text
+build.rs                  slint-build entry point
+ui/app-window.slint       M0 static application shell
+src/main.rs               Slint window bootstrap
+src/lib.rs                library surface for headless tests
+src/core/                 document model, line index, typed errors (no filesystem/Slint)
+src/app/file_service.rs   UTF-8 read, newline/BOM policy, atomic save
+src/app/platform/fs.rs    platform-specific atomic replace
+tests/                    file-service, document/file and 1 MB round-trip tests
+fixtures/files/           byte-exact LF/CRLF/BOM/mixed/invalid-UTF-8 fixtures
+doc/                      roadmap, milestone specs, verification and evidence
+```
+
+## Platform policy
+
+- Development-time manual UI checks are performed on Windows.
+- The `scripts/check.*` gates are portable and can be run on Windows, macOS and Ubuntu.
+- Atomic replacement is implemented with `MoveFileExW` on Windows and same-directory
+  `rename` plus directory sync on Unix.
+- Mixed line endings are normalized to LF on save; this is intentional and recorded in
+  the M1 behaviour specification.
+- Only UTF-8 input is supported in v0.1. Invalid UTF-8 is rejected with a byte offset and
+  never replaced with lossy text.
+
+## Known limitations (M1)
+
+- Mixed or lone-CR files are saved as LF.
+- Non-UTF-8 paths are passed through as `PathBuf`/`OsStr`; UI display may be lossy (M3).
+- Symlink-specific save behaviour is not guaranteed in v0.1.
+- External file modification watching, encoding selection and undo history are out of M1
+  scope (M4/M8/M9).

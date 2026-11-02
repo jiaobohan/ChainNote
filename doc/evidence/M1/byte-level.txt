@@ -1,0 +1,69 @@
+# M1 byte-level checks (Windows 11, NTFS; generated with xxd/sha256sum)
+
+For each pair: fixture (input) and doc/evidence/M1/roundtrip/<name> (written by write_atomic).
+
+===== lf.md: fixture bytes =====
+00000000: 6669 7273 7420 6c69 6e65 0a73 6563 6f6e  first line.secon
+00000010: 6420 6c69 6e65 0a                        d line.
+
+===== lf.md: roundtrip bytes =====
+00000000: 6669 7273 7420 6c69 6e65 0a73 6563 6f6e  first line.secon
+00000010: 6420 6c69 6e65 0a                        d line.
+
+===== crlf.md: fixture bytes =====
+00000000: 6669 7273 7420 6c69 6e65 0d0a 7365 636f  first line..seco
+00000010: 6e64 206c 696e 650d 0a                   nd line..
+
+===== crlf.md: roundtrip bytes =====
+00000000: 6669 7273 7420 6c69 6e65 0d0a 7365 636f  first line..seco
+00000010: 6e64 206c 696e 650d 0a                   nd line..
+
+===== bom.md: fixture bytes =====
+00000000: efbb bf62 6f6d 206c 696e 6520 6f6e 650a  ...bom line one.
+00000010: 626f 6d20 6c69 6e65 2074 776f 0a         bom line two.
+
+===== bom.md: roundtrip bytes =====
+00000000: efbb bf62 6f6d 206c 696e 6520 6f6e 650a  ...bom line one.
+00000010: 626f 6d20 6c69 6e65 2074 776f 0a         bom line two.
+
+===== unicode.md: fixture bytes =====
+00000000: e6a0 87e9 a298 2054 6974 6c65 0ae4 b8ad  ...... Title....
+00000010: e696 8720 6c69 6e65 2077 6974 6820 656d  ... line with em
+00000020: 6f6a 6920 f09f 9880 2061 6e64 20c3 a90a  oji .... and ...
+00000030: e7bb 84e5 9088 2065 cc81 0a              ...... e...
+
+===== unicode.md: roundtrip bytes =====
+00000000: e6a0 87e9 a298 2054 6974 6c65 0ae4 b8ad  ...... Title....
+00000010: e696 8720 6c69 6e65 2077 6974 6820 656d  ... line with em
+00000020: 6f6a 6920 f09f 9880 2061 6e64 20c3 a90a  oji .... and ...
+00000030: e7bb 84e5 9088 2065 cc81 0a              ...... e...
+
+===== no-newline.md: fixture bytes =====
+00000000: 7369 6e67 6c65 206c 696e 65              single line
+
+===== no-newline.md: roundtrip bytes =====
+00000000: 7369 6e67 6c65 206c 696e 65              single line
+
+===== mixed-endings.md: fixture bytes =====
+00000000: 6669 7273 740d 0a73 6563 6f6e 640a 7468  first..second.th
+00000010: 6972 640d 0a                             ird..
+
+===== mixed-endings.md: roundtrip bytes =====
+00000000: 6669 7273 740a 7365 636f 6e64 0a74 6869  first.second.thi
+00000010: 7264 0a                                  rd.
+
+===== lone-cr.md: fixture bytes =====
+00000000: 6669 7273 740d 7365 636f 6e64 0d         first.second.
+
+===== lone-cr.md: roundtrip bytes =====
+00000000: 6669 7273 740a 7365 636f 6e64 0a         first.second.
+
+===== SHA256 comparison =====
+empty.md             input=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 output=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 identical=True
+lf.md                input=c2097f55f01fc297fc7f4acf21438123e06e4d409a818524428534e850642f4f output=c2097f55f01fc297fc7f4acf21438123e06e4d409a818524428534e850642f4f identical=True
+crlf.md              input=a6ad0f6d0647ff79b6c9fbce44e1f9955b395b563f661705a691949bf6e0a75e output=a6ad0f6d0647ff79b6c9fbce44e1f9955b395b563f661705a691949bf6e0a75e identical=True
+bom.md               input=3a51f73ce78e134b6b7b337a5907b9928d2e96a1b2935624c2e5ec7313c9f535 output=3a51f73ce78e134b6b7b337a5907b9928d2e96a1b2935624c2e5ec7313c9f535 identical=True
+unicode.md           input=e26b72b5da27143001263fe1305fb425d518e9307042e80e66082abb34bd0ed9 output=e26b72b5da27143001263fe1305fb425d518e9307042e80e66082abb34bd0ed9 identical=True
+no-newline.md        input=f3243bc436bfb958a8eb3f0d703c0f44dbbdea6fc58dc25ff637c620024e1f10 output=f3243bc436bfb958a8eb3f0d703c0f44dbbdea6fc58dc25ff637c620024e1f10 identical=True
+mixed-endings.md     input=2793dd34220029f41c43215bc3e80076d64e1058d841aeada13796e089f420d8 output=f5c962601b413ccda2fc14d64d98479d9fc74c90c2dde15f25ee9922e57f5074 identical=False
+lone-cr.md           input=6e5f03d053710b4a5dceaa6ed8e79c0e1be1e5cd728f019ff4950f982786554a output=dbea9325179efe46ea2add94f7b6b745ca983fabb208dc6d34aa064623d7ee23 identical=False

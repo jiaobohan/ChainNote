@@ -2,12 +2,17 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 未开始 |
+| 状态 | 已完成 |
 | 阶段 | v0.1 / MVP |
 | 依赖 | M0 |
 | 规模 | M（4–6 人日） |
-| 验收方式 | 三平台 CI + 自动化测试，无 GUI |
+| 验收方式 | 自动化测试，无 GUI（三平台 CI 暂缓） |
 | 关联决策 | G3 保存策略 |
+
+> 完成日期：2026-11-02。Windows 本地验收证据见
+> [../evidence/M1/README.md](../evidence/M1/README.md)；G3 决策见
+> [../decisions/ADR-0003-atomic-save.md](../decisions/ADR-0003-atomic-save.md)。
+> 三平台 CI 已按 2026-11-02 范围变更暂缓（M1-AC10），M9 前补齐。
 
 ## 1. 目标
 
@@ -18,7 +23,7 @@
 - 能在 Windows、macOS、Linux 上原子保存，失败时绝不破坏原文件；
 - 提供准确的行列/字节偏移换算，供后续光标和状态栏使用。
 
-本路标结束时，即使没有 GUI，也能通过三平台 CI 测试证明文件层是可靠的。
+本路标结束时，即使没有 GUI，也能通过 headless 测试证明文件层是可靠的；三平台复跑暂缓，M9 前补齐。
 
 ## 2. 独立验收边界
 
@@ -39,7 +44,7 @@
 - 类型化文件错误；
 - 行/列与 UTF-8 字节偏移换算；
 - 文件系统集成测试与临时目录清理；
-- Windows/macOS/Linux 三平台文件行为测试。
+- 三平台文件行为测试计划（当前执行 Windows，macOS/Linux 暂缓至 M9 前）。
 
 ### 3.2 不包含
 
@@ -125,7 +130,7 @@ is_dirty()      revision != saved_revision
 - 失败时删除临时文件，原目标文件保持原字节；
 - 目标目录不存在时返回错误，不自动创建目录；
 - 不跟随/解析符号链接的特殊行为在 v0.1 不保证，文档记录为已知限制；
-- 替换已存在文件必须在三平台分别实际测试：
+- 替换已存在文件必须按三平台分别设计测试（当前执行 Windows；macOS/Linux 暂缓至 M9 前）：
   - Windows：必要时使用 `ReplaceFileW`/`MoveFileExW` 或经验证的原子写 crate；
   - macOS/Linux：同目录 `rename` + 文件/目录同步；确认同一文件系统；
   - 不允许用 `std::fs::rename` 的“通常可用”假设代替测试。
@@ -173,6 +178,15 @@ pub struct SaveContent<'a> {
 pub fn read(path: &Path) -> Result<FileContent, FileError>;
 pub fn write_atomic(path: &Path, content: SaveContent<'_>) -> Result<(), FileError>;
 
+// app 层保存编排（M1 提供，M3 的 EditorController 直接包装）
+pub fn save_document(document: &mut Document) -> Result<(), SaveError>;
+pub fn save_document_as(document: &mut Document, path: &Path) -> Result<(), SaveError>;
+
+pub enum SaveError {
+    NoPath,                 // document.path() == None
+    File(FileError),        // 原子保存失败，文档状态不变
+}
+
 impl Document {
     pub fn untitled() -> Self;
     pub fn from_file(path: PathBuf, content: FileContent) -> Self;
@@ -188,6 +202,9 @@ impl Document {
     pub fn line_index(&self) -> &LineIndex;
 }
 ```
+
+`save_document` 在没有路径时返回 `NoPath`；`save_document_as` 只在原子写成功后调用
+`mark_saved_as`。两者失败时都不改变文档文本、路径或 revision。
 
 约束：
 
@@ -216,8 +233,8 @@ impl Document {
 | 空文件 | 读取/保存 | 空文本，不脏，保存为空文件 |
 | 大文件 | 1 MB 文本往返 | 内容一致，release 下 < 500 ms |
 | 临时文件 | 成功/失败后扫描目录 | 不残留临时文件 |
-| 路径 | 空格/中文/Unicode 文件名 | 三平台可读写，路径不丢 |
-| 平台差异 | 三平台运行同一组测试 | 失败时注明 OS/文件系统 |
+| 路径 | 空格/中文/Unicode 文件名 | Windows 可读写，路径不丢；其余平台 M9 前补齐 |
+| 平台差异 | 三平台运行同一组测试（暂缓） | 恢复时注明 OS/文件系统 |
 
 ## 7. 验收标准
 
@@ -232,7 +249,7 @@ impl Document {
 | M1-AC7 | 所有文件测试使用临时目录且自动清理 | 代码检查 + 重复运行 |
 | M1-AC8 | `core` 不依赖 Slint/文件系统 | 依赖检查/代码审查 |
 | M1-AC9 | 通用质量门禁通过 | `verification.md` 命令 |
-| M1-AC10 | Windows/macOS/Linux 三平台 CI 通过文件/编码/原子保存测试 | CI 日志 |
+| M1-AC10 | **暂缓**：Windows/macOS/Linux 三平台 CI 通过文件/编码/原子保存测试 | 2026-11-02 变更，M9 前补齐 |
 
 ## 8. 验证步骤
 
@@ -243,7 +260,7 @@ cargo test document
 cargo test --release large_file
 ```
 
-同一组测试由 CI 在 Windows、macOS、Ubuntu 运行；本地至少运行一次。
+同一组测试在开发机（Windows）运行；三平台复跑暂缓，M9 前补齐。
 
 字节级检查示例：
 
@@ -263,20 +280,23 @@ xxd "${TMPDIR:-/tmp}/chainnote-roundtrip-crlf.md" | head
 
 ## 9. 证据
 
-- 测试输出（含失败数为 0）；
-- 三平台 CI 日志（Windows/macOS/Linux）；
-- 字节级对比记录（注明平台/文件系统）；
-- 1 MB 往返的时间记录（release，注明机器/平台）；
-- 失败保存场景的目录列表（证明无临时文件残留、原文件哈希不变）；
-- 已知限制：混合换行会被归一化、v0.1 不支持非 UTF-8 编码。
+- 本地证据索引：[../evidence/M1/README.md](../evidence/M1/README.md)
+- 命令/测试/机器信息：[../evidence/M1/windows-local-verification.txt](../evidence/M1/windows-local-verification.txt)
+- 字节级对比：[../evidence/M1/byte-level.txt](../evidence/M1/byte-level.txt)
+- 保存回写样本：[../evidence/M1/roundtrip/](../evidence/M1/roundtrip/)
+- 保存策略 ADR：[../decisions/ADR-0003-atomic-save.md](../decisions/ADR-0003-atomic-save.md)
+- 三平台 CI 日志：暂缓（2026-11-02 变更；M9 前可在 macOS/Ubuntu 运行 `scripts/check.sh` 补齐）
+- 1 MB 往返：1,048,600 bytes，release 6.8418 ms（Windows 11/NTFS，SSD）
+- 失败保存场景：原文件字节不变、`Document` 状态不变、目录无临时文件（见本地测试输出）
+- 已知限制：混合换行会被归一化、v0.1 不支持非 UTF-8 编码、只读文件保存被拒绝
 
 ## 10. 风险与缓解
 
 | 风险 | 缓解 |
 | --- | --- |
 | Windows 上 rename 覆盖已存在文件的行为不确定 | 用真实 Windows 测试；必要时使用 `ReplaceFileW`/经验证的 crate；保留回退路径 |
-| macOS/Linux rename/fsync 语义差异 | 同目录临时文件 + rename；同步文件/目录；三平台测试 |
-| 只读文件/目录测试在 Windows/macOS 上不稳定 | 同时测试“父目录不存在”“目标是目录”等确定性错误；三平台分别记录 |
+| macOS/Linux rename/fsync 语义差异 | 同目录临时文件 + rename；同步文件/目录；三平台复跑暂缓，M9 前补齐 |
+| 只读文件/目录测试在 Windows/macOS 上不稳定 | 同时测试“父目录不存在”“目标是目录”等确定性错误；M9 前在三平台分别记录 |
 | macOS 文件名 Unicode 规范化影响路径比较 | M1 只做文件读写；M8 的最近文件/会话用平台感知比较 |
 | Linux 非 UTF-8 路径 | 使用 `OsStr`/`PathBuf`；UI lossy 展示；会话恢复限制写入文档 |
 | 换行归一化改变用户文件 | 明确策略、状态栏提示、测试固定；混合换行保存为 LF |
@@ -286,13 +306,13 @@ xxd "${TMPDIR:-/tmp}/chainnote-roundtrip-crlf.md" | head
 
 ## 11. 完成定义
 
-- [ ] 所有 M1-AC 验收项通过；
-- [ ] 文件服务与文档模型有完整测试；
-- [ ] 失败保存不会损坏原文件，且无临时文件残留；
-- [ ] 编码/换行/BOM 行为写入文档；
-- [ ] 三平台 CI 全绿；
-- [ ] 性能记录已归档（注明平台）；
-- [ ] M1 状态与 roadmap 更新。
+- [x] M1-AC1–M1-AC9 在 Windows 本地通过；M1-AC10 已按 2026-11-02 变更暂缓；
+- [x] 文件服务与文档模型有完整测试；
+- [x] 失败保存不会损坏原文件，且无临时文件残留；
+- [x] 编码/换行/BOM 行为写入文档；
+- [x] 三平台 CI 证据按 2026-11-02 变更暂缓，M9 前补齐；
+- [x] 性能记录已归档（注明平台）；
+- [x] M1 状态与 roadmap 更新。
 
 ## 12. 后续衔接
 

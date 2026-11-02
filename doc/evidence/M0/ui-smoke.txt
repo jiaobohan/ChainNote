@@ -1,0 +1,11 @@
+M0 UI smoke test (Windows 11 x64, release binary)
+PID=8864
+Title=ChainNote
+WindowHandle=786530
+DefaultOuterSize=1216x839
+DefaultClientSize=1200x800 (Slint preferred size; outer size includes native frame)
+MinimumResizeRequest=800x600
+MinimumOuterSizeAfterResize=800x600
+Screenshots captured with PrintWindow (PW_RENDERFULLCONTENT): window-default.png, window-minimum.png
+CaptureDefault=ok? True CaptureMinimum=ok? True
+Result: window opened, title correct, resized to 800x600 without panic or overlap, WM_CLOSE exited with code 0

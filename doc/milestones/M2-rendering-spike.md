@@ -6,7 +6,7 @@
 | 阶段 | v0.1 / MVP 决策门 |
 | 依赖 | M0 |
 | 规模 | M（3–5 人日，时间盒） |
-| 验收方式 | 当前平台原型 + 三平台 CI 构建 + ADR |
+| 验收方式 | 当前平台原型 + ADR（三平台 CI 暂缓） |
 | 关联决策 | G1 源码编辑器方案、G2 Markdown 预览方案 |
 
 ## 1. 目标
@@ -148,6 +148,9 @@ ADR 状态必须明确为 `accepted`、`rejected` 或 `superseded`；未接受�
 | M2-AC8 | 若选择降级方案，已获得项目所有者确认并更新 roadmap | 文档记录 |
 | M2-AC9 | ADR 记录当前平台结论、已知平台差异与 M9 待验证项 | 文档审查 |
 
+> 三平台 CI 构建要求已按 2026-11-02 的范围变更暂缓（见 [roadmap.md](../roadmap.md) 第 6 节）；
+> M2 其余验收项不变，三平台构建证据在 M9 前补齐。
+
 ## 8. 验证步骤
 
 ```bash
@@ -155,7 +158,7 @@ cargo run --example spike_source_editor
 cargo run --example spike_markdown_preview
 ```
 
-在当前平台（Windows）运行；macOS/Linux 只要求 CI 构建通过，完整验收留到 M9。
+在当前平台（Windows）运行；三平台构建暂缓，包含 macOS/Linux 差异在内的完整验收留到 M9。
 
 手工检查：
 

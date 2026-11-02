@@ -40,7 +40,7 @@
 - Windows 便携 ZIP + 安装包；
 - macOS Universal `.app` + `.dmg`；
 - Linux AppImage + `.deb`；
-- 三平台 CI、版本号、变更日志、许可证与第三方声明；
+- 三平台自动化验证（CI 或手工/VM）、版本号、变更日志、许可证与第三方声明；
 - 用户文档与已知限制。
 
 ### 3.2 不包含
@@ -249,13 +249,14 @@
 - 仓库包含 `LICENSE`、`THIRD_PARTY_NOTICES`；
 - 未完成许可证决策不得发布。
 
-### 8.5 CI
+### 8.5 三平台自动化验证
 
-- Windows、macOS、Ubuntu 三平台矩阵：fmt、clippy、test、release build；
+- CI 门禁在 M0–M8 已暂缓，M9 前必须重新评估：恢复 Windows/macOS/Ubuntu 三平台矩阵
+  （fmt、clippy、test、release build），或改用手工/VM 流程并记录证据；
 - 缓存依赖；失败阻断合并；
 - 发布工作流：版本标签 → 三平台构建 → 测试 → 打包 → 校验和 → 发布说明；
 - macOS 产物需覆盖 x86_64 + arm64（Universal 或分别构建后合并）；
-- 不在 CI 中执行需要真实 GUI/IME 的验收，保留手工发布检查表。
+- 需要真实 GUI/IME 的验收由手工发布检查表覆盖。
 
 ## 9. 文档
 
@@ -288,7 +289,7 @@
 | M9-AC8 | 干净 Windows、macOS、Linux 环境安装/解压、启动、卸载/清理成功 | 手工检查表 |
 | M9-AC9 | Windows ZIP/安装包、macOS `.app`/`.dmg`、Linux AppImage/`.deb` 均可运行，校验和正确 | 手工 + 哈希 |
 | M9-AC10 | 许可证/第三方声明/三平台用户文档齐全 | 文档审查 |
-| M9-AC11 | 三平台 CI 全绿，无 P0/P1 未解决缺陷 | CI + 缺陷列表 |
+| M9-AC11 | 三平台自动化验证通过（CI 或手工/VM），无 P0/P1 未解决缺陷 | 验证日志 + 缺陷列表 |
 | M9-AC12 | 发布检查表全部完成 | 发布记录 |
 | M9-AC13 | 三平台系统拦截提示（SmartScreen/Gatekeeper/AppImage 权限）已实测并写入文档 | 手工 + 文档 |
 
@@ -322,8 +323,8 @@
 | Linux glibc/AppImage 依赖 | 以 Ubuntu 22.04/24.04 为基线；AppImage 在非 Ubuntu 发行版冒烟；`.deb` 标注依赖 |
 | 恢复文件泄露正文 | 用户目录、权限、清理、隐私说明；不写日志 |
 | 磁盘满/权限错误损坏文件 | M1 原子写 + M9 故障演练；保留原文件 |
-| CI 与本地环境差异 | Windows/macOS/Ubuntu 三平台；锁定依赖；发布前干净环境/VM |
-| Tier 1 平台功能缺口 | 开发期当前平台 + 三平台 CI 构建；M9 三平台完整验收；不允许“Windows 通过即发布” |
+| 三平台环境差异（CI 暂缓） | Windows/macOS/Ubuntu 三平台；锁定依赖；发布前干净环境/VM；M9 前补齐三平台自动化验证 |
+| Tier 1 平台功能缺口 | 开发期当前平台 + M9 三平台完整验收；三平台构建须在 M9 前补齐；不允许“Windows 通过即发布” |
 | 发布前范围膨胀 | 冻结 v1.0 功能；新需求进入 v1.1 |
 
 ## 13. 完成定义

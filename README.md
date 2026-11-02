@@ -1,0 +1,137 @@
+# ChainNote
+
+[English](README.en.md) | 简体中文
+
+> 项目默认使用中文文档，英文 README 仅作参考。
+
+ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编辑器。
+
+## 当前状态
+
+- **M0 项目基线**：静态 Slint 外壳、质量门禁、本地验证脚本。
+- **M1 文档核心与文件服务**：UTF-8 读取、BOM/换行符处理、脏状态 revision、行列索引、
+  原子保存；当前 Windows 开发机上的 headless 测试全部通过。
+- 三平台 CI 门禁已暂缓（2026-11-02 范围变更）。开发期只在本机运行质量门禁；
+  三平台构建/测试在 M9 前重新评估并补齐，可复用 `scripts/check.sh`。
+
+## 环境要求
+
+通用要求：
+
+- Rust **1.99.1**（由 `rust-toolchain.toml` 固定）
+- `rustfmt` 与 `clippy` 组件（`rustup component add rustfmt clippy`）
+- 可访问 crates.io 的网络，或已配置的 Cargo 镜像/vendor 目录
+
+### Windows 10/11 x64
+
+- Visual Studio Build Tools 2019/2022，安装 **使用 C++ 的桌面开发** 工作负载
+  （MSVC 工具链和 Windows SDK）。
+- 目标三元组为 `x86_64-pc-windows-msvc`。
+
+### macOS 13+
+
+- 安装 Xcode Command Line Tools：`xcode-select --install`。
+- Intel 或 Apple Silicon 上使用对应的 Rust 目标三元组即可。
+
+### Ubuntu 22.04/24.04
+
+安装 Slint 后端需要的系统库：
+
+```bash
+sudo apt-get update
+sudo apt-get install -y \
+  libxkbcommon-dev libxkbcommon-x11-dev \
+  libfontconfig1-dev libfreetype6-dev \
+  libx11-dev libxcb1-dev libxi-dev libxcursor-dev \
+  libxrandr-dev libxinerama-dev \
+  libgl1-mesa-dev libegl1-mesa-dev libwayland-dev \
+  pkg-config
+```
+
+## 构建与运行
+
+```bash
+cargo build
+cargo run
+```
+
+M0 会打开一个静态的 1200×800 窗口（最小 800×600），包含工具栏、源码/预览占位区和状态栏。
+所有控件在 M3 之前都是无行为的视觉占位。
+
+## 测试与质量门禁
+
+在仓库根目录运行：
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-targets
+cargo build --release
+```
+
+M1 相关检查：
+
+```bash
+cargo test --test file_service
+cargo test document
+cargo test --release large_file
+```
+
+使用脚本一次跑完全部门禁：
+
+```powershell
+# Windows PowerShell
+.\scripts\check.ps1
+```
+
+```bash
+# macOS / Linux
+./scripts/check.sh
+```
+
+## 离线或镜像环境
+
+如果无法访问 crates.io，可以在 `~/.cargo/config.toml` 中配置 Cargo 镜像，或使用
+`cargo vendor` 离线构建。Cargo 可能继承失效的系统代理（例如 Git 的
+`http.proxy=localhost:...`）；遇到网络错误时，清除 Cargo 代理设置或显式指定可用代理。
+本地镜像配置不要提交到仓库。
+
+## 仓库结构
+
+```text
+build.rs                  slint-build 入口
+ui/app-window.slint       M0 静态应用外壳
+src/main.rs               Slint 窗口启动
+src/lib.rs                无 UI 库入口，供 headless 测试使用
+src/core/                 文档模型、行索引、类型化错误（不依赖文件系统/Slint）
+src/app/file_service.rs   UTF-8 读取、换行/BOM 策略、原子保存
+src/app/platform/fs.rs    平台相关的原子替换
+tests/                    文件服务、文档/文件往返、1 MB 大文件测试
+fixtures/files/           字节精确的 LF/CRLF/BOM/混合换行/非法 UTF-8 夹具
+examples/                 手工验收辅助工具
+doc/                      路标、验收规范、ADR 与证据
+```
+
+## 平台策略
+
+- 开发期的 UI 手工验收在 Windows 上进行。
+- `scripts/check.*` 可在 Windows、macOS、Ubuntu 上运行；CI 暂缓，本地门禁以 Windows 开发机为准。
+- Windows 使用 `MoveFileExW` 原子替换；Unix 使用同目录 `rename` 并同步父目录。
+- 混合换行/孤立 CR 在保存时统一为 LF，这是 M1 的明确行为。
+- v0.1 仅支持 UTF-8；非法 UTF-8 返回带字节偏移的错误，不做 lossy 替换。
+
+## 已知限制（M1）
+
+- 混合换行或孤立 CR 文件保存为 LF。
+- 非 UTF-8 路径以 `PathBuf`/`OsStr` 传递，UI 展示可能 lossy（M3）。
+- v0.1 不保证符号链接的特殊保存语义。
+- 外部文件修改监视、编码选择器和撤销历史不在 M1 范围内（M4/M8/M9）。
+
+## 相关文档
+
+- [路标总表](doc/roadmap.md)
+- [验证与验收规范](doc/verification.md)
+- [M0 证据](doc/evidence/M0/README.md)
+- [M1 文档核心与文件读写](doc/milestones/M1-document-core.md)
+- [M1 证据](doc/evidence/M1/README.md)
+- [ADR-0003 原子保存策略](doc/decisions/ADR-0003-atomic-save.md)

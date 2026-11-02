@@ -1,0 +1,178 @@
+// M0 static application shell.
+//
+// All controls are intentionally non-functional placeholders. Business state
+// and commands are introduced by M3; this file must not become a source of
+// document state.
+
+component ToolbarPlaceholder inherits Rectangle {
+    in property <string> label;
+    width: 58px;
+    height: 26px;
+    border-radius: 4px;
+    background: #d8d8d8;
+
+    Text {
+        text: root.label;
+        color: #777777;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: parent.width;
+        height: parent.height;
+        font-size: 12px;
+    }
+}
+
+component PanePlaceholder inherits Rectangle {
+    in property <string> heading;
+    in property <string> detail;
+
+    background: #ffffff;
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 8px;
+        alignment: start;
+
+        Text {
+            text: root.heading;
+            color: #333333;
+            font-size: 18px;
+            font-weight: 600;
+        }
+
+        Text {
+            text: root.detail;
+            color: #888888;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "ChainNote";
+    preferred-width: 1200px;
+    preferred-height: 800px;
+    min-width: 800px;
+    min-height: 600px;
+    background: #f2f2f2;
+
+    VerticalLayout {
+        // Toolbar: New / Open / Save / Preview switch placeholders.
+        Rectangle {
+            height: 40px;
+            background: #ebebeb;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 6px;
+
+                ToolbarPlaceholder { label: "New"; }
+                ToolbarPlaceholder { label: "Open"; }
+                ToolbarPlaceholder { label: "Save"; }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: transparent;
+                }
+
+                Text {
+                    text: "Preview";
+                    color: #777777;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+
+                Rectangle {
+                    width: 44px;
+                    height: 22px;
+                    border-radius: 11px;
+                    background: #c9c9c9;
+
+                    Rectangle {
+                        x: 3px;
+                        y: 3px;
+                        width: 16px;
+                        height: 16px;
+                        border-radius: 8px;
+                        background: #ffffff;
+                    }
+                }
+            }
+        }
+
+        // Main area: source editor placeholder on the left and Markdown
+        // preview placeholder on the right.
+        HorizontalLayout {
+            PanePlaceholder {
+                horizontal-stretch: 1;
+                heading: "Source editor";
+                detail: "Placeholder. Editing arrives in M3.";
+            }
+
+            Rectangle {
+                width: 1px;
+                background: #d0d0d0;
+            }
+
+            PanePlaceholder {
+                horizontal-stretch: 1;
+                heading: "Markdown preview";
+                detail: "Placeholder. Live preview arrives in M5.";
+            }
+        }
+
+        // Status bar placeholders.
+        Rectangle {
+            height: 26px;
+            background: #ebebeb;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 16px;
+
+                Text {
+                    text: "Ln 1, Col 1";
+                    color: #777777;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: "0 chars";
+                    color: #777777;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: transparent;
+                }
+
+                Text {
+                    text: "UTF-8";
+                    color: #777777;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: "LF";
+                    color: #777777;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: "Saved";
+                    color: #777777;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
