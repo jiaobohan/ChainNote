@@ -3,14 +3,14 @@
 ==> cargo test --all-targets
 
 running 31 tests
-test app::file_service::tests::render_bytes_respects_bom_and_line_ending ... ok
 test app::file_service::tests::newline_detection_matrix ... ok
+test app::file_service::tests::render_bytes_respects_bom_and_line_ending ... ok
 test core::document::tests::line_index_counts_unicode_scalar_values ... ok
 test app::platform::shortcut::tests::primary_is_the_slint_control_modifier ... ok
-test core::document::tests::from_file_preserves_encoding_metadata ... ok
 test core::document::tests::line_index_counts_combining_marks_as_separate_columns ... ok
 test core::document::tests::line_index_empty_text ... ok
 test core::document::tests::line_index_handles_consecutive_and_trailing_newlines ... ok
+test core::document::tests::from_file_preserves_encoding_metadata ... ok
 test core::document::tests::line_index_rejects_non_boundary_offsets ... ok
 test core::document::tests::line_index_trailing_newline_creates_empty_last_line ... ok
 test core::document::tests::line_index_without_trailing_newline_allows_end_position ... ok
@@ -46,20 +46,20 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 running 20 tests
 test cursor_and_selection_status_use_unicode_scalars ... ok
 test new_controller_is_untitled_and_clean ... ok
-test pasted_crlf_is_normalized_to_internal_lf ... ok
+test editing_marks_dirty_and_same_text_does_not_bump_revision ... ok
 test missing_file_error_keeps_current_document ... ok
 test mixed_line_endings_are_labeled_for_the_status_bar ... ok
-test editing_marks_dirty_and_same_text_does_not_bump_revision ... ok
-test open_error_keeps_current_document_and_window_unchanged ... ok
 test new_document_resets_view_and_clears_errors ... ok
+test pasted_crlf_is_normalized_to_internal_lf ... ok
+test open_error_keeps_current_document_and_window_unchanged ... ok
 test open_preserves_line_endings_and_bom_metadata ... ok
 test unsaved_new_open_and_close_decisions ... ok
 test save_failure_keeps_document_dirty_and_path_unchanged ... ok
 test oversized_window_is_recentred_around_the_cursor ... ok
 test rebalance_does_not_discard_a_selection ... ok
+test window_edit_is_mapped_back_without_loss_or_duplication ... ok
 test window_local_and_global_offsets_clamp ... ok
 test window_navigation_uses_overlap_and_stops_at_edges ... ok
-test window_edit_is_mapped_back_without_loss_or_duplication ... ok
 test window_swap_keeps_a_cursor_that_is_inside_the_overlap ... ok
 test save_needs_save_as_when_document_has_no_path ... ok
 test untitled_save_requires_a_path_then_save_as_clears_dirty ... ok
@@ -69,28 +69,28 @@ test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 
 
 running 24 tests
-test invalid_utf8_is_reported_with_byte_offset ... ok
-test reads_bom_fixture_and_strips_only_the_leading_bom ... ok
-test reads_lf_fixture ... ok
-test reads_mixed_and_lone_cr_as_lf_with_mixed_flag ... ok
 test reads_crlf_fixture ... ok
+test reads_bom_fixture_and_strips_only_the_leading_bom ... ok
+test reads_mixed_and_lone_cr_as_lf_with_mixed_flag ... ok
+test invalid_utf8_is_reported_with_byte_offset ... ok
+test reads_lf_fixture ... ok
 test reads_empty_no_newline_and_unicode_fixtures ... ok
 test save_document_without_path_returns_no_path_and_keeps_dirty ... ok
 test missing_file_and_directory_are_typed ... ok
 test document_state_is_unchanged_when_save_fails ... ok
-test save_to_directory_fails_and_leaves_no_temporaries ... ok
-test document_and_file_service_round_trip_metadata ... ok
 test atomic_save_replaces_existing_file_without_leaving_temporaries ... ok
+test document_and_file_service_round_trip_metadata ... ok
+test save_to_directory_fails_and_leaves_no_temporaries ... ok
 test save_document_as_failure_keeps_old_path_and_bytes ... ok
 test save_document_failure_keeps_path_and_dirty_state ... ok
-test save_with_missing_parent_fails_without_creating_directories ... ok
 test unicode_file_name_keeps_path_as_os_string ... ok
+test save_with_missing_parent_fails_without_creating_directories ... ok
 test save_to_read_only_file_fails_and_keeps_original_bytes ... ok
+test mixed_and_lone_cr_files_are_saved_as_lf ... ok
 test save_document_as_updates_path_only_on_success ... ok
 test save_document_clears_mixed_line_ending_flag ... ok
-test mixed_and_lone_cr_files_are_saved_as_lf ... ok
-test save_document_writes_current_path_and_marks_clean ... ok
 test unicode_and_space_paths_round_trip ... ok
+test save_document_writes_current_path_and_marks_clean ... ok
 test round_trip_preserves_bytes_for_single_style_files ... ok
 test repeated_saves_do_not_leave_temporaries ... ok
 

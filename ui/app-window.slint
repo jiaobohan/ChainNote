@@ -221,6 +221,9 @@ export component AppWindow inherits Window {
 
                     editor := TextInput {
                         width: scroll.visible-width;
+                        // Native PageUp/PageDown use page-height; TextInput's
+                        // default is 0, which makes those keys no-ops.
+                        page-height: scroll.visible-height;
                         enabled: !root.unsaved-visible;
                         text <=> root.editor-text;
                         single-line: false;

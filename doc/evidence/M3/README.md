@@ -38,6 +38,7 @@
 | [`notice-next.png`](notice-next.png) | 点击“下一窗”后窗口 481–980 |
 | [`notice-prev.png`](notice-prev.png) | 点击“上一窗”后回到窗口 1–500 |
 | [`window-select.png`](window-select.png) | 1 MB 下 Ctrl+A 仅选择当前 500 行窗口 |
+| [`pagedown.png`](pagedown.png) | PageDown 后光标移动到下一屏（Ln 33） |
 | [`paste-1000-lines.png`](paste-1000-lines.png) | 粘贴 1000 行后自动重定位窗口，光标在 Ln 1001 |
 | [`window-800x600.png`](window-800x600.png) | 800×600 最小窗口下的工具栏/提示条/状态栏 |
 | [`window-150pct.png`](window-150pct.png) | `SLINT_SCALE_FACTOR=1.5` 布局 |
