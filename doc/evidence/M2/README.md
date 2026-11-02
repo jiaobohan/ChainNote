@@ -1,6 +1,6 @@
 # M2 证据：渲染技术验证与架构决策
 
-- 状态：**进行中**（原型、截图、性能数据、ADR 草案完成；IME/跨 token 选择/真实延迟待人工验收）
+- 状态：**待验收**（原型与证据完成；ADR-0001 已选定窗口化原生编辑器，M3 解阻；IME/跨 token 选择/链接点击仍待人工）
 - 日期：2026-11-02
 - 平台：Windows 11 Pro 10.0.26100 x64，AMD Ryzen 5 7500F，32 GB RAM，SSD
 - 工具链：rustc/cargo 1.99.1，Slint 1.18.1，pulldown-cmark 0.13.6（仅 dev-dependency）
@@ -12,6 +12,7 @@
 | 源码编辑器原型 | `examples/spike_source_editor.rs` |
 | `TextInput` 偏移探针 | `examples/spike_text_input_offsets.rs` |
 | Markdown 预览原型 | `examples/spike_markdown_preview.rs` |
+| 窗口化编辑器原型 | `examples/spike_windowed_editor.rs` |
 | 固定夹具 | `spikes/fixtures/kitchen-sink.md` |
 | 截图脚本 | `spikes/capture-window.ps1` |
 | ADR G1 | [`../decisions/ADR-0001-source-editor.md`](../decisions/ADR-0001-source-editor.md) |
@@ -21,7 +22,11 @@
 
 - `source-editor.png`：10,000 行 `TextEdit` + 5 色 `StyledText` token 演示；
 - `source-editor-end.png`：`Ctrl+End` 后第 9999 行可见；
+- `source-editor-150pct.png`：`SLINT_SCALE_FACTOR=1.5` 下的布局；
+- `source-editor-800x600.png`：800×600 时隐藏右侧 token 面板，编辑器保持可用；
+- `preview-800x600.png`：800×600 预览；超长 URL/英文单词会横向溢出；
 - `textinput-offsets.png`：`TextInput` 光标/锚点字节偏移（35 / 35）；
+- `windowed-editor-500.png`：10,000 行文档 + 500 行编辑窗口；
 - `preview-kitchen-sink.png`：默认窗口预览；
 - `preview-kitchen-sink-tall.png`：高窗口，覆盖表格/图片占位/原始 HTML；
 - `preview-1mb.png`：1 MB 压力样本。
@@ -67,7 +72,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File spikes/capture-window.ps1 \
 
 | 样本 | 加载/解析 | 内存 | 备注 |
 | --- | --- | --- | --- |
-| 源码 10k 行 / 1.03 MB | `set_text` 0.84–1.14 ms | 201.2 MB | 编辑回调 5–13 µs；10k 行 |
+| 源码 10k 行 / 1.03 MB | `set_text` 0.84–1.14 ms；**每键约 93 ms CPU** | 201.2 MB | 输入卡顿，M3 架构需重评 |
 | 预览 kitchen-sink | parse 0.1–0.5 ms | 79.4 MB | 29 块 |
 | 预览 100 KB / 686 块 | parse 1.31 ms + build 1.42 ms | 91.4 MB | 小文档基准 |
 | 预览 256 KB / 1,743 块 | parse 3.36 ms + build 3.52 ms | 112.4 MB | 超出 100 MB 目标 |
@@ -82,21 +87,42 @@ powershell -NoProfile -ExecutionPolicy Bypass -File spikes/capture-window.ps1 \
 | 空载 | 74.2 MB | ≤100 MB | ✅ |
 | ≤100 KB 预览 | 91.4 MB | ≤100 MB | ✅（余量约 9 MB） |
 | 256 KB 预览 | 112.4 MB | ≤100 MB | ❌ 超出 12.4%，M5 虚拟化后复测 |
-| 1 MB / 10k 行源码 | 205.7–206 MB | ≤200 MB | ❌ 超出约 3%，M3/M9 优化 |
+| 1 MB / 10k 行源码 | 205.7–206 MB | ≤200 MB | ❌ 超出约 3%，M3 窗口化后复测 |
 | 1 MB 预览 | 211.5–212 MB | ≤200 MB | ❌ 超出约 6%，M5 虚拟化 |
 | 20k 行 / 10 MB | 未测 | ≤200/300 MB | 待 M9 基准 |
 
 注：上表是 release、启动 8 s 后的工作集（非峰值）；正式验收按
 `verification.md` 7.1 使用峰值并至少 3 次取中位数/最大值。
 
-## 5. 待人工验收（M2 转 accepted 前必须完成）
+输入延迟（release，20 键）：300/500/750/1k/2k/10k 行窗口分别约
+20.3/25.0/37.5/42.0/77.3/93.0 ms CPU/键；窗口化原型（全文 10k、500 行窗口）
+实测 18.0 ms/键、1,000 行窗口 39.8 ms/键，正文回写全文约 131–194 µs。
+M3 采用约 500 行窗口作为起点。
 
-1. 微软拼音输入：组合输入、候选窗跟随、提交/取消后文本与光标正确；
-2. 跨 token/跨行拖拽选择、复制/粘贴、全选；
-3. 真实按键到屏幕更新延迟（1 MB 文档，目测或录屏）；
-4. 鼠标滚轮滚动到中部/末尾，窗口 800×600 与 150% 缩放不重叠；
-5. 预览链接点击确认流程（不自动打开）；
-6. 录制上述过程并归档到本目录。
+## 5. 人工验收结果与待办
+
+已确认：
+
+- 窗口拖动/最大化最初不可用：spike 缺少 `min-width/min-height`，Slint 判定窗口不可调整；
+  加入 800×600 最小尺寸后 Win32 `WS_THICKFRAME/MAXIMIZEBOX` 恢复，800×600 与
+  `SLINT_SCALE_FACTOR=1.5` 布局正常（`source-editor-800x600.png`、`source-editor-150pct.png`）；
+- 1 MB / 10k 行全文输入明显卡顿：20 次按键约 1.86 s CPU（约 93 ms/键），
+  2k 行约 77 ms/键；`--no-wrap`、`--no-status` 无改善；
+- 窗口化原型（10k 全文 + 500 行窗口）release 实测 `key→edited` 16.7–18.1 ms、
+  `edited→frame` 2.4–4.8 ms，用户确认输入正常；debug 为 385–390 ms，必须用 release；
+- 文本缩放（Ctrl+滚轮）未实现，不属于 M2 范围；
+- 预览在 800×600 下，超长英文单词/URL 不会强制断词，会横向溢出；属 M5 需要处理的已知限制。
+
+仍待人工：
+
+1. 微软拼音组合输入、候选窗跟随、提交/取消；
+2. 跨 token/跨行拖拽选择（全选/复制已自动化验证）；
+3. 预览链接点击确认流程；
+4. 将上述过程录屏归档。
+
+**决策结果**：全量 `TextEdit`/`TextInput` 的 1 MB 输入不达标（约 93 ms CPU/键）；
+ADR-0001 已接受“窗口化原生编辑器”（约 500 行窗口，500 行实测约 25 ms CPU/键）。
+M3 解阻，待 M2 剩余人工项验收后开始。
 
 完成后：
 

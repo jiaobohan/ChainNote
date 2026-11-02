@@ -28,7 +28,7 @@ ChainNote 是一个本地优先的 Markdown 桌面编辑器：
 | 工程形态 | 单 Cargo package，同时提供 lib 与 bin |
 | 目标平台 | Windows 10/11 x64、macOS 13+、Linux x86_64 |
 
-当前实现状态：M0 静态 Slint 外壳与 M1 文档/文件层已完成本地 Windows 验收；M2 渲染原型与 ADR 草案进行中。
+当前实现状态：M0 静态 Slint 外壳与 M1 文档/文件层已完成本地 Windows 验收；M2 渲染原型待验收，ADR-0001 已定窗口化编辑器。
 CI 门禁**已暂缓**（2026-11-02 范围变更）：开发期只在本机运行质量门禁，三平台验证在 M9 前重新评估并补齐。
 文档默认中文；`README.md` 为中文默认入口，`README.en.md` 为英文参考。
 

@@ -11,8 +11,10 @@ slint::slint! {
 
     export component TextInputOffsetProbe inherits Window {
         title: "ChainNote M2 probe: TextInput offsets";
-        width: 760px;
-        height: 520px;
+        preferred-width: 760px;
+        preferred-height: 520px;
+        min-width: 600px;
+        min-height: 400px;
         in-out property <string> doc-text;
         in property <int> cursor-offset: editor.cursor-position-byte-offset;
         in property <int> anchor-offset: editor.anchor-position-byte-offset;

@@ -14,4 +14,6 @@
 cargo run --example spike_source_editor
 cargo run --example spike_markdown_preview
 cargo run --release --example spike_markdown_preview -- --kb 256
+cargo run --release --example spike_windowed_editor
+cargo run --release --example spike_windowed_editor -- --window 1000
 ```

@@ -38,8 +38,8 @@ slint::slint! {
 
     export component MarkdownPreviewSpike inherits Window {
         title: "ChainNote M2 spike: Markdown preview";
-        width: 1000px;
-        height: root.window-height;
+        preferred-width: 1000px;
+        preferred-height: root.window-height;
         in-out property <length> window-height: 820px;
         in-out property <[PreviewBlock]> blocks;
         in-out property <string> status-line;
@@ -86,6 +86,7 @@ slint::slint! {
                 vertical-stretch: 1;
 
                 ScrollView {
+                    content-width: self.visible-width;
                     VerticalLayout {
                         padding: 18px;
                         spacing: 12px;

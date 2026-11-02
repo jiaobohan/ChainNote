@@ -21,14 +21,17 @@ slint::slint! {
 
     export component SourceEditorSpike inherits Window {
         title: "ChainNote M2 spike: source editor";
-        width: 1200px;
-        height: 800px;
+        preferred-width: 1200px;
+        preferred-height: 800px;
+        min-width: 800px;
+        min-height: 600px;
         in-out property <string> doc-text;
         in-out property <string> status-line;
         in-out property <string> last-key;
         in-out property <int> undo-keys;
         in-out property <int> edit-count;
         in-out property <bool> consume-undo: false;
+        in-out property <bool> wrap-lines: true;
         in property <styled-text> token-demo;
         callback load-document();
         callback edited(string);
@@ -119,6 +122,7 @@ slint::slint! {
                     border-width: 1px;
                     border-color: #d0d7de;
                     width: 320px;
+                    visible: root.width >= 900px;
 
                     VerticalLayout {
                         padding: 8px;
@@ -153,9 +157,11 @@ slint::slint! {
     }
 }
 
-const LARGE_LINE_COUNT: usize = 10_000;
+const DEFAULT_LINE_COUNT: usize = 10_000;
 
 struct EditStats {
+    line_count: Cell<usize>,
+    wrap: Cell<bool>,
     last_len: Cell<usize>,
     edits: Cell<u32>,
     max_callback_micros: Cell<u128>,
@@ -163,8 +169,10 @@ struct EditStats {
 }
 
 impl EditStats {
-    fn new(initial_len: usize) -> Self {
+    fn new(line_count: usize, wrap: bool, initial_len: usize) -> Self {
         Self {
+            line_count: Cell::new(line_count),
+            wrap: Cell::new(wrap),
             last_len: Cell::new(initial_len),
             edits: Cell::new(0),
             max_callback_micros: Cell::new(0),
@@ -173,9 +181,9 @@ impl EditStats {
     }
 }
 
-fn build_large_text() -> String {
-    let mut text = String::with_capacity(LARGE_LINE_COUNT * 110);
-    for i in 0..LARGE_LINE_COUNT {
+fn build_text(line_count: usize) -> String {
+    let mut text = String::with_capacity(line_count * 110);
+    for i in 0..line_count {
         // Roughly 1 MB total: one Markdown line plus a short body line per entry.
         text.push_str(&format!(
             "{i:05} | 第 {i} 行：**粗体**、*斜体*、`code`、[link](https://example.com/{i}) 与中文正文。\n"
@@ -206,27 +214,49 @@ fn token_demo() -> (slint::StyledText, Option<String>) {
 fn main() -> Result<(), slint::PlatformError> {
     let ui = SourceEditorSpike::new()?;
     let weak = ui.as_weak();
-    if std::env::args().any(|argument| argument == "--consume-undo") {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments
+        .iter()
+        .any(|argument| argument == "--consume-undo")
+    {
         ui.set_consume_undo(true);
     }
+    if arguments.iter().any(|argument| argument == "--no-wrap") {
+        ui.set_wrap_lines(false);
+    }
+    let line_count = arguments
+        .windows(2)
+        .find(|pair| pair[0] == "--lines")
+        .and_then(|pair| pair[1].parse::<usize>().ok())
+        .unwrap_or(DEFAULT_LINE_COUNT);
+    let wrap = !arguments.iter().any(|argument| argument == "--no-wrap");
+    let status_updates = !arguments.iter().any(|argument| argument == "--no-status");
 
-    let large_text = build_large_text();
+    let large_text = build_text(line_count);
     let line_count = large_text.lines().count();
     let char_count = large_text.chars().count();
 
     let load_start = Instant::now();
     ui.set_doc_text(large_text.as_str().into());
     let load_ms = load_start.elapsed().as_secs_f64() * 1000.0;
-    let stats = Rc::new(EditStats::new(large_text.len()));
+    let stats = Rc::new(EditStats::new(line_count, wrap, large_text.len()));
 
     ui.set_status_line(
         format!(
-            "loaded {line_count} lines / {char_count} chars ({} bytes); set_text {load_ms:.1} ms; \
-             type to measure edited-callback cost",
+            "loaded {line_count} lines / {char_count} chars ({} bytes), wrap={wrap}; \
+             set_text {load_ms:.1} ms; type to measure edited-callback cost",
             large_text.len()
         )
         .into(),
     );
+
+    if cfg!(debug_assertions) {
+        println!(
+            "[source-spike] WARNING: debug build; performance is not representative. Use `cargo run --release --example spike_source_editor`."
+        );
+        let status = ui.get_status_line();
+        ui.set_status_line(format!("{status} · DEBUG build: use --release").into());
+    }
 
     let (demo, demo_error) = token_demo();
     ui.set_token_demo(demo);
@@ -234,7 +264,7 @@ fn main() -> Result<(), slint::PlatformError> {
         println!("[source-spike] StyledText token demo fell back to plain text: {error}");
     }
     println!(
-        "[source-spike] startup: lines={line_count} chars={char_count} bytes={} set_text_ms={load_ms:.2}",
+        "[source-spike] startup: lines={line_count} chars={char_count} bytes={} wrap={wrap} set_text_ms={load_ms:.2}",
         large_text.len()
     );
 
@@ -242,8 +272,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = weak.clone();
         let stats = stats.clone();
         move || {
-            let text = build_large_text();
-            let lines = text.lines().count();
+            let lines = stats.line_count.get();
+            let wrap = stats.wrap.get();
+            let text = build_text(lines);
             let chars = text.chars().count();
             let bytes = text.len();
             let start = Instant::now();
@@ -257,12 +288,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_edit_count(0);
                 ui.set_status_line(
                     format!(
-                        "reloaded {lines} lines / {chars} chars ({bytes} bytes); set_text {load_ms:.1} ms"
+                        "reloaded {lines} lines / {chars} chars ({bytes} bytes), wrap={wrap}; set_text {load_ms:.1} ms"
                     )
                     .into(),
                 );
                 println!(
-                    "[source-spike] reload: lines={lines} chars={chars} bytes={bytes} set_text_ms={load_ms:.2}"
+                    "[source-spike] reload: lines={lines} chars={chars} bytes={bytes} wrap={wrap} set_text_ms={load_ms:.2}"
                 );
             }
         }
@@ -278,19 +309,21 @@ fn main() -> Result<(), slint::PlatformError> {
             let edits = stats.edits.get() + 1;
             stats.edits.set(edits);
             if let Some(ui) = weak.upgrade() {
-                ui.set_edit_count(edits as i32);
                 let elapsed_micros = started.elapsed().as_micros();
                 if elapsed_micros > stats.max_callback_micros.get() {
                     stats.max_callback_micros.set(elapsed_micros);
                 }
                 let delta = new_len as isize - previous_len as isize;
-                ui.set_status_line(
-                    format!(
-                        "edits={edits} bytes={new_len} last_delta={delta:+} max_callback={} µs",
-                        stats.max_callback_micros.get()
-                    )
-                    .into(),
-                );
+                if status_updates {
+                    ui.set_edit_count(edits as i32);
+                    ui.set_status_line(
+                        format!(
+                            "edits={edits} bytes={new_len} last_delta={delta:+} max_callback={} µs",
+                            stats.max_callback_micros.get()
+                        )
+                        .into(),
+                    );
+                }
                 let printed = stats.printed.get();
                 if printed < 25 && (edits <= 8 || edits.is_multiple_of(10)) {
                     stats.printed.set(printed + 1);

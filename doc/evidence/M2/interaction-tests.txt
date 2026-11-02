@@ -61,5 +61,34 @@ Sample: 10,000 lines / 757,780 chars / 1,077,780 bytes
    Output on screen: cursor_byte_offset=35 anchor_byte_offset=35
    Result: TextInput exposes UTF-8 byte offsets (internal API).
 
+7) Manual scaling / input-lag follow-up
+   - Window resize: initially the spike windows were non-resizable (WS_THICKFRAME=False,
+     MAXIMIZEBOX=False). Root cause: missing min-width/min-height; adding 800x600 (source/
+     preview) and 600x400 (offset probe) restored WS_THICKFRAME/MAXIMIZEBOX=True.
+     After the fix, 1216x839 -> 800x600 works via window drag/SetWindowPos.
+     Source spike hides the right token panel below 900 px (by design); editor stays usable.
+     Preview at 800x600 clips very long URLs/unbreakable English words horizontally.
+   - 150% scaling: SLINT_SCALE_FACTOR=1.5 captured 1816x1239; no overlap/clipping.
+   - Text zoom (Ctrl+wheel): not implemented in the spike (not part of M2).
+   - 1 MB / 10k-line typing: lag confirmed. 20 keys cost ~1.86 s CPU (~93 ms/key);
+     2k lines ~77 ms/key, 5k ~95 ms/key. --no-wrap and --no-status do not improve
+     it; full-document TextEdit layout is the bottleneck. See performance.txt F.
+     300/500/750-line windows cost ~20/25/37.5 ms per key.
+   Result: M2-AC4 input-latency data recorded; full-text 1 MB does not meet M3-AC11.
+   ADR-0001 accepted the windowed editor (about 500 lines per window); M3 unblocked.
+
+8) Windowed editor prototype (examples/spike_windowed_editor.rs)
+   Command: cargo run --release --example spike_windowed_editor
+   Full document: 10,000 lines; Slint window: 500 lines (52,779 chars).
+   Window load: set_text 0.06-0.10 ms.
+   Typing release: 20 keys, 50 ms interval -> 18.0 ms CPU/key (1,000-line window: 39.8 ms).
+   Latency trace (release, user-confirmed 2026-11-02):
+   key_to_edited 16.7-18.1 ms, edited_to_frame 2.4-4.8 ms.
+   Latency trace (debug): key_to_edited 385-390 ms, edited_to_frame 21-25 ms
+   (the reported ~0.5 s delay was a debug build; use --release).
+   Edit apply: window text mapped back to full document in 131-194 us; total_lines stayed 10000.
+   Limitation: previous/next/jump buttons only; seamless scroll-boundary swap, cross-window
+   selection and undo are M3 work.
+
 Not verified here (manual): Microsoft Pinyin IME composition/candidate window,
-drag selection across tokens, key-to-screen latency, 150% scaling.
+drag selection across tokens, key-to-screen latency, link click.

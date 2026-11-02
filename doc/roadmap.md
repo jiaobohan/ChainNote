@@ -8,21 +8,19 @@
 
 ## 1. 路标总表
 
-| ID | 路标 | 可独立验证的结果 | 依赖 | 规模（单人日，含测试） | 发布切片 | 状态 |
-| --- | --- | --- | --- | --- | --- | --- |
-| M0 | [项目基线与可运行窗口](milestones/M0-project-baseline.md) | `cargo run` 打开 Slint 窗口；fmt/clippy/test/release 门禁通过（三平台构建暂缓至 M9 前） | 无 | 3–4 | v0.1 | 已完成 |
-| M1 | [文档核心与文件读写](milestones/M1-document-core.md) | 无 UI 的文档模型与文件服务；编码/换行/原子保存测试通过（本机；三平台运行暂缓） | M0 | 4–6 | v0.1 | 已完成 |
-| M2 | [渲染技术验证与架构决策](milestones/M2-rendering-spike.md) | 当前平台源码编辑与 Markdown 预览原型；两份 ADR 被接受 | M0 | 3–5 | v0.1 决策门 | 进行中 |
-| M3 | [单文档编辑器外壳](milestones/M3-editor-shell.md) | 可打开、编辑、保存、关闭保护的单文档应用 | M1, M2 | 5–8 | v0.1 | 未开始 |
-| M4 | [编辑命令层](milestones/M4-editing-commands.md) | 撤销/重做、查找/替换；核心与控制器测试通过 | M1, M3 | 5–8 | v0.1 | 未开始 |
-| M5 | [Markdown 解析与实时预览](milestones/M5-markdown-preview.md) | CommonMark/GFM 子集解析 + 分栏实时预览 | M2, M3 | 6–10 | v0.1 | 未开始 |
-| M6 | [Markdown 源码语法高亮](milestones/M6-syntax-highlighting.md) | 增量高亮，编辑体验不退化；性能达标 | M2, M3, M5 | 8–12 | v0.2 | 未开始 |
-| M7 | [导航与写作辅助](milestones/M7-navigation-formatting.md) | 大纲跳转、格式化快捷键、字数统计 | M5, M6 | 4–6 | v0.2 | 未开始 |
-| M8 | [多标签与会话恢复](milestones/M8-tabs-session.md) | 多标签、最近文件、会话/崩溃恢复 | M4, M7 | 6–9 | v1.0 | 未开始 |
-| M9 | [性能、可靠性与发布](milestones/M9-release-hardening.md) | 基准达标、Windows/macOS/Linux 发布包、三平台干净环境验收 | M8（及 M6） | 8–12 | v1.0 | 未开始 |
+| ID | 路标 | 可独立验证的结果 | 依赖 | 发布切片 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| M0 | [项目基线与可运行窗口](milestones/M0-project-baseline.md) | `cargo run` 打开 Slint 窗口；fmt/clippy/test/release 门禁通过（三平台构建暂缓至 M9 前） | 无 | v0.1 | 已完成 |
+| M1 | [文档核心与文件读写](milestones/M1-document-core.md) | 无 UI 的文档模型与文件服务；编码/换行/原子保存测试通过（本机；三平台运行暂缓） | M0 | v0.1 | 已完成 |
+| M2 | [渲染技术验证与架构决策](milestones/M2-rendering-spike.md) | 当前平台源码编辑与 Markdown 预览原型；两份 ADR 被接受 | M0 | v0.1 决策门 | 待验收 |
+| M3 | [单文档编辑器外壳](milestones/M3-editor-shell.md) | 可打开、编辑、保存、关闭保护的单文档应用 | M1, M2 | v0.1 | 未开始 |
+| M4 | [编辑命令层](milestones/M4-editing-commands.md) | 撤销/重做、查找/替换；核心与控制器测试通过 | M1, M3 | v0.1 | 未开始 |
+| M5 | [Markdown 解析与实时预览](milestones/M5-markdown-preview.md) | CommonMark/GFM 子集解析 + 分栏实时预览 | M2, M3 | v0.1 | 未开始 |
+| M6 | [Markdown 源码语法高亮](milestones/M6-syntax-highlighting.md) | 增量高亮，编辑体验不退化；性能达标 | M2, M3, M5 | v0.2 | 未开始 |
+| M7 | [导航与写作辅助](milestones/M7-navigation-formatting.md) | 大纲跳转、格式化快捷键、字数统计 | M5, M6 | v0.2 | 未开始 |
+| M8 | [多标签与会话恢复](milestones/M8-tabs-session.md) | 多标签、最近文件、会话/崩溃恢复 | M4, M7 | v1.0 | 未开始 |
+| M9 | [性能、可靠性与发布](milestones/M9-release-hardening.md) | 基准达标、Windows/macOS/Linux 发布包、三平台干净环境验收 | M8（及 M6） | v1.0 | 未开始 |
 
-> 规模是粗略估计，用于排序和拆分，不是承诺；遇到 M2 决策变化时重新估算。
->
 > M7 的大纲/格式化不依赖语法着色；若 M6 因 G5 降级，M7 可在 M3 编辑器上先行实现，但需重新验证选区/IME/滚动。
 >
 > 跨平台仍是 v0.1 起的持续要求，但三平台 CI 门禁已按 2026-11-02 的范围变更**暂缓**：开发期只在本机（Windows 11 x64）运行 fmt/clippy/test/release；三平台构建、headless 测试与发布验收在 M9 前重新评估（恢复 CI 或改为手工/VM 流程）。平台矩阵见 `README.md` 3.5，变更记录见第 6 节。
@@ -30,6 +28,10 @@
 > 内存目标是硬门禁：空载/≤256 KB 预览 ≤100 MB；1 MB/10k–20k 行 ≤200 MB；10 MB ≤300 MB；
 > 口径见 `verification.md` 7.1。M2 基线为空载 74 MB、1 MB 源码 206 MB、1 MB 预览 212 MB，
 > M3/M5/M9 必须通过视口化/块级虚拟化达标。超出 20k 行或 10 MB 不承诺固定上限。
+>
+> **M2 决策已定（2026-11-02）**：ADR-0001 选定窗口化原生编辑器（约 500 行窗口；
+> 500 行实测约 25 ms CPU/键）。M2 进入“待验收”，只剩人工 IME/跨 token 选择/链接点击；
+> M3 待 M2 验收通过后开始，主要风险是换窗与跨窗选择/撤销。
 
 ## 2. 依赖图
 
@@ -138,4 +140,5 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   空载/小文档达标，1 MB 源码/预览仍超出 200 MB，待 M3/M5/M9 优化；
 - 跨平台矩阵：Tier 1 已定义（Windows/macOS/Linux）；CI 门禁按 2026-11-02 变更暂缓；
 - 验证节奏：开发期只在本机（Windows）运行门禁和手工验收；三平台验证在 M9 前重新评估/补齐；
-- 下一步：完成 M2 人工 IME/跨 token 选择/延迟验收，接受或修订 ADR-0001/0002，再进入 M3。
+- 下一步：完成 M2 人工 IME/跨 token 选择/链接点击验收；通过后开始 M3 的
+  窗口化编辑器（约 500 行窗口、换窗、全局偏移映射）。

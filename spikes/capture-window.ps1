@@ -7,7 +7,9 @@ param(
     [string[]]$Arguments = @(),
     [int]$WaitSeconds = 6,
     [double]$SettleSeconds = 1.5,
-    [string]$KeysToSend = ""
+    [string]$KeysToSend = "",
+    [int]$Width = 0,
+    [int]$Height = 0
 )
 
 $ErrorActionPreference = "Stop"
@@ -39,6 +41,9 @@ public static class WindowCaptureNative {
 
     [DllImport("user32.dll")]
     public static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
 }
 "@
 
@@ -88,6 +93,12 @@ try {
 
     [void][WindowCaptureNative]::SetForegroundWindow($handle)
     Start-Sleep -Milliseconds ([int]($SettleSeconds * 1000))
+    if ($Width -gt 0 -and $Height -gt 0) {
+        [void][WindowCaptureNative]::SetWindowPos(
+            $handle, [IntPtr]::Zero, 0, 0, $Width, $Height, 0x0002 -bor 0x0004
+        )
+        Start-Sleep -Milliseconds 800
+    }
     if ($KeysToSend -ne "") {
         Add-Type -AssemblyName System.Windows.Forms
         [System.Windows.Forms.SendKeys]::SendWait($KeysToSend)
