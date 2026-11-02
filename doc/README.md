@@ -90,7 +90,7 @@ MVP **不要求**：
 - 常用 Markdown 格式化快捷键；
 - 字数/阅读时间等写作辅助。
 
-### 3.3 v1.0（M8–M9）
+### 3.3 v1.0（M8–M9，含 M8.5）
 
 - 多标签、最近文件、会话恢复、崩溃恢复；
 - 主题、字体、换行等设置；
@@ -245,6 +245,7 @@ Slint 输入事件
 | [M6](milestones/M6-syntax-highlighting.md) | Markdown 源码语法高亮 | 增量词法分析 + 着色编辑 | v0.2 |
 | [M7](milestones/M7-navigation-formatting.md) | 导航与写作辅助 | 大纲、跳转、格式化快捷键 | v0.2 |
 | [M8](milestones/M8-tabs-session.md) | 多标签与会话恢复 | 多文档、最近文件、恢复 | v1.0 |
+| [M8.5](milestones/M8.5-ui-polish.md) | UI 打磨与鼠标光标 | 设计 token、组件状态、光标语义 | v1.0 |
 | [M9](milestones/M9-release-hardening.md) | 性能、可靠性与发布 | 设置、打包、基准、发布 | v1.0 |
 
 详细依赖、发布切片和状态见 [roadmap.md](roadmap.md)；具体实施顺序与每步任务见 [implementation-steps.md](implementation-steps.md)。
@@ -268,7 +269,8 @@ graph TD
     M6 --> M7
     M4 --> M8[M8 多标签/会话]
     M7 --> M8
-    M8 --> M9[M9 发布加固]
+    M8 --> M8_5[M8.5 UI 打磨/光标]
+    M8_5 --> M9[M9 发布加固]
     M6 --> M9
 ```
 
