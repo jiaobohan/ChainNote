@@ -725,7 +725,9 @@ fn apply_search_query(ui: &AppWindow, shared: &Shared) {
         ui.get_search_case_sensitive(),
         ui.get_search_whole_word(),
     );
-    if !needle.is_empty() && status.total > 0 {
+    if needle.is_empty() || status.total > 0 {
+        // Reload when a match was selected, or when a cleared query collapsed
+        // the previous match selection.
         load_window_with_focus(ui, shared, ScrollTarget::Caret, false);
     } else {
         refresh_status(ui, &shared.controller.borrow());

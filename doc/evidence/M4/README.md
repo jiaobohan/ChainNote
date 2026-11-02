@@ -5,8 +5,8 @@
 - 平台：Windows 11 Pro 10.0.26100 x64，AMD Ryzen 5 7500F，32 GB RAM，SSD
 - 工具链：rustc/cargo 1.99.1，Slint 1.18.1，`regex 1.13.1`
 - 质量门禁：`scripts/check.ps1` 全部通过，见 [`quality-gate.txt`](quality-gate.txt)
-- 自动化测试：lib 55 + editing_commands 17 + editor_controller 20 + file_service 24 +
-  large_file 1 = **117 passed**；`search_performance` 1 个 ignored 基准单独运行
+- 自动化测试：lib 55 + editing_commands 19 + editor_controller 20 + file_service 24 +
+  large_file 1 = **119 passed**；`search_performance` 1 个 ignored 基准单独运行
 
 ## 1. 产物索引
 
@@ -19,6 +19,7 @@
 | [`replace-all.png`](replace-all.png) | 全部替换两处 `line→X`，计数 `0/0`，单事务可撤销 |
 | [`replace-all-undo.png`](replace-all-undo.png) | 全部替换后 `Primary+Z` 一次恢复两处，选中原第一个匹配 |
 | [`f3-next.png`](f3-next.png) | F3 从 `1/2` 前进到 `2/2` 并滚动到第二个匹配 |
+| [`clear-search-selection.png`](clear-search-selection.png) | 清空查找内容后 `0/0`、编辑器不再残留匹配选区（Sel 0） |
 | [`typing-merge-undo.png`](typing-merge-undo.png) | 输入 `abc` 后 `Primary+Z` 一次清空整个连续输入 |
 | [`typing-merge-redo.png`](typing-merge-redo.png) | `Primary+Y` 恢复 `abc`，光标 `Ln 1, Col 4` |
 | [`search-1mb.png`](search-1mb.png) | 1 MB / 29,740 行文档查找 `needle`：`1/29739`，窗口化提示正常 |
@@ -49,7 +50,8 @@ cargo test --release large_file
 - `src/core/editor_window.rs`：窗口文本 diff 的全局范围、行数、UTF-8 边界、无变化。
 - `tests/editing_commands.rs`：连续输入单次撤销、粘贴独立、保存点、redo 截断、打开/新建
   清空历史、查找选项/循环、Unicode 查找、替换当前/全部、替换后不重复、1 MB 窗口定位、
-  轻量属性测试（`replace_all` 与 `str::replace` 交叉验证）。
+  清空查询清除残留选区、空查询不破坏已有选区、轻量属性测试
+  （`replace_all` 与 `str::replace` 交叉验证）。
 - `tests/search_performance.rs`：1 MB release 搜索基准（ignored，手动运行）。
 
 ## 3. 手工冒烟结果
@@ -73,10 +75,10 @@ cargo test --release large_file
 release，Windows 11 x64：
 
 ```text
-search_1mb: bytes=1000016 lines=29739 matches=29739 elapsed_ms=0.788
+search_1mb: bytes=1000016 lines=29739 matches=29739 elapsed_ms=0.752
 ```
 
-- `find_all` 1 MB 字面量搜索 **0.79–1.0 ms**，满足 M4-AC9 <200 ms；
+- `find_all` 1 MB 字面量搜索 **0.75–1.0 ms**，满足 M4-AC9 <200 ms；
 - 1 MB UI 查找计数 `1/29739`，窗口化编辑区仍只加载 500 行；
 - 查找栏打开时每次文档编辑会重算匹配；未做 100–150 ms 防抖，M9 可评估。
 

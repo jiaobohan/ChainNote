@@ -330,3 +330,31 @@ fn replace_all_cross_checks_with_the_standard_library() {
         }
     }
 }
+
+#[test]
+fn clearing_the_search_query_removes_the_stale_match_selection() {
+    let mut controller = EditorController::new();
+    assert!(controller.on_text_edited("你好世界".to_owned()));
+    controller.update_cursor(0, 0);
+
+    let status = controller.set_search_query("你好".to_owned(), true, false);
+    assert_eq!((status.current, status.total), (1, 1));
+    assert_eq!(controller.selection(), 0..6);
+
+    let status = controller.set_search_query(String::new(), true, false);
+    assert_eq!((status.current, status.total), (0, 0));
+    assert_eq!(controller.selection(), 6..6);
+    assert_eq!(controller.document().text(), "你好世界");
+}
+
+#[test]
+fn opening_an_empty_search_does_not_clear_an_existing_editor_selection() {
+    let mut controller = EditorController::new();
+    assert!(controller.on_text_edited("abc".to_owned()));
+    controller.update_cursor(3, 0);
+    assert_eq!(controller.selection(), 0..3);
+
+    let status = controller.set_search_query(String::new(), true, false);
+    assert_eq!((status.current, status.total), (0, 0));
+    assert_eq!(controller.selection(), 0..3);
+}

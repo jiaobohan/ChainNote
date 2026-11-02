@@ -486,6 +486,16 @@ impl EditorController {
             case_sensitive,
             whole_word,
         };
+        if query.is_empty() {
+            // Clearing an active query must drop the stale match highlight. If
+            // the bar was opened with an empty query, keep the editor selection.
+            let had_query = !self.search.query().is_empty();
+            self.search.clear();
+            if had_query {
+                self.anchor = self.cursor;
+            }
+            return self.search.status();
+        }
         let status = self
             .search
             .set_query(self.document.text(), query, self.cursor);

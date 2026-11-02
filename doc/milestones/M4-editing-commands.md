@@ -10,7 +10,7 @@
 
 > **实现记录（2026-11-02）**：`core::history` 事务历史、`core::search` 字面量搜索/替换、
 > 控制器集成、Undo/Redo 工具栏与 Find/Replace 查找栏已实现；`Primary+Z/Y/F/H`、
-> F3/Shift+F3、Esc 已接入。Windows 冒烟、117 个自动化测试与 1 MB 搜索性能记录见
+> F3/Shift+F3、Esc 已接入。Windows 冒烟、119 个自动化测试与 1 MB 搜索性能记录见
 > [../evidence/M4/README.md](../evidence/M4/README.md)。当前为“待验收”，等待最终人工复核。
 
 ## 1. 目标
@@ -289,7 +289,7 @@ SearchQuery {
 - [x] 历史与搜索核心有单元测试和轻量属性测试（`replace_all` 与 `str::replace` 交叉验证）；
 - [x] 控制器测试覆盖保存点、三种未保存决策与查找状态；
 - [x] `Primary+Z` 行为唯一且文档化（ADR-0001 6.1）；
-- [x] 1 MB 性能记录（release，Windows 11 x64：0.79 ms）；
+- [x] 1 MB 性能记录（release，Windows 11 x64：0.75 ms）；
 - [x] 当前平台（Windows）冒烟通过；
 - [x] 手工脚本留证；
 - [x] roadmap 状态更新为“待验收”。
@@ -336,7 +336,7 @@ SearchQuery {
 - 单字符粘贴与键入无法区分，可能并入相邻 Typing 事务；多字符粘贴不合并。
 - 整词使用 Unicode `\b`，CJK 字符视为词字符：`你好` 不会以整词匹配 `你好世界`；
   以非词字符开头/结尾的 needle 按 `\b` 语义处理。
-- 查找栏打开时文档编辑会即时重算匹配；1 MB `find_all` 实测 0.8 ms，但界面计数
+- 查找栏打开时文档编辑会即时重算匹配；1 MB `find_all` 实测 0.75 ms，但界面计数
   仍随每次编辑刷新，M9 可评估防抖。
 - 焦点在查找/替换输入框时 `Primary+Z` 撤销输入框文本；焦点回到编辑器后撤销文档。
   这是单历史边界，不是双文档历史。
