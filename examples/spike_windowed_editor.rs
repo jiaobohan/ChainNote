@@ -1,8 +1,10 @@
 //! M2 follow-up spike: windowed native editor (ADR-0001 option 1).
 //!
 //! The controller owns the full document, while Slint only ever sees a window of
-//! about 500 lines. This validates that keeping the native `TextEdit` editing
-//! experience while limiting the laid-out text removes the 1 MB input lag.
+//! about 500 lines. This validates a `TextInput` + `ScrollView` wrapper with a
+//! fixed line height (a CJK-capable font and `line-height-factor`), which avoids
+//! the per-line height jitter seen when Chinese/full-width glyphs trigger a
+//! fallback font in `TextEdit`.
 //!
 //! This spike uses explicit previous/next/jump buttons instead of seamless
 //! scroll-boundary swapping. Seamless swapping, cross-window selection and
@@ -13,7 +15,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 slint::slint! {
-    import { Button, CheckBox, TextEdit } from "std-widgets.slint";
+    import { Button, CheckBox, ScrollView } from "std-widgets.slint";
 
     export component WindowedEditorSpike inherits Window {
         title: "ChainNote M2 spike: windowed editor";
@@ -56,6 +58,9 @@ slint::slint! {
                 }
                 Text {
                     text: root.range-label;
+                    height: 24px;
+                    overflow: elide;
+                    wrap: TextWrap.no-wrap;
                     vertical-alignment: center;
                     font-size: 13px;
                     color: #555555;
@@ -74,22 +79,39 @@ slint::slint! {
                     padding: 8px;
                     spacing: 6px;
                     Text {
-                        text: "Controller owns 10,000 lines; TextEdit only lays out the current window.";
+                        text: "Controller owns 10,000 lines; the editor only lays out the current window.";
                         font-size: 12px;
                         color: #57606a;
                     }
-                    TextEdit {
-                        text <=> root.window-text;
-                        wrap: root.wrap-lines ? TextWrap.word-wrap : TextWrap.no-wrap;
-                        font-family: "Cascadia Mono";
-                        font-size: 14px;
+                    scroll := ScrollView {
                         vertical-stretch: 1;
-                        edited(text) => { root.edited(text); }
-                        key-pressed(event) => {
-                            if (event.text != "") {
-                                root.key-seen(event.text);
+                        content-width: root.wrap-lines
+                            ? scroll.visible-width
+                            : max(scroll.visible-width, editor.preferred-width);
+                        editor := TextInput {
+                            width: root.wrap-lines
+                                ? scroll.visible-width
+                                : max(scroll.visible-width, editor.preferred-width);
+                            text <=> root.window-text;
+                            single-line: false;
+                            wrap: root.wrap-lines ? TextWrap.word-wrap : TextWrap.no-wrap;
+                            font-family: "Noto Sans SC";
+                            font-size: 14px;
+                            line-height-factor: 1.25;
+                            edited => { root.edited(editor.text); }
+                            key-pressed(event) => {
+                                if (event.text != "") {
+                                    root.key-seen(event.text);
+                                }
+                                reject
                             }
-                            reject
+                            cursor-position-changed(cpos) => {
+                                if (cpos.y + scroll.content-y < 0px) {
+                                    scroll.content-y = min(0px, -cpos.y);
+                                } else if (cpos.y + scroll.content-y > scroll.visible-height - 24px) {
+                                    scroll.content-y = min(0px, scroll.visible-height - cpos.y - 24px);
+                                }
+                            }
                         }
                     }
                 }
@@ -97,10 +119,17 @@ slint::slint! {
 
             Text {
                 text: root.status-line;
+                height: 24px;
+                overflow: elide;
+                wrap: TextWrap.no-wrap;
+                vertical-alignment: center;
                 font-size: 12px;
                 color: #24292f;
-                wrap: TextWrap.word-wrap;
             }
+        }
+
+        init => {
+            editor.focus();
         }
     }
 }

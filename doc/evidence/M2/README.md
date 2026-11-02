@@ -26,7 +26,8 @@
 - `source-editor-800x600.png`：800×600 时隐藏右侧 token 面板，编辑器保持可用；
 - `preview-800x600.png`：800×600 预览；超长 URL/英文单词会横向溢出；
 - `textinput-offsets.png`：`TextInput` 光标/锚点字节偏移（35 / 35）；
-- `windowed-editor-500.png`：10,000 行文档 + 500 行编辑窗口；
+- `windowed-editor-500.png`：TextEdit 版窗口化编辑器（历史对照）；
+- `windowed-editor-textinput.png`：TextInput + ScrollView 版，固定行高/中文字体；
 - `preview-kitchen-sink.png`：默认窗口预览；
 - `preview-kitchen-sink-tall.png`：高窗口，覆盖表格/图片占位/原始 HTML；
 - `preview-1mb.png`：1 MB 压力样本。
@@ -109,7 +110,10 @@ M3 采用约 500 行窗口作为起点。
 - 1 MB / 10k 行全文输入明显卡顿：20 次按键约 1.86 s CPU（约 93 ms/键），
   2k 行约 77 ms/键；`--no-wrap`、`--no-status` 无改善；
 - 窗口化原型（10k 全文 + 500 行窗口）release 实测 `key→edited` 16.7–18.1 ms、
-  `edited→frame` 2.4–4.8 ms，用户确认输入正常；debug 为 385–390 ms，必须用 release；
+  `edited→frame` 2.4–4.8 ms，用户确认输入正常；TextInput 版约 12 ms / 3.6–7.3 ms；
+  debug 为 385–390 ms，必须用 release；
+- 中文/全角标点行抖动：改为 TextInput + `line-height-factor` + CJK 字体，并把
+  顶部范围/底部状态栏固定高度、超长省略，避免布局高度变化；待人工 IME 复核；
 - 文本缩放（Ctrl+滚轮）未实现，不属于 M2 范围；
 - 预览在 800×600 下，超长英文单词/URL 不会强制断词，会横向溢出；属 M5 需要处理的已知限制。
 

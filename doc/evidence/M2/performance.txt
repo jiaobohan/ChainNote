@@ -61,7 +61,8 @@ G. Debug vs release input latency (windowed editor, 500-line window)
 
    build      key_to_edited      edited_to_frame
    debug      385-390 ms         21-25 ms
-   release    16.7-18.1 ms       2.4-4.8 ms (user-confirmed run, 2026-11-02)
+   release    16.7-18.1 ms       2.4-4.8 ms (TextEdit version, user-confirmed)
+   release    12.0 ms            3.6-7.3 ms (TextInput + ScrollView, fixed line height)
 
    The reported "about 0.5 s" delay matches the debug build. Performance and
    acceptance measurements must use --release; the example prints a warning in
