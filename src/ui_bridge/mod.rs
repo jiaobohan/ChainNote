@@ -710,28 +710,61 @@ fn redo(ui: &AppWindow, shared: &Shared) {
 
 fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {
     let was_visible = ui.get_search_visible();
+    if !was_visible {
+        let selected = shared
+            .controller
+            .borrow()
+            .selected_text()
+            .map(str::to_owned);
+        if let Some(selected) = selected {
+            ui.set_search_query(selected.into());
+        }
+    }
     ui.set_search_visible(true);
     ui.set_search_replace_mode(replace_mode);
     if !was_visible {
         apply_search_query(ui, shared);
     }
     ui.invoke_focus_search();
+    if !was_visible {
+        // Showing the find bar changes the editor's layout. Re-apply the
+        // selection after that layout pass; otherwise a prefilled match can be
+        // present in the controller but not painted until the next F3/Enter.
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        Timer::single_shot(Duration::from_millis(0), move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let (cursor, anchor) = {
+                let controller = shared.controller.borrow();
+                (
+                    controller.global_to_window_local(controller.cursor()),
+                    controller.global_to_window_local(controller.anchor()),
+                )
+            };
+            ui.invoke_apply_selection(cursor as i32, anchor as i32);
+            ui.invoke_scroll_to_caret();
+        });
+    }
 }
 
 fn apply_search_query(ui: &AppWindow, shared: &Shared) {
     let needle = ui.get_search_query().to_string();
-    let (status, selection_changed) = {
+    let selection_changed = {
         let mut controller = shared.controller.borrow_mut();
         let before = controller.selection();
-        let status = controller.set_search_query(
+        controller.set_search_query(
             needle.clone(),
             ui.get_search_case_sensitive(),
             ui.get_search_whole_word(),
         );
-        (status, controller.selection() != before)
+        controller.selection() != before
     };
-    if selection_changed || (!needle.is_empty() && status.total > 0) {
-        // Reload when the controller selected a match or collapsed a stale one.
+    if selection_changed {
+        // Reload only when the controller actually moved/collapsed the
+        // selection. When the prefilled match is already selected, reloading
+        // would clear the visible highlight until the next F3.
         load_window_with_focus(ui, shared, ScrollTarget::Caret, false);
     } else {
         refresh_status(ui, &shared.controller.borrow());

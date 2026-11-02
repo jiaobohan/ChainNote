@@ -431,6 +431,18 @@ impl EditorController {
             .map_or(0, |text| text.chars().count())
     }
 
+    /// Text currently selected in the editor, if any.
+    ///
+    /// The find bar uses this as its initial query so opening search with a
+    /// word/phrase selected searches for that text immediately.
+    pub fn selected_text(&self) -> Option<&str> {
+        let range = self.selection();
+        if range.is_empty() {
+            return None;
+        }
+        self.document.text().get(range)
+    }
+
     pub fn line_col(&self) -> LineCol {
         self.document
             .line_index()
@@ -619,7 +631,12 @@ impl EditorController {
 
     fn select_current_search_match(&mut self) {
         if let Some(range) = self.search.current_match() {
-            self.select_search_range(range);
+            // Opening find with the selection already equal to the match must
+            // not normalise/rewrite the user's selection: doing so forces a
+            // reload and can make the highlight disappear until the next F3.
+            if self.selection() != range {
+                self.select_search_range(range);
+            }
         }
     }
 

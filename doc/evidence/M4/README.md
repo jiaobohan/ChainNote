@@ -5,14 +5,16 @@
 - 平台：Windows 11 Pro 10.0.26100 x64，AMD Ryzen 5 7500F，32 GB RAM，SSD
 - 工具链：rustc/cargo 1.99.1，Slint 1.18.1，`regex 1.13.1`
 - 质量门禁：`scripts/check.ps1` 全部通过，见 [`quality-gate.txt`](quality-gate.txt)
-- 自动化测试：lib 55 + editing_commands 23 + editor_controller 20 + file_service 24 +
-  large_file 1 = **123 passed**；`search_performance` 1 个 ignored 基准单独运行
+- 自动化测试：lib 55 + editing_commands 26 + editor_controller 20 + file_service 24 +
+  large_file 1 = **126 passed**；`search_performance` 1 个 ignored 基准单独运行
 
 ## 1. 产物索引
 
 | 产物 | 说明 |
 | --- | --- |
 | [`find-bar.png`](find-bar.png) | `Primary+F` 查找栏：查询 `line`、`1/2` 计数、当前匹配选中 |
+| [`search-selection-prefill.png`](search-selection-prefill.png) | 先选中 `first` 再按 `Primary+F`，查询框自动填入选区并定位到 `1/1` |
+| [`prefill-match-highlight.png`](prefill-match-highlight.png) | 预填 `line`（1/2）后编辑器立即高亮当前匹配，无需再按 Enter |
 | [`replace-bar.png`](replace-bar.png) | `Primary+H` 替换栏：查询框、替换框、替换/全部替换 |
 | [`replace-current.png`](replace-current.png) | 替换当前 `line→LINE`，自动跳到下一个匹配，Undo 可用、脏标记出现 |
 | [`undo-after-replace.png`](undo-after-replace.png) | 关闭查找栏后 `Primary+Z` 一次撤销替换，Redo 可用 |
@@ -52,7 +54,8 @@ cargo test --release large_file
 - `tests/editing_commands.rs`：连续输入单次撤销、粘贴独立、保存点、redo 截断、打开/新建
   清空历史、查找选项/循环、Unicode 查找、替换当前/全部、替换后不重复、1 MB 窗口定位、
   清空查询清除残留选区、切换大小写/整词到无匹配时折叠残留选区、无匹配不破坏
-  用户自有选区、轻量属性测试
+  用户自有选区、打开搜索时用选区文本作为查询、选区与当前匹配一致时保持选区方向、
+  轻量属性测试
   （`replace_all` 与 `str::replace` 交叉验证）。
 - `tests/search_performance.rs`：1 MB release 搜索基准（ignored，手动运行）。
 
@@ -61,6 +64,8 @@ cargo test --release large_file
 | 场景 | 结果 |
 | --- | --- |
 | `Primary+F` 打开查找栏并聚焦、全选查询 | 通过 |
+| 选中文本后 `Primary+F` 默认用选区作为查询 | 通过（`search-selection-prefill.png`） |
+| 预填查询后当前匹配立即高亮，无需按 Enter | 通过（`prefill-match-highlight.png`） |
 | 输入查询实时计数、选中并滚动到匹配 | 通过（`find-bar.png`） |
 | F3 / Shift+F3 循环下一个/上一个 | 通过（`f3-next.png`） |
 | 大小写/整词开关 | 通过（控制器测试 + UI 绑定） |
@@ -77,10 +82,10 @@ cargo test --release large_file
 release，Windows 11 x64：
 
 ```text
-search_1mb: bytes=1000016 lines=29739 matches=29739 elapsed_ms=0.840
+search_1mb: bytes=1000016 lines=29739 matches=29739 elapsed_ms=0.750
 ```
 
-- `find_all` 1 MB 字面量搜索 **0.8–1.0 ms**，满足 M4-AC9 <200 ms；
+- `find_all` 1 MB 字面量搜索 **0.75–1.0 ms**，满足 M4-AC9 <200 ms；
 - 1 MB UI 查找计数 `1/29739`，窗口化编辑区仍只加载 500 行；
 - 查找栏打开时每次文档编辑会重算匹配；未做 100–150 ms 防抖，M9 可评估。
 

@@ -420,3 +420,41 @@ fn clearing_query_preserves_an_unrelated_editor_selection() {
     assert_eq!((status.current, status.total), (0, 0));
     assert_eq!(controller.selection(), 4..6);
 }
+
+#[test]
+fn selected_text_is_available_as_a_search_seed() {
+    let mut controller = EditorController::new();
+    assert!(controller.on_text_edited("你好世界".to_owned()));
+
+    controller.update_cursor(6, 0);
+    assert_eq!(controller.selected_text(), Some("你好"));
+
+    controller.update_cursor(6, 6);
+    assert_eq!(controller.selected_text(), None);
+}
+
+#[test]
+fn search_seeded_from_a_selection_keeps_that_occurrence_current() {
+    let mut controller = EditorController::new();
+    assert!(controller.on_text_edited("foo foo".to_owned()));
+    controller.update_cursor(7, 4);
+    assert_eq!(controller.selected_text(), Some("foo"));
+
+    let status = controller.set_search_query("foo".to_owned(), true, false);
+    assert_eq!((status.current, status.total), (2, 2));
+    assert_eq!(controller.selection(), 4..7);
+}
+
+#[test]
+fn prefill_search_keeps_a_matching_selection_unchanged() {
+    let mut controller = EditorController::new();
+    assert!(controller.on_text_edited("foo foo".to_owned()));
+
+    // Backward selection of the second match: cursor at the start, anchor at
+    // the end. Opening find must not rewrite it to a forward selection.
+    controller.update_cursor(4, 7);
+    let status = controller.set_search_query("foo".to_owned(), true, false);
+    assert_eq!((status.current, status.total), (2, 2));
+    assert_eq!(controller.selection(), 4..7);
+    assert_eq!((controller.cursor(), controller.anchor()), (4, 7));
+}
