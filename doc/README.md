@@ -1,6 +1,6 @@
 # ChainNote 路标文档
 
-> 状态：M0/M1 已完成；M2 待验收（ADR-0001 已定窗口化编辑器）；CI 门禁暂缓
+> 状态：M0–M2 已完成；M3 未开始；CI 门禁暂缓
 >
 > 更新日期：2026-11-02
 >
@@ -24,9 +24,9 @@
 
 M0 与 M1 已完成：M0 提供静态 Slint 外壳与质量门禁脚本，M1 提供无 UI 的文档模型、行索引、UTF-8/换行/BOM 处理和原子保存。本地 Windows 证据见
 [`evidence/M0/`](evidence/M0/README.md) 与 [`evidence/M1/`](evidence/M1/README.md)。
-M2 待验收：两个渲染原型与 `TextInput` 偏移探针已可运行，证据见
-[`evidence/M2/`](evidence/M2/README.md)；ADR-0001 已接受“窗口化原生编辑器”，
-ADR-0002 为 `proposed`，剩余人工 IME/跨 token/链接点击验收。
+M2 已完成：两个渲染原型与 `TextInput` 偏移探针，证据见
+[`evidence/M2/`](evidence/M2/README.md)；ADR-0001 接受“窗口化原生编辑器”，
+ADR-0002 接受“块级布局 + 内联 `StyledText`”。M3 待开始。
 三平台 CI 门禁已按 2026-11-02 的范围变更暂缓，详见 [roadmap.md](roadmap.md) 第 6 节。
 
 ## 2. 产品定义
@@ -303,7 +303,7 @@ M1 与 M2 可以在 M0 完成后并行。M2 是决策门：M3/M5/M6 的具体实
 
 ## 9. 下一步
 
-1. 完成 [M2](milestones/M2-rendering-spike.md) 的人工 IME/跨 token 选择/链接点击验收，接受 `ADR-0002`，然后进入 M3 窗口化编辑器；
+1. 开始 [M3](milestones/M3-editor-shell.md)：`EditorController`、约 500 行窗口的编辑区、全局偏移映射、文件打开/保存与未保存保护；
 2. 确认 3.5 的 Tier 1 平台组合与发布产物（Windows/macOS/Linux）；
 3. 确认 M2 的决策门是否接受“可能降级语法高亮/预览实现”的风险；
 4. M9 前重新评估三平台验证方式（恢复 CI 或手工/VM），并补齐 M0/M1 未跑的三平台证据；

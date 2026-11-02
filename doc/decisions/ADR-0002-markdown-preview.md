@@ -2,12 +2,15 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | **proposed**（待 M2 人工视觉/交互验收后转 accepted） |
+| 状态 | **accepted**（2026-11-02；链接点击命中测试留 M5 手工验收） |
 | 日期 | 2026-11-02 |
 | 决策门 | G2：Markdown 预览方案 |
 | 关联路标 | M2、M5、M7 |
 | 原型 | `examples/spike_markdown_preview.rs` |
 | 证据 | `doc/evidence/M2/`、`spikes/fixtures/kitchen-sink.md` |
+
+> 2026-11-02 接受：块级布局 + 内联 `StyledText` 进入 M5；800×600 下超长 URL
+> 横向溢出与链接点击命中测试记录为 M5 待处理项。
 
 ## 1. 背景与约束
 

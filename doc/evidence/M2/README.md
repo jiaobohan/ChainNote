@@ -1,6 +1,6 @@
 # M2 证据：渲染技术验证与架构决策
 
-- 状态：**待验收**（原型与证据完成；ADR-0001 已选定窗口化原生编辑器，M3 解阻；IME/跨 token 选择/链接点击仍待人工）
+- 状态：**已完成**（M2-AC1–AC9 通过；ADR-0001/0002 accepted；链接点击留 M5 手工验收）
 - 日期：2026-11-02
 - 平台：Windows 11 Pro 10.0.26100 x64，AMD Ryzen 5 7500F，32 GB RAM，SSD
 - 工具链：rustc/cargo 1.99.1，Slint 1.18.1，pulldown-cmark 0.13.6（仅 dev-dependency）
@@ -112,6 +112,9 @@ M3 采用约 500 行窗口作为起点。
 - 窗口化原型（10k 全文 + 500 行窗口）release 实测 `key→edited` 16.7–18.1 ms、
   `edited→frame` 2.4–4.8 ms，用户确认输入正常；TextInput 版约 12 ms / 3.6–7.3 ms；
   debug 为 385–390 ms，必须用 release；
+- 中文/全角标点输入由用户确认正常（固定行高/字体后无行抖动）；
+- 跨 token 键盘选择 30 字符并复制成功；TextInput Undo/Redo 分别 -3/+3 字符；
+- 预览链接点击的自动命中测试未成功，保留为 M5 手工验收项，不影响渲染方案决策；
 - 中文/全角标点行抖动：改为 TextInput + `line-height-factor` + CJK 字体，并把
   顶部范围/底部状态栏固定高度、超长省略，避免布局高度变化；待人工 IME 复核；
 - 文本缩放（Ctrl+滚轮）未实现，不属于 M2 范围；

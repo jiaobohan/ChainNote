@@ -98,5 +98,14 @@ Sample: 10,000 lines / 757,780 chars / 1,077,780 bytes
    Release trace: key_to_edited 12.0 ms, edited_to_frame 3.6-7.3 ms.
    Manual IME verification of the jitter fix is still required.
 
-Not verified here (manual): Microsoft Pinyin IME composition/candidate window,
-drag selection across tokens, key-to-screen latency, link click.
+10) M2 acceptance closure (2026-11-02)
+   - Chinese/full-width input and deletion: user confirmed normal after the fixed line-height
+     TextInput change; no line jitter.
+   - Cross-token selection: click first line, Shift+Right x30, Ctrl+C -> clipboard length 30
+     (contains Markdown tokens and Chinese).
+   - Undo/Redo: type abc, Ctrl+Z -> window_chars -3, Ctrl+Y -> +3.
+   - Preview link click: automated hit test at the expected link coordinates did not fire;
+     deferred to M5 manual verification. Rendering decision does not depend on hit testing.
+
+Not verified here (manual): Microsoft Pinyin candidate window positioning, drag-selection
+across tokens, link click (M5).

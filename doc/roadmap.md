@@ -1,6 +1,6 @@
 # ChainNote 路标总表
 
-> 状态：M0/M1 已完成（Windows 本地验收）；M2 进行中；CI 门禁已暂缓
+> 状态：M0–M2 已完成（Windows 本地验收）；M3 未开始；CI 门禁已暂缓
 >
 > 更新日期：2026-11-02
 
@@ -12,7 +12,7 @@
 | --- | --- | --- | --- | --- | --- |
 | M0 | [项目基线与可运行窗口](milestones/M0-project-baseline.md) | `cargo run` 打开 Slint 窗口；fmt/clippy/test/release 门禁通过（三平台构建暂缓至 M9 前） | 无 | v0.1 | 已完成 |
 | M1 | [文档核心与文件读写](milestones/M1-document-core.md) | 无 UI 的文档模型与文件服务；编码/换行/原子保存测试通过（本机；三平台运行暂缓） | M0 | v0.1 | 已完成 |
-| M2 | [渲染技术验证与架构决策](milestones/M2-rendering-spike.md) | 当前平台源码编辑与 Markdown 预览原型；两份 ADR 被接受 | M0 | v0.1 决策门 | 待验收 |
+| M2 | [渲染技术验证与架构决策](milestones/M2-rendering-spike.md) | 当前平台源码编辑与 Markdown 预览原型；两份 ADR 被接受 | M0 | v0.1 决策门 | 已完成 |
 | M3 | [单文档编辑器外壳](milestones/M3-editor-shell.md) | 可打开、编辑、保存、关闭保护的单文档应用 | M1, M2 | v0.1 | 未开始 |
 | M4 | [编辑命令层](milestones/M4-editing-commands.md) | 撤销/重做、查找/替换；核心与控制器测试通过 | M1, M3 | v0.1 | 未开始 |
 | M5 | [Markdown 解析与实时预览](milestones/M5-markdown-preview.md) | CommonMark/GFM 子集解析 + 分栏实时预览 | M2, M3 | v0.1 | 未开始 |
@@ -29,9 +29,8 @@
 > 口径见 `verification.md` 7.1。M2 基线为空载 74 MB、1 MB 源码 206 MB、1 MB 预览 212 MB，
 > M3/M5/M9 必须通过视口化/块级虚拟化达标。超出 20k 行或 10 MB 不承诺固定上限。
 >
-> **M2 决策已定（2026-11-02）**：ADR-0001 选定窗口化原生编辑器（约 500 行窗口；
-> 500 行实测约 25 ms CPU/键）。M2 进入“待验收”，只剩人工 IME/跨 token 选择/链接点击；
-> M3 待 M2 验收通过后开始，主要风险是换窗与跨窗选择/撤销。
+> **M2 已完成（2026-11-02）**：ADR-0001 选定窗口化原生编辑器（约 500 行窗口），
+> ADR-0002 选定块级布局 + 内联 `StyledText`。M3 可以开始；主要风险是换窗与跨窗选择/撤销。
 
 ## 2. 依赖图
 
@@ -135,10 +134,10 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 - 规划文档：完成；
 - 代码：M0 静态 Slint 外壳、M1 文档/文件层已实现；M2 两个原型 + `TextInput` 偏移探针可运行；
-- 本地验收：Windows 11 x64 上 fmt/clippy/test/release/窗口冒烟通过，M0/M1 依证据转为“已完成”；
-- M2 证据：`doc/evidence/M2/` 已有截图、交互记录、debug/release 性能数据；对照内存目标，
-  空载/小文档达标，1 MB 源码/预览仍超出 200 MB，待 M3/M5/M9 优化；
+- 本地验收：Windows 11 x64 上 fmt/clippy/test/release/窗口冒烟通过，M0–M2 已完成；
+- M2 证据：`doc/evidence/M2/` 已有截图、交互记录、debug/release 性能数据；M2 已完成，
+  1 MB 源码/预览内存仍超出 200 MB，待 M3/M5/M9 优化；
 - 跨平台矩阵：Tier 1 已定义（Windows/macOS/Linux）；CI 门禁按 2026-11-02 变更暂缓；
 - 验证节奏：开发期只在本机（Windows）运行门禁和手工验收；三平台验证在 M9 前重新评估/补齐；
-- 下一步：完成 M2 人工 IME/跨 token 选择/链接点击验收；通过后开始 M3 的
-  窗口化编辑器（约 500 行窗口、换窗、全局偏移映射）。
+- 下一步：开始 M3 的单文档编辑器：`EditorController`、窗口化编辑区（约 500 行窗口）、
+  全局偏移映射、文件打开/保存与未保存保护。

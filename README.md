@@ -13,7 +13,7 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   原子保存；当前 Windows 开发机上的 headless 测试全部通过。
 - **M2 渲染验证**：`TextEdit`/`TextInput` 源码编辑原型、块级 Markdown 预览原型和
   截图/性能证据已在 `examples/`、`spikes/`、`doc/evidence/M2/`；ADR-0001 已定
-  “窗口化原生编辑器”，ADR-0002 仍待人工视觉/链接验收；窗口化原型见
+  “窗口化原生编辑器”，ADR-0002 接受块级预览；M2 已完成，窗口化原型见
   `examples/spike_windowed_editor.rs`。
 - 三平台 CI 门禁已暂缓（2026-11-02 范围变更）。开发期只在本机运行质量门禁；
   三平台构建/测试在 M9 前重新评估并补齐，可复用 `scripts/check.sh`。
