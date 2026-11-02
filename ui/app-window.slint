@@ -1,10 +1,11 @@
-// ChainNote application shell (M3).
+// ChainNote application shell (M3/M4).
 //
-// This file only binds UI state and forwards events. The document, dirty state
-// and unsaved-changes state machine live in `app::editor_controller`; the
-// Slint bridge in `src/ui_bridge` owns the controller and file dialogs.
+// This file only binds UI state and forwards events. The document, dirty state,
+// edit history, search state and unsaved-changes state machine live in
+// `app::editor_controller`; the Slint bridge in `src/ui_bridge` owns the
+// controller and file dialogs.
 
-import { Button, ScrollView } from "std-widgets.slint";
+import { Button, LineEdit, ScrollView } from "std-widgets.slint";
 
 export component AppWindow inherits Window {
     title: root.window-title;
@@ -30,6 +31,15 @@ export component AppWindow inherits Window {
     in-out property <bool> notice-suppressed: false;
     in-out property <bool> can-previous-window: false;
     in-out property <bool> can-next-window: false;
+    in-out property <bool> can-undo: false;
+    in-out property <bool> can-redo: false;
+    in-out property <bool> search-visible: false;
+    in-out property <bool> search-replace-mode: false;
+    in-out property <string> search-query;
+    in-out property <string> search-replacement;
+    in-out property <string> search-count: "0/0";
+    in-out property <bool> search-case-sensitive: true;
+    in-out property <bool> search-whole-word: false;
     in-out property <length> caret-y: 0px;
     in-out property <bool> unsaved-visible: false;
     in-out property <string> unsaved-action: "";
@@ -42,6 +52,17 @@ export component AppWindow inherits Window {
     callback save-requested();
     callback save-as-requested();
     callback close-requested();
+    callback undo-requested();
+    callback redo-requested();
+    callback find-requested(bool);
+    callback search-query-changed(string);
+    callback search-options-changed(bool, bool);
+    callback search-next-requested(bool);
+    callback search-close-requested();
+    callback replace-current-requested();
+    callback replace-all-requested();
+    callback search-key-pressed(string, bool, bool) -> bool;
+    callback replace-key-pressed(string, bool, bool) -> bool;
     callback error-dismissed();
     callback notice-dismissed();
     callback unsaved-save();
@@ -56,6 +77,8 @@ export component AppWindow inherits Window {
     // internal TextInput element to Rust.
     callback apply-selection(int, int);
     callback focus-editor();
+    callback focus-search();
+    callback focus-search-input();
     callback focus-unsaved();
     callback scroll-top();
     callback scroll-bottom();
@@ -77,27 +100,53 @@ export component AppWindow inherits Window {
 
                 Button {
                     text: "New";
-                    width: 68px;
+                    width: 60px;
                     height: 28px;
                     clicked => { root.new-requested(); }
                 }
                 Button {
                     text: "Open";
-                    width: 68px;
+                    width: 60px;
                     height: 28px;
                     clicked => { root.open-requested(); }
                 }
                 Button {
                     text: "Save";
-                    width: 68px;
+                    width: 60px;
                     height: 28px;
                     clicked => { root.save-requested(); }
                 }
                 Button {
                     text: "Save As";
-                    width: 82px;
+                    width: 76px;
                     height: 28px;
                     clicked => { root.save-as-requested(); }
+                }
+                Button {
+                    text: "Undo";
+                    width: 60px;
+                    height: 28px;
+                    enabled: root.can-undo;
+                    clicked => { root.undo-requested(); }
+                }
+                Button {
+                    text: "Redo";
+                    width: 60px;
+                    height: 28px;
+                    enabled: root.can-redo;
+                    clicked => { root.redo-requested(); }
+                }
+                Button {
+                    text: "Find";
+                    width: 56px;
+                    height: 28px;
+                    clicked => { root.find-requested(false); }
+                }
+                Button {
+                    text: "Replace";
+                    width: 72px;
+                    height: 28px;
+                    clicked => { root.find-requested(true); }
                 }
 
                 Rectangle {
@@ -105,12 +154,6 @@ export component AppWindow inherits Window {
                     background: transparent;
                 }
 
-                Text {
-                    text: "Preview (M5)";
-                    color: #777777;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                }
                 Button {
                     text: "Preview";
                     width: 78px;
@@ -193,6 +236,122 @@ export component AppWindow inherits Window {
                     width: 26px;
                     height: 22px;
                     clicked => { root.error-dismissed(); }
+                }
+            }
+        }
+
+        // Find/replace bar (M4). It sits above the source editor and never
+        // blocks editing; Escape or the close button returns focus to the editor.
+        Rectangle {
+            visible: root.search-visible;
+            height: root.search-visible ? (root.search-replace-mode ? 78px : 40px) : 0px;
+            background: #f6f8fa;
+            border-color: #d0d7de;
+            border-width: 1px;
+
+            VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 4px;
+                padding-bottom: 4px;
+                spacing: 4px;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+
+                    search-input := LineEdit {
+                        width: 260px;
+                        height: 32px;
+                        placeholder-text: "查找";
+                        text <=> root.search-query;
+                        edited(text) => { root.search-query-changed(text); }
+                        key-pressed(event) => {
+                            if (root.search-key-pressed(event.text, event.modifiers.control, event.modifiers.shift)) {
+                                accept
+                            } else {
+                                reject
+                            }
+                        }
+                    }
+                    Button {
+                        text: "Aa";
+                        width: 42px;
+                        height: 26px;
+                        checkable: true;
+                        checked <=> root.search-case-sensitive;
+                        clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
+                    }
+                    Button {
+                        text: "W";
+                        width: 34px;
+                        height: 26px;
+                        checkable: true;
+                        checked <=> root.search-whole-word;
+                        clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
+                    }
+                    Text {
+                        text: root.search-count;
+                        color: #555555;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        min-width: 56px;
+                    }
+                    Button {
+                        text: "上一个";
+                        width: 62px;
+                        height: 26px;
+                        clicked => { root.search-next-requested(true); }
+                    }
+                    Button {
+                        text: "下一个";
+                        width: 62px;
+                        height: 26px;
+                        clicked => { root.search-next-requested(false); }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: transparent;
+                    }
+
+                    Button {
+                        text: "×";
+                        width: 26px;
+                        height: 26px;
+                        clicked => { root.search-close-requested(); }
+                    }
+                }
+
+                if root.search-replace-mode : HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+
+                    replace-input := LineEdit {
+                        width: 260px;
+                        height: 32px;
+                        placeholder-text: "替换为";
+                        text <=> root.search-replacement;
+                        key-pressed(event) => {
+                            if (root.replace-key-pressed(event.text, event.modifiers.control, event.modifiers.shift)) {
+                                accept
+                            } else {
+                                reject
+                            }
+                        }
+                    }
+                    Button {
+                        text: "替换";
+                        width: 58px;
+                        height: 26px;
+                        clicked => { root.replace-current-requested(); }
+                    }
+                    Button {
+                        text: "全部替换";
+                        width: 76px;
+                        height: 26px;
+                        clicked => { root.replace-all-requested(); }
+                    }
                 }
             }
         }
@@ -409,6 +568,13 @@ export component AppWindow inherits Window {
     }
     focus-editor => {
         editor.focus();
+    }
+    focus-search => {
+        search-input.focus();
+        search-input.select-all();
+    }
+    focus-search-input => {
+        search-input.focus();
     }
     focus-unsaved => {
         cancel-button.focus();

@@ -8,6 +8,16 @@
 use std::ops::Range;
 
 use crate::core::document::Document;
+use crate::core::history::Edit;
+
+/// A replacement produced by diffing window text against the document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowDiff {
+    /// Global edit to apply to the full document.
+    pub edit: Edit,
+    /// Number of lines in the replacement window text.
+    pub line_count: usize,
+}
 
 /// A contiguous range of lines loaded into the editor control.
 ///
@@ -45,6 +55,14 @@ impl EditorWindow {
         Self {
             start_line,
             line_count: max_lines,
+        }
+    }
+
+    /// Create a window from an already validated line range.
+    pub(crate) fn from_parts(start_line: usize, line_count: usize) -> Self {
+        Self {
+            start_line: start_line.max(1),
+            line_count: line_count.max(1),
         }
     }
 
@@ -124,33 +142,73 @@ impl EditorWindow {
     /// count is updated from the replacement text so the next mapping is
     /// correct.
     pub fn apply_text(self, document: &mut Document, text: &str) -> bool {
-        self.apply_text_with_count(document, text).is_some()
+        self.updated(document, text).is_some()
+    }
+
+    /// Diff replacement text against the current window without mutating the
+    /// document. Returns `None` when the text is unchanged.
+    pub fn diff(self, document: &Document, text: &str) -> Option<WindowDiff> {
+        let old = self.text(document);
+        if old == text {
+            return None;
+        }
+        let prefix = common_prefix_len(old, text);
+        let suffix = common_suffix_len(&old[prefix..], &text[prefix..]);
+        let old_end = old.len().saturating_sub(suffix);
+        let new_end = text.len().saturating_sub(suffix);
+        let start = self.byte_range(document).start + prefix;
+        Some(WindowDiff {
+            edit: Edit {
+                range: start..start + old_end.saturating_sub(prefix),
+                removed: old[prefix..old_end].to_owned(),
+                inserted: text[prefix..new_end].to_owned(),
+            },
+            line_count: text.split('\n').count().max(1),
+        })
     }
 
     /// Apply replacement text and return the new window on success.
     pub fn updated(self, document: &mut Document, text: &str) -> Option<Self> {
-        let line_count = self.apply_text_with_count(document, text)?;
-        Some(Self {
-            start_line: self.start_line,
-            line_count,
-        })
-    }
-
-    fn apply_text_with_count(self, document: &mut Document, text: &str) -> Option<usize> {
-        if self.text(document) == text {
+        let diff = self.diff(document, text)?;
+        if !document.replace_range(diff.edit.range.clone(), &diff.edit.inserted) {
             return None;
         }
-        let range = self.byte_range(document);
-        if !document.replace_range(range, text) {
-            return None;
-        }
-        Some(text.split('\n').count().max(1))
+        Some(Self::from_parts(self.start_line, diff.line_count))
     }
 
     /// Whether `global` is inside this window's byte range (including its end).
     pub fn contains_offset(self, document: &Document, global: usize) -> bool {
         self.global_to_local(document, global).is_some()
     }
+}
+
+fn common_prefix_len(left: &str, right: &str) -> usize {
+    let max = left.len().min(right.len());
+    let mut prefix = 0;
+    while prefix < max && left.as_bytes()[prefix] == right.as_bytes()[prefix] {
+        prefix += 1;
+    }
+    while prefix > 0 && (!left.is_char_boundary(prefix) || !right.is_char_boundary(prefix)) {
+        prefix -= 1;
+    }
+    prefix
+}
+
+fn common_suffix_len(left: &str, right: &str) -> usize {
+    let max = left.len().min(right.len());
+    let mut suffix = 0;
+    while suffix < max
+        && left.as_bytes()[left.len() - 1 - suffix] == right.as_bytes()[right.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    while suffix > 0
+        && (!left.is_char_boundary(left.len() - suffix)
+            || !right.is_char_boundary(right.len() - suffix))
+    {
+        suffix -= 1;
+    }
+    suffix
 }
 
 #[cfg(test)]
@@ -285,5 +343,42 @@ mod tests {
         let window = EditorWindow::at_line(&document, 1, 2);
         assert!(window.apply_text(&mut document, ""));
         assert_eq!(document.text(), "\nc");
+    }
+
+    #[test]
+    fn diff_reports_the_minimal_global_edit_and_line_count() {
+        let document = document("a\nb\nc\nd");
+        let window = EditorWindow::at_line(&document, 2, 2);
+
+        let diff = window.diff(&document, "b\nB\nnew\nc").unwrap();
+        assert_eq!(diff.edit.range, 4..4);
+        assert_eq!(diff.edit.removed, "");
+        assert_eq!(diff.edit.inserted, "B\nnew\n");
+        assert_eq!(diff.line_count, 4);
+        assert_eq!(window.diff(&document, "b\nc"), None);
+    }
+
+    #[test]
+    fn diff_handles_deletions_and_utf8_boundaries() {
+        let document = document("a😀b\nc");
+        let window = EditorWindow::at_line(&document, 1, 2);
+
+        let diff = window.diff(&document, "a😀\nc").unwrap();
+        assert_eq!(diff.edit.range, 5..6);
+        assert_eq!(diff.edit.removed, "b");
+        assert_eq!(diff.edit.inserted, "");
+        assert_eq!(diff.line_count, 2);
+
+        let diff = window.diff(&document, "a😀c\nc").unwrap();
+        assert_eq!(diff.edit.range, 5..6);
+        assert_eq!(diff.edit.removed, "b");
+        assert_eq!(diff.edit.inserted, "c");
+    }
+
+    #[test]
+    fn from_parts_keeps_window_bounds_valid() {
+        let window = EditorWindow::from_parts(0, 0);
+        assert_eq!(window.start_line(), 1);
+        assert_eq!(window.line_count(), 1);
     }
 }

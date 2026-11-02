@@ -1,6 +1,6 @@
 # ChainNote 实现步骤
 
-> 状态：M0–M3 已完成（Windows 本地验收）；M4 进行中；CI 门禁暂缓，三平台验证在 M9 前补齐
+> 状态：M0–M3 已完成（Windows 本地验收）；M4 实现完成，待验收；CI 门禁暂缓，三平台验证在 M9 前补齐
 >
 > 更新日期：2026-11-02
 > 依据：[roadmap.md](roadmap.md)、[verification.md](verification.md)  
@@ -159,7 +159,7 @@ M1 与 M2 可并行；M4 与 M5 可并行；并行时仍以各自验收为准。
 
 ### Step 5：M4 编辑命令层（可与 Step 6 并行）
 
-状态：进行中（核心历史/搜索与控制器/UI 集成）。
+状态：待验收（核心历史/搜索、控制器集成、Undo/Redo 与 Find/Replace 已实现；见 `doc/evidence/M4/`）。
 
 **目标**：撤销/重做、查找/替换，并解决与原生编辑控件的快捷键冲突。
 

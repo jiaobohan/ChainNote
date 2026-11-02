@@ -6,10 +6,13 @@
 
 use std::ops::Range;
 use std::path::Path;
+use std::time::Instant;
 
 use crate::app::file_service::{self, FileError, SaveError};
 use crate::core::document::{Document, LineCol};
 use crate::core::editor_window::EditorWindow;
+use crate::core::history::{Edit, EditHistory, EditKind, HistorySelection};
+use crate::core::search::{self, SearchQuery, SearchSession, SearchStatus};
 
 /// Default number of lines loaded into the native editor control (ADR-0001).
 pub const DEFAULT_WINDOW_LINES: usize = 500;
@@ -77,6 +80,8 @@ pub struct EditorController {
     overlap_lines: usize,
     cursor: usize,
     anchor: usize,
+    history: EditHistory,
+    search: SearchSession,
     error: Option<String>,
     pending: Option<PendingAction>,
 }
@@ -105,6 +110,8 @@ impl EditorController {
             overlap_lines,
             cursor: 0,
             anchor: 0,
+            history: EditHistory::new(),
+            search: SearchSession::default(),
             error: None,
             pending: None,
         }
@@ -122,6 +129,14 @@ impl EditorController {
 
     pub fn is_dirty(&self) -> bool {
         self.document.is_dirty()
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.history.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
     }
 
     pub fn has_bom(&self) -> bool {
@@ -315,17 +330,66 @@ impl EditorController {
     /// Apply the editor control's window text back to the full document.
     ///
     /// Returns `false` when the window text is unchanged, so the Slint bridge
-    /// can avoid redundant status updates and revision bumps.
+    /// can avoid redundant status updates and revision bumps. This variant is
+    /// used by headless tests; the bridge uses
+    /// [`Self::on_text_edited_with_cursor`] to record the real post-edit caret.
     pub fn on_text_edited(&mut self, window_text: String) -> bool {
+        self.apply_window_edit(window_text, None)
+    }
+
+    /// Apply a window edit and map the control's post-edit caret back to the
+    /// full document.
+    pub fn on_text_edited_with_cursor(
+        &mut self,
+        window_text: String,
+        local_cursor: usize,
+        local_anchor: usize,
+    ) -> bool {
+        self.apply_window_edit(window_text, Some((local_cursor, local_anchor)))
+    }
+
+    fn apply_window_edit(
+        &mut self,
+        window_text: String,
+        cursor_after: Option<(usize, usize)>,
+    ) -> bool {
         // Slint may preserve CRLF from a clipboard paste; the document model
         // always stores LF, so normalize through the same algorithm used by
         // `file_service::read`.
         let (window_text, _, _) = file_service::normalize_newlines(&window_text);
-        let Some(updated) = self.window.updated(&mut self.document, &window_text) else {
+        let Some(diff) = self.window.diff(&self.document, &window_text) else {
             return false;
         };
-        self.window = updated;
+        let selection_before = HistorySelection {
+            cursor: self.cursor,
+            anchor: self.anchor,
+        };
+        let window_start = self.window_global_start();
+        let selection_after = cursor_after.map_or_else(
+            || map_selection_through_edit(selection_before, &diff.edit),
+            |(cursor, anchor)| HistorySelection {
+                cursor: window_start + clamp_local_offset(&window_text, cursor),
+                anchor: window_start + clamp_local_offset(&window_text, anchor),
+            },
+        );
+        let kind = classify_edit(&diff.edit, selection_before);
+        let new_window = EditorWindow::from_parts(self.window.start_line(), diff.line_count);
+        let recorded = self.history.record(
+            &mut self.document,
+            vec![diff.edit],
+            selection_before,
+            selection_after,
+            kind,
+            Instant::now(),
+        );
+        if recorded.is_err() {
+            return false;
+        }
+        self.window = new_window;
+        self.cursor = selection_after.cursor;
+        self.anchor = selection_after.anchor;
         self.clamp_cursors_to_document();
+        self.refresh_search_matches();
         true
     }
 
@@ -333,6 +397,7 @@ impl EditorController {
         let text = self.document.text();
         self.cursor = clamp_to_char_boundary(text, cursor.min(text.len()));
         self.anchor = clamp_to_char_boundary(text, anchor.min(text.len()));
+        self.search.sync_cursor(self.cursor);
     }
 
     pub fn update_cursor_from_window(&mut self, local_cursor: usize, local_anchor: usize) {
@@ -373,6 +438,207 @@ impl EditorController {
             .unwrap_or_else(|| LineCol::new(1, 1))
     }
 
+    // -- history --------------------------------------------------------
+
+    pub fn undo(&mut self) -> bool {
+        let Some(selection) = self.history.undo(&mut self.document) else {
+            return false;
+        };
+        self.restore_history_selection(selection);
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(selection) = self.history.redo(&mut self.document) else {
+            return false;
+        };
+        self.restore_history_selection(selection);
+        true
+    }
+
+    fn restore_history_selection(&mut self, selection: HistorySelection) {
+        self.cursor = selection.cursor;
+        self.anchor = selection.anchor;
+        self.clamp_cursors_to_document();
+        self.reveal_selection();
+        self.refresh_search_matches();
+    }
+
+    // -- search ---------------------------------------------------------
+
+    pub fn search_query(&self) -> &SearchQuery {
+        self.search.query()
+    }
+
+    pub fn search_status(&self) -> SearchStatus {
+        self.search.status()
+    }
+
+    /// Replace the query and select the current match, if any.
+    pub fn set_search_query(
+        &mut self,
+        needle: String,
+        case_sensitive: bool,
+        whole_word: bool,
+    ) -> SearchStatus {
+        let query = SearchQuery {
+            needle,
+            case_sensitive,
+            whole_word,
+        };
+        let status = self
+            .search
+            .set_query(self.document.text(), query, self.cursor);
+        self.select_current_search_match();
+        status
+    }
+
+    /// Recompute matches after an external change without moving the caret.
+    pub fn refresh_search(&mut self) -> SearchStatus {
+        self.refresh_search_matches();
+        self.search.status()
+    }
+
+    pub fn find_next(&mut self) -> SearchStatus {
+        if let Some(range) = self.search.next_from(self.cursor) {
+            self.select_search_range(range);
+        }
+        self.search.status()
+    }
+
+    pub fn find_previous(&mut self) -> SearchStatus {
+        if let Some(range) = self.search.previous_from(self.cursor) {
+            self.select_search_range(range);
+        }
+        self.search.status()
+    }
+
+    pub fn clear_search(&mut self) {
+        self.search.clear();
+    }
+
+    /// Replace the current match; returns 1 when a replacement was recorded.
+    pub fn replace_current(&mut self, replacement: &str) -> usize {
+        let Some(range) = self.search.current_match() else {
+            return 0;
+        };
+        let Some(removed) = self.document.text().get(range.clone()) else {
+            return 0;
+        };
+        if removed == replacement {
+            self.find_next();
+            return 0;
+        }
+        let selection_before = HistorySelection {
+            cursor: range.end,
+            anchor: range.start,
+        };
+        let inserted_end = range.start + replacement.len();
+        let edit = Edit {
+            range,
+            removed: removed.to_owned(),
+            inserted: replacement.to_owned(),
+        };
+        let recorded = self.history.record(
+            &mut self.document,
+            vec![edit],
+            selection_before,
+            HistorySelection::collapsed(inserted_end),
+            EditKind::Replace,
+            Instant::now(),
+        );
+        if recorded.is_err() {
+            return 0;
+        }
+        self.cursor = inserted_end;
+        self.anchor = inserted_end;
+        self.clamp_cursors_to_document();
+        let status = self
+            .search
+            .refresh_after(self.document.text(), inserted_end);
+        if status.current > 0 {
+            self.select_current_search_match();
+        } else {
+            self.reveal_selection();
+        }
+        1
+    }
+
+    /// Replace every match as one undoable transaction; returns the count.
+    pub fn replace_all(&mut self, replacement: &str) -> usize {
+        let matches = self.search.matches().to_vec();
+        if matches.is_empty() {
+            return 0;
+        }
+        let edits = search::replacement_edits(self.document.text(), &matches, replacement);
+        if edits.is_empty() {
+            return 0;
+        }
+        let selection_before = HistorySelection {
+            cursor: self.cursor,
+            anchor: self.anchor,
+        };
+        let selection_after = HistorySelection {
+            cursor: map_offset_through_edits(self.cursor, &edits),
+            anchor: map_offset_through_edits(self.anchor, &edits),
+        };
+        let count = edits.len();
+        let recorded = self.history.record(
+            &mut self.document,
+            edits,
+            selection_before,
+            selection_after,
+            EditKind::ReplaceAll,
+            Instant::now(),
+        );
+        if recorded.is_err() {
+            return 0;
+        }
+        self.cursor = selection_after.cursor;
+        self.anchor = selection_after.anchor;
+        self.clamp_cursors_to_document();
+        self.reveal_selection();
+        self.refresh_search_matches();
+        count
+    }
+
+    fn select_current_search_match(&mut self) {
+        if let Some(range) = self.search.current_match() {
+            self.select_search_range(range);
+        }
+    }
+
+    fn select_search_range(&mut self, range: Range<usize>) {
+        self.anchor = range.start;
+        self.cursor = range.end;
+        self.clamp_cursors_to_document();
+        self.reveal_selection();
+    }
+
+    fn refresh_search_matches(&mut self) {
+        if self.search.query().is_empty() {
+            self.search.clear();
+            return;
+        }
+        self.search
+            .refresh(self.document.text(), self.selection().start);
+    }
+
+    fn reveal_selection(&mut self) {
+        let range = self.selection();
+        if self.window.contains_offset(&self.document, range.start)
+            && self.window.contains_offset(&self.document, range.end)
+        {
+            return;
+        }
+        let line = self
+            .document
+            .line_index()
+            .line_col(self.document.text(), range.start)
+            .map_or(1, |position| position.line);
+        self.window = EditorWindow::around_line(&self.document, line, self.window_lines);
+    }
+
     // -- file actions ---------------------------------------------------
 
     pub fn new_document(&mut self) {
@@ -397,6 +663,7 @@ impl EditorController {
     pub fn save(&mut self) -> Result<(), SaveError> {
         match file_service::save_document(&mut self.document) {
             Ok(()) => {
+                self.history.break_merge();
                 self.error = None;
                 Ok(())
             }
@@ -410,6 +677,7 @@ impl EditorController {
     pub fn save_as(&mut self, path: &Path) -> Result<(), SaveError> {
         match file_service::save_document_as(&mut self.document, path) {
             Ok(()) => {
+                self.history.break_merge();
                 self.error = None;
                 Ok(())
             }
@@ -509,6 +777,8 @@ impl EditorController {
         self.window = EditorWindow::at_line(&self.document, 1, self.window_lines);
         self.cursor = 0;
         self.anchor = 0;
+        self.history.reset(&self.document);
+        self.search.clear();
         self.pending = None;
         self.error = None;
     }
@@ -533,6 +803,72 @@ fn clamp_to_char_boundary(text: &str, offset: usize) -> usize {
         offset -= 1;
     }
     offset
+}
+
+fn clamp_local_offset(text: &str, offset: usize) -> usize {
+    clamp_to_char_boundary(text, offset)
+}
+
+fn map_selection_through_edit(selection: HistorySelection, edit: &Edit) -> HistorySelection {
+    HistorySelection {
+        cursor: map_offset_through_edit(selection.cursor, edit),
+        anchor: map_offset_through_edit(selection.anchor, edit),
+    }
+}
+
+fn map_offset_through_edit(offset: usize, edit: &Edit) -> usize {
+    if offset < edit.range.start {
+        offset
+    } else if offset > edit.range.end {
+        let delta = edit.inserted.len() as isize - edit.removed.len() as isize;
+        (offset as isize + delta).max(0) as usize
+    } else {
+        edit.range.start + edit.inserted.len()
+    }
+}
+
+fn map_offset_through_edits(offset: usize, edits: &[Edit]) -> usize {
+    let mut sorted: Vec<&Edit> = edits.iter().collect();
+    sorted.sort_by_key(|edit| edit.range.start);
+    let mut delta: isize = 0;
+    for edit in sorted {
+        if offset < edit.range.start {
+            break;
+        }
+        if offset <= edit.range.end {
+            return (edit.range.start as isize + delta + edit.inserted.len() as isize).max(0)
+                as usize;
+        }
+        delta += edit.inserted.len() as isize - edit.removed.len() as isize;
+    }
+    (offset as isize + delta).max(0) as usize
+}
+
+fn classify_edit(edit: &Edit, selection_before: HistorySelection) -> EditKind {
+    let removed = edit.removed.chars().count();
+    let inserted = edit.inserted.chars().count();
+    if !selection_before.is_collapsed() {
+        return if removed > 0 {
+            EditKind::Replace
+        } else {
+            EditKind::Paste
+        };
+    }
+    if removed == 0 && inserted == 1 {
+        EditKind::Typing
+    } else if removed == 1 && inserted == 0 {
+        if selection_before.cursor == edit.range.end {
+            EditKind::Backspace
+        } else {
+            EditKind::DeleteForward
+        }
+    } else if removed == 0 && inserted > 1 {
+        EditKind::Paste
+    } else if removed > 0 && inserted > 0 {
+        EditKind::Replace
+    } else {
+        EditKind::Other
+    }
 }
 
 fn file_error_message(error: &FileError) -> String {

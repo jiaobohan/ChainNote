@@ -326,6 +326,14 @@ impl Document {
         self.mark_saved();
     }
 
+    /// Set the revision used for history/save-point bookkeeping.
+    ///
+    /// Only [`crate::core::history::EditHistory`] should move the revision
+    /// backwards (undo). Normal edits must keep using [`Self::replace_range`].
+    pub(crate) fn set_revision(&mut self, revision: u64) {
+        self.revision = revision;
+    }
+
     /// Metadata needed to write this document through the file service.
     pub fn save_content(&self) -> SaveContent<'_> {
         SaveContent {

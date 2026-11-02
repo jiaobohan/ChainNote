@@ -178,6 +178,17 @@ M3 根据输入 p95、内存和滚动体验调整，但不得回到全文加载�
   v0.1 不含高亮。
 - **M9**：需在三平台复测 IME、字体回退、内存与真实输入延迟。
 
+### 6.1 M4 撤销/重做接管记录（2026-11-02）
+
+- `ui/app-window.slint` 在 `TextInput.key-pressed` 中优先调用 `root.shortcut(...)`，命中
+  `Primary+Z`、`Primary+Shift+Z`、`Primary+Y` 时返回 `accept`，原生控件不会执行自己的
+  撤销/重做；文档文本只由 `EditorController` + `core::history::EditHistory` 变化。
+- 查找/替换输入框使用 `LineEdit`（原生行内撤销），其 `Primary+Z` 不转发给控制器；
+  焦点在输入框时撤销的是查询文本，焦点回到编辑器后撤销的是文档。该差异在 M4 验收
+  记录中明确为“可解释的单历史边界”，不存在两套文档历史。
+- M4 手工验证：输入 `abc` 后 `Primary+Z` 一次清空、`Primary+Y` 恢复；替换后 `Esc`
+  回到编辑器再 `Primary+Z` 可撤销替换，Redo 可用。
+
 ## 7. 降级/回退
 
 1. 若内部字节偏移在后续 Slint 版本不可用：

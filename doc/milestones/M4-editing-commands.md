@@ -2,11 +2,16 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 进行中 |
+| 状态 | 待验收 |
 | 阶段 | v0.1 / MVP |
 | 依赖 | M1、M3 |
 | 验收方式 | 核心/控制器测试 + 当前平台 UI 冒烟（三平台 CI 暂缓） |
 | 关联决策 | ADR-0001（决定快捷键能否被接管） |
+
+> **实现记录（2026-11-02）**：`core::history` 事务历史、`core::search` 字面量搜索/替换、
+> 控制器集成、Undo/Redo 工具栏与 Find/Replace 查找栏已实现；`Primary+Z/Y/F/H`、
+> F3/Shift+F3、Esc 已接入。Windows 冒烟、117 个自动化测试与 1 MB 搜索性能记录见
+> [../evidence/M4/README.md](../evidence/M4/README.md)。当前为“待验收”，等待最终人工复核。
 
 ## 1. 目标
 
@@ -280,14 +285,14 @@ SearchQuery {
 
 ## 11. 完成定义
 
-- [ ] 所有 M4-AC 验收项通过；
-- [ ] 历史与搜索核心有单元测试和属性测试；
-- [ ] 控制器测试覆盖保存点、三种未保存决策与查找状态；
-- [ ] `Primary+Z` 行为唯一且文档化；
-- [ ] 1 MB 性能记录（注明平台）；
-- [ ] 当前平台（Windows）冒烟通过；
-- [ ] 手工脚本留证；
-- [ ] roadmap 状态更新。
+- [ ] 所有 M4-AC 验收项通过（Windows 冒烟已完成，最终人工复核待完成）；
+- [x] 历史与搜索核心有单元测试和轻量属性测试（`replace_all` 与 `str::replace` 交叉验证）；
+- [x] 控制器测试覆盖保存点、三种未保存决策与查找状态；
+- [x] `Primary+Z` 行为唯一且文档化（ADR-0001 6.1）；
+- [x] 1 MB 性能记录（release，Windows 11 x64：0.79 ms）；
+- [x] 当前平台（Windows）冒烟通过；
+- [x] 手工脚本留证；
+- [x] roadmap 状态更新为“待验收”。
 
 ## 12. 后续衔接
 
@@ -295,3 +300,45 @@ SearchQuery {
 - M6 可在自定义编辑器上增加“全部匹配高亮”；
 - M7 的格式化命令必须作为独立事务接入本历史；
 - M8 每个标签页拥有独立历史，切换标签不串历史。
+
+## 13. 实现记录与已知限制（2026-11-02）
+
+### 13.1 代码位置
+
+| 内容 | 位置 |
+| --- | --- |
+| 事务历史、750 ms 合并、容量上限 | `src/core/history.rs` |
+| 字面量搜索、导航、替换计划 | `src/core/search.rs` |
+| 窗口文本 → 全局最小 diff | `src/core/editor_window.rs` |
+| 控制器历史/搜索/保存点集成 | `src/app/editor_controller.rs` |
+| 历史 revision 控制点 | `src/core/document.rs::set_revision` |
+| 撤销/重做、查找栏、快捷键 | `ui/app-window.slint`、`src/ui_bridge/mod.rs` |
+| 控制器/属性测试 | `tests/editing_commands.rs` |
+| 1 MB 搜索基准 | `tests/search_performance.rs` |
+| 双历史决策补充 | `doc/decisions/ADR-0001-source-editor.md` 6.1 |
+
+### 13.2 实现要点
+
+- 事务 `Edit` 保存 pre-edit 范围；undo 用“插入后扩展范围”恢复 removed，redo 按
+  保存顺序前向应用；多 edit 事务（全部替换）一次撤销。
+- 连续输入/Backspace/Delete 按 750 ms + 位置连续合并；保存、撤销、重做后调用
+  `break_merge()`，保证总能撤销回保存点。
+- 历史上限 1000 个事务或 10 MB（至少保留最新一个事务）；裁剪后无法回到保存点时
+  保持脏状态。
+- 搜索使用 `regex::escape`，大小写不敏感用 `(?i)`，整词用 Unicode `\b`；用户输入
+  永不作为正则执行。
+- 全部替换从后向前生成 edit，合并为一个事务；替换当前从插入内容之后继续。
+- `TextInput.key-pressed` 先拦截 `Primary+Z/Y` 并返回 `accept`；原生控件不再执行
+  文档撤销。查找/替换 `LineEdit` 保留自己的行内撤销（单一可解释边界）。
+
+### 13.3 已知限制
+
+- 单字符粘贴与键入无法区分，可能并入相邻 Typing 事务；多字符粘贴不合并。
+- 整词使用 Unicode `\b`，CJK 字符视为词字符：`你好` 不会以整词匹配 `你好世界`；
+  以非词字符开头/结尾的 needle 按 `\b` 语义处理。
+- 查找栏打开时文档编辑会即时重算匹配；1 MB `find_all` 实测 0.8 ms，但界面计数
+  仍随每次编辑刷新，M9 可评估防抖。
+- 焦点在查找/替换输入框时 `Primary+Z` 撤销输入框文本；焦点回到编辑器后撤销文档。
+  这是单历史边界，不是双文档历史。
+- 跨窗选择/复制仍受 M3 限制；撤销/重做已覆盖全文。
+- 三平台快捷键/IME/布局在 M9 复核。

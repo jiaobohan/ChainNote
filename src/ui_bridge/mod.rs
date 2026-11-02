@@ -121,6 +121,120 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
+    ui.on_undo_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                undo(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_redo_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                redo(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_find_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |replace_mode| {
+            if let Some(ui) = weak.upgrade() {
+                open_search(&ui, &shared, replace_mode);
+            }
+        }
+    });
+
+    ui.on_search_query_changed({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |_text| {
+            if let Some(ui) = weak.upgrade() {
+                apply_search_query(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_search_options_changed({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |_case_sensitive, _whole_word| {
+            if let Some(ui) = weak.upgrade() {
+                apply_search_query(&ui, &shared);
+                ui.invoke_focus_search_input();
+            }
+        }
+    });
+
+    ui.on_search_next_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |backwards| {
+            if let Some(ui) = weak.upgrade() {
+                step_search(&ui, &shared, backwards);
+                ui.invoke_focus_search_input();
+            }
+        }
+    });
+
+    ui.on_search_close_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                close_search(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_replace_current_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                replace_current(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_replace_all_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                replace_all(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_search_key_pressed({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |text, control, shift| {
+            let Some(ui) = weak.upgrade() else {
+                return false;
+            };
+            search_key(&ui, &shared, text.as_str(), control, shift)
+        }
+    });
+
+    ui.on_replace_key_pressed({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |text, control, shift| {
+            let Some(ui) = weak.upgrade() else {
+                return false;
+            };
+            replace_key(&ui, &shared, text.as_str(), control, shift)
+        }
+    });
+
     ui.on_error_dismissed({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -185,38 +299,69 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         let weak = ui.as_weak();
         let shared = shared.clone();
         move |text, control, shift| {
-            if !shortcut::is_primary(control) {
-                return false;
-            }
             let Some(ui) = weak.upgrade() else {
                 return false;
             };
-            match text.to_lowercase().as_str() {
-                "n" if !shift => {
-                    request_action(&ui, &shared, PendingAction::New);
-                    true
+            if shortcut::is_primary(control) {
+                match text.to_lowercase().as_str() {
+                    "n" if !shift => {
+                        request_action(&ui, &shared, PendingAction::New);
+                        true
+                    }
+                    "o" if !shift => {
+                        request_action(&ui, &shared, PendingAction::Open);
+                        true
+                    }
+                    "s" if shift => {
+                        save_as_current(&ui, &shared);
+                        true
+                    }
+                    "s" => {
+                        save_current(&ui, &shared);
+                        true
+                    }
+                    "w" if !shift => {
+                        request_close(&ui, &shared);
+                        true
+                    }
+                    "q" if !shift => {
+                        request_action(&ui, &shared, PendingAction::Quit);
+                        true
+                    }
+                    "z" if shift => {
+                        redo(&ui, &shared);
+                        true
+                    }
+                    "z" => {
+                        undo(&ui, &shared);
+                        true
+                    }
+                    "y" => {
+                        redo(&ui, &shared);
+                        true
+                    }
+                    "f" if !shift => {
+                        open_search(&ui, &shared, false);
+                        true
+                    }
+                    "h" if !shift => {
+                        open_search(&ui, &shared, true);
+                        true
+                    }
+                    _ => false,
                 }
-                "o" if !shift => {
-                    request_action(&ui, &shared, PendingAction::Open);
+            } else if text.as_str() == "\u{F706}" {
+                if ui.get_search_visible() {
+                    step_search(&ui, &shared, shift);
                     true
+                } else {
+                    false
                 }
-                "s" if shift => {
-                    save_as_current(&ui, &shared);
-                    true
-                }
-                "s" => {
-                    save_current(&ui, &shared);
-                    true
-                }
-                "w" if !shift => {
-                    request_close(&ui, &shared);
-                    true
-                }
-                "q" if !shift => {
-                    request_action(&ui, &shared, PendingAction::Quit);
-                    true
-                }
-                _ => false,
+            } else if text.as_str() == "\u{001b}" && ui.get_search_visible() {
+                close_search(&ui, &shared);
+                true
+            } else {
+                false
             }
         }
     });
@@ -238,8 +383,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             );
             let (changed, oversized, needs_reload) = {
                 let mut controller = shared.controller.borrow_mut();
-                controller.update_cursor_from_window(cursor, anchor);
-                let changed = controller.on_text_edited(text.clone());
+                let changed = controller.on_text_edited_with_cursor(text.clone(), cursor, anchor);
                 let oversized =
                     changed && controller.window_line_count() > controller.window_capacity();
                 // `on_text_edited` normalizes CRLF/CR to LF; if the UI text
@@ -412,6 +556,7 @@ fn perform_action(ui: &AppWindow, shared: &Shared, action: PendingAction) {
     match action {
         PendingAction::New => {
             shared.controller.borrow_mut().new_document();
+            reset_search_ui(ui, shared);
             ui.set_notice_suppressed(false);
             load_window(ui, shared, ScrollTarget::Top);
         }
@@ -434,6 +579,7 @@ fn open_path(ui: &AppWindow, shared: &Shared, path: &Path) {
     let result = shared.controller.borrow_mut().open_path(path);
     match result {
         Ok(()) => {
+            reset_search_ui(ui, shared);
             ui.set_notice_suppressed(false);
             load_window(ui, shared, ScrollTarget::Top);
         }
@@ -544,6 +690,159 @@ fn resolve_discard(ui: &AppWindow, shared: &Shared) {
     }
 }
 
+fn undo(ui: &AppWindow, shared: &Shared) {
+    if shared.controller.borrow_mut().undo() {
+        load_window(ui, shared, ScrollTarget::Caret);
+    } else {
+        ui.invoke_focus_editor();
+        refresh_status(ui, &shared.controller.borrow());
+    }
+}
+
+fn redo(ui: &AppWindow, shared: &Shared) {
+    if shared.controller.borrow_mut().redo() {
+        load_window(ui, shared, ScrollTarget::Caret);
+    } else {
+        ui.invoke_focus_editor();
+        refresh_status(ui, &shared.controller.borrow());
+    }
+}
+
+fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {
+    let was_visible = ui.get_search_visible();
+    ui.set_search_visible(true);
+    ui.set_search_replace_mode(replace_mode);
+    if !was_visible {
+        apply_search_query(ui, shared);
+    }
+    ui.invoke_focus_search();
+}
+
+fn apply_search_query(ui: &AppWindow, shared: &Shared) {
+    let needle = ui.get_search_query().to_string();
+    let status = shared.controller.borrow_mut().set_search_query(
+        needle.clone(),
+        ui.get_search_case_sensitive(),
+        ui.get_search_whole_word(),
+    );
+    if !needle.is_empty() && status.total > 0 {
+        load_window_with_focus(ui, shared, ScrollTarget::Caret, false);
+    } else {
+        refresh_status(ui, &shared.controller.borrow());
+    }
+}
+
+fn step_search(ui: &AppWindow, shared: &Shared, backwards: bool) {
+    let status = {
+        let mut controller = shared.controller.borrow_mut();
+        if backwards {
+            controller.find_previous()
+        } else {
+            controller.find_next()
+        }
+    };
+    if status.total > 0 {
+        load_window_with_focus(ui, shared, ScrollTarget::Caret, false);
+    } else {
+        refresh_status(ui, &shared.controller.borrow());
+    }
+}
+
+fn close_search(ui: &AppWindow, shared: &Shared) {
+    ui.set_search_visible(false);
+    shared.controller.borrow_mut().clear_search();
+    ui.invoke_focus_editor();
+    refresh_status(ui, &shared.controller.borrow());
+}
+
+fn reset_search_ui(ui: &AppWindow, shared: &Shared) {
+    ui.set_search_visible(false);
+    ui.set_search_replace_mode(false);
+    ui.set_search_query("".into());
+    ui.set_search_replacement("".into());
+    shared.controller.borrow_mut().clear_search();
+}
+
+fn replace_current(ui: &AppWindow, shared: &Shared) {
+    let replacement = ui.get_search_replacement().to_string();
+    let count = shared.controller.borrow_mut().replace_current(&replacement);
+    if count > 0 {
+        load_window_with_focus(ui, shared, ScrollTarget::Caret, false);
+    } else {
+        refresh_status(ui, &shared.controller.borrow());
+    }
+    ui.invoke_focus_search_input();
+}
+
+fn replace_all(ui: &AppWindow, shared: &Shared) {
+    let replacement = ui.get_search_replacement().to_string();
+    let count = shared.controller.borrow_mut().replace_all(&replacement);
+    if count > 0 {
+        load_window_with_focus(ui, shared, ScrollTarget::Caret, false);
+    } else {
+        refresh_status(ui, &shared.controller.borrow());
+    }
+    ui.invoke_focus_search_input();
+}
+
+fn search_key(ui: &AppWindow, shared: &Shared, text: &str, control: bool, shift: bool) -> bool {
+    if text == "\u{001b}" {
+        close_search(ui, shared);
+        return true;
+    }
+    if text == "\n" || text == "\u{F706}" {
+        step_search(ui, shared, shift);
+        return true;
+    }
+    if shortcut::is_primary(control) {
+        match text.to_lowercase().as_str() {
+            "f" => {
+                ui.set_search_replace_mode(false);
+                ui.invoke_focus_search();
+                return true;
+            }
+            "h" => {
+                ui.set_search_replace_mode(true);
+                ui.invoke_focus_search();
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn replace_key(ui: &AppWindow, shared: &Shared, text: &str, control: bool, shift: bool) -> bool {
+    if text == "\u{001b}" {
+        close_search(ui, shared);
+        return true;
+    }
+    if text == "\n" {
+        replace_current(ui, shared);
+        return true;
+    }
+    if text == "\u{F706}" {
+        step_search(ui, shared, shift);
+        return true;
+    }
+    if shortcut::is_primary(control) {
+        match text.to_lowercase().as_str() {
+            "f" => {
+                ui.set_search_replace_mode(false);
+                ui.invoke_focus_search();
+                return true;
+            }
+            "h" => {
+                ui.set_search_replace_mode(true);
+                ui.invoke_focus_search();
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn refresh_status(ui: &AppWindow, controller: &EditorController) {
     let status = controller.status();
     ui.set_window_title(controller.title().into());
@@ -555,6 +854,9 @@ fn refresh_status(ui: &AppWindow, controller: &EditorController) {
     ui.set_status_line_ending(status.line_ending.into());
     ui.set_can_previous_window(controller.can_previous_window());
     ui.set_can_next_window(controller.can_next_window());
+    ui.set_can_undo(controller.can_undo());
+    ui.set_can_redo(controller.can_redo());
+    ui.set_search_count(controller.search_status().label().into());
     ui.set_status_dirty(
         if status.dirty {
             "已修改"
@@ -577,7 +879,7 @@ fn refresh_status(ui: &AppWindow, controller: &EditorController) {
     if !ui.get_notice_suppressed() && controller.line_count() > controller.window_line_count() {
         ui.set_notice_message(
             format!(
-                "窗口化编辑：当前显示第 {}–{} 行，共 {} 行；全选/复制/撤销仅作用于当前窗口。",
+                "窗口化编辑：当前显示第 {}–{} 行，共 {} 行；全选/复制仅作用于当前窗口；撤销/重做由编辑器历史处理。",
                 controller.window_start_line(),
                 controller.window_last_line(),
                 controller.line_count()
@@ -592,6 +894,15 @@ fn refresh_status(ui: &AppWindow, controller: &EditorController) {
 }
 
 fn load_window(ui: &AppWindow, shared: &Shared, target: ScrollTarget) {
+    load_window_with_focus(ui, shared, target, true);
+}
+
+fn load_window_with_focus(
+    ui: &AppWindow,
+    shared: &Shared,
+    target: ScrollTarget,
+    focus_editor: bool,
+) {
     let generation = shared.load_generation.get().wrapping_add(1);
     shared.load_generation.set(generation);
     shared.suppress.set(true);
@@ -606,7 +917,9 @@ fn load_window(ui: &AppWindow, shared: &Shared, target: ScrollTarget) {
     };
     ui.set_editor_text(text.into());
     ui.invoke_apply_selection(cursor as i32, anchor as i32);
-    ui.invoke_focus_editor();
+    if focus_editor {
+        ui.invoke_focus_editor();
+    }
     refresh_status(ui, &shared.controller.borrow());
 
     let weak = ui.as_weak();
