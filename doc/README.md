@@ -1,6 +1,6 @@
 # ChainNote 路标文档
 
-> 状态：M0–M2 已完成；M3 未开始；CI 门禁暂缓
+> 状态：M0–M2 已完成；M3 实现完成，待最终人工验收；CI 门禁暂缓
 >
 > 更新日期：2026-11-02
 >
@@ -26,7 +26,8 @@ M0 与 M1 已完成：M0 提供静态 Slint 外壳与质量门禁脚本，M1 提
 [`evidence/M0/`](evidence/M0/README.md) 与 [`evidence/M1/`](evidence/M1/README.md)。
 M2 已完成：两个渲染原型与 `TextInput` 偏移探针，证据见
 [`evidence/M2/`](evidence/M2/README.md)；ADR-0001 接受“窗口化原生编辑器”，
-ADR-0002 接受“块级布局 + 内联 `StyledText`”。M3 待开始。
+ADR-0002 接受“块级布局 + 内联 `StyledText`”。M3 已实现，证据见
+[`evidence/M3/`](evidence/M3/README.md)，当前为“待验收”。
 三平台 CI 门禁已按 2026-11-02 的范围变更暂缓，详见 [roadmap.md](roadmap.md) 第 6 节。
 
 ## 2. 产品定义

@@ -1,6 +1,6 @@
 # ChainNote 路标总表
 
-> 状态：M0–M2 已完成（Windows 本地验收）；M3 未开始；CI 门禁已暂缓
+> 状态：M0–M2 已完成（Windows 本地验收）；M3 实现完成，待最终人工验收；CI 门禁已暂缓
 >
 > 更新日期：2026-11-02
 
@@ -13,7 +13,7 @@
 | M0 | [项目基线与可运行窗口](milestones/M0-project-baseline.md) | `cargo run` 打开 Slint 窗口；fmt/clippy/test/release 门禁通过（三平台构建暂缓至 M9 前） | 无 | v0.1 | 已完成 |
 | M1 | [文档核心与文件读写](milestones/M1-document-core.md) | 无 UI 的文档模型与文件服务；编码/换行/原子保存测试通过（本机；三平台运行暂缓） | M0 | v0.1 | 已完成 |
 | M2 | [渲染技术验证与架构决策](milestones/M2-rendering-spike.md) | 当前平台源码编辑与 Markdown 预览原型；两份 ADR 被接受 | M0 | v0.1 决策门 | 已完成 |
-| M3 | [单文档编辑器外壳](milestones/M3-editor-shell.md) | 可打开、编辑、保存、关闭保护的单文档应用 | M1, M2 | v0.1 | 未开始 |
+| M3 | [单文档编辑器外壳](milestones/M3-editor-shell.md) | 可打开、编辑、保存、关闭保护的单文档应用 | M1, M2 | v0.1 | 待验收 |
 | M4 | [编辑命令层](milestones/M4-editing-commands.md) | 撤销/重做、查找/替换；核心与控制器测试通过 | M1, M3 | v0.1 | 未开始 |
 | M5 | [Markdown 解析与实时预览](milestones/M5-markdown-preview.md) | CommonMark/GFM 子集解析 + 分栏实时预览 | M2, M3 | v0.1 | 未开始 |
 | M6 | [Markdown 源码语法高亮](milestones/M6-syntax-highlighting.md) | 增量高亮，编辑体验不退化；性能达标 | M2, M3, M5 | v0.2 | 未开始 |
@@ -30,7 +30,8 @@
 > M3/M5/M9 必须通过视口化/块级虚拟化达标。超出 20k 行或 10 MB 不承诺固定上限。
 >
 > **M2 已完成（2026-11-02）**：ADR-0001 选定窗口化原生编辑器（约 500 行窗口），
-> ADR-0002 选定块级布局 + 内联 `StyledText`。M3 可以开始；主要风险是换窗与跨窗选择/撤销。
+> ADR-0002 选定块级布局 + 内联 `StyledText`。M3 已实现并进入待验收；
+> Windows 冒烟、控制器测试和 1 MB 窗口化数据见 `doc/evidence/M3/`。
 
 ## 2. 依赖图
 
@@ -126,6 +127,8 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-02：M3 单文档编辑器实现完成（控制器、窗口化编辑区、原生对话框封装、
+  未保存保护、状态栏/错误条），进入“待验收”；证据见 `doc/evidence/M3/`。
 - 2026-11-02：**暂时移除 CI 环节**。M0–M8 不再以三平台 CI 作为门禁；开发期只在本机运行
   质量门禁，M0/M1 依本地证据转为“已完成”；M0-AC11/AC12、M1-AC10 及 M2–M8 中的 CI
   验收项标记为“暂缓”，保留 ID 以便 M9 前恢复；M9 的跨平台验证改为“CI 或手工/VM 流程”。
@@ -133,11 +136,14 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 ## 7. 当前状态
 
 - 规划文档：完成；
-- 代码：M0 静态 Slint 外壳、M1 文档/文件层已实现；M2 两个原型 + `TextInput` 偏移探针可运行；
+- 代码：M0 静态 Slint 外壳、M1 文档/文件层、M2 原型与 M3 单文档编辑器均已实现；
 - 本地验收：Windows 11 x64 上 fmt/clippy/test/release/窗口冒烟通过，M0–M2 已完成；
-- M2 证据：`doc/evidence/M2/` 已有截图、交互记录、debug/release 性能数据；M2 已完成，
-  1 MB 源码/预览内存仍超出 200 MB，待 M3/M5/M9 优化；
+  M3 门禁与 Windows 冒烟通过，待最终人工验收；
+- M2 证据：`doc/evidence/M2/` 已有截图、交互记录、debug/release 性能数据；M2 已完成；
+  M3 窗口化后 1.1 MB 源码峰值约 94.9 MB，1 MB 预览内存仍超出 200 MB，待 M5/M9 优化；
+- M3 证据：`doc/evidence/M3/` 已有控制器测试、UI 截图、未保存保护/错误/换窗/1 MB
+  内存与输入数据；M3 状态为“待验收”，剩余 IME 候选窗与最终人工复核；
 - 跨平台矩阵：Tier 1 已定义（Windows/macOS/Linux）；CI 门禁按 2026-11-02 变更暂缓；
 - 验证节奏：开发期只在本机（Windows）运行门禁和手工验收；三平台验证在 M9 前重新评估/补齐；
-- 下一步：开始 M3 的单文档编辑器：`EditorController`、窗口化编辑区（约 500 行窗口）、
-  全局偏移映射、文件打开/保存与未保存保护。
+- 下一步：完成 M3 剩余人工验收（IME、未保存 Save/Open 组合、最终截图），
+  然后并行开始 M4 编辑命令层与 M5 Markdown 预览。

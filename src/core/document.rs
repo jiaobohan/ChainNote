@@ -1,5 +1,6 @@
 //! UI- and filesystem-independent document model.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 /// The newline style used when a document is written back to disk.
@@ -282,9 +283,32 @@ impl Document {
             return false;
         }
         self.text = text;
+        self.rebuild_after_change();
+        true
+    }
+
+    /// Replace a byte range with new text.
+    ///
+    /// Returns `true` only when the document changed. The range must be valid
+    /// and start/end on UTF-8 character boundaries; invalid ranges are treated
+    /// as no-ops so callers can safely clamp stale UI offsets first.
+    pub fn replace_range(&mut self, range: Range<usize>, text: &str) -> bool {
+        if range.start > range.end
+            || range.end > self.text.len()
+            || !self.text.is_char_boundary(range.start)
+            || !self.text.is_char_boundary(range.end)
+            || self.text.get(range.clone()) == Some(text)
+        {
+            return false;
+        }
+        self.text.replace_range(range, text);
+        self.rebuild_after_change();
+        true
+    }
+
+    fn rebuild_after_change(&mut self) {
         self.line_index = LineIndex::new(&self.text);
         self.revision = self.revision.saturating_add(1);
-        true
     }
 
     /// Mark the current revision as successfully saved.
@@ -387,6 +411,34 @@ mod tests {
         assert!(!document.mixed_line_endings());
         assert!(!document.is_dirty());
         assert_eq!(document.save_content().text, "first\nsecond\n");
+    }
+
+    #[test]
+    fn replace_range_updates_revision_only_when_text_changes() {
+        let mut document = Document::from_text("a\nb\nc".to_owned());
+        assert!(document.replace_range(2..3, "B"));
+        assert_eq!(document.text(), "a\nB\nc");
+        assert_eq!(document.revision(), 1);
+
+        assert!(!document.replace_range(2..3, "B"));
+        assert_eq!(document.revision(), 1);
+
+        assert!(document.replace_range(0..0, "prefix"));
+        assert_eq!(document.text(), "prefixa\nB\nc");
+        assert_eq!(document.revision(), 2);
+    }
+
+    #[test]
+    fn replace_range_rejects_invalid_ranges_and_non_boundaries() {
+        let mut document = Document::from_text("a😀b".to_owned());
+        let reversed_start = 3;
+        let reversed_end = 2;
+        assert!(!document.replace_range(reversed_start..reversed_end, "x"));
+        assert!(!document.replace_range(0..99, "x"));
+        assert!(!document.replace_range(1..2, "x"));
+        assert!(!document.replace_range(2..5, "x"));
+        assert_eq!(document.text(), "a😀b");
+        assert_eq!(document.revision(), 0);
     }
 
     #[test]

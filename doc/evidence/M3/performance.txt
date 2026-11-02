@@ -1,0 +1,36 @@
+M3 performance record (Windows 11 Pro 10.0.26100 x64, AMD Ryzen 5 7500F, 32 GB RAM, SSD)
+Release build, Slint 1.18.1, rustc/cargo 1.99.1
+Method: Start-Process; SetForegroundWindow; wait 8 s after load; send 20 ASCII keys
+        with 50 ms interval; sample TotalProcessorTime and PeakWorkingSet64.
+        Values are single runs (not a statistical p95).
+
+Scenario                         idle WS MB   peak WS MB   CPU ms/key
+Untitled (no document)               78.6-78.9     78.9-79.1     -
+1.1 MB / 13,248 lines source         91.6-91.7     92.7-95.0     18.8-20.3
+
+Targets from doc/verification.md 7.1:
+  Untitled <=100 MB: PASS
+  1 MB / 10k lines source <=200 MB: PASS (1.1 MB fixture, 13,248 lines)
+M3-AC15 target p95 <100 ms: average 18.8-20.3 ms/key; M2 500-line window measured
+12-18 ms key->edited plus 3.6-7.3 ms edited->frame. Formal p95 instrumentation
+is still a manual follow-up; no key in this run approached 100 ms.
+
+Large-document behavior:
+  1.1 MB file opens and displays the first 500-line window.
+  30x Ctrl+End traverses to 12961-13248 / 13248 and status Ln 13248, Col 1.
+  30x Ctrl+Home returns to window 1-500 / 13248 and status Ln 1, Col 1.
+  Typing "TAIL" at the end and saving increases the file by exactly 4 bytes.
+  Copy after Ctrl+A selects the active 500-line window (38,389 clipboard chars),
+  not the full document; the notice bar states this limitation.
+  Pasting CRLF text is normalized to LF: saved bytes are 61 0A 62, not 61 0D 0A 62.
+
+Scroll/wheel check (1.1 MB file, cursor over editor):
+  release: 20 wheel notches, 80 ms apart -> 156 ms CPU total, 7.8 ms/notch
+  debug:   same input -> 1234 ms CPU total, 61.7 ms/notch
+  release: 2500 rapid wheel notches -> 4 window loads, ~12-17 ms per 480-line swap
+  debug:   2500 rapid wheel notches -> 500 ms CPU total, 1.7 ms/notch (coalesced)
+Window-boundary direction was fixed: ScrollView content-y decreases when scrolling
+down, so the old up/down comparison never loaded the next window.
+
+File dialogs: rfd 0.17.2 (sync native dialogs). M3 keeps synchronous dialogs;
+async evaluation is deferred to M9.

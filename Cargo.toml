@@ -7,6 +7,7 @@ description = "ChainNote - a local-first Markdown text editor"
 publish = false
 
 [dependencies]
+rfd = "0.17"
 slint = "1.18.1"
 thiserror = "2.0.21"
 

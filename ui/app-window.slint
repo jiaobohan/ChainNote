@@ -1,76 +1,104 @@
-// M0 static application shell.
+// ChainNote application shell (M3).
 //
-// All controls are intentionally non-functional placeholders. Business state
-// and commands are introduced by M3; this file must not become a source of
-// document state.
+// This file only binds UI state and forwards events. The document, dirty state
+// and unsaved-changes state machine live in `app::editor_controller`; the
+// Slint bridge in `src/ui_bridge` owns the controller and file dialogs.
 
-component ToolbarPlaceholder inherits Rectangle {
-    in property <string> label;
-    width: 58px;
-    height: 26px;
-    border-radius: 4px;
-    background: #d8d8d8;
-
-    Text {
-        text: root.label;
-        color: #777777;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        width: parent.width;
-        height: parent.height;
-        font-size: 12px;
-    }
-}
-
-component PanePlaceholder inherits Rectangle {
-    in property <string> heading;
-    in property <string> detail;
-
-    background: #ffffff;
-
-    VerticalLayout {
-        padding: 24px;
-        spacing: 8px;
-        alignment: start;
-
-        Text {
-            text: root.heading;
-            color: #333333;
-            font-size: 18px;
-            font-weight: 600;
-        }
-
-        Text {
-            text: root.detail;
-            color: #888888;
-            font-size: 13px;
-            wrap: word-wrap;
-        }
-    }
-}
+import { Button, ScrollView } from "std-widgets.slint";
 
 export component AppWindow inherits Window {
-    title: "ChainNote";
+    title: root.window-title;
     preferred-width: 1200px;
     preferred-height: 800px;
     min-width: 800px;
     min-height: 600px;
     background: #f2f2f2;
 
+    in-out property <string> window-title: "Untitled — ChainNote";
+    in-out property <string> editor-text;
+    in-out property <string> status-path: "Untitled";
+    in-out property <string> status-position: "Ln 1, Col 1";
+    in-out property <string> status-selection: "Sel 0";
+    in-out property <string> status-chars: "0 chars";
+    in-out property <string> status-encoding: "UTF-8";
+    in-out property <string> status-line-ending: "LF";
+    in-out property <string> status-dirty: "已保存";
+    in-out property <string> error-message;
+    in-out property <bool> error-visible: false;
+    in-out property <string> notice-message;
+    in-out property <bool> notice-visible: false;
+    in-out property <bool> notice-suppressed: false;
+    in-out property <bool> can-previous-window: false;
+    in-out property <bool> can-next-window: false;
+    in-out property <length> caret-y: 0px;
+    in-out property <bool> unsaved-visible: false;
+    in-out property <string> unsaved-action: "";
+
+    out property <int> editor-cursor: editor.cursor-position-byte-offset;
+    out property <int> editor-anchor: editor.anchor-position-byte-offset;
+
+    callback new-requested();
+    callback open-requested();
+    callback save-requested();
+    callback save-as-requested();
+    callback close-requested();
+    callback error-dismissed();
+    callback notice-dismissed();
+    callback unsaved-save();
+    callback unsaved-discard();
+    callback unsaved-cancel();
+    callback shortcut(string, bool, bool) -> bool;
+    callback edited(string);
+    callback cursor-changed();
+    callback scroll-changed(length, length, length);
+
+    // Bridge -> UI helpers. Keeping these as callbacks avoids exposing the
+    // internal TextInput element to Rust.
+    callback apply-selection(int, int);
+    callback focus-editor();
+    callback focus-unsaved();
+    callback scroll-top();
+    callback scroll-bottom();
+    callback scroll-to-caret();
+    callback previous-window-requested();
+    callback next-window-requested();
+
     VerticalLayout {
-        // Toolbar: New / Open / Save / Preview switch placeholders.
+        // Toolbar.
         Rectangle {
-            height: 40px;
+            height: 42px;
             background: #ebebeb;
 
             HorizontalLayout {
                 padding-left: 8px;
                 padding-right: 8px;
                 spacing: 6px;
+                alignment: start;
 
-                ToolbarPlaceholder { label: "New"; }
-                ToolbarPlaceholder { label: "Open"; }
-                ToolbarPlaceholder { label: "Save"; }
+                Button {
+                    text: "New";
+                    width: 68px;
+                    height: 28px;
+                    clicked => { root.new-requested(); }
+                }
+                Button {
+                    text: "Open";
+                    width: 68px;
+                    height: 28px;
+                    clicked => { root.open-requested(); }
+                }
+                Button {
+                    text: "Save";
+                    width: 68px;
+                    height: 28px;
+                    clicked => { root.save-requested(); }
+                }
+                Button {
+                    text: "Save As";
+                    width: 82px;
+                    height: 28px;
+                    clicked => { root.save-as-requested(); }
+                }
 
                 Rectangle {
                     horizontal-stretch: 1;
@@ -78,52 +106,157 @@ export component AppWindow inherits Window {
                 }
 
                 Text {
-                    text: "Preview";
+                    text: "Preview (M5)";
                     color: #777777;
                     font-size: 12px;
                     vertical-alignment: center;
                 }
+                Button {
+                    text: "Preview";
+                    width: 78px;
+                    height: 28px;
+                    enabled: false;
+                }
+            }
+        }
+
+        // Windowed-editing notice (large documents).
+        if root.notice-visible : Rectangle {
+            height: 30px;
+            background: #eef6ff;
+            border-color: #b6d7ff;
+            border-width: 1px;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 6px;
+                spacing: 8px;
+
+                Text {
+                    text: root.notice-message;
+                    color: #0958a8;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    wrap: TextWrap.no-wrap;
+                    horizontal-stretch: 1;
+                }
+
+                Button {
+                    text: "上一窗";
+                    width: 62px;
+                    height: 22px;
+                    enabled: root.can-previous-window;
+                    clicked => { root.previous-window-requested(); }
+                }
+                Button {
+                    text: "下一窗";
+                    width: 62px;
+                    height: 22px;
+                    enabled: root.can-next-window;
+                    clicked => { root.next-window-requested(); }
+                }
+
+                Button {
+                    text: "×";
+                    width: 26px;
+                    height: 22px;
+                    clicked => { root.notice-dismissed(); }
+                }
+            }
+        }
+
+        // Non-blocking error strip.
+        if root.error-visible : Rectangle {
+            height: 32px;
+            background: #fff1f0;
+            border-color: #ffccc7;
+            border-width: 1px;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 6px;
+                spacing: 8px;
+
+                Text {
+                    text: root.error-message;
+                    color: #a8071a;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    wrap: TextWrap.no-wrap;
+                    horizontal-stretch: 1;
+                }
+
+                Button {
+                    text: "×";
+                    width: 26px;
+                    height: 22px;
+                    clicked => { root.error-dismissed(); }
+                }
+            }
+        }
+
+        // Source editor. The controller owns the full document; this control
+        // only ever contains the current line window (ADR-0001).
+        Rectangle {
+            vertical-stretch: 1;
+            background: #ffffff;
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 0;
 
                 Rectangle {
-                    width: 44px;
-                    height: 22px;
-                    border-radius: 11px;
-                    background: #c9c9c9;
+                    vertical-stretch: 1;
+                    background: transparent;
 
-                    Rectangle {
-                        x: 3px;
-                        y: 3px;
-                        width: 16px;
-                        height: 16px;
-                        border-radius: 8px;
-                        background: #ffffff;
+                    scroll := ScrollView {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: parent.height;
+                        content-width: scroll.visible-width;
+                        content-height: editor.preferred-height;
+
+                    editor := TextInput {
+                        width: scroll.visible-width;
+                        enabled: !root.unsaved-visible;
+                        text <=> root.editor-text;
+                        single-line: false;
+                        wrap: TextWrap.word-wrap;
+                        font-family: "Noto Sans SC";
+                        font-size: 14px;
+                        line-height-factor: 1.25;
+                        edited => { root.edited(editor.text); }
+                        key-pressed(event) => {
+                            if (root.shortcut(event.text, event.modifiers.control, event.modifiers.shift)) {
+                                accept
+                            } else {
+                                reject
+                            }
+                        }
+                        cursor-position-changed(cpos) => {
+                            root.caret-y = cpos.y;
+                            // Keep the caret visible inside the window.
+                            if (cpos.y + scroll.content-y < 0px) {
+                                scroll.content-y = min(0px, -cpos.y);
+                            } else if (cpos.y + scroll.content-y > scroll.visible-height - 24px) {
+                                scroll.content-y = min(0px, scroll.visible-height - cpos.y - 24px);
+                            }
+                            root.cursor-changed();
+                        }
+                    }
+
+                    scrolled => {
+                        root.scroll-changed(scroll.content-y, scroll.content-height, scroll.visible-height);
+                    }
                     }
                 }
             }
         }
 
-        // Main area: source editor placeholder on the left and Markdown
-        // preview placeholder on the right.
-        HorizontalLayout {
-            PanePlaceholder {
-                horizontal-stretch: 1;
-                heading: "Source editor";
-                detail: "Placeholder. Editing arrives in M3.";
-            }
-
-            Rectangle {
-                width: 1px;
-                background: #d0d0d0;
-            }
-
-            PanePlaceholder {
-                horizontal-stretch: 1;
-                heading: "Markdown preview";
-                detail: "Placeholder. Live preview arrives in M5.";
-            }
-        }
-
-        // Status bar placeholders.
+        // Status bar.
         Rectangle {
             height: 26px;
             background: #ebebeb;
@@ -131,20 +264,108 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 padding-left: 8px;
                 padding-right: 8px;
-                spacing: 16px;
+                spacing: 14px;
 
-                Text {
-                    text: "Ln 1, Col 1";
-                    color: #777777;
-                    font-size: 11px;
-                    vertical-alignment: center;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: transparent;
+
+                    Text {
+                        text: root.status-path;
+                        color: #555555;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        wrap: TextWrap.no-wrap;
+                        width: parent.width;
+                    }
+                    Tooltip {
+                        text: @markdown("\{root.status-path}");
+                    }
                 }
 
                 Text {
-                    text: "0 chars";
-                    color: #777777;
+                    text: root.status-position;
+                    color: #555555;
                     font-size: 11px;
                     vertical-alignment: center;
+                }
+                Text {
+                    text: root.status-selection;
+                    color: #555555;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.status-chars;
+                    color: #555555;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.status-encoding;
+                    color: #555555;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.status-line-ending;
+                    color: #555555;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.status-dirty;
+                    color: root.status-dirty == "已修改" ? #a8071a : #555555;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // Unsaved-changes prompt. It is an in-app overlay so the button labels are
+    // exactly Save / Discard / Cancel on every platform.
+    Rectangle {
+        visible: root.unsaved-visible;
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: #00000055;
+        z: 100;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            clicked => {}
+        }
+
+        dialog := Rectangle {
+            width: 440px;
+            height: 176px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: #ffffff;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: #d0d7de;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 14px;
+
+                Text {
+                    text: "未保存的修改";
+                    font-size: 16px;
+                    font-weight: 600;
+                    color: #24292f;
+                }
+                Text {
+                    text: "执行“" + root.unsaved-action + "”前是否保存当前文档？";
+                    font-size: 13px;
+                    color: #57606a;
+                    wrap: word-wrap;
                 }
 
                 Rectangle {
@@ -152,27 +373,58 @@ export component AppWindow inherits Window {
                     background: transparent;
                 }
 
-                Text {
-                    text: "UTF-8";
-                    color: #777777;
-                    font-size: 11px;
-                    vertical-alignment: center;
-                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
 
-                Text {
-                    text: "LF";
-                    color: #777777;
-                    font-size: 11px;
-                    vertical-alignment: center;
-                }
-
-                Text {
-                    text: "Saved";
-                    color: #777777;
-                    font-size: 11px;
-                    vertical-alignment: center;
+                    cancel-button := Button {
+                        text: "取消";
+                        width: 84px;
+                        height: 28px;
+                        clicked => { root.unsaved-cancel(); }
+                    }
+                    Button {
+                        text: "放弃修改";
+                        width: 96px;
+                        height: 28px;
+                        clicked => { root.unsaved-discard(); }
+                    }
+                    Button {
+                        text: "保存";
+                        width: 84px;
+                        height: 28px;
+                        clicked => { root.unsaved-save(); }
+                    }
                 }
             }
         }
+    }
+
+    // Bridge helpers.
+    apply-selection(anchor, focus) => {
+        editor.set-selection-offsets(anchor, focus);
+    }
+    focus-editor => {
+        editor.focus();
+    }
+    focus-unsaved => {
+        cancel-button.focus();
+    }
+    scroll-top => {
+        scroll.content-y = 0px;
+    }
+    scroll-bottom => {
+        scroll.content-y = min(0px, scroll.visible-height - scroll.content-height);
+    }
+    scroll-to-caret => {
+        if (root.caret-y + scroll.content-y < 0px) {
+            scroll.content-y = min(0px, -root.caret-y);
+        } else if (root.caret-y + scroll.content-y > scroll.visible-height - 24px) {
+            scroll.content-y = min(0px, scroll.visible-height - root.caret-y - 24px);
+        }
+    }
+
+    init => {
+        editor.focus();
     }
 }

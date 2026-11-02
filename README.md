@@ -13,8 +13,10 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   原子保存；当前 Windows 开发机上的 headless 测试全部通过。
 - **M2 渲染验证**：`TextEdit`/`TextInput` 源码编辑原型、块级 Markdown 预览原型和
   截图/性能证据已在 `examples/`、`spikes/`、`doc/evidence/M2/`；ADR-0001 已定
-  “窗口化原生编辑器”，ADR-0002 接受块级预览；M2 已完成，窗口化原型见
-  `examples/spike_windowed_editor.rs`。
+  “窗口化原生编辑器”，ADR-0002 接受块级预览；M2 已完成。
+- **M3 单文档编辑器**：新建/打开/保存/另存为、未保存保护、窗口化编辑区、状态栏、
+  错误条和 `rfd` 原生文件对话框已实现；Windows 冒烟和证据见
+  `doc/evidence/M3/`，当前状态为“待验收”。
 - 三平台 CI 门禁已暂缓（2026-11-02 范围变更）。开发期只在本机运行质量门禁；
   三平台构建/测试在 M9 前重新评估并补齐，可复用 `scripts/check.sh`。
 
@@ -55,12 +57,31 @@ sudo apt-get install -y \
 ## 构建与运行
 
 ```bash
+# 开发构建
 cargo build
 cargo run
+
+# 打开 fixture
+cargo run -- fixtures/files/crlf.md
+
+# 性能/手工验收必须使用 release（debug 下 Slint 布局明显更慢）
+cargo run --release
+cargo run --release -- fixtures/files/mixed-endings.md
 ```
 
-M0 会打开一个静态的 1200×800 窗口（最小 800×600），包含工具栏、源码/预览占位区和状态栏。
-所有控件在 M3 之前都是无行为的视觉占位。
+启动后显示 `Untitled — ChainNote` 和单文档编辑器：
+
+- 工具栏：New / Open / Save / Save As
+- `Primary` 快捷键：`N` 新建、`O` 打开、`S` 保存、`Shift+S` 另存为、
+  `W` 关闭、`Q` 退出
+- 编辑区为窗口化原生编辑器；大文档会显示“窗口化编辑”提示，并提供“上一窗/下一窗”按钮
+- 状态栏：路径、`Ln/Col`、选区字符数、文档字符数、UTF-8、LF/CRLF、脏状态
+- 未保存修改在新开/打开/关闭/退出前提示 Save / Discard / Cancel
+- 文件对话框使用 `rfd` 原生实现
+- Markdown 预览尚未接入（M5），工具栏中的 Preview 是禁用占位
+
+完整人工验收脚本见 [M3 单文档编辑器外壳](doc/milestones/M3-editor-shell.md#8-手工验收脚本)，
+当前剩余验收项和证据见 [M3 evidence](doc/evidence/M3/README.md)。
 
 ## 测试与质量门禁
 
@@ -73,10 +94,11 @@ cargo test --all-targets
 cargo build --release
 ```
 
-M1 相关检查：
+M1/M3 相关检查：
 
 ```bash
 cargo test --test file_service
+cargo test --test editor_controller
 cargo test document
 cargo test --release large_file
 ```
@@ -104,13 +126,16 @@ cargo test --release large_file
 
 ```text
 build.rs                  slint-build 入口
-ui/app-window.slint       M0 静态应用外壳
-src/main.rs               Slint 窗口启动
+ui/app-window.slint       M3 单文档编辑器外壳
+src/main.rs               Slint 窗口启动与命令行入口
 src/lib.rs                无 UI 库入口，供 headless 测试使用
-src/core/                 文档模型、行索引、类型化错误（不依赖文件系统/Slint）
+src/core/                 文档模型、行索引、窗口映射、类型化错误（不依赖文件系统/Slint）
+src/app/editor_controller.rs  单文档控制器与未保存状态机
 src/app/file_service.rs   UTF-8 读取、换行/BOM 策略、原子保存
 src/app/platform/fs.rs    平台相关的原子替换
-tests/                    文件服务、文档/文件往返、1 MB 大文件测试
+src/app/platform/file_dialog.rs  rfd 原生文件对话框封装
+src/ui_bridge/            Slint 桥接、换窗与 UI 状态同步
+tests/                    控制器、文件服务、文档/文件往返、1 MB 大文件测试
 fixtures/files/           字节精确的 LF/CRLF/BOM/混合换行/非法 UTF-8 夹具
 examples/                 手工验收辅助工具与原型的可执行入口
 spikes/                   M2 渲染夹具与窗口捕获脚本（不进入正式构建）

@@ -1,7 +1,7 @@
 //! ChainNote library surface.
 //!
 //! `core` contains UI- and filesystem-independent document logic.
-//! `app` contains the filesystem service and platform adapters.
+//! `app` contains the editor controller, filesystem service and platform adapters.
 //!
 //! The Slint UI lives in `src/main.rs` and `ui/`; nothing in this library
 //! depends on Slint.
@@ -9,11 +9,13 @@
 pub mod app;
 pub mod core;
 
+pub use app::editor_controller::EditorController;
 pub use app::file_service::{
     FileContent, FileError, SaveContent, SaveError, read as read_file, save_document,
     save_document_as, write_atomic as write_file_atomic,
 };
 pub use core::document::{Document, LineCol, LineEnding, LineIndex};
+pub use core::editor_window::EditorWindow;
 
 #[cfg(test)]
 mod tests {
