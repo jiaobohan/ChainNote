@@ -1,5 +1,5 @@
-# Captures a running spike window with PrintWindow and closes it cleanly.
-# This is M2 evidence tooling only; the application build never references it.
+# Captures a running spike window and optionally simulates a click or drag.
+# This is M2/M5 evidence tooling only; the application build never references it.
 
 param(
     [Parameter(Mandatory = $true)][string]$Executable,
