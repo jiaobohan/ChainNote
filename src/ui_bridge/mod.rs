@@ -720,14 +720,18 @@ fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {
 
 fn apply_search_query(ui: &AppWindow, shared: &Shared) {
     let needle = ui.get_search_query().to_string();
-    let status = shared.controller.borrow_mut().set_search_query(
-        needle.clone(),
-        ui.get_search_case_sensitive(),
-        ui.get_search_whole_word(),
-    );
-    if needle.is_empty() || status.total > 0 {
-        // Reload when a match was selected, or when a cleared query collapsed
-        // the previous match selection.
+    let (status, selection_changed) = {
+        let mut controller = shared.controller.borrow_mut();
+        let before = controller.selection();
+        let status = controller.set_search_query(
+            needle.clone(),
+            ui.get_search_case_sensitive(),
+            ui.get_search_whole_word(),
+        );
+        (status, controller.selection() != before)
+    };
+    if selection_changed || (!needle.is_empty() && status.total > 0) {
+        // Reload when the controller selected a match or collapsed a stale one.
         load_window_with_focus(ui, shared, ScrollTarget::Caret, false);
     } else {
         refresh_status(ui, &shared.controller.borrow());

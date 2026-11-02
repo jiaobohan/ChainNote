@@ -358,3 +358,65 @@ fn opening_an_empty_search_does_not_clear_an_existing_editor_selection() {
     assert_eq!((status.current, status.total), (0, 0));
     assert_eq!(controller.selection(), 0..3);
 }
+
+#[test]
+fn toggling_whole_word_to_zero_matches_collapses_the_stale_selection() {
+    let mut controller = EditorController::new();
+    assert!(controller.on_text_edited("concatenate".to_owned()));
+    controller.update_cursor(0, 0);
+
+    let status = controller.set_search_query("cat".to_owned(), true, false);
+    assert_eq!((status.current, status.total), (1, 1));
+    assert_eq!(controller.selection(), 3..6);
+
+    let status = controller.set_search_query("cat".to_owned(), true, true);
+    assert_eq!((status.current, status.total), (0, 0));
+    assert_eq!(controller.selection(), 6..6);
+}
+
+#[test]
+fn toggling_case_sensitivity_to_zero_matches_collapses_the_stale_selection() {
+    let mut controller = EditorController::new();
+    assert!(controller.on_text_edited("CAT".to_owned()));
+    controller.update_cursor(0, 0);
+
+    let status = controller.set_search_query("cat".to_owned(), false, false);
+    assert_eq!((status.current, status.total), (1, 1));
+    assert_eq!(controller.selection(), 0..3);
+
+    let status = controller.set_search_query("cat".to_owned(), true, false);
+    assert_eq!((status.current, status.total), (0, 0));
+    assert_eq!(controller.selection(), 3..3);
+}
+
+#[test]
+fn zero_match_query_preserves_an_unrelated_editor_selection() {
+    let mut controller = EditorController::new();
+    assert!(controller.on_text_edited("cat dog".to_owned()));
+    controller.update_cursor(0, 0);
+    controller.set_search_query("cat".to_owned(), true, false);
+    assert_eq!(controller.selection(), 0..3);
+
+    controller.update_cursor(6, 4);
+    assert_eq!(controller.selection(), 4..6);
+
+    let status = controller.set_search_query("zzz".to_owned(), true, false);
+    assert_eq!((status.current, status.total), (0, 0));
+    assert_eq!(controller.selection(), 4..6);
+}
+
+#[test]
+fn clearing_query_preserves_an_unrelated_editor_selection() {
+    let mut controller = EditorController::new();
+    assert!(controller.on_text_edited("cat dog".to_owned()));
+    controller.update_cursor(0, 0);
+    controller.set_search_query("cat".to_owned(), true, false);
+    assert_eq!(controller.selection(), 0..3);
+
+    controller.update_cursor(6, 4);
+    assert_eq!(controller.selection(), 4..6);
+
+    let status = controller.set_search_query(String::new(), true, false);
+    assert_eq!((status.current, status.total), (0, 0));
+    assert_eq!(controller.selection(), 4..6);
+}

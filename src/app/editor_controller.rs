@@ -486,20 +486,25 @@ impl EditorController {
             case_sensitive,
             whole_word,
         };
+        let previous_match = self.search.current_match();
+        let previous_selection = self.selection();
         if query.is_empty() {
             // Clearing an active query must drop the stale match highlight. If
             // the bar was opened with an empty query, keep the editor selection.
-            let had_query = !self.search.query().is_empty();
             self.search.clear();
-            if had_query {
-                self.anchor = self.cursor;
-            }
+            self.collapse_stale_search_selection(previous_match, previous_selection);
             return self.search.status();
         }
         let status = self
             .search
             .set_query(self.document.text(), query, self.cursor);
-        self.select_current_search_match();
+        if status.total == 0 {
+            // A new query/option set can invalidate the previous match. Collapse
+            // only if the editor still holds that search-created selection.
+            self.collapse_stale_search_selection(previous_match, previous_selection);
+        } else {
+            self.select_current_search_match();
+        }
         status
     }
 
@@ -615,6 +620,16 @@ impl EditorController {
     fn select_current_search_match(&mut self) {
         if let Some(range) = self.search.current_match() {
             self.select_search_range(range);
+        }
+    }
+
+    fn collapse_stale_search_selection(
+        &mut self,
+        previous_match: Option<Range<usize>>,
+        previous_selection: Range<usize>,
+    ) {
+        if previous_match.is_some_and(|range| range == previous_selection) {
+            self.anchor = self.cursor;
         }
     }
 
