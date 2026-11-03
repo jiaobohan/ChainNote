@@ -310,7 +310,13 @@ export component AppWindow inherits Window {
                         text <=> root.search-query;
                         edited(text) => { root.search-query-changed(text); }
                         key-pressed(event) => {
-                            if (root.search-key-pressed(event.text, event.modifiers.control, event.modifiers.shift)) {
+                            if (event.text == Key.Insert && event.modifiers.control && !event.modifiers.shift) {
+                                search-input.copy();
+                                accept
+                            } else if (event.text == Key.Insert && event.modifiers.shift && !event.modifiers.control) {
+                                search-input.paste();
+                                accept
+                            } else if (root.search-key-pressed(event.text, event.modifiers.control, event.modifiers.shift)) {
                                 accept
                             } else {
                                 reject
@@ -376,7 +382,13 @@ export component AppWindow inherits Window {
                         placeholder-text: "替换为";
                         text <=> root.search-replacement;
                         key-pressed(event) => {
-                            if (root.replace-key-pressed(event.text, event.modifiers.control, event.modifiers.shift)) {
+                            if (event.text == Key.Insert && event.modifiers.control && !event.modifiers.shift) {
+                                replace-input.copy();
+                                accept
+                            } else if (event.text == Key.Insert && event.modifiers.shift && !event.modifiers.control) {
+                                replace-input.paste();
+                                accept
+                            } else if (root.replace-key-pressed(event.text, event.modifiers.control, event.modifiers.shift)) {
                                 accept
                             } else {
                                 reject
