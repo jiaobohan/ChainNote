@@ -351,5 +351,5 @@ SearchQuery {
 - 焦点在查找/替换输入框时 `Primary+Z` 撤销输入框文本；焦点回到编辑器后撤销文档。
   这是单历史边界，不是双文档历史。
 - 跨窗选择/复制仍受 M3 限制；撤销/重做已覆盖全文。后续处理见
-  [M6 3.1](M6-syntax-highlighting.md#31-跨窗选择复制待决策)。
+  [M5.5 WYSIWYG 架构](M5.5-wysiwyg-feasibility.md) 重新定义。
 - 三平台快捷键/IME/布局在 M9 复核。

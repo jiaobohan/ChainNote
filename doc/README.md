@@ -1,6 +1,6 @@
 # ChainNote 路标文档
 
-> 状态：M0–M5 已完成；M6 阻塞（G5 待决策）；CI 门禁暂缓
+> 状态：M0–M5 已完成；M5.5 WYSIWYG 决策门未开始；M6 已取消；CI 门禁暂缓
 >
 > 更新日期：2026-11-02
 >
@@ -29,7 +29,8 @@ M2 已完成：两个渲染原型与 `TextInput` 偏移探针，证据见
 ADR-0002 接受“块级布局 + 内联 `StyledText`”。M3 已完成，证据见
 [`evidence/M3/`](evidence/M3/README.md)。M4 编辑命令层已完成（2026-11-02），证据见
 [`evidence/M4/`](evidence/M4/README.md)；M5 Markdown 解析与实时预览已完成，
-证据见 [`evidence/M5/`](evidence/M5/README.md)。
+证据见 [`evidence/M5/`](evidence/M5/README.md)。产品所有者已将 WYSIWYG 提升为
+主要目标（ADR-0005）；M6 源码高亮取消，下一步是 M5.5 WYSIWYG 架构决策。
 三平台 CI 门禁已按 2026-11-02 的范围变更暂缓，详见 [roadmap.md](roadmap.md) 第 6 节。
 
 ## 2. 产品定义
@@ -52,11 +53,11 @@ ADR-0002 接受“块级布局 + 内联 `StyledText`”。M3 已完成，证据�
 
 | 编号 | 假设 | 若假设不成立的影响 |
 | --- | --- | --- |
-| A1 | v1.0 产品形态是“源码编辑 + 实时预览”；产品最终形态为 WYSIWYG（后续候选 P3） | v1.0 不实现 WYSIWYG；最终形态需要重写编辑器和 Markdown 映射层 |
+| A1 | WYSIWYG 是主要产品目标；源码编辑 + 实时预览是过渡形态；目标版本待 M5.5 决定 | 需要重写编辑器和 Markdown 映射层；v1.0 范围可能重新基线化 |
 | A2 | MVP 单窗口单文档，多标签放到 v1.0 | 若必须首发多标签，M8 需前移 |
 | A3 | 只支持 UTF-8，不做编码选择器 | 若需 GBK 等编码，M1 需增加编码检测/转换 |
 | A4 | Windows、macOS、Linux 三平台均为 v1.0 发布目标；Windows 是当前开发环境；开发期手工验收只在当前平台，M9 做三平台完整验收 | 若要求每个开发路标都做三平台手工验收，测试成本和验证范围会显著增加 |
-| A5 | 不嵌入 WebView，预览尽量用 Slint 原生元素渲染 | 若允许 WebView，M2 的预览方案会显著简化，但包体和平台复杂度上升 |
+| A5 | 当前 v0.1 不嵌入 WebView；WYSIWYG 是否允许 WebView 由 M5.5/ADR-0006 决定 | 若允许 WebView，WYSIWYG 成本可能降低，但包体、安全、平台一致性和 A5 需更新 |
 | A6 | 不实现协同编辑、插件系统、云同步 | 这些会改变架构与发布节奏 |
 | A7 | 平台差异通过 `app::platform` 抽象；三平台构建与 headless 测试在 M9 前补齐（CI 暂缓） | 若把平台适配拖到 M9，发布风险会显著上升 |
 | A8 | 开发期（M0–M8）只在当前平台做功能/UI/IME/性能验证；M9 做三平台完整发布验收 | 若要求开发期多平台手工验收，需增加测试机器和人工验收 |
@@ -85,29 +86,30 @@ MVP **不要求**：
 - 大纲、格式化快捷键（放到 v0.2）；
 - 主题/字体设置、安装包（放到 v1.0）。
 
-### 3.2 v0.2（M6–M7）
+### 3.2 v0.2（M5.5–M7，范围待重评）
 
-> M6 当前因 G5 验证阻塞：原生 `TextInput` 不支持行内 token 着色。若接受
-> ADR-0004 的 C，源码高亮将降级为 v1.0 后实验特性，v0.2 先交付 M7。
+> WYSIWYG 已提升为主要目标（ADR-0005）；M6 源码高亮取消。
+> v0.2 先完成 M5.5 WYSIWYG 架构/可行性决策，再决定实现里程碑和范围。
 
-- Markdown 源码语法高亮（M6 降级时移除）；
-- 大纲面板与跳转；
+- M5.5 WYSIWYG 架构与可行性（决策门 G7）；
+- 大纲面板与跳转（按 WYSIWYG 模型重评）；
 - 常用 Markdown 格式化快捷键；
-- 字数/阅读时间等写作辅助。
+- 字数/阅读时间等写作辅助；
+- 源码语法高亮不再作为 v0.2 目标。
 
 ### 3.3 v1.0（M8–M9，含 M8.5）
 
 - 多标签、最近文件、会话恢复、崩溃恢复；
 - 主题、字体、换行等设置；
 - 性能、可靠性、可访问性加固；
-- Windows/macOS/Linux 发布包与发布文档。
+- Windows/macOS/Linux 发布包与发布文档；
+- WYSIWYG 是否进入 v1.0 由 M5.5 决策后重新基线化。
 
-v1.0 仍不做 WYSIWYG；最终形态的 WYSIWYG 与本地/锚点链接见
-[roadmap 第 8 节：后续候选路标 P1–P3](roadmap.md)。
+本地/锚点链接见 [roadmap 第 8 节](roadmap.md)；WYSIWYG 由 M5.5 主线推进。
 
-### 3.4 明确非目标（v1.0 之前）
+### 3.4 明确非目标（v0.1 过渡形态）
 
-- 所见即所得编辑（v1.0 前不做；最终形态见 P3）；
+- 在 M5.5 决策前，不承诺 WYSIWYG 已进入 v1.0；
 - 本地文件/相对路径链接、文档内锚点跳转（v1.0 前不做；见 P1/P2）；
 - 协同编辑、账号、云同步；
 - 插件/扩展市场；
@@ -251,7 +253,8 @@ Slint 输入事件
 | [M3](milestones/M3-editor-shell.md) | 单文档编辑器外壳 | 打开/编辑/保存/未保存保护 | MVP |
 | [M4](milestones/M4-editing-commands.md) | 编辑命令层 | 撤销/重做、查找/替换 | MVP |
 | [M5](milestones/M5-markdown-preview.md) | Markdown 解析与实时预览 | 解析模型 + 分栏预览 | MVP |
-| [M6](milestones/M6-syntax-highlighting.md) | Markdown 源码语法高亮 | 增量词法分析 + 着色编辑 | v0.2 |
+| [M5.5](milestones/M5.5-wysiwyg-feasibility.md) | WYSIWYG 架构与可行性 | 架构 ADR + Windows 编辑原型 | WYSIWYG 决策门 |
+| [M6](milestones/M6-syntax-highlighting.md) | Markdown 源码语法高亮 | 已取消（保留 G5 记录） | 已取消 |
 | [M7](milestones/M7-navigation-formatting.md) | 导航与写作辅助 | 大纲、跳转、格式化快捷键 | v0.2 |
 | [M8](milestones/M8-tabs-session.md) | 多标签与会话恢复 | 多文档、最近文件、恢复 | v1.0 |
 | [M8.5](milestones/M8.5-ui-polish.md) | UI 打磨与鼠标光标 | 设计 token、组件状态、光标语义 | v1.0 |
@@ -271,19 +274,15 @@ graph TD
     M3 --> M4
     M2 --> M5[M5 Markdown 预览]
     M3 --> M5
-    M2 --> M6[M6 语法高亮]
-    M3 --> M6
-    M5 --> M6
-    M5 --> M7[M7 导航/写作辅助]
-    M6 --> M7
+    M5 --> M5_5[M5.5 WYSIWYG 架构]
+    M5_5 --> M7[M7 导航/写作辅助]
     M4 --> M8[M8 多标签/会话]
     M7 --> M8
     M8 --> M8_5[M8.5 UI 打磨/光标]
     M8_5 --> M9[M9 发布加固]
-    M6 --> M9
 ```
 
-M1 与 M2 可以在 M0 完成后并行。M2 是决策门：M3/M5/M6 的具体实现形态由 M2 的 ADR 决定。
+M1 与 M2 可以在 M0 完成后并行。M2 是决策门：M3/M5 的具体实现形态由 M2 的 ADR 决定；WYSIWYG 架构另由 M5.5/ADR-0006 决定。
 
 ## 7. 验证原则
 
@@ -315,12 +314,11 @@ M1 与 M2 可以在 M0 完成后并行。M2 是决策门：M3/M5/M6 的具体实
 
 ## 9. 下一步
 
-1. 完成 [M6](milestones/M6-syntax-highlighting.md) 的 G5 决策：ADR-0004 推荐 C（降级）；
-   接受 C 后 M6 不阻塞 v0.2，M7 改为依赖 M5 先行；
-2. 确认 3.5 的 Tier 1 平台组合与发布产物（Windows/macOS/Linux）；
-3. 确认 M2 的决策门是否接受“可能降级语法高亮/预览实现”的风险；
+1. 进入 [M5.5](milestones/M5.5-wysiwyg-feasibility.md)：先决定 WYSIWYG 架构；
+2. 明确是否允许 WebView、Markdown 往返范围、是否保留源码/预览模式；
+3. 确认 3.5 的 Tier 1 平台组合与发布产物（Windows/macOS/Linux）；
 4. M9 前重新评估三平台验证方式（恢复 CI 或手工/VM），并补齐 M0/M1 未跑的三平台证据；
-5. 在 v1.0 发布后评估 P1（相对/本地文件链接）、P2（文档锚点）和 P3（WYSIWYG）；
+5. WYSIWYG 架构确定后重新基线化 v1.0，并评估 P1/P2 链接需求；
 6. 每完成一个路标，更新本目录中的状态与证据链接。
 
 ## 10. 文档维护

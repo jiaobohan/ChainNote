@@ -28,7 +28,7 @@ ChainNote 是一个本地优先的 Markdown 桌面编辑器：
 | 工程形态 | 单 Cargo package，同时提供 lib 与 bin |
 | 目标平台 | Windows 10/11 x64、macOS 13+、Linux x86_64 |
 
-当前实现状态：M0 静态 Slint 外壳与 M1 文档/文件层已完成本地 Windows 验收；M2 已完成（ADR-0001 窗口化编辑器、ADR-0002 块级预览）；M3 单文档编辑器、M4 编辑命令层、M5 Markdown 解析与实时预览均已完成（证据 `doc/evidence/M5/`）；M6 当前因 G5 验证阻塞（原生 TextInput 不支持 token 着色），ADR-0004 推荐 C 降级，待决策。产品最终形态为 WYSIWYG，相关需求见 roadmap P1–P3（v1.0 后）。
+当前实现状态：M0 静态 Slint 外壳与 M1 文档/文件层已完成本地 Windows 验收；M2 已完成（ADR-0001 窗口化编辑器、ADR-0002 块级预览）；M3 单文档编辑器、M4 编辑命令层、M5 Markdown 解析与实时预览均已完成（证据 `doc/evidence/M5/`）；WYSIWYG 已提升为主要产品目标（ADR-0005）；M6 源码高亮取消，下一步是 M5.5 WYSIWYG 架构/可行性决策门。
 CI 门禁**已暂缓**（2026-11-02 范围变更）：开发期只在本机运行质量门禁，三平台验证在 M9 前重新评估并补齐。
 文档默认中文；`README.md` 为中文默认入口，`README.en.md` 为英文参考。
 
@@ -208,8 +208,9 @@ SessionDocumentDto    会话文件 DTO
 
 ## 7. 当前明确不做
 
-- v1.0 前不实现 WYSIWYG（最终形态见 roadmap P3）；协同编辑、云同步、插件市场；
-- WebView 预览、远程图片加载、HTML 脚本执行；
+- 协同编辑、云同步、插件市场；
+- 当前不嵌入 WebView、不加载远程图片、不执行 HTML 脚本；WYSIWYG 是否允许 WebView
+  由 M5.5/ADR-0006 决策，未决策前不得引入；
 - 多窗口、移动端、PDF/Word 导出；
 - 在 M1 引入撤销历史、Markdown 预览或文件监视；
 - 三平台 CI 流水线（2026-11-02 起暂缓，M9 前重新评估）；
