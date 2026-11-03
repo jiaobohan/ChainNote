@@ -1,8 +1,8 @@
 # ChainNote 路标文档
 
-> 状态：M0–M5 已完成；M5.5 WYSIWYG 原型进行中；W1 未开始；M6 已取消；CI 门禁暂缓
+> 状态：M0–M5 已完成；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 未开始；M6 已取消；CI 门禁暂缓
 >
-> 更新日期：2026-11-02
+> 更新日期：2026-11-03
 >
 > 目标平台：Windows 10/11 x64、macOS 13+（Intel/Apple Silicon）、Linux x86_64（Tier 1，见 3.5）
 >
@@ -31,7 +31,8 @@ ADR-0002 接受“块级布局 + 内联 `StyledText`”。M3 已完成，证据�
 [`evidence/M4/`](evidence/M4/README.md)；M5 Markdown 解析与实时预览已完成，
 证据见 [`evidence/M5/`](evidence/M5/README.md)。产品所有者已将 WYSIWYG 提升为
 主要目标（ADR-0005）；架构选定自定义富文本、禁止 WebView、目标 v0.2、每页
-`Wysiwyg`/`Source` 切换（ADR-0006）；M6 源码高亮取消，下一步是 M5.5 原型验证。
+`Wysiwyg`/`Source` 切换（ADR-0006）；M6 源码高亮取消。M5.5 原型已完成并通过项目所有者
+真实微软拼音手工复核，证据见 [`evidence/M5.5/`](evidence/M5.5/README.md)；下一步进入 W1。
 三平台 CI 门禁已按 2026-11-02 的范围变更暂缓，详见 [roadmap.md](roadmap.md) 第 6 节。
 
 ## 2. 产品定义
@@ -318,9 +319,8 @@ M1 与 M2 可以在 M0 完成后并行。M2 是决策门：M3/M5 的具体实现
 
 ## 9. 下一步
 
-1. 完成 [M5.5](milestones/M5.5-wysiwyg-feasibility.md) 自定义富文本原型：
-   IME/选择/撤销/剪贴板/滚动/Markdown 往返；
-2. 原型通过后进入 [W1](milestones/W1-wysiwyg-mvp.md) WYSIWYG MVP（v0.2）；
+1. M5.5 已完成（含真实微软拼音手工复核）；
+2. 进入 [W1](milestones/W1-wysiwyg-mvp.md) WYSIWYG MVP（v0.2）；
 3. 确认 3.5 的 Tier 1 平台组合与发布产物（Windows/macOS/Linux）；
 4. M9 前重新评估三平台验证方式（恢复 CI 或手工/VM），并补齐 M0/M1 未跑的三平台证据；
 5. WYSIWYG 架构确定后重新基线化 v1.0，并评估 P1/P2 链接需求；

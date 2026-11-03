@@ -390,9 +390,106 @@ impl EditorController {
         );
         let kind = classify_edit(&diff.edit, selection_before);
         let new_window = EditorWindow::from_parts(self.window.start_line(), diff.line_count);
+        if !self.record_edit(diff.edit, selection_before, selection_after, kind) {
+            return false;
+        }
+        self.window = new_window;
+        true
+    }
+
+    /// Apply a WYSIWYG/editor-control edit covering the **full** document.
+    ///
+    /// The M5.5 prototype and W1 keep the source text in the editor control
+    /// rather than in a 500-line window. The diff is still produced by the one
+    /// [`EditorWindow`] implementation; the controller then moves the source
+    /// window around the resulting caret so Source mode stays usable.
+    pub fn on_full_text_edited_with_cursor(
+        &mut self,
+        text: String,
+        cursor: usize,
+        anchor: usize,
+    ) -> bool {
+        let (text, _, _) = file_service::normalize_newlines(&text);
+        let line_count = self.document.line_index().line_count().max(1);
+        let full = EditorWindow::at_line(&self.document, 1, line_count);
+        let Some(diff) = full.diff(&self.document, &text) else {
+            return false;
+        };
+        let selection_before = HistorySelection {
+            cursor: self.cursor,
+            anchor: self.anchor,
+        };
+        let selection_after = HistorySelection {
+            cursor: clamp_local_offset(&text, cursor),
+            anchor: clamp_local_offset(&text, anchor),
+        };
+        let kind = classify_edit(&diff.edit, selection_before);
+        if !self.record_edit(diff.edit, selection_before, selection_after, kind) {
+            return false;
+        }
+        self.window = self.window_around_cursor();
+        true
+    }
+
+    /// Apply one explicit source-range edit and record it in the shared history.
+    ///
+    /// This is the editing entry point for the custom rich-text prototype:
+    /// formatting, deletion, paste and line joins all go through this method so
+    /// a single undo restores the change.
+    pub fn replace_source_range(
+        &mut self,
+        range: Range<usize>,
+        replacement: &str,
+        cursor_after: usize,
+        anchor_after: usize,
+    ) -> bool {
+        let text = self.document.text();
+        if range.start > range.end
+            || range.end > text.len()
+            || !text.is_char_boundary(range.start)
+            || !text.is_char_boundary(range.end)
+        {
+            return false;
+        }
+        let removed = text[range.clone()].to_owned();
+        let (inserted, _, _) = file_service::normalize_newlines(replacement);
+        if removed == inserted {
+            return false;
+        }
+        let mut expected = text.to_owned();
+        expected.replace_range(range.clone(), &inserted);
+        let selection_before = HistorySelection {
+            cursor: self.cursor,
+            anchor: self.anchor,
+        };
+        let selection_after = HistorySelection {
+            cursor: clamp_to_char_boundary(&expected, cursor_after),
+            anchor: clamp_to_char_boundary(&expected, anchor_after),
+        };
+        let edit = Edit {
+            range,
+            removed,
+            inserted,
+        };
+        let kind = classify_edit(&edit, selection_before);
+        if !self.record_edit(edit, selection_before, selection_after, kind) {
+            return false;
+        }
+        self.window = self.window_around_cursor();
+        self.reveal_selection();
+        true
+    }
+
+    fn record_edit(
+        &mut self,
+        edit: Edit,
+        selection_before: HistorySelection,
+        selection_after: HistorySelection,
+        kind: EditKind,
+    ) -> bool {
         let recorded = self.history.record(
             &mut self.document,
-            vec![diff.edit],
+            vec![edit],
             selection_before,
             selection_after,
             kind,
@@ -401,12 +498,20 @@ impl EditorController {
         if recorded.is_err() {
             return false;
         }
-        self.window = new_window;
         self.cursor = selection_after.cursor;
         self.anchor = selection_after.anchor;
         self.clamp_cursors_to_document();
         self.refresh_search_matches();
         true
+    }
+
+    fn window_around_cursor(&self) -> EditorWindow {
+        let line = self
+            .document
+            .line_index()
+            .line_col(self.document.text(), self.cursor)
+            .map_or(1, |position| position.line);
+        EditorWindow::around_line(&self.document, line, self.window_lines)
     }
 
     pub fn update_cursor(&mut self, cursor: usize, anchor: usize) {

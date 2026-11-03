@@ -13,6 +13,8 @@ regex = "1.13"
 rfd = "0.17"
 slint = "1.18.1"
 thiserror = "2.0.21"
+unicode-segmentation = "1.12"
+unicode-width = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
@@ -21,5 +23,6 @@ windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
 slint-build = "1.18.1"
 
 [dev-dependencies]
+arboard = { version = "3.6", default-features = false }
 insta = "1.49.0"
 tempfile = "3.27.0"

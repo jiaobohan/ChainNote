@@ -680,6 +680,7 @@ dependencies = [
 name = "chainnote"
 version = "0.1.0"
 dependencies = [
+ "arboard",
  "insta",
  "open",
  "pulldown-cmark",
@@ -689,6 +690,8 @@ dependencies = [
  "slint-build",
  "tempfile",
  "thiserror 2.0.21",
+ "unicode-segmentation",
+ "unicode-width",
  "windows-sys 0.61.2",
 ]
 

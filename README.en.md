@@ -12,6 +12,9 @@ Current implementation status:
 - **M1** document core and file service: UTF-8 reading, BOM/line-ending handling, dirty
   revisions, line/column indexing and atomic saves. Headless tests pass on the current
   Windows development machine.
+- **M0-M5** are complete on Windows. **M5.5 WYSIWYG prototype** is complete, including
+  manual Microsoft Pinyin candidate-window/composition verification; see
+  `doc/evidence/M5.5/`. **M6** source highlighting is cancelled; the next milestone is W1.
 - Cross-platform CI gating is temporarily deferred (scope change 2026-11-02). Run the
   quality gates locally during development; three-platform build/test verification must
   be restored before M9, reusing `scripts/check.*`.

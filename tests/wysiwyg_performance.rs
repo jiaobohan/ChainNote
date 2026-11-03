@@ -1,0 +1,75 @@
+//! M5.5 WYSIWYG prototype performance probe (release).
+//!
+//! Run with:
+//! `cargo test --release --test wysiwyg_performance -- --ignored --nocapture`
+
+use std::fmt::Write as _;
+use std::time::Instant;
+
+use chainnote::core::markdown;
+use chainnote::core::wysiwyg::WysiwygLayout;
+
+const TARGET_BYTES: usize = 1_048_576;
+
+fn sample_markdown() -> String {
+    let mut source = String::with_capacity(TARGET_BYTES + 1024);
+    let mut index = 0usize;
+    while source.len() < TARGET_BYTES {
+        let _ = write!(
+            source,
+            "# 标题 {index}\n\n\
+             这是第 {index} 段，包含 **粗体**、*斜体*、`代码` 与 [链接](https://example.com/{index})。\n\
+             Long English words keep the one-line layout path exercised.\n\n\
+             > 引用 {index}\n\n\
+             - 项目一\n- 项目二\n  - 嵌套项目\n\n\
+             ```rust\nfn sample_{index}() {{ println!(\"ok\"); }}\n```\n\n"
+        );
+        index += 1;
+    }
+    source
+}
+
+#[test]
+#[ignore = "manual release benchmark; not part of the default gate"]
+fn edit_1mb_supported_subset() {
+    let mut source = sample_markdown();
+    let initial_started = Instant::now();
+    let doc = markdown::parse(&source);
+    let layout = WysiwygLayout::build(&source, &doc);
+    let initial = initial_started.elapsed();
+    println!(
+        "wysiwyg_initial_1mb: bytes={} rows={} parse_layout_ms={:.3}",
+        source.len(),
+        layout.row_count(),
+        initial.as_secs_f64() * 1000.0
+    );
+    assert!(source.len() >= TARGET_BYTES);
+    assert!(layout.row_count() > 1000);
+
+    let mut samples = Vec::with_capacity(16);
+    for index in 0..16 {
+        let mut position = source.len() / 2 + index;
+        while !source.is_char_boundary(position) {
+            position += 1;
+        }
+        source.insert(position, 'x');
+        let started = Instant::now();
+        let doc = markdown::parse(&source);
+        let layout = WysiwygLayout::build(&source, &doc);
+        let elapsed = started.elapsed();
+        samples.push(elapsed.as_secs_f64() * 1000.0);
+        let visible = layout.visible_rows(0.0, 720.0);
+        assert!(visible.end - visible.start < 120);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[(samples.len() * 95 / 100).min(samples.len() - 1)];
+    let median = samples[samples.len() / 2];
+    println!(
+        "wysiwyg_edit_1mb: samples={} median_ms={median:.3} p95_ms={p95:.3}",
+        samples.len()
+    );
+    assert!(
+        p95 < 100.0,
+        "1 MB WYSIWYG rebuild p95 exceeded 100 ms: {p95:.3} ms"
+    );
+}

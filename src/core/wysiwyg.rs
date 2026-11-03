@@ -1,0 +1,971 @@
+//! M5.5 WYSIWYG prototype layout model.
+//!
+//! The prototype keeps the Markdown source as the single source of truth and
+//! renders it as a line-based rich text view. Syntax markers such as `**`,
+//! `#`, list bullets and block quote markers are kept in the text but rendered
+//! dimmed; this is the "markers visible, de-emphasized" strategy allowed by
+//! M5.5. Because every visible character maps back to a source byte, editing
+//! ranges, selection and Markdown round-tripping stay byte-exact.
+//!
+//! This module is intentionally UI- and Slint-independent. The prototype
+//! binary is responsible for converting [`Row`] values into Slint DTOs.
+
+use std::ops::{Range, RangeInclusive};
+
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthChar;
+
+use super::document::LineIndex;
+use super::markdown::{Block, MarkdownDoc, StyledRun};
+
+/// Horizontal padding inside the editor content area.
+pub const PADDING_X: f32 = 18.0;
+/// Monospace advance width as a fraction of the font size.
+pub const CHAR_WIDTH_RATIO: f32 = 0.5;
+/// Extra left indent per block quote level.
+pub const QUOTE_INDENT: f32 = 14.0;
+/// Extra left indent per list level.
+pub const LIST_INDENT: f32 = 18.0;
+
+/// Visual block kind for a source line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowKind {
+    Paragraph,
+    Heading(u8),
+    CodeBlock,
+    List,
+    ListItem,
+    BlockQuote,
+    Table,
+    Image,
+    RawHtml,
+    Rule,
+    Blank,
+}
+
+impl RowKind {
+    /// Stable label consumed by the Slint row DTO.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Paragraph => "paragraph",
+            Self::Heading(_) => "heading",
+            Self::CodeBlock => "code",
+            Self::List | Self::ListItem => "list",
+            Self::BlockQuote => "quote",
+            Self::Table => "table",
+            Self::Image => "image",
+            Self::RawHtml => "raw-html",
+            Self::Rule => "rule",
+            Self::Blank => "blank",
+        }
+    }
+
+    /// Whether the prototype renders this block as a read-only placeholder.
+    pub fn is_readonly(self) -> bool {
+        matches!(self, Self::Table | Self::Image | Self::RawHtml)
+    }
+}
+
+/// One styled run of source text inside a row.
+///
+/// `range` is relative to the row's source line (not the document). The
+/// prototype exposes byte ranges so the UI can slice the original source text
+/// without a second copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StyleSpan {
+    pub range: Range<usize>,
+    pub bold: bool,
+    pub italic: bool,
+    pub strikethrough: bool,
+    pub code: bool,
+    pub link: bool,
+    /// Destination of a link run, if any.
+    pub url: Option<String>,
+    /// Syntax marker (`#`, `**`, list prefix, quote prefix, ...).
+    pub marker: bool,
+}
+
+impl StyleSpan {
+    fn same_style(&self, other: &Self) -> bool {
+        self.bold == other.bold
+            && self.italic == other.italic
+            && self.strikethrough == other.strikethrough
+            && self.code == other.code
+            && self.link == other.link
+            && self.url == other.url
+            && self.marker == other.marker
+    }
+}
+
+/// A source line ready for rich rendering.
+#[derive(Debug, Clone)]
+pub struct Row {
+    /// Byte range of the line in the full document, excluding `\n`.
+    pub source_start: usize,
+    pub source_end: usize,
+    /// Source line text (without the terminating newline).
+    pub text: String,
+    pub kind: RowKind,
+    pub level: u8,
+    pub quote_depth: usize,
+    pub list_depth: usize,
+    pub readonly: bool,
+    pub font_size: f32,
+    pub line_height: f32,
+    /// Visual top of the row in the full content coordinate space.
+    pub top: f32,
+    /// Visual height of the row.
+    pub height: f32,
+    /// Left content offset (padding + quote/list indentation).
+    pub content_x: f32,
+    pub spans: Vec<StyleSpan>,
+}
+
+impl Row {
+    /// Monospace advance width used by this row.
+    pub fn char_width(&self) -> f32 {
+        self.font_size * CHAR_WIDTH_RATIO
+    }
+
+    /// Visual columns occupied by the row's source text.
+    pub fn columns(&self) -> f32 {
+        columns_of(&self.text)
+    }
+
+    /// Visual width of the row's source text in pixels.
+    pub fn text_width(&self) -> f32 {
+        self.columns() * self.char_width()
+    }
+
+    /// Byte offset in the full document for a row-local byte offset.
+    pub fn source_offset(&self, local: usize) -> usize {
+        self.source_start + local.min(self.text.len())
+    }
+
+    /// Convert a row-local byte offset into a visual column.
+    pub fn column_at_local(&self, local: usize) -> f32 {
+        columns_up_to(&self.text, local)
+    }
+
+    /// Convert a visual column to a row-local byte offset.
+    pub fn local_at_column(&self, column: f32) -> usize {
+        local_at_column(&self.text, column)
+    }
+
+    /// Horizontal caret position for a row-local byte offset.
+    pub fn x_at_local(&self, local: usize) -> f32 {
+        self.content_x + self.column_at_local(local) * self.char_width()
+    }
+
+    /// Horizontal caret position for a global source offset.
+    pub fn x_at_source(&self, offset: usize) -> f32 {
+        self.x_at_local(offset.saturating_sub(self.source_start))
+    }
+}
+
+/// A parsed row/layout snapshot for one document revision.
+#[derive(Debug, Clone)]
+pub struct WysiwygLayout {
+    pub rows: Vec<Row>,
+    pub total_height: f32,
+    pub content_width: f32,
+    source_len: usize,
+}
+
+impl WysiwygLayout {
+    /// Build the layout from the Markdown source and its parsed preview model.
+    pub fn build(source: &str, doc: &MarkdownDoc) -> Self {
+        let line_index = LineIndex::new(source);
+        let line_starts = line_index.line_starts().to_vec();
+        let mut block_spans = Vec::new();
+        for block in &doc.blocks {
+            collect_block_spans(block, 0, 0, &mut block_spans);
+        }
+        block_spans.sort_by_key(|span| (span.range.start, std::cmp::Reverse(span.range.end)));
+
+        let mut inline_runs = Vec::new();
+        for block in &doc.blocks {
+            collect_inline_runs(block, &mut inline_runs);
+        }
+        inline_runs.sort_by_key(|run| run.range.start);
+
+        let mut rows = Vec::with_capacity(line_starts.len());
+        let mut active: Vec<usize> = Vec::new();
+        let mut span_cursor = 0usize;
+        let mut top = 0.0f32;
+        let mut content_width = PADDING_X * 2.0;
+        let mut previous: Option<BlockSpan> = None;
+
+        for line in 1..=line_starts.len() {
+            let start = line_starts[line - 1];
+            let end = if line < line_starts.len() {
+                line_starts[line] - 1
+            } else {
+                source.len()
+            };
+
+            while span_cursor < block_spans.len() && block_spans[span_cursor].range.start <= start {
+                active.push(span_cursor);
+                span_cursor += 1;
+            }
+            active.retain(|index| block_spans[*index].range.end > start);
+            let context = active
+                .iter()
+                .map(|index| block_spans[*index].clone())
+                .filter(|span| span.range.start <= start && span.range.end >= start)
+                .min_by_key(|span| span.range.end.saturating_sub(span.range.start))
+                .or(previous)
+                .unwrap_or(BlockSpan {
+                    range: start..end,
+                    kind: RowKind::Paragraph,
+                    quote: 0,
+                    list: 0,
+                    readonly: false,
+                });
+            previous = Some(context.clone());
+
+            let text = source.get(start..end).unwrap_or_default().to_owned();
+            let kind = if text.trim().is_empty()
+                && !matches!(
+                    context.kind,
+                    RowKind::CodeBlock | RowKind::Table | RowKind::RawHtml | RowKind::Image
+                ) {
+                RowKind::Blank
+            } else {
+                context.kind
+            };
+            let (font_size, line_height) = row_metrics(kind);
+            let quote_depth = context.quote;
+            let list_depth = context.list;
+            let content_x =
+                PADDING_X + quote_depth as f32 * QUOTE_INDENT + list_depth as f32 * LIST_INDENT;
+            let spans = style_line(&text, kind, context.readonly, start, &inline_runs);
+            let height = line_height;
+            let row = Row {
+                source_start: start,
+                source_end: end,
+                text,
+                kind,
+                level: match kind {
+                    RowKind::Heading(level) => level,
+                    _ => 0,
+                },
+                quote_depth,
+                list_depth,
+                readonly: context.readonly || kind.is_readonly(),
+                font_size,
+                line_height,
+                top,
+                height,
+                content_x,
+                spans,
+            };
+            content_width = content_width.max(row.content_x + row.text_width() + PADDING_X);
+            top += height;
+            rows.push(row);
+        }
+
+        Self {
+            rows,
+            total_height: top,
+            content_width,
+            source_len: source.len(),
+        }
+    }
+
+    /// Number of rendered source lines.
+    pub fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Index of the row containing a source byte offset.
+    pub fn row_for_offset(&self, offset: usize) -> usize {
+        if self.rows.is_empty() {
+            return 0;
+        }
+        let offset = offset.min(self.source_len);
+        self.rows
+            .partition_point(|row| row.source_start <= offset)
+            .saturating_sub(1)
+            .min(self.rows.len() - 1)
+    }
+
+    /// Row index and visual column for a source byte offset.
+    pub fn row_col_for_offset(&self, offset: usize) -> (usize, f32) {
+        let row = self.row_for_offset(offset);
+        let local = offset.clamp(self.rows[row].source_start, self.rows[row].source_end)
+            - self.rows[row].source_start;
+        (row, self.rows[row].column_at_local(local))
+    }
+
+    /// Source byte offset for a row and visual column.
+    pub fn offset_for_row_col(&self, row: usize, column: f32) -> usize {
+        let row = row.min(self.rows.len().saturating_sub(1));
+        let local = self.rows[row].local_at_column(column);
+        self.rows[row].source_offset(local)
+    }
+
+    /// Source byte offset for a row-local x coordinate.
+    pub fn offset_for_row_x(&self, row: usize, x: f32) -> usize {
+        let row = row.min(self.rows.len().saturating_sub(1));
+        let info = &self.rows[row];
+        let column = if info.char_width() <= f32::EPSILON {
+            0.0
+        } else {
+            ((x - info.content_x) / info.char_width()).max(0.0)
+        };
+        info.source_offset(info.local_at_column(column))
+    }
+
+    /// Caret geometry for a source byte offset.
+    pub fn caret(&self, offset: usize) -> Caret {
+        let (row, column) = self.row_col_for_offset(offset);
+        let info = &self.rows[row];
+        let caret_height = info.font_size * 1.2;
+        Caret {
+            row,
+            x: info.content_x + column * info.char_width(),
+            y: info.top + (info.height - caret_height) * 0.5,
+            height: caret_height,
+            column,
+        }
+    }
+
+    /// Source offset nearest to a content-space point.
+    pub fn hit_test(&self, x: f32, y: f32) -> usize {
+        if self.rows.is_empty() {
+            return 0;
+        }
+        let row = self
+            .rows
+            .partition_point(|info| info.top + info.height <= y)
+            .min(self.rows.len() - 1);
+        self.offset_for_row_x(row, x)
+    }
+
+    /// Selection highlight geometry for one row, relative to the content area.
+    ///
+    /// Returns `None` when the selection does not cover any character in this
+    /// row. A selection that covers the newline after the row highlights the
+    /// row's full width.
+    pub fn selection_for_row(&self, row: usize, selection: &Range<usize>) -> Option<(f32, f32)> {
+        let info = self.rows.get(row)?;
+        if selection.is_empty() {
+            return None;
+        }
+        let start = selection.start.max(info.source_start);
+        let end = selection.end.min(info.source_end);
+        if start >= end {
+            return None;
+        }
+        let x1 = info.x_at_source(start);
+        let x2 = info.x_at_source(end);
+        (x2 > x1).then_some((x1, x2))
+    }
+
+    /// Inclusive row range touched by a selection (used to update only those
+    /// Slint rows when the selection changes).
+    pub fn selection_row_range(&self, selection: &Range<usize>) -> Option<RangeInclusive<usize>> {
+        if selection.is_empty() || self.rows.is_empty() {
+            return None;
+        }
+        let first = self.row_for_offset(selection.start);
+        let last_offset = selection.end.saturating_sub(1);
+        let last = self.row_for_offset(last_offset);
+        Some(first..=last.max(first))
+    }
+
+    /// Whether an edit range is allowed in WYSIWYG mode.
+    pub fn is_editable_range(&self, range: &Range<usize>) -> bool {
+        if self.rows.is_empty() {
+            return false;
+        }
+        if range.is_empty() {
+            let row = self.row_for_offset(range.start);
+            return !self.rows[row].readonly;
+        }
+        let first = self.row_for_offset(range.start);
+        let last = self.row_for_offset(range.end.saturating_sub(1));
+        !self.rows[first..=last].iter().any(|row| row.readonly)
+    }
+
+    /// Whether the row at a source offset is read-only.
+    pub fn is_readonly_at(&self, offset: usize) -> bool {
+        self.rows
+            .get(self.row_for_offset(offset))
+            .is_some_and(|row| row.readonly)
+    }
+
+    /// Link destination at a source offset, if that offset is inside a link run.
+    pub fn link_at(&self, offset: usize) -> Option<&str> {
+        let row = self.rows.get(self.row_for_offset(offset))?;
+        let local = offset.clamp(row.source_start, row.source_end) - row.source_start;
+        row.spans
+            .iter()
+            .find(|span| span.range.contains(&local))
+            .and_then(|span| span.url.as_deref())
+    }
+
+    /// Move a caret by one logical operation.
+    pub fn move_caret(&self, source: &str, offset: usize, motion: CaretMotion) -> usize {
+        let offset = clamp_to_char_boundary(source, offset);
+        match motion {
+            CaretMotion::Left => previous_grapheme(source, offset),
+            CaretMotion::Right => next_grapheme(source, offset),
+            CaretMotion::WordLeft => word_left(source, offset),
+            CaretMotion::WordRight => word_right(source, offset),
+            CaretMotion::Up => {
+                let (row, column) = self.row_col_for_offset(offset);
+                self.offset_for_row_col(row.saturating_sub(1), column)
+            }
+            CaretMotion::Down => {
+                let (row, column) = self.row_col_for_offset(offset);
+                self.offset_for_row_col((row + 1).min(self.rows.len().saturating_sub(1)), column)
+            }
+            CaretMotion::LineStart => {
+                let (row, _) = self.row_col_for_offset(offset);
+                self.rows[row].source_start
+            }
+            CaretMotion::LineEnd => {
+                let (row, _) = self.row_col_for_offset(offset);
+                self.rows[row].source_end
+            }
+            CaretMotion::DocStart => 0,
+            CaretMotion::DocEnd => source.len(),
+        }
+    }
+
+    /// Rows intersecting a content-space viewport, used by performance tests
+    /// and future custom scrolling.
+    pub fn visible_rows(&self, scroll_y: f32, viewport_height: f32) -> Range<usize> {
+        if self.rows.is_empty() {
+            return 0..0;
+        }
+        let top = scroll_y.max(0.0);
+        let bottom = top + viewport_height.max(1.0);
+        let first = self
+            .rows
+            .partition_point(|row| row.top + row.height <= top)
+            .min(self.rows.len());
+        let last = self
+            .rows
+            .partition_point(|row| row.top < bottom)
+            .min(self.rows.len());
+        first..last.max(first)
+    }
+}
+
+/// Caret geometry in content coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Caret {
+    pub row: usize,
+    pub x: f32,
+    pub y: f32,
+    pub height: f32,
+    pub column: f32,
+}
+
+/// Caret movement commands shared by the prototype UI and tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaretMotion {
+    Left,
+    Right,
+    WordLeft,
+    WordRight,
+    Up,
+    Down,
+    LineStart,
+    LineEnd,
+    DocStart,
+    DocEnd,
+}
+
+#[derive(Debug, Clone)]
+struct BlockSpan {
+    range: Range<usize>,
+    kind: RowKind,
+    quote: usize,
+    list: usize,
+    readonly: bool,
+}
+
+fn collect_block_spans(block: &Block, quote: usize, list: usize, out: &mut Vec<BlockSpan>) {
+    match block {
+        Block::Heading { level, range, .. } => out.push(BlockSpan {
+            range: range.clone(),
+            kind: RowKind::Heading(*level),
+            quote,
+            list,
+            readonly: false,
+        }),
+        Block::Paragraph { range, .. } => out.push(BlockSpan {
+            range: range.clone(),
+            kind: RowKind::Paragraph,
+            quote,
+            list,
+            readonly: false,
+        }),
+        Block::CodeBlock { range, .. } => out.push(BlockSpan {
+            range: range.clone(),
+            kind: RowKind::CodeBlock,
+            quote,
+            list,
+            readonly: false,
+        }),
+        Block::BlockQuote { blocks, range } => {
+            out.push(BlockSpan {
+                range: range.clone(),
+                kind: RowKind::BlockQuote,
+                quote,
+                list,
+                readonly: false,
+            });
+            for child in blocks {
+                collect_block_spans(child, quote + 1, list, out);
+            }
+        }
+        Block::List { items, range, .. } => {
+            out.push(BlockSpan {
+                range: range.clone(),
+                kind: RowKind::List,
+                quote,
+                list,
+                readonly: false,
+            });
+            for item in items {
+                out.push(BlockSpan {
+                    range: item.range.clone(),
+                    kind: RowKind::ListItem,
+                    quote,
+                    list: list + 1,
+                    readonly: false,
+                });
+                for child in &item.blocks {
+                    collect_block_spans(child, quote, list + 1, out);
+                }
+            }
+        }
+        Block::Table { range, .. } => out.push(BlockSpan {
+            range: range.clone(),
+            kind: RowKind::Table,
+            quote,
+            list,
+            readonly: true,
+        }),
+        Block::Rule { range } => out.push(BlockSpan {
+            range: range.clone(),
+            kind: RowKind::Rule,
+            quote,
+            list,
+            readonly: false,
+        }),
+        Block::RawHtml { range, .. } => out.push(BlockSpan {
+            range: range.clone(),
+            kind: RowKind::RawHtml,
+            quote,
+            list,
+            readonly: true,
+        }),
+        Block::Image { range, .. } => out.push(BlockSpan {
+            range: range.clone(),
+            kind: RowKind::Image,
+            quote,
+            list,
+            readonly: true,
+        }),
+    }
+}
+
+fn collect_inline_runs(block: &Block, out: &mut Vec<StyledRun>) {
+    match block {
+        Block::Heading { runs, .. } | Block::Paragraph { runs, .. } => {
+            out.extend(runs.iter().cloned());
+        }
+        Block::BlockQuote { blocks, .. } => {
+            for child in blocks {
+                collect_inline_runs(child, out);
+            }
+        }
+        Block::List { items, .. } => {
+            for item in items {
+                for child in &item.blocks {
+                    collect_inline_runs(child, out);
+                }
+            }
+        }
+        Block::CodeBlock { .. }
+        | Block::Table { .. }
+        | Block::Rule { .. }
+        | Block::RawHtml { .. }
+        | Block::Image { .. } => {}
+    }
+}
+
+fn row_metrics(kind: RowKind) -> (f32, f32) {
+    match kind {
+        RowKind::Heading(1) => (28.0, 42.0),
+        RowKind::Heading(2) => (24.0, 36.0),
+        RowKind::Heading(3) => (20.0, 30.0),
+        RowKind::Heading(4) => (17.0, 26.0),
+        RowKind::Heading(5) => (15.0, 23.0),
+        RowKind::Heading(_) => (14.0, 22.0),
+        RowKind::CodeBlock => (13.0, 19.0),
+        RowKind::Table | RowKind::Image | RowKind::RawHtml => (13.0, 20.0),
+        RowKind::Rule => (12.0, 18.0),
+        RowKind::Paragraph
+        | RowKind::List
+        | RowKind::ListItem
+        | RowKind::BlockQuote
+        | RowKind::Blank => (14.0, 21.0),
+    }
+}
+
+fn style_line(
+    text: &str,
+    kind: RowKind,
+    readonly: bool,
+    line_start: usize,
+    runs: &[StyledRun],
+) -> Vec<StyleSpan> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    if readonly {
+        return vec![StyleSpan {
+            range: 0..text.len(),
+            bold: false,
+            italic: false,
+            strikethrough: false,
+            code: false,
+            link: false,
+            url: None,
+            marker: false,
+        }];
+    }
+    if kind == RowKind::CodeBlock {
+        let marker = text.trim_start().starts_with("```") || text.trim_start().starts_with("~~~");
+        return vec![StyleSpan {
+            range: 0..text.len(),
+            bold: false,
+            italic: false,
+            strikethrough: false,
+            code: true,
+            link: false,
+            url: None,
+            marker,
+        }];
+    }
+    if kind == RowKind::Rule {
+        return vec![StyleSpan {
+            range: 0..text.len(),
+            bold: false,
+            italic: false,
+            strikethrough: false,
+            code: false,
+            link: false,
+            url: None,
+            marker: true,
+        }];
+    }
+
+    let mut run_index = runs.partition_point(|run| run.range.end <= line_start);
+    let mut spans: Vec<StyleSpan> = Vec::new();
+    for (local, character) in text.char_indices() {
+        let offset = line_start + local;
+        while run_index < runs.len() && runs[run_index].range.end <= offset {
+            run_index += 1;
+        }
+        let run = runs
+            .get(run_index)
+            .filter(|run| run.range.start <= offset && offset < run.range.end);
+        let mut style = run.map_or(
+            StyleSpan {
+                range: 0..0,
+                bold: false,
+                italic: false,
+                strikethrough: false,
+                code: false,
+                link: false,
+                url: None,
+                marker: true,
+            },
+            |run| StyleSpan {
+                range: 0..0,
+                bold: run.bold || matches!(kind, RowKind::Heading(_)),
+                italic: run.italic,
+                strikethrough: run.strikethrough,
+                code: run.code,
+                link: run.link.is_some(),
+                url: run.link.clone(),
+                marker: false,
+            },
+        );
+        if style.marker {
+            // Blank-looking lines inside a block still keep their context, but
+            // leading whitespace should not be brighter than syntax markers.
+            style.bold = false;
+            style.italic = false;
+            style.strikethrough = false;
+            style.code = false;
+            style.link = false;
+            style.url = None;
+        }
+        let start = local;
+        let end = local + character.len_utf8();
+        style.range = start..end;
+        if let Some(last) = spans.last_mut()
+            && last.range.end == style.range.start
+            && last.same_style(&style)
+        {
+            last.range.end = style.range.end;
+        } else {
+            spans.push(style);
+        }
+    }
+    spans
+}
+
+fn columns_of(text: &str) -> f32 {
+    text.chars().map(character_cells).sum()
+}
+
+fn columns_up_to(text: &str, local: usize) -> f32 {
+    let local = local.min(text.len());
+    let mut columns = 0.0;
+    for (offset, character) in text.char_indices() {
+        if offset >= local {
+            break;
+        }
+        columns += character_cells(character);
+    }
+    columns
+}
+
+fn local_at_column(text: &str, target: f32) -> usize {
+    if target <= 0.0 {
+        return 0;
+    }
+    let mut columns = 0.0;
+    for (offset, character) in text.char_indices() {
+        let width = character_cells(character);
+        if columns + width > target + 0.01 {
+            return offset;
+        }
+        columns += width;
+        if columns >= target - 0.01 {
+            return offset + character.len_utf8();
+        }
+    }
+    text.len()
+}
+
+fn character_cells(character: char) -> f32 {
+    if character == '\t' {
+        return 4.0;
+    }
+    if is_emoji(character) {
+        return 2.75;
+    }
+    match character.width() {
+        Some(2) => 2.0,
+        Some(1) => 1.0,
+        Some(0) => 0.0,
+        _ => 1.0,
+    }
+}
+
+fn is_emoji(character: char) -> bool {
+    matches!(
+        character as u32,
+        0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF
+    )
+}
+
+fn clamp_to_char_boundary(text: &str, offset: usize) -> usize {
+    let mut offset = offset.min(text.len());
+    while offset > 0 && !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    offset
+}
+
+fn previous_grapheme(text: &str, offset: usize) -> usize {
+    text[..offset]
+        .graphemes(true)
+        .next_back()
+        .map_or(0, |grapheme| offset - grapheme.len())
+}
+
+fn next_grapheme(text: &str, offset: usize) -> usize {
+    text[offset..]
+        .graphemes(true)
+        .next()
+        .map_or(text.len(), |grapheme| offset + grapheme.len())
+}
+
+fn word_left(text: &str, offset: usize) -> usize {
+    let mut offset = offset;
+    while offset > 0 {
+        let previous = previous_grapheme(text, offset);
+        if text[previous..offset].chars().all(char::is_whitespace) {
+            offset = previous;
+        } else {
+            break;
+        }
+    }
+    while offset > 0 {
+        let previous = previous_grapheme(text, offset);
+        if text[previous..offset]
+            .chars()
+            .all(|character| !character.is_whitespace())
+        {
+            offset = previous;
+        } else {
+            break;
+        }
+    }
+    offset
+}
+
+fn word_right(text: &str, offset: usize) -> usize {
+    let mut offset = offset;
+    while offset < text.len() {
+        let next = next_grapheme(text, offset);
+        if text[offset..next].chars().all(char::is_whitespace) {
+            offset = next;
+        } else {
+            break;
+        }
+    }
+    while offset < text.len() {
+        let next = next_grapheme(text, offset);
+        if text[offset..next]
+            .chars()
+            .all(|character| !character.is_whitespace())
+        {
+            offset = next;
+        } else {
+            break;
+        }
+    }
+    offset
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::markdown;
+
+    const SAMPLE: &str = "# 标题\n\n段落 **粗体** 与 `code`。\n\n- 项目\n  - 嵌套\n\n> 引用\n\n```rust\nfn main() {}\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n![图](x.png)\n";
+
+    fn layout(source: &str) -> WysiwygLayout {
+        WysiwygLayout::build(source, &markdown::parse(source))
+    }
+
+    #[test]
+    fn rows_cover_every_source_line_and_keep_markers() {
+        let source = SAMPLE;
+        let layout = layout(source);
+        assert_eq!(layout.row_count(), source.lines().count() + 1);
+        assert_eq!(layout.rows[0].text, "# 标题");
+        assert_eq!(layout.rows[0].kind, RowKind::Heading(1));
+        assert!(layout.rows[0].spans.iter().any(|span| span.marker));
+        assert!(layout.rows[0].spans.iter().any(|span| span.bold));
+        assert!(
+            layout
+                .rows
+                .iter()
+                .any(|row| row.kind == RowKind::CodeBlock && row.spans[0].code)
+        );
+        assert!(
+            layout
+                .rows
+                .iter()
+                .any(|row| row.kind == RowKind::Table && row.readonly)
+        );
+        assert!(layout.rows.last().unwrap().text.is_empty());
+    }
+
+    #[test]
+    fn caret_and_hit_test_round_trip_for_ascii_and_cjk() {
+        let source = "abc 中文😀 end\nsecond";
+        let layout = layout(source);
+        for (offset, _) in source
+            .char_indices()
+            .chain(std::iter::once((source.len(), ' ')))
+        {
+            let caret = layout.caret(offset);
+            let result = layout.offset_for_row_col(caret.row, caret.column);
+            assert_eq!(result, offset, "offset {offset} via {caret:?}");
+        }
+        let caret = layout.caret(source.find('中').unwrap());
+        let hit = layout.hit_test(caret.x + 1.0, caret.y + 1.0);
+        assert_eq!(hit, source.find('中').unwrap());
+    }
+
+    #[test]
+    fn monospace_metrics_match_the_ui_font_assumptions() {
+        let layout = layout("a中😀");
+        let row = &layout.rows[0];
+        let cell = row.char_width();
+        assert!((row.x_at_source(1) - (row.content_x + cell)).abs() < 0.01);
+        assert!((row.x_at_source(4) - (row.content_x + 3.0 * cell)).abs() < 0.01);
+        assert!((row.x_at_source(8) - (row.content_x + 3.0 * cell + 2.75 * cell)).abs() < 0.01);
+    }
+
+    #[test]
+    fn selection_geometry_spans_lines_and_skips_empty_selection() {
+        let layout = layout("one\ntwo\nthree");
+        assert!(layout.selection_for_row(0, &(0..0)).is_none());
+        let (x1, x2) = layout.selection_for_row(0, &(1..7)).unwrap();
+        assert!(x2 > x1);
+        let rows = layout.selection_row_range(&(1..7)).unwrap();
+        assert_eq!(rows, 0..=1);
+    }
+
+    #[test]
+    fn caret_movement_uses_graphemes_and_visual_columns() {
+        let source = "a😀e\n第二行";
+        let layout = layout(source);
+        assert_eq!(layout.move_caret(source, 1, CaretMotion::Right), 5);
+        assert_eq!(layout.move_caret(source, 5, CaretMotion::Left), 1);
+        assert_eq!(layout.move_caret(source, 0, CaretMotion::Down), 7);
+        assert_eq!(layout.move_caret(source, 7, CaretMotion::LineStart), 7);
+        assert_eq!(
+            layout.move_caret(source, 7, CaretMotion::LineEnd),
+            source.len()
+        );
+    }
+
+    #[test]
+    fn link_offsets_expose_the_whitelisted_destination() {
+        let source = "前 [示例](https://example.com/a) 后";
+        let layout = layout(source);
+        let link_start = source.find("示例").unwrap();
+        assert_eq!(layout.link_at(link_start), Some("https://example.com/a"));
+        assert_eq!(layout.link_at(0), None);
+    }
+
+    #[test]
+    fn readonly_blocks_reject_edits() {
+        let source = "| a | b |\n| - | - |\n| 1 | 2 |\n\ntext";
+        let layout = layout(source);
+        let table_start = 0;
+        let table_end = source.find("\n\ntext").unwrap();
+        assert!(!layout.is_editable_range(&(table_start..table_start)));
+        assert!(!layout.is_editable_range(&(table_start..table_end)));
+        let text_start = source.find("text").unwrap();
+        assert!(layout.is_editable_range(&(text_start..text_start)));
+    }
+
+    #[test]
+    fn visible_rows_are_bounded() {
+        let source = (0..200)
+            .map(|index| format!("line {index}\n"))
+            .collect::<String>();
+        let layout = layout(&source);
+        let visible = layout.visible_rows(100.0, 200.0);
+        assert!(!visible.is_empty());
+        assert!(visible.end - visible.start < 30);
+    }
+}

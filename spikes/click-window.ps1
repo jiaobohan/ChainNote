@@ -1,5 +1,6 @@
 # Captures a running spike window and optionally simulates a click or drag.
-# This is M2/M5 evidence tooling only; the application build never references it.
+# -HoldControl keeps Ctrl pressed during the click (used by the M5.5 link probe).
+# This is M2/M5/M5.5 evidence tooling only; the application build never references it.
 
 param(
     [Parameter(Mandatory = $true)][string]$Executable,
@@ -14,7 +15,8 @@ param(
     [int]$ClickY = -1,
     [int]$DragX = -1,
     [int]$DragY = -1,
-    [string]$KeysAfterClick = ""
+    [string]$KeysAfterClick = "",
+    [switch]$HoldControl
 )
 
 $ErrorActionPreference = "Stop"
@@ -55,6 +57,9 @@ public static class WindowCaptureNative {
 
     [DllImport("user32.dll")]
     public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+
+    [DllImport("user32.dll")]
+    public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
 }
 "@
 
@@ -123,6 +128,9 @@ try {
     if ($ClickX -ge 0 -and $ClickY -ge 0) {
         [void][WindowCaptureNative]::SetForegroundWindow($handle)
         [void][WindowCaptureNative]::SetCursorPos($rect.Left + $ClickX, $rect.Top + $ClickY)
+        if ($HoldControl) {
+            [WindowCaptureNative]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
+        }
         Start-Sleep -Milliseconds 250
         [WindowCaptureNative]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
         if ($DragX -ge 0 -and $DragY -ge 0) {
@@ -136,6 +144,9 @@ try {
             [void][WindowCaptureNative]::SetCursorPos($rect.Left + $DragX, $rect.Top + $DragY)
         }
         [WindowCaptureNative]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+        if ($HoldControl) {
+            [WindowCaptureNative]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+        }
         Start-Sleep -Milliseconds 1000
         if (-not [WindowCaptureNative]::GetWindowRect($handle, [ref]$rect)) {
             throw "GetWindowRect failed after click."

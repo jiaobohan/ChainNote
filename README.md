@@ -15,8 +15,16 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   截图/性能证据已在 `examples/`、`spikes/`、`doc/evidence/M2/`；ADR-0001 已定
   “窗口化原生编辑器”，ADR-0002 接受块级预览；M2 已完成。
 - **M3 单文档编辑器**：新建/打开/保存/另存为、未保存保护、窗口化编辑区、状态栏、
-  错误条和 `rfd` 原生文件对话框已实现；Windows 冒烟和证据见
-  `doc/evidence/M3/`，当前状态为“待验收”。
+  错误条和 `rfd` 原生文件对话框；Windows 冒烟和证据见 `doc/evidence/M3/`。
+- **M4 编辑命令层**：撤销/重做、查找/替换、保存点语义与快捷键；证据见
+  `doc/evidence/M4/`。
+- **M5 Markdown 解析与实时预览**：CommonMark/GFM 子集、块级虚拟化、分栏预览、
+  安全链接确认；证据见 `doc/evidence/M5/`。
+- **M5.5 WYSIWYG 架构与可行性（已完成）**：自定义行级富文本原型
+  `examples/spike_wysiwyg_editor.rs` 已完成，支持每页 `Wysiwyg`/`Source` 切换、
+  标记弱化、选择/撤销/剪贴板/查找、只读占位与 Markdown 往返；项目所有者已完成
+  真实微软拼音手工复核，证据见 `doc/evidence/M5.5/`。下一步进入 W1。
+- **M6 源码语法高亮**：已取消，保留 G5 验证记录。
 - **M8.5 UI 打磨与鼠标光标**：已新增发布前路标（未开始），用于统一视觉 token、
   组件状态和光标语义；详见 `doc/milestones/M8.5-ui-polish.md`。
 - 三平台 CI 门禁已暂缓（2026-11-02 范围变更）。开发期只在本机运行质量门禁；
@@ -69,6 +77,9 @@ cargo run -- fixtures/files/crlf.md
 # 性能/手工验收必须使用 release（debug 下 Slint 布局明显更慢）
 cargo run --release
 cargo run --release -- fixtures/files/mixed-endings.md
+
+# M5.5 WYSIWYG 原型
+cargo run --release --example spike_wysiwyg_editor -- fixtures/markdown/kitchen-sink.md
 ```
 
 启动后显示 `Untitled — ChainNote` 和单文档编辑器：
@@ -80,7 +91,7 @@ cargo run --release -- fixtures/files/mixed-endings.md
 - 状态栏：路径、`Ln/Col`、选区字符数、文档字符数、UTF-8、LF/CRLF、脏状态
 - 未保存修改在新开/打开/关闭/退出前提示 Save / Discard / Cancel
 - 文件对话框使用 `rfd` 原生实现
-- Markdown 预览尚未接入（M5），工具栏中的 Preview 是禁用占位
+- Markdown 预览已接入（M5），可左右分栏或使用 `Primary+Shift+V` 隐藏/显示
 
 完整人工验收脚本见 [M3 单文档编辑器外壳](doc/milestones/M3-editor-shell.md#8-手工验收脚本)，
 当前剩余验收项和证据见 [M3 evidence](doc/evidence/M3/README.md)。
