@@ -5,9 +5,9 @@
 - 平台：Windows 11 Pro 10.0.26100 x64，AMD Ryzen 5 7500F，32 GB RAM，SSD
 - 工具链：rustc/cargo 1.99.1，Slint 1.18.1，`pulldown-cmark 0.13.6`
 - 质量门禁：`scripts/check.ps1` 全部通过，见 [`quality-gate.txt`](quality-gate.txt)
-- 自动化测试：lib 81 + bin 12 + editing_commands 26 + editor_controller 20 +
+- 自动化测试：lib 81 + bin 10 + editing_commands 26 + editor_controller 20 +
   file_service 24 + large_file 1 + markdown_model 7 + markdown_preview 7 =
-  **178 passed**；`search_performance` 与 `markdown_performance` 各 1 个 ignored
+  **176 passed**；`search_performance` 与 `markdown_performance` 各 1 个 ignored
   基准单独运行
 
 ## 1. 产物索引
@@ -26,8 +26,8 @@
 | [`link-confirm.png`](link-confirm.png) | 点击链接后的确认对话框（显示 URL；取消/打开） |
 | [`preview-live-update.png`](preview-live-update.png) | 在源码区输入后，预览在防抖后更新 |
 | [`preview-softbreak.png`](preview-softbreak.png) | 单换行（软换行）在预览中显示为可见换行 |
-| [`preview-checkbox.png`](preview-checkbox.png) | 独立 `[]`/`[x]` 显示只读勾选符号；代码中的 `[]` 不转换 |
 | [`preview-task-empty.png`](preview-task-empty.png) | 只有任务标记、没有文字的列表项也显示复选框 |
+| [`preview-brackets-literal.png`](preview-brackets-literal.png) | 独立 `[]`/`[x]` 保持普通文本；`- [ ]` 才显示复选框 |
 | [`clipboard-copy.png`](clipboard-copy.png) | 启动后不点击编辑区，`Ctrl+A/C` 可复制当前窗口 |
 | [`clipboard-paste.png`](clipboard-paste.png) | 启动后不点击编辑区，`Ctrl+V` 粘贴到编辑器并更新预览 |
 | [`preview-split-drag.png`](preview-split-drag.png) | 拖动分隔条：编辑区缩到约 430 px，预览变宽并重新排版 |
@@ -84,7 +84,7 @@
 | 150% 缩放下布局与字体回退 | 通过（`preview-150pct.png`） |
 | 输入 `# 新标题`、`**粗体**`、列表后预览更新 | 通过（`preview-live-update.png`） |
 | 单换行后预览换行，双换行才分段 | 通过（`preview-softbreak.png`） |
-| 独立 `[]`/`[x]` 显示勾选符号；任务列表只读复选框 | 通过（`preview-checkbox.png` / `preview-task-empty.png`） |
+| 独立 `[]`/`[x]` 保持普通文本；`- [ ]` 任务列表显示复选框 | 通过（`preview-brackets-literal.png` / `preview-task-empty.png`） |
 | 启动后无需点击编辑区即可复制/粘贴 | 通过（`clipboard-copy.png` / `clipboard-paste.png`） |
 | 表格对齐；宽表出现水平滚动条 | 通过（`preview-tables.png` / `preview-tables-800x600.png`） |
 | 围栏/缩进代码块、语言标签、长行水平滚动 | 通过（`preview-code.png`） |
@@ -124,21 +124,19 @@ markdown_parse_1mb: bytes=1048850 blocks=29655 elapsed_ms=23.247
    不执行脚本、不加载 `img`。
 4. **单换行偏离 CommonMark**：ChainNote 将软换行渲染为可见换行（更符合写作预期），
    只有双换行才分段落；这已同步到 M5 支持矩阵。
-5. **独立复选框是预览扩展**：独立 `[]`/`[ ]`/`[x]`/`[X]` 显示只读勾选符号；
-   代码 span 和链接文本不转换。标准任务列表仍使用 `- [ ]` / `- [x]`。
-6. **标题内行内代码/强调的视觉降级**：标题用 `StyledText` + 外层粗体保留链接与字号；
+5. **标题内行内代码/强调的视觉降级**：标题用 `StyledText` + 外层粗体保留链接与字号；
    嵌套行内代码/强调在部分组合下可能只显示为普通文字（模型仍保留 runs）。
-7. **表格列宽固定 140 px**：宽表可水平滚动；窄表不会拉伸到预览全宽。
-8. **超长无空格英文单词/URL 可能横向溢出**：Slint 文本换行不保证任意断词；当前不伪造断行，M9 评估断词/横向滚动策略。
-9. **行高为估算值**：窄窗口/特殊字体下可能留出额外空白；不会重叠。M9 评估真实测量。
-10. **预览滚动位置**：模型更新后尽量恢复 `content-y`；内容剧变时仍可能被钳制。
-11. **无源码/预览滚动同步**：M5 明确不做。
-12. **真实系统 opener 未在自动化中调用**：控制器与注入 opener 已测试；Windows 确认框已截图，
+6. **表格列宽固定 140 px**：宽表可水平滚动；窄表不会拉伸到预览全宽。
+7. **超长无空格英文单词/URL 可能横向溢出**：Slint 文本换行不保证任意断词；当前不伪造断行，M9 评估断词/横向滚动策略。
+8. **行高为估算值**：窄窗口/特殊字体下可能留出额外空白；不会重叠。M9 评估真实测量。
+9. **预览滚动位置**：模型更新后尽量恢复 `content-y`；内容剧变时仍可能被钳制。
+10. **无源码/预览滚动同步**：M5 明确不做。
+11. **真实系统 opener 未在自动化中调用**：控制器与注入 opener 已测试；Windows 确认框已截图，
    实际浏览器/邮件客户端打开留最终人工复核。
-13. **无网络监控截图**：代码审查确认没有图片下载或网络请求；仅用户在确认框点击“打开”后
+12. **无网络监控截图**：代码审查确认没有图片下载或网络请求；仅用户在确认框点击“打开”后
     调用 `app::platform::opener`。
-14. **窄窗口查找会临时隐藏预览**：编辑区宽度 <600 px 时打开查找/替换会自动隐藏预览，避免查找栏溢出；关闭查找后恢复。
-15. **三平台 UI/字体/IME** 在 M9 复核；当前证据仅 Windows。
+13. **窄窗口查找会临时隐藏预览**：编辑区宽度 <600 px 时打开查找/替换会自动隐藏预览，避免查找栏溢出；关闭查找后恢复。
+14. **三平台 UI/字体/IME** 在 M9 复核；当前证据仅 Windows。
 
 ## 6. 复现命令
 

@@ -59,8 +59,7 @@ impl Flattener {
     fn block(&mut self, block: &Block, ctx: Ctx) {
         match block {
             Block::Heading { level, runs, .. } => {
-                let runs = display_runs(runs);
-                let text = plain_text(&runs);
+                let text = plain_text(runs);
                 let size = heading_size(*level);
                 let lines = estimate_lines(&text, ctx.text_width(self.width), size);
                 let height = lines as f32 * size * 1.35 + 8.0;
@@ -69,16 +68,15 @@ impl Flattener {
                     i32::from(*level),
                     ctx,
                     text.into(),
-                    bold_styled(&runs),
+                    bold_styled(runs),
                     height,
                 );
             }
             Block::Paragraph { runs, .. } => {
-                let runs = display_runs(runs);
-                let text = plain_text(&runs);
+                let text = plain_text(runs);
                 let lines = estimate_lines(&text, ctx.text_width(self.width), BODY_SIZE);
                 let height = lines as f32 * BODY_LINE + 6.0;
-                self.push("paragraph", 0, ctx, text.into(), styled(&runs), height);
+                self.push("paragraph", 0, ctx, text.into(), styled(runs), height);
             }
             Block::CodeBlock { language, text, .. } => {
                 let lines = text.lines().count().max(1);
@@ -277,14 +275,13 @@ fn table_cells(
         .iter()
         .enumerate()
         .map(|(index, runs)| {
-            let runs = display_runs(runs);
-            let text = plain_text(&runs);
+            let text = plain_text(runs);
             PreviewCell {
                 text: text.clone().into(),
                 styled: if header {
                     StyledText::from_plain_text(&text)
                 } else {
-                    styled(&runs)
+                    styled(runs)
                 },
                 align: alignment_label(alignments.get(index)).into(),
                 header,
@@ -342,28 +339,6 @@ fn estimate_lines(text: &str, available: f32, font_size: f32) -> usize {
         lines += (width / available).ceil().max(1.0) as usize;
     }
     lines.max(1)
-}
-
-/// ChainNote preview extension: a stand-alone `[]`, `[ ]`, `[x]` or `[X]`
-/// renders as a read-only checkbox glyph. Task-list markers are already handled
-/// by the parser; code spans and links are left untouched.
-fn display_runs(runs: &[StyledRun]) -> Vec<StyledRun> {
-    runs.iter()
-        .map(|run| {
-            let mut run = run.clone();
-            if !run.code && run.link.is_none() {
-                run.text = checkboxify(&run.text);
-            }
-            run
-        })
-        .collect()
-}
-
-fn checkboxify(text: &str) -> String {
-    text.replace("[ ]", "☐")
-        .replace("[]", "☐")
-        .replace("[x]", "☑")
-        .replace("[X]", "☑")
 }
 
 fn styled(runs: &[StyledRun]) -> StyledText {
@@ -479,30 +454,6 @@ mod tests {
             rows.iter()
                 .any(|row| row.marker == "• " && row.kind == "paragraph")
         );
-    }
-
-    #[test]
-    fn standalone_checkbox_tokens_render_as_glyphs() {
-        let rows = rows_for(
-            "[]
-
-[x]
-
-[ ] done
-",
-        );
-        assert_eq!(rows[0].text, "☐");
-        assert_eq!(rows[1].text, "☑");
-        assert_eq!(rows[2].text, "☐ done");
-    }
-
-    #[test]
-    fn checkbox_tokens_inside_code_are_not_replaced() {
-        let rows = rows_for(
-            "`[]` and `[x]`
-",
-        );
-        assert_eq!(rows[0].text, "[] and [x]");
     }
 
     #[test]
