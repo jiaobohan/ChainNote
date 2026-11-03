@@ -1,6 +1,6 @@
 # ChainNote 路标总表
 
-> 状态：M0–M5 已完成（Windows 本地验收）；M5.5 WYSIWYG 决策门未开始；M6 已取消；CI 门禁暂缓
+> 状态：M0–M5 已完成（Windows 本地验收）；M5.5 WYSIWYG 原型进行中；W1 未开始；M6 已取消；CI 门禁暂缓
 >
 > 更新日期：2026-11-02
 
@@ -16,14 +16,15 @@
 | M3 | [单文档编辑器外壳](milestones/M3-editor-shell.md) | 可打开、编辑、保存、关闭保护的单文档应用 | M1, M2 | v0.1 | 已完成 |
 | M4 | [编辑命令层](milestones/M4-editing-commands.md) | 撤销/重做、查找/替换；核心与控制器测试通过 | M1, M3 | v0.1 | 已完成 |
 | M5 | [Markdown 解析与实时预览](milestones/M5-markdown-preview.md) | CommonMark/GFM 子集解析 + 分栏实时预览 | M2, M3 | v0.1 | 已完成 |
-| M5.5 | [WYSIWYG 架构与可行性](milestones/M5.5-wysiwyg-feasibility.md) | 架构 ADR + Windows 编辑原型；决定是否/如何实现 WYSIWYG | M5 | WYSIWYG 决策门 | 未开始 |
+| M5.5 | [WYSIWYG 架构与可行性](milestones/M5.5-wysiwyg-feasibility.md) | 自定义富文本架构 + Windows 编辑原型；验证 IME/选择/撤销/往返 | M5 | v0.2 决策门 | 进行中 |
+| W1 | [WYSIWYG MVP](milestones/W1-wysiwyg-mvp.md) | 自定义富文本编辑、每页 Wysiwyg/Source 切换、Markdown 往返 | M5.5 | v0.2 | 未开始 |
 | M6 | [Markdown 源码语法高亮](milestones/M6-syntax-highlighting.md) | 增量高亮（已取消，保留 G5 记录） | M2, M3, M5 | 已取消 | 已取消 |
-| M7 | [导航与写作辅助](milestones/M7-navigation-formatting.md) | 大纲跳转、格式化快捷键、字数统计（需按 WYSIWYG 重评） | M5.5 | v0.2 | 未开始 |
+| M7 | [导航与写作辅助](milestones/M7-navigation-formatting.md) | 大纲跳转、格式化快捷键、字数统计（按 WYSIWYG 模型） | W1 | v0.2 | 未开始 |
 | M8 | [多标签与会话恢复](milestones/M8-tabs-session.md) | 多标签、最近文件、会话/崩溃恢复 | M4, M7 | v1.0 | 未开始 |
 | M8.5 | [UI 打磨与鼠标光标](milestones/M8.5-ui-polish.md) | 设计 token、统一组件状态、光标语义、缩放视觉基线 | M8 | v1.0 | 未开始 |
 | M9 | [性能、可靠性与发布](milestones/M9-release-hardening.md) | 基准达标、Windows/macOS/Linux 发布包、三平台干净环境验收 | M8.5 | v1.0 | 未开始 |
 
-> M6 源码高亮已取消；M7 的大纲/格式化按 WYSIWYG 模型重评，在 M5.5 决策后实现。
+> M6 源码高亮已取消；W1 交付 WYSIWYG MVP，M7 的大纲/格式化在 W1 之后按富文本模型实现。
 >
 > 跨平台仍是 v0.1 起的持续要求，但三平台 CI 门禁已按 2026-11-02 的范围变更**暂缓**：开发期只在本机（Windows 11 x64）运行 fmt/clippy/test/release；三平台构建、headless 测试与发布验收在 M9 前重新评估（恢复 CI 或改为手工/VM 流程）。平台矩阵见 `README.md` 3.5，变更记录见第 6 节。
 >
@@ -38,9 +39,9 @@
 > 证据见 `doc/evidence/M4/`、`doc/evidence/M5/`。
 >
 > **WYSIWYG 主目标（2026-11-02）**：产品所有者将 WYSIWYG 提升为主要目标
-> （ADR-0005）。M6 源码语法高亮取消，G5 验证记录保留在 `doc/evidence/M6/`；
-> 不为了源码高亮单独建设自定义编辑器。下一步是 M5.5 架构/可行性决策门；
-> WYSIWYG 的目标版本、v1.0 切片和 M7/M8/M9 依赖在 M5.5 后重新基线化。
+> （ADR-0005），并选定自定义富文本、禁止 WebView、目标 v0.2、每页
+> `Wysiwyg`/`Source` 切换（ADR-0006）。M6 源码高亮取消；M5.5 进行原型验证，
+> 通过后由 W1 实现 WYSIWYG MVP；M7 在 W1 之后按富文本模型实现。
 >
 > **M8.5（新增，未开始）**：M8 功能完成后先统一视觉、组件状态和鼠标光标，
 > 再接 M9 的主题/字体/发布加固。详见 [M8.5 UI 打磨与鼠标光标](milestones/M8.5-ui-polish.md)。
@@ -61,14 +62,15 @@ graph TD
     M2 --> M5[M5 Markdown 预览]
     M3 --> M5
     M5 --> M5_5[M5.5 WYSIWYG 架构]
-    M5_5 --> M7[M7 导航/写作辅助]
+    M5_5 --> W1[W1 WYSIWYG MVP]
+    W1 --> M7[M7 导航/写作辅助]
     M4 --> M8[M8 多标签/会话]
     M7 --> M8
     M8 --> M8_5[M8.5 UI 打磨/光标]
     M8_5 --> M9[M9 发布加固]
 ```
 
-关键路径：`M0 → (M1 ∥ M2) → M3 → M5 → M5.5 → (WYSIWYG 实现里程碑待定) → M7 → M8 → M8.5 → M9`。
+关键路径：`M0 → (M1 ∥ M2) → M3 → M5 → M5.5 → W1 → M7 → M8 → M8.5 → M9`。
 M6 源码高亮已取消，不进入关键路径。
 M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与 M5 可在 M3 后并行。
 
@@ -86,12 +88,12 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 明确没有：源码语法高亮、大纲、多标签、主题设置、安装包。
 
-### v0.2 — WYSIWYG 决策与写作辅助（范围待重评）
+### v0.2 — WYSIWYG MVP（M5.5–M7）
 
-- M5.5 WYSIWYG 架构/可行性决策；
-- 大纲与跳转（按 WYSIWYG 模型重评）；
-- 格式化快捷键；
-- 字数/阅读时间；
+- M5.5 自定义富文本原型与编辑体验验证；
+- W1 WYSIWYG MVP：每页 `Wysiwyg`/`Source` 切换、不并排；
+- 标题/强调/列表/任务/引用/代码/链接可编辑；表格/图片/HTML 只读占位、Source 可编辑；
+- 大纲与跳转、格式化快捷键、字数统计（M7，按 WYSIWYG 模型）；
 - 源码语法高亮已取消，不再作为 v0.2 目标。
 
 ### v1.0 — 稳定的桌面产品（M8–M9，WYSIWYG 目标版本待定）
@@ -101,18 +103,18 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 - 设置与主题；
 - 性能/可访问性/可靠性加固；
 - Windows/macOS/Linux 发布包与发布文档；
-- WYSIWYG 是否进入 v1.0、还是 v1.x/2.0，由 M5.5 决策后重新基线化。
+- v1.0 建立在 v0.2 的 WYSIWYG MVP 之上；若 W1 延期，M9 发布切片重新基线化。
 
 ### v1.1 — 链接导航（候选，未排期）
 
 - P1 相对路径/本地文件链接；
 - P2 文档内锚点链接。
 
-### WYSIWYG 实现（版本待定）
+### WYSIWYG 实现（v0.2）
 
-- 由 M5.5 产出 ADR-0006 后定义实现里程碑与版本；
-- 不再作为 P3 候选，而是主要产品目标；
-- 本地图片、滚动同步等需求与其一并评估。
+- W1 WYSIWYG MVP 已列入 v0.2；
+- 架构：自定义富文本、无 WebView、每页模式切换（ADR-0006）；
+- 表格/图片/HTML 的富文本编辑进入 v0.3+ 评估。
 
 ## 4. 决策门
 
@@ -133,8 +135,8 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 2. 并行推进 M1（文件/文档）与 M2（渲染原型/ADR）；M1 文件测试在开发机运行，三平台复跑暂缓；
 3. 依据 ADR 完成 M3，形成第一个可演示的单文档编辑器，并在当前平台（Windows）做 UI 冒烟；
 4. M4 与 M5 可并行；先保证数据安全与编辑命令，再扩大预览语法；
-5. 达到 v0.1 后进入 M5.5：先决定 WYSIWYG 架构、WebView 约束和 Markdown 往返，
-   再定义实现里程碑；不投入 M6 源码高亮；
+5. 达到 v0.1 后进入 M5.5：验证自定义富文本原型的 IME/选择/撤销/往返；通过后进入
+   W1 WYSIWYG MVP；不投入 M6 源码高亮；
 6. v0.2 完成后进入多标签/恢复（M8）；随后完成 M8.5 的视觉/鼠标光标打磨，
    再进入 M9 的主题、性能和三平台发布验收；
 7. WYSIWYG 实现后按第 8 节评估 P1/P2/P4，不提前插入 M0–M9。
@@ -157,6 +159,9 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-02：**WYSIWYG 架构确定**（ADR-0006）：自定义富文本、禁止 WebView、
+  目标 v0.2、每页 `Wysiwyg`/`Source` 切换且不并排。新增 W1 WYSIWYG MVP；
+  M5.5 原型进行中，M7 改为依赖 W1。
 - 2026-11-02：**WYSIWYG 提升为主要产品目标**（ADR-0005）。M6 源码语法高亮取消；
   新增 **M5.5 WYSIWYG 架构与可行性**决策门；M7 依赖改为 M5.5；WYSIWYG 目标版本和
   v1.0 切片待 M5.5 重新基线化。
@@ -214,9 +219,8 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   M5 已完成；
 - 跨平台矩阵：Tier 1 已定义（Windows/macOS/Linux）；CI 门禁按 2026-11-02 变更暂缓；
 - 验证节奏：开发期只在本机（Windows）运行门禁和手工验收；三平台验证在 M9 前重新评估/补齐；
-- 下一步：进入 **M5.5 WYSIWYG 架构与可行性**（决策门 G7）。先选择编辑器/渲染架构、
-  明确 WebView 与 Markdown 往返策略、做 Windows 原型；通过后再定义 WYSIWYG 实现里程碑；
-  M6 源码高亮不排期；M7/M8/M9 依赖在 M5.5 后更新；
+- 下一步：完成 **M5.5 自定义富文本原型**（IME/选择/撤销/剪贴板/滚动/Markdown 往返）；
+  通过后进入 W1 WYSIWYG MVP（v0.2）；M6 源码高亮不排期；
 - v1.0 后：按第 8 节评估 P1（相对/本地文件链接）、P2（文档锚点）与 P4（源码高亮实验）；WYSIWYG 由 M5.5 主线决定。
 
 ## 8. 后续候选需求（未排期）

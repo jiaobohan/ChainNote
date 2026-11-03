@@ -14,7 +14,7 @@ ChainNote 是一个本地优先的 Markdown 桌面编辑器：
 - 直接编辑 UTF-8 Markdown 源文件；
 - 单文档优先，后续增加多标签、大纲、语法高亮和会话恢复；
 - 不依赖云服务，不上传文档，不采集遥测；
-- 不嵌入 WebView，预览优先使用 Slint 原生元素。
+- 禁止 WebView；WYSIWYG 使用自定义富文本，预览/编辑优先使用 Slint 原生元素。
 
 ### 技术栈
 
@@ -28,7 +28,7 @@ ChainNote 是一个本地优先的 Markdown 桌面编辑器：
 | 工程形态 | 单 Cargo package，同时提供 lib 与 bin |
 | 目标平台 | Windows 10/11 x64、macOS 13+、Linux x86_64 |
 
-当前实现状态：M0 静态 Slint 外壳与 M1 文档/文件层已完成本地 Windows 验收；M2 已完成（ADR-0001 窗口化编辑器、ADR-0002 块级预览）；M3 单文档编辑器、M4 编辑命令层、M5 Markdown 解析与实时预览均已完成（证据 `doc/evidence/M5/`）；WYSIWYG 已提升为主要产品目标（ADR-0005）；M6 源码高亮取消，下一步是 M5.5 WYSIWYG 架构/可行性决策门。
+当前实现状态：M0 静态 Slint 外壳与 M1 文档/文件层已完成本地 Windows 验收；M2 已完成（ADR-0001 窗口化编辑器、ADR-0002 块级预览）；M3 单文档编辑器、M4 编辑命令层、M5 Markdown 解析与实时预览均已完成（证据 `doc/evidence/M5/`）；WYSIWYG 为主要产品目标（ADR-0005）；架构为自定义富文本、禁止 WebView、目标 v0.2、每页 Wysiwyg/Source 切换（ADR-0006）。M6 源码高亮取消；下一步是 M5.5 原型验证，通过后进入 W1 WYSIWYG MVP。
 CI 门禁**已暂缓**（2026-11-02 范围变更）：开发期只在本机运行质量门禁，三平台验证在 M9 前重新评估并补齐。
 文档默认中文；`README.md` 为中文默认入口，`README.en.md` 为英文参考。
 
@@ -209,8 +209,7 @@ SessionDocumentDto    会话文件 DTO
 ## 7. 当前明确不做
 
 - 协同编辑、云同步、插件市场；
-- 当前不嵌入 WebView、不加载远程图片、不执行 HTML 脚本；WYSIWYG 是否允许 WebView
-  由 M5.5/ADR-0006 决策，未决策前不得引入；
+- 禁止 WebView、不加载远程图片、不执行 HTML 脚本；WYSIWYG 使用自定义富文本（ADR-0006）；
 - 多窗口、移动端、PDF/Word 导出；
 - 在 M1 引入撤销历史、Markdown 预览或文件监视；
 - 三平台 CI 流水线（2026-11-02 起暂缓，M9 前重新评估）；
