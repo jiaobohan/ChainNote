@@ -199,8 +199,8 @@ cargo bench            # 若使用 criterion
 - 1 MB/10 MB 预览未实现块级虚拟化时，按未达标处理，不能临时放宽目标；
 - 当前 M2 基线（Windows，release，空闲 8 s 工作集，非峰值）：空载 74 MB、
   ≤100 KB 预览 91 MB、256 KB 预览 112 MB、1 MB 源码 206 MB、1 MB 预览 212 MB；
-  M3 将 1.1 MB 源码降到约 94.9 MB；M5 的块级虚拟化将 256 KB/1 MB 预览降到约 80 MB
-  （编辑后峰值 133.5 MB），证据见 `doc/evidence/M5/performance.txt`；M9 继续复核；
+  M3 将 1.1 MB 源码降到约 94.9 MB；M5 的块级虚拟化将 256 KB/1 MB 预览降到约 77 MB
+  （编辑后峰值 113.7 MB），证据见 `doc/evidence/M5/performance.txt`；M9 继续复核；
 - 未达标时必须记录原因、优化计划、是否阻塞发布，并取得项目所有者确认；
   不允许静默降低目标；
 - M9 三平台功能验收均需通过；性能例外需逐平台记录并说明原因；

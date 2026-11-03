@@ -19,7 +19,7 @@ paragraph range=35..151
   run text="示例链接" bold=false italic=false strike=false code=false link=https://example.com/docs range=108..120
   run text="。" bold=false italic=false strike=false code=false link=- range=147..150
 paragraph range=152..235
-  run text="软换行第一行 软换行第二行；硬换行第一行\n硬换行第二行。" bold=false italic=false strike=false code=false link=- range=152..234
+  run text="软换行第一行\n软换行第二行；硬换行第一行\n硬换行第二行。" bold=false italic=false strike=false code=false link=- range=152..234
 heading range=236..252
   level=2
   run text="二级标题" bold=false italic=false strike=false code=false link=- range=239..251

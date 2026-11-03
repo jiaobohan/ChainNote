@@ -263,6 +263,23 @@ mod tests {
     }
 
     #[test]
+    fn soft_break_is_a_visible_newline() {
+        let doc = parse(
+            "first
+second
+",
+        );
+        let Block::Paragraph { runs, .. } = first_block(&doc) else {
+            panic!("expected paragraph");
+        };
+        assert_eq!(
+            plain_text(runs),
+            "first
+second"
+        );
+    }
+
+    #[test]
     fn smart_punctuation_stays_disabled() {
         let doc = parse("\"quotes\" -- dash ...\n");
         let Block::Paragraph { runs, .. } = first_block(&doc) else {

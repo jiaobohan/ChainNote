@@ -17,6 +17,6 @@ paragraph range=252..345
 paragraph range=346..427
   run text="中英混排：ChainNote 是一个 local-first Markdown editor，支持 UTF-8。" bold=false italic=false strike=false code=false link=- range=346..426
 paragraph range=428..461
-  run text="软换行： 第一行 第二行" bold=false italic=false strike=false code=false link=- range=428..460
+  run text="软换行：\n第一行\n第二行" bold=false italic=false strike=false code=false link=- range=428..460
 paragraph range=462..497
-  run text="硬换行： 第一行\n第二行" bold=false italic=false strike=false code=false link=- range=462..496
+  run text="硬换行：\n第一行\n第二行" bold=false italic=false strike=false code=false link=- range=462..496

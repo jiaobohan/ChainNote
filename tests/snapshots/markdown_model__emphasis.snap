@@ -57,5 +57,5 @@ paragraph range=423..467
   run text="加粗斜体删除线" bold=true italic=true strike=true code=false link=- range=437..458
   run text="。" bold=false italic=false strike=false code=false link=- range=463..466
 paragraph range=468..508
-  run text="多行强调： " bold=false italic=false strike=false code=false link=- range=468..484
-  run text="第一行 第二行" bold=true italic=false strike=false code=false link=- range=486..505
+  run text="多行强调：\n" bold=false italic=false strike=false code=false link=- range=468..484
+  run text="第一行\n第二行" bold=true italic=false strike=false code=false link=- range=486..505

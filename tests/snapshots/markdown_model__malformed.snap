@@ -17,7 +17,7 @@ paragraph range=133..171
 paragraph range=172..185
   run text="坏表格：" bold=false italic=false strike=false code=false link=- range=172..184
 paragraph range=186..218
-  run text="| a | b | | --- | | 1 | 2 | 3 |" bold=false italic=false strike=false code=false link=- range=186..217
+  run text="| a | b |\n| --- |\n| 1 | 2 | 3 |" bold=false italic=false strike=false code=false link=- range=186..217
 paragraph range=219..238
   run text="未闭合围栏：" bold=false italic=false strike=false code=false link=- range=219..237
 code-block range=239..260

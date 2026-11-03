@@ -13,7 +13,8 @@ param(
     [int]$ClickX = -1,
     [int]$ClickY = -1,
     [int]$DragX = -1,
-    [int]$DragY = -1
+    [int]$DragY = -1,
+    [string]$KeysAfterClick = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -138,6 +139,11 @@ try {
         Start-Sleep -Milliseconds 1000
         if (-not [WindowCaptureNative]::GetWindowRect($handle, [ref]$rect)) {
             throw "GetWindowRect failed after click."
+        }
+        if ($KeysAfterClick -ne "") {
+            Add-Type -AssemblyName System.Windows.Forms
+            [System.Windows.Forms.SendKeys]::SendWait($KeysAfterClick)
+            Start-Sleep -Milliseconds 800
         }
     }
     $width = $rect.Right - $rect.Left

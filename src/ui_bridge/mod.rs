@@ -1091,6 +1091,12 @@ fn rebuild_preview(ui: &AppWindow, shared: &Shared, width: f32) {
     Timer::single_shot(Duration::from_millis(0), move || {
         if let Some(ui) = weak.upgrade() {
             ui.set_preview_scroll_y(scroll_y);
+            // The virtualized ListView can take focus when it first lays out.
+            // Keep keyboard input (typing, clipboard) in the editor unless a
+            // search bar or modal dialog owns focus.
+            if !ui.get_search_visible() && !ui.get_link_visible() && !ui.get_unsaved_visible() {
+                ui.invoke_focus_editor();
+            }
         }
     });
 }

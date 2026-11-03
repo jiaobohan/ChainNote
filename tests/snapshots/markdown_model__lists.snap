@@ -92,7 +92,7 @@ list range=396..462
       run text="项目" bold=false italic=false strike=false code=false link=- range=398..404
     block-quote range=407..430
       paragraph range=409..430
-        run text="引用 " bold=false italic=false strike=false code=false link=- range=409..416
+        run text="引用\n" bold=false italic=false strike=false code=false link=- range=409..416
         run text="第二行" bold=false italic=false strike=false code=false link=- range=420..429
     code-block range=433..461
       language=text

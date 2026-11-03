@@ -203,7 +203,7 @@ impl<'a> Builder<'a> {
             Event::Code(text) => self.code_text(&text, range),
             Event::Html(text) => self.html(&text, range),
             Event::InlineHtml(text) => self.inline_html(&text, range),
-            Event::SoftBreak => self.text(" ", range),
+            Event::SoftBreak => self.text("\n", range),
             Event::HardBreak => self.text("\n", range),
             Event::Rule => {
                 self.flush_inline(None);
