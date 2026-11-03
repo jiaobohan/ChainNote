@@ -116,6 +116,8 @@ export component AppWindow inherits Window {
     // Bridge -> UI helpers. Keeping these as callbacks avoids exposing the
     // internal TextInput element to Rust.
     callback apply-selection(int, int);
+    callback editor-copy();
+    callback editor-paste();
     callback focus-editor();
     callback focus-search();
     callback focus-search-input();
@@ -441,7 +443,13 @@ export component AppWindow inherits Window {
                             line-height-factor: 1.25;
                             edited => { root.edited(editor.text); }
                             key-pressed(event) => {
-                                if (root.shortcut(event.text, event.modifiers.control, event.modifiers.shift)) {
+                                if (event.text == Key.Insert && event.modifiers.control && !event.modifiers.shift) {
+                                    root.editor-copy();
+                                    accept
+                                } else if (event.text == Key.Insert && event.modifiers.shift && !event.modifiers.control) {
+                                    root.editor-paste();
+                                    accept
+                                } else if (root.shortcut(event.text, event.modifiers.control, event.modifiers.shift)) {
                                     accept
                                 } else {
                                     reject
@@ -942,6 +950,12 @@ export component AppWindow inherits Window {
     // Bridge helpers.
     apply-selection(anchor, focus) => {
         editor.set-selection-offsets(anchor, focus);
+    }
+    editor-copy => {
+        editor.copy();
+    }
+    editor-paste => {
+        editor.paste();
     }
     focus-editor => {
         editor.focus();

@@ -30,6 +30,8 @@
 | [`preview-brackets-literal.png`](preview-brackets-literal.png) | 独立 `[]`/`[x]` 保持普通文本；`- [ ]` 才显示复选框 |
 | [`clipboard-copy.png`](clipboard-copy.png) | 启动后不点击编辑区，`Ctrl+A/C` 可复制当前窗口 |
 | [`clipboard-paste.png`](clipboard-paste.png) | 启动后不点击编辑区，`Ctrl+V` 粘贴到编辑器并更新预览 |
+| [`insert-copy.png`](insert-copy.png) | `Ctrl+Insert` 复制当前窗口（与 `Ctrl+C` 等价） |
+| [`insert-paste.png`](insert-paste.png) | `Shift+Insert` 粘贴并更新预览（与 `Ctrl+V` 等价） |
 | [`preview-split-drag.png`](preview-split-drag.png) | 拖动分隔条：编辑区缩到约 430 px，预览变宽并重新排版 |
 | [`preview-hidden.png`](preview-hidden.png) | `Primary+Shift+V` 隐藏预览，编辑区占满窗口 |
 | [`preview-800x600.png`](preview-800x600.png) | 800×600 最小窗口：换行行高正确，无重叠 |
@@ -85,7 +87,8 @@
 | 输入 `# 新标题`、`**粗体**`、列表后预览更新 | 通过（`preview-live-update.png`） |
 | 单换行后预览换行，双换行才分段 | 通过（`preview-softbreak.png`） |
 | 独立 `[]`/`[x]` 保持普通文本；`- [ ]` 任务列表显示复选框 | 通过（`preview-brackets-literal.png` / `preview-task-empty.png`） |
-| 启动后无需点击编辑区即可复制/粘贴 | 通过（`clipboard-copy.png` / `clipboard-paste.png`） |
+| 启动后无需点击编辑区即可复制/粘贴（`Ctrl+C/V`） | 通过（`clipboard-copy.png` / `clipboard-paste.png`） |
+| Windows 风格 `Ctrl+Insert` 复制、`Shift+Insert` 粘贴 | 通过（`insert-copy.png` / `insert-paste.png`） |
 | 表格对齐；宽表出现水平滚动条 | 通过（`preview-tables.png` / `preview-tables-800x600.png`） |
 | 围栏/缩进代码块、语言标签、长行水平滚动 | 通过（`preview-code.png`） |
 | 中文、emoji、组合字符、全角标点 | 通过（`preview-cjk.png`） |

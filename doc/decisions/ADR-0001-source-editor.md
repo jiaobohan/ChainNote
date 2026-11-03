@@ -188,6 +188,9 @@ M3 根据输入 p95、内存和滚动体验调整，但不得回到全文加载�
   记录中明确为“可解释的单历史边界”，不存在两套文档历史。
 - M4 手工验证：输入 `abc` 后 `Primary+Z` 一次清空、`Primary+Y` 恢复；替换后 `Esc`
   回到编辑器再 `Primary+Z` 可撤销替换，Redo 可用。
+- Slint 1.18.1 的 `TextInput` 只把 `Primary+C/V/X/A` 映射为 `StandardShortcut`，不识别
+  `Ctrl+Insert`/`Shift+Insert`。M5 在 `TextInput.key-pressed` 中识别 `Key.Insert`，分别
+  调用 `TextInput.copy()`/`paste()`；复制/粘贴仍由控件处理，不新增第二套剪贴板状态。
 
 ## 7. 降级/回退
 

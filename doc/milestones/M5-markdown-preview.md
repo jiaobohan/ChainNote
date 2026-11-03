@@ -13,7 +13,8 @@
 > 预览缓存、`refresh_preview` 与链接确认状态；UI 增加 50/50 分栏、可拖动分隔条、
 > 显示/隐藏、`ListView` 块级虚拟化、150 ms 防抖、链接确认框与错误提示。
 > 单换行按可见换行渲染（产品选择，偏离 CommonMark 空格语义）。预览行重建后会
-> 恢复编辑器焦点，避免 ListView 首次布局抢走焦点导致复制/粘贴失效。
+> 恢复编辑器焦点，避免 ListView 首次布局抢走焦点导致复制/粘贴失效；
+> Windows 风格 `Ctrl+Insert`/`Shift+Insert` 由 `TextInput.key-pressed` 调用原生 copy/paste。
 > 证据见 [../evidence/M5/README.md](../evidence/M5/README.md)。当前为“待验收”，
 > 等待最终人工复核。已知限制（裸 URL、图片、HTML、标题行内样式、行高估算等）
 > 记录在证据文档第 5 节。

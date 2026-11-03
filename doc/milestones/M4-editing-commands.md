@@ -126,6 +126,10 @@ Transaction {
 
 | 动作 | 快捷键 |
 | --- | --- |
+| 复制 | `Primary+C` / `Ctrl+Insert` |
+| 剪切 | `Primary+X` |
+| 粘贴 | `Primary+V` / `Shift+Insert` |
+| 全选 | `Primary+A` |
 | 撤销 | `Primary+Z` |
 | 重做 | `Primary+Y` / `Primary+Shift+Z` |
 | 查找 | `Primary+F` |
