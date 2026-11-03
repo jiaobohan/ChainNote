@@ -1,6 +1,6 @@
 # M5 证据：Markdown 解析与实时预览
 
-- 状态：**实现完成，待最终人工验收**
+- 状态：**已完成（2026-11-02 项目所有者验收）**
 - 实现日期：2026-11-02
 - 平台：Windows 11 Pro 10.0.26100 x64，AMD Ryzen 5 7500F，32 GB RAM，SSD
 - 工具链：rustc/cargo 1.99.1，Slint 1.18.1，`pulldown-cmark 0.13.6`
@@ -9,6 +9,18 @@
   file_service 24 + large_file 1 + markdown_model 7 + markdown_preview 7 =
   **176 passed**；`search_performance` 与 `markdown_performance` 各 1 个 ignored
   基准单独运行
+
+## 0. 最终复核记录（2026-11-02）
+
+项目所有者完成 M5 最终人工复核，确认：
+
+- kitchen-sink 支持矩阵、800×600、150%、分栏拖动与隐藏/显示正常；
+- 预览滚动/虚拟化、1 MB 预览和 1 MB 内存目标通过；
+- `Ctrl+C/V`、`Ctrl+Insert`/`Shift+Insert`、焦点恢复与粘贴后预览更新正常；
+- 单换行显示为可见换行，双换行分段；
+- 独立 `[]`/`[x]` 保持普通文本，只有 `- [ ]`/`- [x]` 显示复选框；
+- 链接确认/取消流程正常，危险协议不打开；
+- 已知限制（裸 URL、图片、HTML、标题行内样式、行高估算等）接受。
 
 ## 1. 产物索引
 
