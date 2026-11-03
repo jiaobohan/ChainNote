@@ -1,0 +1,23 @@
+Slint 1.18.1 builtin API audit (i-slint-compiler-1.18.1/builtin_elements.rs)
+Generated: 2026-11-02
+
+== TextInput ==
+    item! { TextInput {
+        in-out property <string> text;
+        in property <brush> color; // StyleMetrics.default-text-color  set in apply_default_properties_from_style
+        out property <int> cursor-position-byte-offset;
+        out property <int> anchor-position-byte-offset;
+        out property <bool> has-focus;
+        callback edited;
+        function cut() { }
+        function copy() { }
+        function paste() { }
+
+== StyledText ==
+    item! { StyledTextItem: Empty {
+        in property <styled-text> text;
+        callback link-clicked(link: string);
+
+== Conclusion ==
+TextInput: string text + whole-text color only; no styled-text/span/range property.
+StyledText: styled-text read-only; no cursor/selection/edit/clipboard API.

@@ -1,6 +1,6 @@
 # ChainNote 路标总表
 
-> 状态：M0–M5 已完成（Windows 本地验收）；M6 未开始；CI 门禁已暂缓
+> 状态：M0–M5 已完成（Windows 本地验收）；M6 阻塞（G5 待决策）；CI 门禁已暂缓
 >
 > 更新日期：2026-11-02
 
@@ -16,11 +16,11 @@
 | M3 | [单文档编辑器外壳](milestones/M3-editor-shell.md) | 可打开、编辑、保存、关闭保护的单文档应用 | M1, M2 | v0.1 | 已完成 |
 | M4 | [编辑命令层](milestones/M4-editing-commands.md) | 撤销/重做、查找/替换；核心与控制器测试通过 | M1, M3 | v0.1 | 已完成 |
 | M5 | [Markdown 解析与实时预览](milestones/M5-markdown-preview.md) | CommonMark/GFM 子集解析 + 分栏实时预览 | M2, M3 | v0.1 | 已完成 |
-| M6 | [Markdown 源码语法高亮](milestones/M6-syntax-highlighting.md) | 增量高亮，编辑体验不退化；性能达标 | M2, M3, M5 | v0.2 | 未开始 |
+| M6 | [Markdown 源码语法高亮](milestones/M6-syntax-highlighting.md) | 增量高亮，编辑体验不退化；性能达标 | M2, M3, M5 | v0.2 | 阻塞 |
 | M7 | [导航与写作辅助](milestones/M7-navigation-formatting.md) | 大纲跳转、格式化快捷键、字数统计 | M5, M6 | v0.2 | 未开始 |
 | M8 | [多标签与会话恢复](milestones/M8-tabs-session.md) | 多标签、最近文件、会话/崩溃恢复 | M4, M7 | v1.0 | 未开始 |
 | M8.5 | [UI 打磨与鼠标光标](milestones/M8.5-ui-polish.md) | 设计 token、统一组件状态、光标语义、缩放视觉基线 | M8 | v1.0 | 未开始 |
-| M9 | [性能、可靠性与发布](milestones/M9-release-hardening.md) | 基准达标、Windows/macOS/Linux 发布包、三平台干净环境验收 | M8.5（及 M6） | v1.0 | 未开始 |
+| M9 | [性能、可靠性与发布](milestones/M9-release-hardening.md) | 基准达标、Windows/macOS/Linux 发布包、三平台干净环境验收 | M8.5（M6 若未降级） | v1.0 | 未开始 |
 
 > M7 的大纲/格式化不依赖语法着色；若 M6 因 G5 降级，M7 可在 M3 编辑器上先行实现，但需重新验证选区/IME/滚动。
 >
@@ -35,6 +35,10 @@
 > Windows 冒烟、控制器测试和 1 MB 窗口化数据见 `doc/evidence/M3/`。
 > M4 编辑命令层与 M5 Markdown 解析/实时预览均已完成（2026-11-02）；
 > 证据见 `doc/evidence/M4/`、`doc/evidence/M5/`。
+>
+> **M6 阻塞（2026-11-02）**：G5 验证确认 Slint 1.18.1 `TextInput` 不支持行内
+> token 着色，`StyledText` 只读，覆盖层被拒绝。ADR-0004 建议按 C 降级 M6；
+> 待项目所有者确认。若接受 C，M7 可改为依赖 M5 先行，M6 不阻塞 v0.2。
 >
 > **M8.5（新增，未开始）**：M8 功能完成后先统一视觉、组件状态和鼠标光标，
 > 再接 M9 的主题/字体/发布加固。详见 [M8.5 UI 打磨与鼠标光标](milestones/M8.5-ui-polish.md)。
@@ -151,6 +155,9 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-02：**G5 验证完成，M6 进入阻塞**。原生 `TextInput` 无行内 token 着色 API，
+  `StyledText` 只读，覆盖层被 M6/ADR-0001 拒绝；ADR-0004 推荐 C（降级/推迟高亮），
+  待项目所有者确认。验证证据见 `doc/evidence/M6/`。
 - 2026-11-02：**M5 Markdown 解析与实时预览验收完成**，状态改为“已完成”。
   新增复制/粘贴焦点恢复、`Ctrl+Insert`/`Shift+Insert`、软换行可见渲染；
   独立 `[]`/`[x]` 保持普通文本。证据见 `doc/evidence/M5/`。
@@ -202,8 +209,8 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   M5 已完成；
 - 跨平台矩阵：Tier 1 已定义（Windows/macOS/Linux）；CI 门禁按 2026-11-02 变更暂缓；
 - 验证节奏：开发期只在本机（Windows）运行门禁和手工验收；三平台验证在 M9 前重新评估/补齐；
-- 下一步：进入 M6 Markdown 源码语法高亮（先完成 G5 决策门）；M8 完成后进入
-  M8.5 UI 打磨；
+- 下一步：完成 M6 G5 决策（ADR-0004 推荐 C）；若接受 C，M6 降级、M7 改为依赖 M5
+  先行；若拒绝 C，则新建自定义编辑器里程碑后再评估高亮；M8 完成后进入 M8.5 UI 打磨；
 - v1.0 后：按第 8 节评估 P1（相对/本地文件链接）、P2（文档锚点）和 P3（WYSIWYG）。
 
 ## 8. 后续候选路标（v1.1 / v2.0，未排期）
