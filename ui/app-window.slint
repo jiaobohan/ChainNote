@@ -1014,16 +1014,14 @@ export component AppWindow inherits Window {
 
                             Rectangle {
                                 y: 0px;
-                                width: max(8px, preedit-text.preferred-width + 8px);
+                                width: max(2px, preedit-text.preferred-width);
                                 height: parent.height;
                                 background: #fff3b0;
                                 border-radius: 2px;
-                                border-width: 1px;
-                                border-color: #d4a72c;
                                 clip: true;
 
                                 preedit-text := Text {
-                                    x: 4px;
+                                    x: 0px;
                                     text: root.preedit-preview != "" ? root.preedit-preview : hidden.preedit-text;
                                     font-family: "Cascadia Mono";
                                     font-size: row.font-size;
