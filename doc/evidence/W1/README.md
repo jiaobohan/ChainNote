@@ -59,7 +59,7 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 | [`link-insert.png`](link-insert.png) | `Ctrl+K` 插入 `[url](url)`，渲染为链接文本 |
 | [`readonly.png`](readonly.png) | 表格只读占位 + 点击提示；Source 可编辑 |
 | [`source-bottom.png`](source-bottom.png) | Source 底部：表格/HTML/图片原文可见 |
-| [`preedit.png`](preedit.png) | `CHAINNOTE_WYSIWYG_PREEDIT` 调试预览：标题开头预编辑不遮挡后续字符 |
+| [`preedit.png`](preedit.png) | `CHAINNOTE_WYSIWYG_PREEDIT` 调试预览：预编辑文本从光标起点开始，不遮挡后续字符 |
 | [`1mb.png`](1mb.png) | 1 MB / 13,063 行 Wysiwyg 输入 10 字符后仍可编辑 |
 | [`performance.txt`](performance.txt) | 核心/GUI 重建 p95 与内存 |
 | [`ui-rebuild-trace.txt`](ui-rebuild-trace.txt) | GUI 每次编辑后的 `rebuild_ms` 原始记录 |
@@ -173,6 +173,17 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
 - **验证**：`title-select-all.png` 末尾 `k` 完整高亮；`title-caret.png` 光标
   落在 `Markdown`/`kitchen` 字符边界。Windows 上以实测字宽为准，其他平台字体
   度量留到 M9。
+
+## 4.6 IME 预编辑起点对齐（2026-11-04）
+
+- **现象**：拼音输入法打出的预编辑字母比同位置直接输入 ASCII 时向右偏约 5 px。
+- **根因**：预编辑框宽度使用 `preferred-width + 8px`，内部 `Text` 又有 `x: 4px`
+  和 1 px 边框；字母实际从光标右侧约 5 px 开始。
+- **修复**：预编辑 `Text` 改为 `x: 0`，黄色背景宽度等于
+  `preedit-text.preferred-width`，去掉边框；预编辑字母与 ASCII 都从同一个
+  光标起点开始。
+- **验证**：`preedit.png` 中 “nihao” 首字母 ink 从行内容起点（截图像素 28）
+  开始；修复前约 33。真实微软拼音仍需按 W1-AC5 复核。
 
 ## 5. 已知限制
 
