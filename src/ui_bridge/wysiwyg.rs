@@ -1,0 +1,1125 @@
+//! W1 rich-text bridge: Markdown source -> Slint rows -> controller edits.
+//!
+//! The controller remains the single source of truth. This module only turns
+//! the current document into row DTOs, maps pointer/caret/selection geometry,
+//! and funnels every edit through `EditorController::replace_source_range` so
+//! Wysiwyg and Source share one history and one save path.
+
+use std::ops::{Range, RangeInclusive};
+use std::rc::Rc;
+use std::time::Instant;
+
+use slint::{Model, ModelRc, VecModel};
+use unicode_segmentation::UnicodeSegmentation;
+
+use chainnote::app::editor_controller::ViewMode;
+use chainnote::core::markdown;
+use chainnote::core::wysiwyg::{
+    self, CaretMotion, InlineStyle, Row as LayoutRow, RowKind, WysiwygLayout,
+};
+
+use crate::{AppWindow, RichRow, RichSpan};
+
+use super::Shared;
+
+/// Slint-side state for the rich editor.
+pub(crate) struct WysiwygState {
+    pub(crate) layout: Option<WysiwygLayout>,
+    pub(crate) rows: Vec<RichRow>,
+    pub(crate) rows_model: Rc<VecModel<RichRow>>,
+    pub(crate) selected_rows: Option<RangeInclusive<usize>>,
+    pub(crate) caret_split: Option<(usize, usize)>,
+    pub(crate) dragging: bool,
+}
+
+impl WysiwygState {
+    pub(crate) fn new() -> Self {
+        Self {
+            layout: None,
+            rows: Vec::new(),
+            rows_model: Rc::new(VecModel::<RichRow>::default()),
+            selected_rows: None,
+            caret_split: None,
+            dragging: false,
+        }
+    }
+}
+
+/// Rebuild the layout and all row DTOs from the controller document.
+pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
+    let started = Instant::now();
+    let (source, selection, cursor, mode) = {
+        let controller = shared.controller.borrow();
+        (
+            controller.document().text().to_owned(),
+            controller.selection(),
+            controller.cursor(),
+            controller.view_mode(),
+        )
+    };
+    let doc = markdown::parse(&source);
+    let layout = WysiwygLayout::build(&source, &doc);
+    let caret_row = layout.row_for_offset(cursor);
+    let caret_local = cursor.clamp(
+        layout.rows[caret_row].source_start,
+        layout.rows[caret_row].source_end,
+    ) - layout.rows[caret_row].source_start;
+    let rows = build_rows(&layout, &selection, (caret_row, caret_local));
+
+    {
+        let mut state = shared.wysiwyg.borrow_mut();
+        state.rows_model.set_vec(rows.clone());
+        state.rows = rows;
+        state.selected_rows = layout.selection_row_range(&selection);
+        state.caret_split = Some((caret_row, caret_local));
+        state.layout = Some(layout);
+    }
+
+    let content_width = shared
+        .wysiwyg
+        .borrow()
+        .layout
+        .as_ref()
+        .map_or(0.0, |layout| layout.content_width);
+    ui.set_wysiwyg_content_width(content_width);
+    ui.set_source_mode(mode == ViewMode::Source);
+    sync_caret(ui, shared);
+    super::refresh_status(ui, &shared.controller.borrow());
+    if std::env::var_os("CHAINNOTE_WYSIWYG_TRACE").is_some() {
+        use std::io::Write as _;
+        if let Ok(mut log) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("target/wysiwyg-w1-perf.log")
+        {
+            let rows = shared
+                .wysiwyg
+                .borrow()
+                .layout
+                .as_ref()
+                .map_or(0, WysiwygLayout::row_count);
+            let _ = writeln!(
+                log,
+                "rebuild_ms={:.3} bytes={} rows={}",
+                started.elapsed().as_secs_f64() * 1000.0,
+                source.len(),
+                rows
+            );
+        }
+    }
+}
+
+/// Rebuild rows after an edit/history change and return focus to the rich
+/// editor. Source mode never calls this path.
+pub(crate) fn after_document_change(ui: &AppWindow, shared: &Shared) {
+    rebuild(ui, shared);
+    ui.invoke_focus_hidden();
+}
+
+/// Update the visible caret and the hidden IME input for the current line.
+pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
+    let (cursor, anchor, mode) = {
+        let controller = shared.controller.borrow();
+        (
+            controller.cursor(),
+            controller.anchor(),
+            controller.view_mode(),
+        )
+    };
+    let Some((caret_row, caret_x, caret_y, caret_height)) = ({
+        let state = shared.wysiwyg.borrow();
+        state.layout.as_ref().map(|layout| {
+            if layout.rows.is_empty() {
+                (0, 0.0, 0.0, 18.0)
+            } else {
+                let caret = layout.caret(cursor);
+                (caret.row, caret.x, caret.y, caret.height)
+            }
+        })
+    }) else {
+        return;
+    };
+    if mode == ViewMode::Source {
+        return;
+    }
+
+    let (row_text, local_cursor, local_anchor, readonly, offset, width, height, font_size, split) = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        if layout.rows.is_empty() {
+            return;
+        }
+        let row = &layout.rows[caret_row.min(layout.rows.len() - 1)];
+        let local_cursor = cursor.clamp(row.source_start, row.source_end) - row.source_start;
+        let local_anchor = anchor.clamp(row.source_start, row.source_end) - row.source_start;
+        let split = if state.caret_split == Some((caret_row, local_cursor)) {
+            None
+        } else {
+            Some((
+                ui_spans_for_range(row, 0..local_cursor, false),
+                ui_spans_for_range(row, local_cursor..row.text.len(), false),
+            ))
+        };
+        (
+            row.text.clone(),
+            local_cursor,
+            local_anchor,
+            row.readonly,
+            row.column_at_local(local_cursor) * row.char_width(),
+            row.text_width() + 240.0,
+            row.height,
+            row.font_size,
+            split,
+        )
+    };
+
+    if let Some((prefix, suffix)) = split {
+        let mut state = shared.wysiwyg.borrow_mut();
+        if let Some(ui_row) = state.rows.get_mut(caret_row) {
+            ui_row.prefix_spans = ModelRc::new(VecModel::from(prefix));
+            ui_row.suffix_spans = ModelRc::new(VecModel::from(suffix));
+            let updated = ui_row.clone();
+            state.rows_model.set_row_data(caret_row, updated);
+        }
+        state.caret_split = Some((caret_row, local_cursor));
+    }
+
+    ui.set_caret_row(caret_row as i32);
+    ui.set_caret_x(caret_x);
+    ui.set_caret_y(caret_y);
+    ui.set_caret_height(caret_height);
+    ui.set_caret_visible(true);
+    ui.invoke_ensure_caret_visible(caret_y, caret_height);
+    ui.invoke_sync_hidden(
+        row_text.as_str().into(),
+        local_cursor as i32,
+        local_anchor as i32,
+        readonly,
+        offset,
+        width,
+        height,
+        font_size,
+    );
+}
+
+/// Update only the rows whose selection geometry changed.
+pub(crate) fn update_selection(shared: &Shared) {
+    let (selection, cursor) = {
+        let controller = shared.controller.borrow();
+        (controller.selection(), controller.cursor())
+    };
+    let mut state = shared.wysiwyg.borrow_mut();
+    let Some(layout) = state.layout.as_ref() else {
+        return;
+    };
+    let caret_row = layout.row_for_offset(cursor);
+    let new_rows = layout.selection_row_range(&selection);
+    let mut changed = Vec::new();
+    if let Some(old) = state.selected_rows.clone() {
+        changed.extend(old);
+    }
+    if let Some(new) = new_rows.clone() {
+        changed.extend(new);
+    }
+    changed.sort_unstable();
+    changed.dedup();
+
+    let mut updates = Vec::new();
+    for index in changed {
+        if index >= state.rows.len() {
+            continue;
+        }
+        let hide_markers = index != caret_row && !state.rows[index].readonly;
+        let geometry = layout.selection_for_row_with_markers(index, &selection, hide_markers);
+        updates.push((index, geometry));
+    }
+    for (index, geometry) in updates {
+        let updated = {
+            let row = &mut state.rows[index];
+            row.sel_visible = geometry.is_some();
+            if let Some((x1, x2)) = geometry {
+                row.sel_x1 = x1;
+                row.sel_x2 = x2;
+            }
+            row.clone()
+        };
+        state.rows_model.set_row_data(index, updated);
+    }
+    state.selected_rows = new_rows;
+}
+
+/// Keyboard commands from the hidden input.
+pub(crate) fn handle_key(
+    ui: &AppWindow,
+    shared: &Shared,
+    text: &str,
+    control: bool,
+    shift: bool,
+    alt: bool,
+) -> bool {
+    if control {
+        match text.to_lowercase().as_str() {
+            "z" if shift => {
+                redo(ui, shared);
+                return true;
+            }
+            "z" => {
+                undo(ui, shared);
+                return true;
+            }
+            "y" => {
+                redo(ui, shared);
+                return true;
+            }
+            "a" => {
+                let end = shared.controller.borrow().document().text().len();
+                shared.controller.borrow_mut().update_cursor(end, 0);
+                finish_selection(ui, shared);
+                return true;
+            }
+            "c" => {
+                copy(ui, shared);
+                return true;
+            }
+            "x" if shift => {
+                toggle_format(ui, shared, InlineStyle::Strikethrough);
+                return true;
+            }
+            "x" => {
+                cut(ui, shared);
+                return true;
+            }
+            "v" => {
+                paste(ui, shared);
+                return true;
+            }
+            "f" => {
+                super::open_search(ui, shared, false);
+                return true;
+            }
+            "h" => {
+                super::open_search(ui, shared, true);
+                return true;
+            }
+            "s" if shift => {
+                super::save_as_current(ui, shared);
+                return true;
+            }
+            "s" => {
+                super::save_current(ui, shared);
+                return true;
+            }
+            "o" => {
+                super::request_action(
+                    ui,
+                    shared,
+                    chainnote::app::editor_controller::PendingAction::Open,
+                );
+                return true;
+            }
+            "n" => {
+                super::request_action(
+                    ui,
+                    shared,
+                    chainnote::app::editor_controller::PendingAction::New,
+                );
+                return true;
+            }
+            "w" if !shift => {
+                super::request_action(
+                    ui,
+                    shared,
+                    chainnote::app::editor_controller::PendingAction::Close,
+                );
+                return true;
+            }
+            "q" if !shift => {
+                super::request_action(
+                    ui,
+                    shared,
+                    chainnote::app::editor_controller::PendingAction::Quit,
+                );
+                return true;
+            }
+            "e" => {
+                super::toggle_mode(ui, shared);
+                return true;
+            }
+            "b" => {
+                toggle_format(ui, shared, InlineStyle::Bold);
+                return true;
+            }
+            "i" => {
+                toggle_format(ui, shared, InlineStyle::Italic);
+                return true;
+            }
+            "k" => {
+                prepare_link_edit(ui, shared);
+                return true;
+            }
+            "`" => {
+                toggle_format(ui, shared, InlineStyle::Code);
+                return true;
+            }
+            _ => {}
+        }
+        // Ctrl+Insert / Shift+Insert are native clipboard aliases. Slint may
+        // report either the key name or a private-use code point depending on
+        // the platform backend.
+        if !shift && (text == "Insert" || text == "\u{F727}") {
+            copy(ui, shared);
+            return true;
+        }
+    }
+    if shift && !control && (text == "Insert" || text == "\u{F727}") {
+        paste(ui, shared);
+        return true;
+    }
+    if control {
+        return match text {
+            "\u{F702}" => move_or_select(ui, shared, CaretMotion::WordLeft, shift),
+            "\u{F703}" => move_or_select(ui, shared, CaretMotion::WordRight, shift),
+            "\u{F729}" => move_or_select(ui, shared, CaretMotion::DocStart, shift),
+            "\u{F72B}" => move_or_select(ui, shared, CaretMotion::DocEnd, shift),
+            _ => false,
+        };
+    }
+    if alt {
+        return false;
+    }
+
+    match text {
+        "\u{8}" => {
+            delete_backward(ui, shared);
+            true
+        }
+        "\u{7f}" => {
+            delete_forward(ui, shared);
+            true
+        }
+        "\u{a}" => {
+            insert_text(ui, shared, "\n");
+            true
+        }
+        "\u{1b}" => {
+            let cursor = shared.controller.borrow().cursor();
+            shared.controller.borrow_mut().update_cursor(cursor, cursor);
+            finish_selection(ui, shared);
+            true
+        }
+        "\u{9}" => {
+            insert_text(ui, shared, "    ");
+            true
+        }
+        "\u{F702}" => move_or_select(ui, shared, CaretMotion::Left, shift),
+        "\u{F703}" => move_or_select(ui, shared, CaretMotion::Right, shift),
+        "\u{F700}" => move_or_select(ui, shared, CaretMotion::Up, shift),
+        "\u{F701}" => move_or_select(ui, shared, CaretMotion::Down, shift),
+        "\u{F729}" => move_or_select(ui, shared, CaretMotion::LineStart, shift),
+        "\u{F72B}" => move_or_select(ui, shared, CaretMotion::LineEnd, shift),
+        "\u{F72C}" => page_move(ui, shared, true, shift),
+        "\u{F72D}" => page_move(ui, shared, false, shift),
+        _ => {
+            if text.is_empty() {
+                return false;
+            }
+            if shared.controller.borrow().selection().is_empty() {
+                // Let the hidden native input handle composition/carets.
+                false
+            } else {
+                // Replace a custom cross-line selection with the committed
+                // text instead of letting the native line-local input edit
+                // only the current line.
+                insert_text(ui, shared, text);
+                true
+            }
+        }
+    }
+}
+
+/// Apply the hidden input's line text to the controller.
+pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) {
+    let (mode, selection, cursor) = {
+        let controller = shared.controller.borrow();
+        (
+            controller.view_mode(),
+            controller.selection(),
+            controller.cursor(),
+        )
+    };
+    if mode != ViewMode::Wysiwyg || ui.get_suppress_input() {
+        return;
+    }
+
+    let (row_start, row_text, readonly) = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        let row = &layout.rows[layout.row_for_offset(cursor)];
+        (row.source_start, row.text.clone(), row.readonly)
+    };
+    if readonly {
+        sync_caret(ui, shared);
+        return;
+    }
+    if row_text == text {
+        sync_caret(ui, shared);
+        return;
+    }
+
+    if !selection.is_empty() {
+        let inserted = wysiwyg::line_diff(&row_text, text)
+            .map(|(_, replacement)| replacement)
+            .unwrap_or_default();
+        let cursor_after = selection.start + inserted.len();
+        apply_range(ui, shared, selection, &inserted, cursor_after, cursor_after);
+        return;
+    }
+
+    let hidden_cursor = ui.get_hidden_cursor().max(0) as usize;
+    let hidden_anchor = ui.get_hidden_anchor().max(0) as usize;
+    let cursor_after = row_start + clamp_to_char_boundary(text, hidden_cursor);
+    let anchor_after = row_start + clamp_to_char_boundary(text, hidden_anchor);
+    let Some((local_range, replacement)) = wysiwyg::line_diff(&row_text, text) else {
+        sync_caret(ui, shared);
+        return;
+    };
+    let range = row_start + local_range.start..row_start + local_range.end;
+    apply_range(ui, shared, range, &replacement, cursor_after, anchor_after);
+}
+
+/// Pointer down/click on a row.
+pub(crate) fn handle_row_pointer(
+    ui: &AppWindow,
+    shared: &Shared,
+    row: i32,
+    x: f32,
+    _y: f32,
+    shift: bool,
+    control: bool,
+) {
+    let row = row.max(0) as usize;
+    let (offset, readonly) = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        let Some(info) = layout.rows.get(row) else {
+            return;
+        };
+        let caret_row = layout.row_for_offset(shared.controller.borrow().cursor());
+        let hide_markers = row != caret_row && !info.readonly;
+        let column = if info.char_width() <= f32::EPSILON {
+            0.0
+        } else {
+            ((x - info.content_x) / info.char_width()).max(0.0)
+        };
+        (
+            info.source_start + info.local_at_display_column(column, hide_markers),
+            info.readonly,
+        )
+    };
+
+    if control
+        && let Some(url) = {
+            let state = shared.wysiwyg.borrow();
+            state
+                .layout
+                .as_ref()
+                .and_then(|layout| layout.link_at(offset))
+                .map(str::to_owned)
+        }
+    {
+        let decision = shared.controller.borrow_mut().request_link(&url);
+        match decision {
+            chainnote::app::editor_controller::LinkDecision::Confirm => {
+                ui.set_link_url(url.as_str().into());
+                ui.set_link_visible(true);
+                ui.invoke_focus_link();
+            }
+            chainnote::app::editor_controller::LinkDecision::Rejected => {
+                super::refresh_status(ui, &shared.controller.borrow());
+            }
+        }
+        return;
+    }
+
+    let anchor = if shift {
+        shared.controller.borrow().anchor()
+    } else {
+        offset
+    };
+    shared.controller.borrow_mut().update_cursor(offset, anchor);
+    if readonly {
+        shared
+            .controller
+            .borrow_mut()
+            .set_error("该块是只读占位：表格/图片/原始 HTML 请在 Source 模式编辑。");
+    } else {
+        shared.controller.borrow_mut().dismiss_error();
+    }
+    finish_selection(ui, shared);
+    ui.invoke_focus_hidden();
+}
+
+/// Dragging extends the selection from the existing anchor.
+pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32, _y: f32) {
+    let row = row.max(0) as usize;
+    let offset = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        let Some(info) = layout.rows.get(row) else {
+            return;
+        };
+        let caret_row = layout.row_for_offset(shared.controller.borrow().cursor());
+        let hide_markers = row != caret_row && !info.readonly;
+        let column = if info.char_width() <= f32::EPSILON {
+            0.0
+        } else {
+            ((x - info.content_x) / info.char_width()).max(0.0)
+        };
+        info.source_start + info.local_at_display_column(column, hide_markers)
+    };
+    let anchor = shared.controller.borrow().anchor();
+    shared.controller.borrow_mut().update_cursor(offset, anchor);
+    {
+        let mut state = shared.wysiwyg.borrow_mut();
+        state.dragging = true;
+    }
+    finish_selection(ui, shared);
+}
+
+pub(crate) fn handle_row_release(shared: &Shared) {
+    shared.wysiwyg.borrow_mut().dragging = false;
+}
+
+/// Double-click selects one word (grapheme-safe, whitespace-delimited).
+pub(crate) fn handle_row_double_click(ui: &AppWindow, shared: &Shared, row: i32, x: f32) {
+    let offset = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        let Some(info) = layout.rows.get(row.max(0) as usize) else {
+            return;
+        };
+        let caret_row = layout.row_for_offset(shared.controller.borrow().cursor());
+        let hide_markers = row.max(0) as usize != caret_row && !info.readonly;
+        let column = if info.char_width() <= f32::EPSILON {
+            0.0
+        } else {
+            ((x - info.content_x) / info.char_width()).max(0.0)
+        };
+        info.source_start + info.local_at_display_column(column, hide_markers)
+    };
+    let text = shared.controller.borrow().document().text().to_owned();
+    let (start, end) = word_range(&text, offset);
+    shared.controller.borrow_mut().update_cursor(end, start);
+    finish_selection(ui, shared);
+    ui.invoke_focus_hidden();
+}
+
+/// Toolbar/shortcut inline formatting.
+pub(crate) fn toggle_format(ui: &AppWindow, shared: &Shared, style: InlineStyle) {
+    if !selection_editable(shared) {
+        shared
+            .controller
+            .borrow_mut()
+            .set_error("该块为只读占位；请切换到 Source 模式编辑表格、图片或 HTML。");
+        super::refresh_status(ui, &shared.controller.borrow());
+        return;
+    }
+    let changed = shared.controller.borrow_mut().toggle_inline_style(style);
+    if changed {
+        after_document_change(ui, shared);
+    } else {
+        sync_caret(ui, shared);
+        super::refresh_status(ui, &shared.controller.borrow());
+    }
+}
+
+/// Prefill and show the link dialog from the current selection/link.
+pub(crate) fn prepare_link_edit(ui: &AppWindow, shared: &Shared) {
+    let (selection, cursor, source) = {
+        let controller = shared.controller.borrow();
+        (
+            controller.selection(),
+            controller.cursor(),
+            controller.document().text().to_owned(),
+        )
+    };
+    let mut text = source.get(selection.clone()).unwrap_or_default().to_owned();
+    let mut url = String::new();
+    if text.is_empty()
+        && let Some(range) = wysiwyg::link_source_range(&source, cursor)
+        && let Some(link_source) = source.get(range.clone())
+        && let Some(close) = link_source.find("](")
+    {
+        text = link_source
+            .strip_prefix('[')
+            .and_then(|rest| rest.get(..close.saturating_sub(1)))
+            .unwrap_or_default()
+            .to_owned();
+        url = link_source
+            .get(close + 2..link_source.len().saturating_sub(1))
+            .unwrap_or_default()
+            .to_owned();
+    }
+    if url.is_empty()
+        && let Some(link) = {
+            let state = shared.wysiwyg.borrow();
+            state
+                .layout
+                .as_ref()
+                .and_then(|layout| layout.link_at(cursor))
+                .map(str::to_owned)
+        }
+    {
+        url = link;
+    }
+    ui.set_link_edit_text(text.as_str().into());
+    ui.set_link_edit_url(url.as_str().into());
+    ui.set_link_edit_visible(true);
+    ui.invoke_focus_link_edit();
+}
+
+/// Apply the link dialog and close it.
+pub(crate) fn confirm_link_edit(ui: &AppWindow, shared: &Shared) {
+    let text = ui.get_link_edit_text().to_string();
+    let url = ui.get_link_edit_url().to_string();
+    if !selection_editable(shared) {
+        ui.set_link_edit_visible(false);
+        shared
+            .controller
+            .borrow_mut()
+            .set_error("该块为只读占位；请切换到 Source 模式编辑表格、图片或 HTML。");
+        super::refresh_status(ui, &shared.controller.borrow());
+        return;
+    }
+    ui.set_link_edit_visible(false);
+    let changed = shared.controller.borrow_mut().apply_link(&text, &url);
+    if changed {
+        after_document_change(ui, shared);
+    } else {
+        super::refresh_status(ui, &shared.controller.borrow());
+        ui.invoke_focus_hidden();
+    }
+}
+
+pub(crate) fn cancel_link_edit(ui: &AppWindow) {
+    ui.set_link_edit_visible(false);
+    ui.invoke_focus_hidden();
+}
+
+fn selection_editable(shared: &Shared) -> bool {
+    let controller = shared.controller.borrow();
+    if controller.view_mode() != ViewMode::Wysiwyg {
+        return true;
+    }
+    let selection = controller.selection();
+    let state = shared.wysiwyg.borrow();
+    state
+        .layout
+        .as_ref()
+        .is_some_and(|layout| layout.is_editable_range(&selection))
+}
+
+fn undo(ui: &AppWindow, shared: &Shared) {
+    if shared.controller.borrow_mut().undo() {
+        after_document_change(ui, shared);
+    } else {
+        super::refresh_status(ui, &shared.controller.borrow());
+    }
+}
+
+fn redo(ui: &AppWindow, shared: &Shared) {
+    if shared.controller.borrow_mut().redo() {
+        after_document_change(ui, shared);
+    } else {
+        super::refresh_status(ui, &shared.controller.borrow());
+    }
+}
+
+fn move_or_select(ui: &AppWindow, shared: &Shared, motion: CaretMotion, shift: bool) -> bool {
+    let (source, cursor, anchor) = {
+        let controller = shared.controller.borrow();
+        (
+            controller.document().text().to_owned(),
+            controller.cursor(),
+            controller.anchor(),
+        )
+    };
+    let Some(next) = ({
+        let state = shared.wysiwyg.borrow();
+        state
+            .layout
+            .as_ref()
+            .map(|layout| layout.move_caret(&source, cursor, motion))
+    }) else {
+        return true;
+    };
+    let anchor = if shift { anchor } else { next };
+    shared.controller.borrow_mut().update_cursor(next, anchor);
+    finish_selection(ui, shared);
+    true
+}
+
+fn page_move(ui: &AppWindow, shared: &Shared, up: bool, shift: bool) -> bool {
+    let (source, mut cursor) = {
+        let controller = shared.controller.borrow();
+        (controller.document().text().to_owned(), controller.cursor())
+    };
+    let motion = if up {
+        CaretMotion::Up
+    } else {
+        CaretMotion::Down
+    };
+    for _ in 0..12 {
+        let next = {
+            let state = shared.wysiwyg.borrow();
+            state
+                .layout
+                .as_ref()
+                .map_or(cursor, |layout| layout.move_caret(&source, cursor, motion))
+        };
+        if next == cursor {
+            break;
+        }
+        cursor = next;
+    }
+    let anchor = if shift {
+        shared.controller.borrow().anchor()
+    } else {
+        cursor
+    };
+    shared.controller.borrow_mut().update_cursor(cursor, anchor);
+    finish_selection(ui, shared);
+    true
+}
+
+fn finish_selection(ui: &AppWindow, shared: &Shared) {
+    update_selection(shared);
+    sync_caret(ui, shared);
+    super::refresh_status(ui, &shared.controller.borrow());
+}
+
+fn delete_backward(ui: &AppWindow, shared: &Shared) {
+    let (selection, cursor, source) = {
+        let controller = shared.controller.borrow();
+        (
+            controller.selection(),
+            controller.cursor(),
+            controller.document().text().to_owned(),
+        )
+    };
+    let range = if selection.is_empty() {
+        if cursor == 0 {
+            return;
+        }
+        let previous = {
+            let state = shared.wysiwyg.borrow();
+            state.layout.as_ref().map_or(cursor, |layout| {
+                layout.move_caret(&source, cursor, CaretMotion::Left)
+            })
+        };
+        previous..cursor
+    } else {
+        selection
+    };
+    let cursor_after = range.start;
+    apply_range(ui, shared, range, "", cursor_after, cursor_after);
+}
+
+fn delete_forward(ui: &AppWindow, shared: &Shared) {
+    let (selection, cursor, source) = {
+        let controller = shared.controller.borrow();
+        (
+            controller.selection(),
+            controller.cursor(),
+            controller.document().text().to_owned(),
+        )
+    };
+    let range = if selection.is_empty() {
+        if cursor >= source.len() {
+            return;
+        }
+        let next = {
+            let state = shared.wysiwyg.borrow();
+            state.layout.as_ref().map_or(cursor, |layout| {
+                layout.move_caret(&source, cursor, CaretMotion::Right)
+            })
+        };
+        cursor..next
+    } else {
+        selection
+    };
+    let cursor_after = range.start;
+    apply_range(ui, shared, range, "", cursor_after, cursor_after);
+}
+
+fn insert_text(ui: &AppWindow, shared: &Shared, text: &str) {
+    let selection = shared.controller.borrow().selection();
+    let range = if selection.is_empty() {
+        let cursor = shared.controller.borrow().cursor();
+        cursor..cursor
+    } else {
+        selection
+    };
+    let cursor_after = range.start + text.len();
+    apply_range(ui, shared, range, text, cursor_after, cursor_after);
+}
+
+fn apply_range(
+    ui: &AppWindow,
+    shared: &Shared,
+    range: Range<usize>,
+    replacement: &str,
+    cursor: usize,
+    anchor: usize,
+) {
+    let editable = {
+        let state = shared.wysiwyg.borrow();
+        state
+            .layout
+            .as_ref()
+            .is_some_and(|layout| layout.is_editable_range(&range))
+    };
+    if !editable {
+        shared
+            .controller
+            .borrow_mut()
+            .set_error("该块为只读占位；请切换到 Source 模式编辑表格、图片或 HTML。");
+        super::refresh_status(ui, &shared.controller.borrow());
+        sync_caret(ui, shared);
+        return;
+    }
+    let changed =
+        shared
+            .controller
+            .borrow_mut()
+            .replace_source_range(range, replacement, cursor, anchor);
+    if changed {
+        shared.controller.borrow_mut().dismiss_error();
+        rebuild(ui, shared);
+        ui.invoke_focus_hidden();
+    } else {
+        sync_caret(ui, shared);
+        super::refresh_status(ui, &shared.controller.borrow());
+    }
+}
+
+fn copy(ui: &AppWindow, shared: &Shared) {
+    let selected = shared
+        .controller
+        .borrow()
+        .selected_text()
+        .map(str::to_owned);
+    if let Some(text) = selected
+        && let Ok(mut clipboard) = arboard::Clipboard::new()
+    {
+        let _ = clipboard.set_text(text);
+    }
+    sync_caret(ui, shared);
+    super::refresh_status(ui, &shared.controller.borrow());
+}
+
+fn cut(ui: &AppWindow, shared: &Shared) {
+    if shared.controller.borrow().selection().is_empty() {
+        return;
+    }
+    copy(ui, shared);
+    let range = shared.controller.borrow().selection();
+    let cursor = range.start;
+    apply_range(ui, shared, range, "", cursor, cursor);
+}
+
+fn paste(ui: &AppWindow, shared: &Shared) {
+    let text = arboard::Clipboard::new()
+        .ok()
+        .and_then(|mut clipboard| clipboard.get_text().ok())
+        .unwrap_or_default();
+    if text.is_empty() {
+        sync_caret(ui, shared);
+        return;
+    }
+    insert_text(ui, shared, &text);
+}
+
+fn build_rows(
+    layout: &WysiwygLayout,
+    selection: &Range<usize>,
+    caret: (usize, usize),
+) -> Vec<RichRow> {
+    layout
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let hide_markers = index != caret.0 && !row.readonly;
+            let spans = ui_spans_for_range(row, 0..row.text.len(), hide_markers);
+            let (prefix_spans, suffix_spans) = if index == caret.0 {
+                (
+                    ui_spans_for_range(row, 0..caret.1, false),
+                    ui_spans_for_range(row, caret.1..row.text.len(), false),
+                )
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let geometry = layout.selection_for_row_with_markers(index, selection, hide_markers);
+            let task = task_state(&row.text);
+            RichRow {
+                text: row.text.as_str().into(),
+                spans: ModelRc::new(VecModel::from(spans)),
+                prefix_spans: ModelRc::new(VecModel::from(prefix_spans)),
+                suffix_spans: ModelRc::new(VecModel::from(suffix_spans)),
+                kind: row.kind.label().into(),
+                level: row.level as i32,
+                font_size: row.font_size,
+                height: row.height,
+                indent: row.content_x,
+                quote: row.quote_depth as i32,
+                readonly: row.readonly,
+                show_badge: row.readonly && (index == 0 || !layout.rows[index - 1].readonly),
+                code_block: row.kind == RowKind::CodeBlock,
+                bullet: list_bullet(&row.text, row.kind, task).into(),
+                task: task.is_some(),
+                task_checked: task == Some(true),
+                sel_x1: geometry.map_or(0.0, |value| value.0),
+                sel_x2: geometry.map_or(0.0, |value| value.1),
+                sel_visible: geometry.is_some(),
+                source_start: row.source_start as i32,
+            }
+        })
+        .collect()
+}
+
+fn ui_spans_for_range(row: &LayoutRow, range: Range<usize>, hide_markers: bool) -> Vec<RichSpan> {
+    row.spans
+        .iter()
+        .filter(|span| !(hide_markers && span.marker))
+        .filter_map(|span| {
+            let start = span.range.start.max(range.start);
+            let end = span.range.end.min(range.end);
+            if start >= end {
+                return None;
+            }
+            let text = row.text.get(start..end)?;
+            Some(RichSpan {
+                text: text.into(),
+                bold: span.bold,
+                italic: span.italic,
+                strike: span.strikethrough,
+                code: span.code,
+                link: span.link,
+                marker: span.marker,
+            })
+        })
+        .collect()
+}
+
+/// Visible list bullet/number for inactive rows (source markers are hidden).
+fn list_bullet(text: &str, kind: RowKind, task: Option<bool>) -> String {
+    if task.is_some() || !matches!(kind, RowKind::List | RowKind::ListItem) {
+        return String::new();
+    }
+    let trimmed = strip_quote_prefixes(text);
+    for marker in ["- ", "* ", "+ "] {
+        if trimmed.starts_with(marker) {
+            return "•".to_owned();
+        }
+    }
+    let digits: String = trimmed.chars().take_while(char::is_ascii_digit).collect();
+    if !digits.is_empty() {
+        let rest = &trimmed[digits.len()..];
+        if rest.starts_with(". ") || rest.starts_with(") ") {
+            return format!("{digits}.");
+        }
+    }
+    String::new()
+}
+
+fn strip_quote_prefixes(text: &str) -> &str {
+    let mut rest = text.trim_start();
+    while let Some(next) = rest.strip_prefix('>') {
+        rest = next.trim_start();
+    }
+    rest
+}
+
+/// Detect GFM task-list source lines. W1 keeps the checkbox read-only.
+fn task_state(text: &str) -> Option<bool> {
+    let trimmed = strip_quote_prefixes(text);
+    let rest = if let Some(value) = trimmed.strip_prefix("- ") {
+        value
+    } else if let Some(value) = trimmed.strip_prefix("* ") {
+        value
+    } else if let Some(value) = trimmed.strip_prefix("+ ") {
+        value
+    } else {
+        let dot = trimmed.find(". ")?;
+        if !trimmed[..dot]
+            .chars()
+            .all(|character| character.is_ascii_digit())
+        {
+            return None;
+        }
+        &trimmed[dot + 2..]
+    };
+    if rest.starts_with("[ ]") {
+        Some(false)
+    } else if rest.starts_with("[x]") || rest.starts_with("[X]") {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+fn word_range(text: &str, offset: usize) -> (usize, usize) {
+    let offset = clamp_to_char_boundary(text, offset);
+    let mut start = offset;
+    while start > 0 {
+        let previous = previous_boundary(text, start);
+        if !text[previous..start].chars().all(char::is_whitespace) {
+            start = previous;
+        } else {
+            break;
+        }
+    }
+    let mut end = offset;
+    while end < text.len() {
+        let next = next_boundary(text, end);
+        if !text[end..next].chars().all(char::is_whitespace) {
+            end = next;
+        } else {
+            break;
+        }
+    }
+    (start, end)
+}
+
+fn previous_boundary(text: &str, offset: usize) -> usize {
+    text[..offset]
+        .graphemes(true)
+        .next_back()
+        .map_or(0, |grapheme| offset - grapheme.len())
+}
+
+fn next_boundary(text: &str, offset: usize) -> usize {
+    text[offset..]
+        .graphemes(true)
+        .next()
+        .map_or(text.len(), |grapheme| offset + grapheme.len())
+}
+
+fn clamp_to_char_boundary(text: &str, offset: usize) -> usize {
+    let mut offset = offset.min(text.len());
+    while offset > 0 && !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    offset
+}

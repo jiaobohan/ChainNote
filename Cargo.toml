@@ -7,6 +7,7 @@ description = "ChainNote - a local-first Markdown text editor"
 publish = false
 
 [dependencies]
+arboard = { version = "3.6", default-features = false }
 open = "5.4.5"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 regex = "1.13"
@@ -23,6 +24,5 @@ windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
 slint-build = "1.18.1"
 
 [dev-dependencies]
-arboard = { version = "3.6", default-features = false }
 insta = "1.49.0"
 tempfile = "3.27.0"

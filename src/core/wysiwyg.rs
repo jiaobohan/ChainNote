@@ -1,14 +1,14 @@
-//! M5.5 WYSIWYG prototype layout model.
+//! W1 rich-text layout model.
 //!
-//! The prototype keeps the Markdown source as the single source of truth and
-//! renders it as a line-based rich text view. Syntax markers such as `**`,
-//! `#`, list bullets and block quote markers are kept in the text but rendered
-//! dimmed; this is the "markers visible, de-emphasized" strategy allowed by
-//! M5.5. Because every visible character maps back to a source byte, editing
-//! ranges, selection and Markdown round-tripping stay byte-exact.
+//! Markdown source remains the single source of truth. The layout renders one
+//! source line per row; W1 hides syntax markers on inactive rows and reveals
+//! them on the caret row. Because every display position maps back to a source
+//! byte (including hidden markers), editing ranges, selection and Markdown
+//! round-tripping stay byte-exact.
 //!
-//! This module is intentionally UI- and Slint-independent. The prototype
-//! binary is responsible for converting [`Row`] values into Slint DTOs.
+//! This module is intentionally UI- and Slint-independent. The UI bridge is
+//! responsible for converting [`Row`] values into Slint DTOs and for choosing
+//! the active/inactive marker visibility.
 
 use std::ops::{Range, RangeInclusive};
 
@@ -60,7 +60,7 @@ impl RowKind {
         }
     }
 
-    /// Whether the prototype renders this block as a read-only placeholder.
+    /// Whether W1 renders this block as a read-only placeholder.
     pub fn is_readonly(self) -> bool {
         matches!(self, Self::Table | Self::Image | Self::RawHtml)
     }
@@ -68,9 +68,8 @@ impl RowKind {
 
 /// One styled run of source text inside a row.
 ///
-/// `range` is relative to the row's source line (not the document). The
-/// prototype exposes byte ranges so the UI can slice the original source text
-/// without a second copy.
+/// `range` is relative to the row's source line (not the document). Byte ranges
+/// let the UI slice the original source text without a second copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StyleSpan {
     pub range: Range<usize>,
@@ -160,6 +159,71 @@ impl Row {
     /// Horizontal caret position for a global source offset.
     pub fn x_at_source(&self, offset: usize) -> f32 {
         self.x_at_local(offset.saturating_sub(self.source_start))
+    }
+
+    /// Whether a row-local byte offset is inside a hidden syntax marker.
+    pub fn is_marker_at(&self, local: usize) -> bool {
+        self.spans
+            .iter()
+            .any(|span| span.marker && span.range.contains(&local))
+    }
+
+    /// Visual columns before `local`, optionally skipping Markdown markers.
+    ///
+    /// W1 hides markers on inactive rows and reveals them on the caret row;
+    /// hit testing and selection geometry must use the same visibility rule.
+    pub fn display_columns_up_to(&self, local: usize, hide_markers: bool) -> f32 {
+        let local = local.min(self.text.len());
+        let mut columns = 0.0;
+        for (offset, character) in self.text.char_indices() {
+            if offset >= local {
+                break;
+            }
+            if hide_markers && self.is_marker_at(offset) {
+                continue;
+            }
+            columns += character_cells(character);
+        }
+        columns
+    }
+
+    /// Row-local byte offset for a display column, optionally skipping markers.
+    pub fn local_at_display_column(&self, target: f32, hide_markers: bool) -> usize {
+        if target <= 0.0 {
+            return 0;
+        }
+        let mut columns = 0.0;
+        for (offset, character) in self.text.char_indices() {
+            if hide_markers && self.is_marker_at(offset) {
+                continue;
+            }
+            let width = character_cells(character);
+            if columns + width > target + 0.01 {
+                return self.advance_past_markers(offset, hide_markers);
+            }
+            columns += width;
+            if columns >= target - 0.01 {
+                return self.advance_past_markers(offset + character.len_utf8(), hide_markers);
+            }
+        }
+        self.text.len()
+    }
+
+    fn advance_past_markers(&self, mut offset: usize, hide_markers: bool) -> usize {
+        while hide_markers && offset < self.text.len() && self.is_marker_at(offset) {
+            offset += self.text[offset..].chars().next().map_or(0, char::len_utf8);
+        }
+        offset
+    }
+
+    /// Horizontal display position for a row-local byte offset.
+    pub fn display_x_at_local(&self, local: usize, hide_markers: bool) -> f32 {
+        self.content_x + self.display_columns_up_to(local, hide_markers) * self.char_width()
+    }
+
+    /// Horizontal display position for a global source offset.
+    pub fn display_x_at_source(&self, offset: usize, hide_markers: bool) -> f32 {
+        self.display_x_at_local(offset.saturating_sub(self.source_start), hide_markers)
     }
 }
 
@@ -349,6 +413,16 @@ impl WysiwygLayout {
     /// row. A selection that covers the newline after the row highlights the
     /// row's full width.
     pub fn selection_for_row(&self, row: usize, selection: &Range<usize>) -> Option<(f32, f32)> {
+        self.selection_for_row_with_markers(row, selection, true)
+    }
+
+    /// Selection geometry using the same marker visibility as the row.
+    pub fn selection_for_row_with_markers(
+        &self,
+        row: usize,
+        selection: &Range<usize>,
+        hide_markers: bool,
+    ) -> Option<(f32, f32)> {
         let info = self.rows.get(row)?;
         if selection.is_empty() {
             return None;
@@ -358,8 +432,8 @@ impl WysiwygLayout {
         if start >= end {
             return None;
         }
-        let x1 = info.x_at_source(start);
-        let x2 = info.x_at_source(end);
+        let x1 = info.display_x_at_source(start, hide_markers);
+        let x2 = info.display_x_at_source(end, hide_markers);
         (x2 > x1).then_some((x1, x2))
     }
 
@@ -465,7 +539,7 @@ pub struct Caret {
     pub column: f32,
 }
 
-/// Caret movement commands shared by the prototype UI and tests.
+/// Caret movement commands shared by the W1 UI and tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaretMotion {
     Left,
@@ -478,6 +552,301 @@ pub enum CaretMotion {
     LineEnd,
     DocStart,
     DocEnd,
+}
+
+/// Inline styles that W1 can create/toggle with a toolbar button or shortcut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InlineStyle {
+    Bold,
+    Italic,
+    Strikethrough,
+    Code,
+}
+
+impl InlineStyle {
+    /// Markdown marker used when the style is not active yet.
+    pub fn marker(self) -> &'static str {
+        match self {
+            Self::Bold => "**",
+            Self::Italic => "*",
+            Self::Strikethrough => "~~",
+            Self::Code => "`",
+        }
+    }
+
+    fn matches(self, run: &StyledRun) -> bool {
+        match self {
+            Self::Bold => run.bold,
+            Self::Italic => run.italic,
+            Self::Strikethrough => run.strikethrough,
+            Self::Code => run.code,
+        }
+    }
+
+    fn marker_char(self) -> char {
+        self.marker().chars().next().unwrap_or('*')
+    }
+}
+
+/// One source edit produced by a formatting/link command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormatEdit {
+    pub range: Range<usize>,
+    pub replacement: String,
+    pub cursor_after: usize,
+    pub anchor_after: usize,
+}
+
+/// Toggle one inline style around the selection (or the current word/run).
+///
+/// The returned edit is byte-exact: only Markdown markers are added/removed,
+/// all other source text is kept unchanged. Formatting is intentionally
+/// conservative for nested markers: removing bold from `***text***` leaves the
+/// italic run as `*text*`, removing italic leaves `**text**`.
+pub fn toggle_inline_style(
+    source: &str,
+    selection: Range<usize>,
+    style: InlineStyle,
+) -> Option<FormatEdit> {
+    let start = clamp_to_char_boundary(source, selection.start.min(selection.end));
+    let end = clamp_to_char_boundary(source, selection.end.max(selection.start));
+    let doc = super::markdown::parse(source);
+    let runs = styled_runs(&doc);
+
+    let active = if start == end {
+        runs.iter()
+            .find(|run| run.range.start <= start && start <= run.range.end && style.matches(run))
+            .map(|run| (run.range.start, run.range.end))
+    } else {
+        let overlapping: Vec<_> = runs
+            .iter()
+            .filter(|run| run.range.start < end && run.range.end > start)
+            .collect();
+        if overlapping.is_empty() {
+            None
+        } else if overlapping.iter().all(|run| style.matches(run)) {
+            overlapping
+                .first()
+                .zip(overlapping.last())
+                .map(|(first, last)| (first.range.start, last.range.end))
+        } else {
+            None
+        }
+    };
+
+    if let Some((run_start, run_end)) = active {
+        // Code spans keep their backticks inside the parser range, while
+        // emphasis ranges cover the text only. Remove markers from whichever
+        // representation this run uses.
+        if style == InlineStyle::Code {
+            let run_text = source.get(run_start..run_end)?;
+            let leading = run_text.chars().take_while(|c| *c == '`').count();
+            let trailing = run_text.chars().rev().take_while(|c| *c == '`').count();
+            let remove = leading.min(trailing);
+            if remove > 0 {
+                let range = run_start..run_end;
+                let replacement = source.get(run_start + remove..run_end - remove)?.to_owned();
+                return Some(FormatEdit {
+                    cursor_after: run_end - remove,
+                    anchor_after: run_start + remove,
+                    range,
+                    replacement,
+                });
+            }
+        }
+        let before = marker_run_before(source, run_start, style.marker_char());
+        let after = marker_run_after(source, run_end, style.marker_char());
+        let remove = match style {
+            InlineStyle::Code => before.min(after),
+            _ => style.marker().len(),
+        };
+        if remove > 0 && before >= remove && after >= remove {
+            let range = (run_start - remove)..(run_end + remove);
+            let replacement = source.get(run_start..run_end)?.to_owned();
+            return Some(FormatEdit {
+                range,
+                replacement,
+                cursor_after: run_end - remove,
+                anchor_after: run_start - remove,
+            });
+        }
+        return None;
+    }
+
+    if start == end {
+        let marker = style.marker();
+        let replacement = format!("{marker}{marker}");
+        return Some(FormatEdit {
+            range: start..end,
+            replacement,
+            cursor_after: start + marker.len(),
+            anchor_after: start + marker.len(),
+        });
+    }
+
+    let selected = source.get(start..end)?;
+    let leading = selected.len() - selected.trim_start().len();
+    let trailing = selected.len() - selected.trim_end().len();
+    let inner_start = start + leading;
+    let inner_end = end.saturating_sub(trailing);
+    if inner_start >= inner_end {
+        return None;
+    }
+    let inner = source.get(inner_start..inner_end)?;
+    let marker = if style == InlineStyle::Code && inner.contains('`') {
+        "``"
+    } else {
+        style.marker()
+    };
+    let replacement = format!(
+        "{}{marker}{inner}{marker}{}",
+        &source[start..inner_start],
+        &source[inner_end..end]
+    );
+    Some(FormatEdit {
+        range: start..end,
+        replacement,
+        cursor_after: inner_start + marker.len() + inner.len(),
+        anchor_after: inner_start + marker.len(),
+    })
+}
+
+/// Edit the link at the selection/caret using `[text](url)`.
+///
+/// When the caret is already inside a link, the whole existing link source is
+/// replaced. Otherwise the selection (or an empty `[]()`) is wrapped.
+pub fn link_edit(
+    source: &str,
+    selection: Range<usize>,
+    text: &str,
+    url: &str,
+) -> Option<FormatEdit> {
+    let url = url.trim();
+    if url.is_empty() {
+        return None;
+    }
+    let start = clamp_to_char_boundary(source, selection.start.min(selection.end));
+    let end = clamp_to_char_boundary(source, selection.end.max(selection.start));
+    let selected = source.get(start..end)?;
+    let text = if text.trim().is_empty() {
+        if selected.is_empty() {
+            url.to_owned()
+        } else {
+            selected.to_owned()
+        }
+    } else {
+        text.to_owned()
+    };
+    if text.is_empty() {
+        return None;
+    }
+
+    if start == end {
+        if let Some(range) = link_source_range(source, start) {
+            let replacement = format!("[{text}]({url})");
+            let after = range.start + replacement.len();
+            return Some(FormatEdit {
+                range,
+                cursor_after: after,
+                anchor_after: after,
+                replacement,
+            });
+        }
+        let replacement = format!("[{text}]({url})");
+        return Some(FormatEdit {
+            range: start..start,
+            replacement,
+            cursor_after: start + text.len() + 2,
+            anchor_after: start + 1,
+        });
+    }
+
+    let replacement = format!("[{text}]({url})");
+    let cursor_after = start + replacement.len();
+    Some(FormatEdit {
+        range: start..end,
+        replacement,
+        cursor_after,
+        anchor_after: start,
+    })
+}
+
+/// Minimal changed range between two versions of one source line.
+///
+/// The W1 hidden input only owns the current line; this helper turns the
+/// native `edited` callback into a minimal controller transaction so typing
+/// still merges in history and undo restores exactly what the user typed.
+pub fn line_diff(old: &str, new: &str) -> Option<(Range<usize>, String)> {
+    if old == new {
+        return None;
+    }
+    let prefix = old
+        .char_indices()
+        .zip(new.char_indices())
+        .take_while(|((_, left), (_, right))| left == right)
+        .count();
+    let prefix_bytes = old
+        .char_indices()
+        .nth(prefix)
+        .map_or(old.len(), |(offset, _)| offset);
+    let suffix_chars: Vec<char> = old[prefix_bytes..]
+        .chars()
+        .rev()
+        .zip(new[prefix_bytes..].chars().rev())
+        .take_while(|(left, right)| left == right)
+        .map(|(left, _)| left)
+        .collect();
+    let suffix_bytes: usize = suffix_chars
+        .iter()
+        .map(|character| character.len_utf8())
+        .sum();
+    let local_end = old.len().saturating_sub(suffix_bytes);
+    let new_end = new.len().saturating_sub(suffix_bytes);
+    let replacement = new
+        .get(prefix_bytes..new_end)
+        .unwrap_or_default()
+        .to_owned();
+    Some((prefix_bytes..local_end, replacement))
+}
+
+/// Full source range of the whitelisted link containing `offset`.
+pub fn link_source_range(source: &str, offset: usize) -> Option<Range<usize>> {
+    let doc = super::markdown::parse(source);
+    let runs = styled_runs(&doc);
+    let run = runs
+        .iter()
+        .find(|run| run.link.is_some() && run.range.start <= offset && offset <= run.range.end)?;
+    let open = source[..run.range.start].rfind('[')?;
+    if source[open..run.range.start].contains('\n') {
+        return None;
+    }
+    let close_bracket = source[run.range.end..].find("](")? + run.range.end;
+    let close_paren = source[close_bracket + 2..].find(')')? + close_bracket + 2;
+    Some(open..close_paren + 1)
+}
+
+fn styled_runs(doc: &MarkdownDoc) -> Vec<StyledRun> {
+    let mut runs = Vec::new();
+    for block in &doc.blocks {
+        collect_inline_runs(block, &mut runs);
+    }
+    runs.sort_by_key(|run| run.range.start);
+    runs
+}
+
+fn marker_run_before(source: &str, offset: usize, marker: char) -> usize {
+    source[..offset]
+        .chars()
+        .rev()
+        .take_while(|character| *character == marker)
+        .count()
+}
+
+fn marker_run_after(source: &str, offset: usize, marker: char) -> usize {
+    source[offset..]
+        .chars()
+        .take_while(|character| *character == marker)
+        .count()
 }
 
 #[derive(Debug, Clone)]
@@ -956,6 +1325,106 @@ mod tests {
         assert!(!layout.is_editable_range(&(table_start..table_end)));
         let text_start = source.find("text").unwrap();
         assert!(layout.is_editable_range(&(text_start..text_start)));
+    }
+
+    #[test]
+    fn bold_toggle_wraps_selection_and_removes_existing_markers() {
+        let source = "hello world";
+        let edit = toggle_inline_style(source, 6..11, InlineStyle::Bold).unwrap();
+        assert_eq!(edit.range, 6..11);
+        assert_eq!(edit.replacement, "**world**");
+
+        let formatted = "hello **world**";
+        let edit = toggle_inline_style(formatted, 8..13, InlineStyle::Bold).unwrap();
+        assert_eq!(edit.range, 6..15);
+        assert_eq!(edit.replacement, "world");
+        assert_eq!(&formatted[edit.range.clone()], "**world**");
+    }
+
+    #[test]
+    fn italic_toggle_on_bold_text_keeps_bold_markers() {
+        let source = "**bold**";
+        let edit = toggle_inline_style(source, 2..6, InlineStyle::Italic).unwrap();
+        assert_eq!(edit.replacement, "*bold*");
+        assert_eq!(
+            format!(
+                "{}{}{}",
+                &source[..edit.range.start],
+                edit.replacement,
+                &source[edit.range.end..]
+            ),
+            "***bold***"
+        );
+
+        let combined = "***text***";
+        let edit = toggle_inline_style(combined, 3..7, InlineStyle::Italic).unwrap();
+        assert_eq!(edit.range, 2..8);
+        assert_eq!(edit.replacement, "text");
+        assert_eq!(
+            format!(
+                "{}{}{}",
+                &combined[..edit.range.start],
+                edit.replacement,
+                &combined[edit.range.end..]
+            ),
+            "**text**"
+        );
+    }
+
+    #[test]
+    fn inline_code_and_strike_toggle() {
+        let edit = toggle_inline_style("a b c", 2..3, InlineStyle::Code).unwrap();
+        assert_eq!(edit.replacement, "`b`");
+        let edit = toggle_inline_style("a `b` c", 2..5, InlineStyle::Code).unwrap();
+        assert_eq!(edit.range, 2..5);
+        assert_eq!(edit.replacement, "b");
+        let strike = toggle_inline_style("done", 0..4, InlineStyle::Strikethrough).unwrap();
+        assert_eq!(strike.replacement, "~~done~~");
+    }
+
+    #[test]
+    fn link_edit_wraps_selection_and_replaces_existing_link() {
+        let source = "see text here";
+        let edit = link_edit(source, 4..8, "text", "https://example.com").unwrap();
+        assert_eq!(edit.replacement, "[text](https://example.com)");
+
+        let linked = "see [text](https://old.example) here";
+        let caret = linked.find("text").unwrap();
+        let edit = link_edit(linked, caret..caret, "new", "https://new.example").unwrap();
+        assert_eq!(&linked[edit.range.clone()], "[text](https://old.example)");
+        assert_eq!(edit.replacement, "[new](https://new.example)");
+    }
+
+    #[test]
+    fn hidden_markers_map_display_columns_back_to_source() {
+        let source = "a **b** c";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        let b = source.find('b').unwrap();
+        assert!(row.is_marker_at(source.find('*').unwrap()));
+        assert_eq!(row.display_columns_up_to(b, true), 2.0);
+        assert_eq!(row.local_at_display_column(2.0, true), b);
+        assert!(row.display_x_at_source(b, true) < row.x_at_source(b));
+        let (x1, x2) = layout
+            .selection_for_row_with_markers(0, &(b..b + 1), true)
+            .unwrap();
+        assert!((x2 - x1 - row.char_width()).abs() < 0.01);
+    }
+
+    #[test]
+    fn line_diff_is_minimal_and_grapheme_safe() {
+        let (range, replacement) = line_diff("abc", "abXc").unwrap();
+        assert_eq!(range, 2..2);
+        assert_eq!(replacement, "X");
+
+        let (range, replacement) = line_diff("abc", "ac").unwrap();
+        assert_eq!(range, 1..2);
+        assert_eq!(replacement, "");
+
+        let (range, replacement) = line_diff("你好", "你😀好").unwrap();
+        assert_eq!(range, 3..3);
+        assert_eq!(replacement, "😀");
+        assert!(line_diff("same", "same").is_none());
     }
 
     #[test]

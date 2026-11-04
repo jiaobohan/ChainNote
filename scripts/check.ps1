@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 
 Set-Location (Split-Path -Parent $PSScriptRoot)
 
@@ -9,7 +9,7 @@ function Invoke-Gate {
     )
 
     Write-Host "==> $Name"
-    & cargo @Arguments
+    & cargo @Arguments 2>&1 | Out-Host
     if ($LASTEXITCODE -ne 0) {
         throw "Gate failed: $Name (exit code $LASTEXITCODE)"
     }

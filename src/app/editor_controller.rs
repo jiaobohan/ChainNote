@@ -14,6 +14,7 @@ use crate::core::editor_window::EditorWindow;
 use crate::core::history::{Edit, EditHistory, EditKind, HistorySelection};
 use crate::core::markdown::{self, MarkdownDoc};
 use crate::core::search::{self, SearchQuery, SearchSession, SearchStatus};
+use crate::core::wysiwyg::{self, InlineStyle};
 
 /// Default number of lines loaded into the native editor control (ADR-0001).
 pub const DEFAULT_WINDOW_LINES: usize = 500;
@@ -32,6 +33,16 @@ pub struct EditorStatus {
     pub encoding: &'static str,
     pub line_ending: String,
     pub dirty: bool,
+}
+
+/// Per-document view mode (ADR-0006).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ViewMode {
+    /// Rich text editing/preview in one page (W1 default).
+    #[default]
+    Wysiwyg,
+    /// Existing windowed Markdown source editor.
+    Source,
 }
 
 /// An action that may need an unsaved-changes decision first.
@@ -97,6 +108,7 @@ pub struct EditorController {
     pending_link: Option<String>,
     error: Option<String>,
     pending: Option<PendingAction>,
+    view_mode: ViewMode,
 }
 
 impl Default for EditorController {
@@ -130,6 +142,7 @@ impl EditorController {
             pending_link: None,
             error: None,
             pending: None,
+            view_mode: ViewMode::default(),
         }
     }
 
@@ -207,6 +220,31 @@ impl EditorController {
             .map(|name| name.to_string_lossy().into_owned())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "Untitled.md".to_owned())
+    }
+
+    // -- view mode ------------------------------------------------------
+
+    /// Current per-document view mode. Switching mode never edits the document.
+    pub fn view_mode(&self) -> ViewMode {
+        self.view_mode
+    }
+
+    /// Change the view mode and report whether it changed.
+    pub fn set_view_mode(&mut self, mode: ViewMode) -> bool {
+        if self.view_mode == mode {
+            return false;
+        }
+        self.view_mode = mode;
+        true
+    }
+
+    /// Toggle between Wysiwyg and Source. Returns the new mode.
+    pub fn toggle_view_mode(&mut self) -> ViewMode {
+        self.view_mode = match self.view_mode {
+            ViewMode::Wysiwyg => ViewMode::Source,
+            ViewMode::Source => ViewMode::Wysiwyg,
+        };
+        self.view_mode
     }
 
     // -- window state ---------------------------------------------------
@@ -431,6 +469,57 @@ impl EditorController {
         true
     }
 
+    /// Toggle an inline Markdown style around the current selection.
+    ///
+    /// Formatting is one controller edit, so a single undo restores the text
+    /// and the selection from before the command.
+    pub fn toggle_inline_style(&mut self, style: InlineStyle) -> bool {
+        if !self.wysiwyg_selection_editable() {
+            return false;
+        }
+        let source = self.document.text();
+        let selection = self.selection();
+        let Some(edit) = wysiwyg::toggle_inline_style(source, selection, style) else {
+            return false;
+        };
+        self.replace_source_range(
+            edit.range,
+            &edit.replacement,
+            edit.cursor_after,
+            edit.anchor_after,
+        )
+    }
+
+    /// Insert or update a link in Markdown syntax as one undoable edit.
+    ///
+    /// Only the same http/https/mailto whitelist as rendering is accepted.
+    pub fn apply_link(&mut self, text: &str, url: &str) -> bool {
+        if !self.wysiwyg_selection_editable() {
+            return false;
+        }
+        let url = url.trim();
+        if !markdown::is_allowed_link(url) {
+            self.error = Some("无法插入链接：仅支持 http、https 和 mailto 协议。".to_owned());
+            return false;
+        }
+        let source = self.document.text();
+        let selection = self.selection();
+        let Some(edit) = wysiwyg::link_edit(source, selection, text, url) else {
+            self.error = Some("无法插入链接：请先选择文字或输入链接文字。".to_owned());
+            return false;
+        };
+        let changed = self.replace_source_range(
+            edit.range,
+            &edit.replacement,
+            edit.cursor_after,
+            edit.anchor_after,
+        );
+        if changed {
+            self.error = None;
+        }
+        changed
+    }
+
     /// Apply one explicit source-range edit and record it in the shared history.
     ///
     /// This is the editing entry point for the custom rich-text prototype:
@@ -478,6 +567,33 @@ impl EditorController {
         self.window = self.window_around_cursor();
         self.reveal_selection();
         true
+    }
+
+    /// Read-only placeholder blocks (table/image/raw HTML) reject Wysiwyg
+    /// formatting/link/replace edits; Source mode can still edit them.
+    fn wysiwyg_selection_editable(&mut self) -> bool {
+        let selection = self.selection();
+        self.wysiwyg_range_editable(&selection)
+    }
+
+    fn wysiwyg_range_editable(&mut self, range: &Range<usize>) -> bool {
+        self.wysiwyg_ranges_editable(std::slice::from_ref(range))
+    }
+
+    fn wysiwyg_ranges_editable(&mut self, ranges: &[Range<usize>]) -> bool {
+        if self.view_mode != ViewMode::Wysiwyg {
+            return true;
+        }
+        let source = self.document.text();
+        let layout = wysiwyg::WysiwygLayout::build(source, &markdown::parse(source));
+        if ranges.iter().all(|range| layout.is_editable_range(range)) {
+            self.error = None;
+            true
+        } else {
+            self.error =
+                Some("该块为只读占位；请切换到 Source 模式编辑表格、图片或 HTML。".to_owned());
+            false
+        }
     }
 
     fn record_edit(
@@ -670,6 +786,9 @@ impl EditorController {
         let Some(range) = self.search.current_match() else {
             return 0;
         };
+        if !self.wysiwyg_range_editable(&range) {
+            return 0;
+        }
         let Some(removed) = self.document.text().get(range.clone()) else {
             return 0;
         };
@@ -716,6 +835,9 @@ impl EditorController {
     pub fn replace_all(&mut self, replacement: &str) -> usize {
         let matches = self.search.matches().to_vec();
         if matches.is_empty() {
+            return 0;
+        }
+        if !self.wysiwyg_ranges_editable(&matches) {
             return 0;
         }
         let edits = search::replacement_edits(self.document.text(), &matches, replacement);
@@ -995,6 +1117,7 @@ impl EditorController {
         self.pending_link = None;
         self.pending = None;
         self.error = None;
+        self.view_mode = ViewMode::default();
     }
 
     fn clamp_cursors_to_document(&mut self) {

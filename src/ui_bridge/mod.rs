@@ -11,13 +11,15 @@ use std::time::Duration;
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, Timer, VecModel};
 
 use chainnote::app::editor_controller::{
-    ActionDecision, EditorController, LinkDecision, PendingAction, UnsavedChoice, UnsavedResolution,
+    ActionDecision, EditorController, LinkDecision, PendingAction, UnsavedChoice,
+    UnsavedResolution, ViewMode,
 };
 use chainnote::app::platform::{file_dialog, opener, shortcut};
 
 use crate::AppWindow;
 
 mod preview_model;
+mod wysiwyg;
 
 /// M5: parse the document 150 ms after the last edit.
 const PREVIEW_DEBOUNCE_MS: u64 = 150;
@@ -25,8 +27,9 @@ const PREVIEW_DEBOUNCE_MS: u64 = 150;
 const PREVIEW_RESIZE_DEBOUNCE_MS: u64 = 120;
 
 #[derive(Clone)]
-struct Shared {
+pub(crate) struct Shared {
     controller: Rc<RefCell<EditorController>>,
+    wysiwyg: Rc<RefCell<wysiwyg::WysiwygState>>,
     suppress: Rc<Cell<bool>>,
     load_generation: Rc<Cell<u64>>,
     edge_swap_scheduled: Rc<Cell<bool>>,
@@ -42,6 +45,7 @@ impl Shared {
     fn new() -> Self {
         Self {
             controller: Rc::new(RefCell::new(EditorController::new())),
+            wysiwyg: Rc::new(RefCell::new(wysiwyg::WysiwygState::new())),
             suppress: Rc::new(Cell::new(false)),
             load_generation: Rc::new(Cell::new(0)),
             edge_swap_scheduled: Rc::new(Cell::new(false)),
@@ -65,9 +69,13 @@ enum ScrollTarget {
 pub fn run(initial_path: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     let shared = Shared::new();
+    ui.set_wysiwyg_rows(ModelRc::new(shared.wysiwyg.borrow().rows_model.clone()));
 
     install_callbacks(&ui, &shared);
     install_close_handler(&ui, &shared);
+    if let Ok(preview) = std::env::var("CHAINNOTE_WYSIWYG_PREEDIT") {
+        ui.set_preedit_preview(preview.into());
+    }
 
     if let Some(path) = initial_path.as_deref() {
         let result = shared.controller.borrow_mut().open_path(path);
@@ -456,12 +464,8 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                         request_action(&ui, &shared, PendingAction::Quit);
                         true
                     }
-                    "v" if shift => {
-                        let visible = !ui.get_preview_visible();
-                        ui.set_preview_visible(visible);
-                        if visible {
-                            refresh_preview_now(&ui, &shared);
-                        }
+                    "e" if !shift => {
+                        toggle_mode(&ui, &shared);
                         true
                     }
                     "z" if shift => {
@@ -502,11 +506,128 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
+    ui.on_mode_toggled({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                toggle_mode(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_format_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |style| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            use chainnote::core::wysiwyg::InlineStyle;
+            let style = match style.as_str() {
+                "bold" => InlineStyle::Bold,
+                "italic" => InlineStyle::Italic,
+                "strike" => InlineStyle::Strikethrough,
+                "code" => InlineStyle::Code,
+                _ => return,
+            };
+            wysiwyg::toggle_format(&ui, &shared, style);
+        }
+    });
+
+    ui.on_link_edit_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::prepare_link_edit(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_link_edit_confirm({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::confirm_link_edit(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_link_edit_cancel({
+        let weak = ui.as_weak();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::cancel_link_edit(&ui);
+            }
+        }
+    });
+
+    ui.on_row_pointer({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |row, x, y, shift, control| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::handle_row_pointer(&ui, &shared, row, x, y, shift, control);
+            }
+        }
+    });
+
+    ui.on_row_drag({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |row, x, y| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::handle_row_drag(&ui, &shared, row, x, y);
+            }
+        }
+    });
+
+    ui.on_row_release({
+        let shared = shared.clone();
+        move || wysiwyg::handle_row_release(&shared)
+    });
+
+    ui.on_row_double_clicked({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |row, x| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::handle_row_double_click(&ui, &shared, row, x);
+            }
+        }
+    });
+
+    ui.on_editor_key({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |text, control, shift, alt| {
+            let Some(ui) = weak.upgrade() else {
+                return false;
+            };
+            wysiwyg::handle_key(&ui, &shared, text.as_str(), control, shift, alt)
+        }
+    });
+
+    ui.on_hidden_edited({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |text| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::handle_hidden_edited(&ui, &shared, text.as_str());
+            }
+        }
+    });
+
     ui.on_edited({
         let weak = ui.as_weak();
         let shared = shared.clone();
         move |text| {
             if shared.suppress.get() {
+                return;
+            }
+            if shared.controller.borrow().view_mode() != ViewMode::Source {
                 return;
             }
             let text = text.to_string();
@@ -552,7 +673,10 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         let weak = ui.as_weak();
         let shared = shared.clone();
         move || {
-            if shared.suppress.get() || shared.controller.borrow().pending_action().is_some() {
+            if shared.suppress.get()
+                || shared.controller.borrow().pending_action().is_some()
+                || shared.controller.borrow().view_mode() != ViewMode::Source
+            {
                 return;
             }
             let Some(ui) = weak.upgrade() else {
@@ -580,7 +704,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         let shared = shared.clone();
         move |scroll_y, content_height, visible_height| {
             let previous = shared.last_scroll_y.replace(scroll_y);
-            if shared.suppress.get() {
+            if shared.suppress.get() || shared.controller.borrow().view_mode() != ViewMode::Source {
                 return;
             }
             if content_height <= visible_height + 0.5 {
@@ -624,6 +748,9 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
+            if shared.controller.borrow().view_mode() != ViewMode::Source {
+                return;
+            }
             if shared.controller.borrow_mut().previous_window() {
                 load_window(&ui, &shared, ScrollTarget::Bottom);
                 shared.last_scroll_y.set(f32::NEG_INFINITY);
@@ -638,6 +765,9 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
+            if shared.controller.borrow().view_mode() != ViewMode::Source {
+                return;
+            }
             if shared.controller.borrow_mut().next_window() {
                 load_window(&ui, &shared, ScrollTarget::Top);
                 shared.last_scroll_y.set(0.0);
@@ -681,7 +811,7 @@ fn request_close(ui: &AppWindow, shared: &Shared) -> bool {
     }
 }
 
-fn request_action(ui: &AppWindow, shared: &Shared, action: PendingAction) {
+pub(crate) fn request_action(ui: &AppWindow, shared: &Shared, action: PendingAction) {
     let decision = shared.controller.borrow_mut().request_action(action);
     match decision {
         ActionDecision::Proceed => perform_action(ui, shared, action),
@@ -727,7 +857,7 @@ fn open_path(ui: &AppWindow, shared: &Shared, path: &Path) {
     }
 }
 
-fn save_current(ui: &AppWindow, shared: &Shared) {
+pub(crate) fn save_current(ui: &AppWindow, shared: &Shared) {
     let has_path = shared.controller.borrow().path().is_some();
     if !has_path {
         save_as_current(ui, shared);
@@ -738,7 +868,7 @@ fn save_current(ui: &AppWindow, shared: &Shared) {
     refresh_status(ui, &shared.controller.borrow());
 }
 
-fn save_as_current(ui: &AppWindow, shared: &Shared) {
+pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
     let Some(path) = choose_save_path(ui, shared) else {
         ui.invoke_focus_editor();
         return;
@@ -845,7 +975,7 @@ fn redo(ui: &AppWindow, shared: &Shared) {
     }
 }
 
-fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {
+pub(crate) fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {
     let was_visible = ui.get_search_visible();
     if !was_visible {
         ensure_search_fits(ui, shared);
@@ -874,14 +1004,16 @@ fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            let (cursor, anchor) = {
-                let controller = shared.controller.borrow();
-                (
-                    controller.global_to_window_local(controller.cursor()),
-                    controller.global_to_window_local(controller.anchor()),
-                )
-            };
-            ui.invoke_apply_selection(cursor as i32, anchor as i32);
+            if shared.controller.borrow().view_mode() == ViewMode::Source {
+                let (cursor, anchor) = {
+                    let controller = shared.controller.borrow();
+                    (
+                        controller.global_to_window_local(controller.cursor()),
+                        controller.global_to_window_local(controller.anchor()),
+                    )
+                };
+                ui.invoke_apply_selection(cursor as i32, anchor as i32);
+            }
             ui.invoke_scroll_to_caret();
         });
     }
@@ -1101,7 +1233,7 @@ fn rebuild_preview(ui: &AppWindow, shared: &Shared, width: f32) {
     });
 }
 
-fn refresh_status(ui: &AppWindow, controller: &EditorController) {
+pub(crate) fn refresh_status(ui: &AppWindow, controller: &EditorController) {
     let status = controller.status();
     ui.set_window_title(controller.title().into());
     ui.set_status_path(status.path_label.into());
@@ -1134,7 +1266,10 @@ fn refresh_status(ui: &AppWindow, controller: &EditorController) {
         }
     }
 
-    if !ui.get_notice_suppressed() && controller.line_count() > controller.window_line_count() {
+    if controller.view_mode() == ViewMode::Source
+        && !ui.get_notice_suppressed()
+        && controller.line_count() > controller.window_line_count()
+    {
         ui.set_notice_message(
             format!(
                 "窗口化编辑：当前显示第 {}–{} 行，共 {} 行；全选/复制仅作用于当前窗口；撤销/重做由编辑器历史处理。",
@@ -1151,6 +1286,26 @@ fn refresh_status(ui: &AppWindow, controller: &EditorController) {
     }
 }
 
+pub(crate) fn toggle_mode(ui: &AppWindow, shared: &Shared) {
+    let mode = {
+        let mut controller = shared.controller.borrow_mut();
+        let mode = controller.toggle_view_mode();
+        if mode == ViewMode::Source {
+            let line = controller.line_col().line;
+            controller.relocate_window_to_line(line);
+        }
+        mode
+    };
+    ui.set_source_mode(mode == ViewMode::Source);
+    match mode {
+        ViewMode::Source => load_window(ui, shared, ScrollTarget::Caret),
+        ViewMode::Wysiwyg => {
+            wysiwyg::rebuild(ui, shared);
+            ui.invoke_focus_hidden();
+        }
+    }
+}
+
 fn load_window(ui: &AppWindow, shared: &Shared, target: ScrollTarget) {
     load_window_with_focus(ui, shared, target, true);
 }
@@ -1161,6 +1316,23 @@ fn load_window_with_focus(
     target: ScrollTarget,
     focus_editor: bool,
 ) {
+    if shared.controller.borrow().view_mode() == ViewMode::Wysiwyg {
+        let generation = shared.load_generation.get().wrapping_add(1);
+        shared.load_generation.set(generation);
+        shared.suppress.set(false);
+        ui.set_source_mode(false);
+        wysiwyg::rebuild(ui, shared);
+        match target {
+            ScrollTarget::Top => ui.invoke_reset_wysiwyg_scroll(),
+            ScrollTarget::Bottom => ui.invoke_scroll_bottom(),
+            ScrollTarget::Caret => ui.invoke_scroll_to_caret(),
+        }
+        if focus_editor {
+            ui.invoke_focus_hidden();
+        }
+        return;
+    }
+
     let generation = shared.load_generation.get().wrapping_add(1);
     shared.load_generation.set(generation);
     shared.suppress.set(true);
