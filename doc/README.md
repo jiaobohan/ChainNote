@@ -1,6 +1,6 @@
 # ChainNote 路标文档
 
-> 状态：M0–M5 已完成；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 实现完成、待真实 IME 复核；M6 已取消；CI 门禁暂缓
+> 状态：M0–M5 已完成；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M6 已取消；CI 门禁暂缓
 >
 > 更新日期：2026-11-04
 >
@@ -33,10 +33,10 @@ ADR-0002 接受“块级布局 + 内联 `StyledText`”。M3 已完成，证据�
 主要目标（ADR-0005）；架构选定自定义富文本、禁止 WebView、目标 v0.2、每页
 `Wysiwyg`/`Source` 切换（ADR-0006）；M6 源码高亮取消。M5.5 原型已完成并通过项目所有者
 真实微软拼音手工复核，证据见 [`evidence/M5.5/`](evidence/M5.5/README.md)。
-W1 WYSIWYG MVP 已实现并进入待验收：每页 `Wysiwyg`/`Source` 切换、光标附近标记显示、
+W1 WYSIWYG MVP 已完成并验收通过：每页 `Wysiwyg`/`Source` 切换、光标附近标记显示、
 格式化/链接事务、只读占位、隐藏 IME 输入桥、查找/撤销/剪贴板与 1 MB 性能路径；
-自动化与 Windows GUI 冒烟通过，真实微软拼音回归复核待确认。证据见
-[`evidence/W1/`](evidence/W1/README.md)。三平台 CI 门禁已按 2026-11-02 的范围变更暂缓，
+自动化、Windows GUI 冒烟与项目所有者真实微软拼音复核均通过。证据见
+[`evidence/W1/`](evidence/W1/README.md)；下一步进入 M7。三平台 CI 门禁已按 2026-11-02 的范围变更暂缓，
 详见 [roadmap.md](roadmap.md) 第 6 节。
 
 ## 2. 产品定义
@@ -98,7 +98,7 @@ MVP **不要求**：
 > `Wysiwyg`/`Source` 切换（ADR-0006）。M6 源码高亮取消。
 
 - M5.5 自定义富文本原型与 IME/选择/撤销/往返验证；
-- W1 WYSIWYG MVP（已实现，待真实 IME 复核）：标题/强调/列表/任务/引用/代码/链接可编辑；
+- W1 WYSIWYG MVP（已完成）：标题/强调/列表/任务/引用/代码/链接可编辑；
   表格/图片/HTML 只读占位，Source 可编辑；
 - 每页模式切换，不并排显示源码和预览；
 - 大纲面板与跳转、格式化快捷键、字数统计（M7，按 WYSIWYG 模型）；
@@ -116,7 +116,6 @@ MVP **不要求**：
 
 ### 3.4 明确非目标（v0.1 过渡形态）
 
-- 在 W1 完成前，不承诺 WYSIWYG 已可发布；
 - 本地文件/相对路径链接、文档内锚点跳转（v1.0 前不做；见 P1/P2）；
 - 协同编辑、账号、云同步；
 - 插件/扩展市场；
@@ -324,7 +323,7 @@ M1 与 M2 可以在 M0 完成后并行。M2 是决策门：M3/M5 的具体实现
 ## 9. 下一步
 
 1. M5.5 已完成（含真实微软拼音手工复核）；
-2. [W1](milestones/W1-wysiwyg-mvp.md) 已实现，等待项目所有者完成真实微软拼音复核；
+2. [W1](milestones/W1-wysiwyg-mvp.md) 已完成并验收通过；下一步进入 [M7](milestones/M7-navigation-formatting.md)；
 3. 确认 3.5 的 Tier 1 平台组合与发布产物（Windows/macOS/Linux）；
 4. M9 前重新评估三平台验证方式（恢复 CI 或手工/VM），并补齐 M0/M1 未跑的三平台证据；
 5. WYSIWYG 架构确定后重新基线化 v1.0，并评估 P1/P2 链接需求；

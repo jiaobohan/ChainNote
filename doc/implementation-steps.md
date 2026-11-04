@@ -1,6 +1,6 @@
 # ChainNote 实现步骤
 
-> 状态：M0–M5 已完成（Windows 本地验收）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 实现完成、待真实 IME 复核；M6 已取消；CI 门禁暂缓，三平台验证在 M9 前补齐
+> 状态：M0–M5 已完成（Windows 本地验收）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M6 已取消；CI 门禁暂缓，三平台验证在 M9 前补齐
 >
 > 更新日期：2026-11-04
 > 依据：[roadmap.md](roadmap.md)、[verification.md](verification.md)  
@@ -229,7 +229,7 @@ M1 与 M2 可并行；M4 与 M5 可并行；并行时仍以各自验收为准。
 
 ### Step 7.5：W1 WYSIWYG MVP
 
-状态：待验收（2026-11-04 实现完成；真实微软拼音复核待项目所有者确认）。
+状态：已完成（2026-11-04 项目所有者确认；真实微软拼音复核通过）。
 
 **目标**：交付自定义富文本编辑器，每页切换 `Wysiwyg`/`Source`，Markdown 往返保真。
 
@@ -241,8 +241,8 @@ M1 与 M2 可并行；M4 与 M5 可并行；并行时仍以各自验收为准。
 - Markdown 往返与不支持语法字节保留；
 - 1 MB 受支持子集性能/内存记录。
 
-证据：`doc/evidence/W1/`。自动化门禁与 Windows GUI 冒烟通过；W1-AC5/AC12 的
-真实微软拼音回归复核待确认。三平台仍按计划留到 M9。
+证据：`doc/evidence/W1/`。自动化门禁、Windows GUI 冒烟与真实微软拼音复核均通过，
+W1-AC1–12 全部验收。三平台仍按计划留到 M9；下一步进入 Step 8（M7）。
 
 ### Step 8：M7 导航与写作辅助
 

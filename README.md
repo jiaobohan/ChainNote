@@ -24,10 +24,11 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   `examples/spike_wysiwyg_editor.rs` 已完成，支持每页 `Wysiwyg`/`Source` 切换、
   标记弱化、选择/撤销/剪贴板/查找、只读占位与 Markdown 往返；项目所有者已完成
   真实微软拼音手工复核，证据见 `doc/evidence/M5.5/`。
-- **W1 WYSIWYG MVP（待验收）**：主应用已集成每页 `Wysiwyg`/`Source` 切换、
+- **W1 WYSIWYG MVP（已完成）**：主应用已集成每页 `Wysiwyg`/`Source` 切换、
   光标附近显示/其余隐藏标记、格式化/链接事务、表格/图片/HTML 只读占位、
-  隐藏 IME 输入桥、查找/替换/撤销/剪贴板与 1 MB 性能路径；自动化门禁和 Windows
-  GUI 冒烟通过，真实微软拼音回归复核待确认。证据见 `doc/evidence/W1/`。
+  隐藏 IME 输入桥、查找/替换/撤销/剪贴板与 1 MB 性能路径；自动化门禁、Windows
+  GUI 冒烟与项目所有者真实微软拼音复核均通过。证据见 `doc/evidence/W1/`；
+  下一步进入 M7。
 - **M6 源码语法高亮**：已取消，保留 G5 验证记录。
 - **M8.5 UI 打磨与鼠标光标**：已新增发布前路标（未开始），用于统一视觉 token、
   组件状态和光标语义；详见 `doc/milestones/M8.5-ui-polish.md`。

@@ -1,6 +1,6 @@
 # W1 证据：WYSIWYG MVP
 
-- 状态：**待验收**（自动化与 Windows GUI 冒烟通过；真实微软拼音手工复核待项目所有者确认）
+- 状态：**已完成**（2026-11-04 项目所有者确认；自动化、Windows GUI 冒烟与真实微软拼音复核通过）
 - 实现日期：2026-11-04
 - 平台：Windows 11 Pro 10.0.26100 x64，AMD Ryzen 5 7500F，32 GB RAM，SSD
 - 工具链：rustc/cargo 1.99.1，Slint 1.18.1
@@ -109,19 +109,19 @@ cargo test --release --test wysiwyg_performance -- --ignored --nocapture
 | 预编辑前缀/后缀布局（调试预览） | 通过 | `preedit.png` |
 | 1 MB 输入/滚动 | 通过 | `1mb.png`、`performance.txt` |
 
-### 4.1 真实 IME（待项目所有者复核）
+### 4.1 真实 IME（已通过）
 
 W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”输入桥，但本里程碑是
-新的主应用集成。项目所有者需按以下脚本用真实微软拼音复核，通过后 W1 才能标记
-“已完成”：
+新的主应用集成。**项目所有者于 2026-11-04 使用真实微软拼音确认通过**：
 
-1. 启动 `target/release/chainnote.exe fixtures/markdown/kitchen-sink.md`；
-2. 点击标题开头/中间，输入 `nihao`，确认组合文本、候选窗跟随、提交不丢字；
-3. 在代码块、引用、列表、表格旁的段落中重复；
-4. 提交 `Ctrl+Z`、保存、重新打开，确认内容一致；
-5. 在 800×600 与 150% 缩放下重复关键步骤。
+1. 标题开头/中间输入 `nihao`，组合文本、候选窗跟随、提交不丢字；
+2. 在代码块、引用、列表、表格旁的段落中重复；
+3. 提交 `Ctrl+Z`、保存、重新打开，内容一致；
+4. 800×600 与 150% 缩放下关键步骤通过；
+5. 预编辑字母与 ASCII 插入起点一致。
 
-自动化 `SendKeys`/`keybd_event` 不能进入真实 IME 组合路径，因此不作为证据。
+自动化 `SendKeys`/`keybd_event` 不能进入真实 IME 组合路径，因此不作为 IME 证据；
+本结论以项目所有者真实键盘复核为准。
 
 ## 4.2 本轮问题修复（2026-11-04）
 
@@ -183,7 +183,7 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
   `preedit-text.preferred-width`，去掉边框；预编辑字母与 ASCII 都从同一个
   光标起点开始。
 - **验证**：`preedit.png` 中 “nihao” 首字母 ink 从行内容起点（截图像素 28）
-  开始；修复前约 33。真实微软拼音仍需按 W1-AC5 复核。
+  开始；修复前约 33。真实微软拼音已由项目所有者确认通过（W1-AC5）。
 
 ## 5. 已知限制
 
@@ -213,12 +213,12 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
 | W1-AC1 | 通过（自动化） | `ViewMode` 切换保持文本/脏状态/历史/光标 |
 | W1-AC2 | 通过（截图 + 夹具） | 支持矩阵各块渲染/编辑；`wysiwyg.png` |
 | W1-AC3 | 通过（截图） | 中文/emoji/组合字符/150%：`cjk-emoji.png`、`150pct.png` |
-| W1-AC4 | 通过（截图） | 光标/命中/选择/跨行：`selection.png`；录屏待补 |
-| W1-AC5 | **待复核** | 真实微软拼音；见 4.1 |
+| W1-AC4 | 通过（截图 + 项目所有者确认） | 光标/命中/选择/跨行：`selection.png` |
+| W1-AC5 | 通过（项目所有者确认） | 真实微软拼音；见 4.1 |
 | W1-AC6 | 通过（自动化 + 截图） | 撤销/重做/复制/粘贴/剪切；`undo.png`、`cut.png` |
 | W1-AC7 | 通过（自动化） | `wysiwyg_roundtrip` + 格式化/链接事务测试 |
 | W1-AC8 | 通过（截图） | `readonly.png`、`source-bottom.png` |
 | W1-AC9 | 通过（截图） | `find-wysiwyg.png`、`find-source.png` |
 | W1-AC10 | 通过（基准） | p95 30.9 ms、WS 102.9 MB；`performance.txt` |
 | W1-AC11 | 通过 | `quality-gate.txt` |
-| W1-AC12 | 部分通过 | Windows GUI 冒烟通过；真实 IME 待复核 |
+| W1-AC12 | 通过（项目所有者确认） | Windows GUI 冒烟与真实 IME 复核通过 |
