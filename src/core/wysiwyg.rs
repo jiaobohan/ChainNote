@@ -20,8 +20,8 @@ use super::markdown::{Block, MarkdownDoc, StyledRun};
 
 /// Horizontal padding inside the editor content area.
 pub const PADDING_X: f32 = 18.0;
-/// Monospace advance width as a fraction of the font size.
-pub const CHAR_WIDTH_RATIO: f32 = 0.5;
+/// Cascadia Mono advance width as a fraction of the font size.
+pub const CHAR_WIDTH_RATIO: f32 = 0.571_428_6;
 /// Extra left indent per block quote level.
 pub const QUOTE_INDENT: f32 = 14.0;
 /// Extra left indent per list level.
@@ -211,6 +211,79 @@ impl Row {
 
     fn advance_past_markers(&self, mut offset: usize, hide_markers: bool) -> usize {
         while hide_markers && offset < self.text.len() && self.is_marker_at(offset) {
+            offset += self.text[offset..].chars().next().map_or(0, char::len_utf8);
+        }
+        offset
+    }
+
+    /// Visual columns before `local`, skipping markers not in `visible_markers`.
+    ///
+    /// W1 reveals only syntax markers adjacent to the caret. This mapping keeps
+    /// caret/selection geometry aligned with the filtered display text.
+    pub fn visible_columns_up_to(&self, local: usize, visible_markers: &[Range<usize>]) -> f32 {
+        let local = local.min(self.text.len());
+        let mut columns = 0.0;
+        for (offset, character) in self.text.char_indices() {
+            if offset >= local {
+                break;
+            }
+            if self.is_hidden_marker_at(offset, visible_markers) {
+                continue;
+            }
+            columns += character_cells(character);
+        }
+        columns
+    }
+
+    /// Row-local byte offset for a display column with partial marker visibility.
+    pub fn local_at_visible_column(&self, target: f32, visible_markers: &[Range<usize>]) -> usize {
+        if target <= 0.0 {
+            return 0;
+        }
+        let mut columns = 0.0;
+        for (offset, character) in self.text.char_indices() {
+            if self.is_hidden_marker_at(offset, visible_markers) {
+                continue;
+            }
+            let width = character_cells(character);
+            if columns + width > target + 0.01 {
+                return self.advance_past_hidden_markers(offset, visible_markers);
+            }
+            columns += width;
+            if columns >= target - 0.01 {
+                return self
+                    .advance_past_hidden_markers(offset + character.len_utf8(), visible_markers);
+            }
+        }
+        self.text.len()
+    }
+
+    /// Horizontal display position for a row-local byte offset.
+    pub fn x_at_local_visible(&self, local: usize, visible_markers: &[Range<usize>]) -> f32 {
+        self.content_x + self.visible_columns_up_to(local, visible_markers) * self.char_width()
+    }
+
+    /// Horizontal display position for a global source offset.
+    pub fn x_at_source_visible(&self, offset: usize, visible_markers: &[Range<usize>]) -> f32 {
+        self.x_at_local_visible(offset.saturating_sub(self.source_start), visible_markers)
+    }
+
+    fn is_hidden_marker_at(&self, local: usize, visible_markers: &[Range<usize>]) -> bool {
+        self.spans.iter().any(|span| {
+            span.marker
+                && span.range.contains(&local)
+                && !visible_markers
+                    .iter()
+                    .any(|range| range.start <= span.range.start && range.end >= span.range.end)
+        })
+    }
+
+    fn advance_past_hidden_markers(
+        &self,
+        mut offset: usize,
+        visible_markers: &[Range<usize>],
+    ) -> usize {
+        while offset < self.text.len() && self.is_hidden_marker_at(offset, visible_markers) {
             offset += self.text[offset..].chars().next().map_or(0, char::len_utf8);
         }
         offset
@@ -437,6 +510,27 @@ impl WysiwygLayout {
         (x2 > x1).then_some((x1, x2))
     }
 
+    /// Selection geometry with partial marker visibility.
+    pub fn selection_for_row_visible(
+        &self,
+        row: usize,
+        selection: &Range<usize>,
+        visible_markers: &[Range<usize>],
+    ) -> Option<(f32, f32)> {
+        let info = self.rows.get(row)?;
+        if selection.is_empty() {
+            return None;
+        }
+        let start = selection.start.max(info.source_start);
+        let end = selection.end.min(info.source_end);
+        if start >= end {
+            return None;
+        }
+        let x1 = info.x_at_source_visible(start, visible_markers);
+        let x2 = info.x_at_source_visible(end, visible_markers);
+        (x2 > x1).then_some((x1, x2))
+    }
+
     /// Inclusive row range touched by a selection (used to update only those
     /// Slint rows when the selection changes).
     pub fn selection_row_range(&self, selection: &Range<usize>) -> Option<RangeInclusive<usize>> {
@@ -552,6 +646,25 @@ pub enum CaretMotion {
     LineEnd,
     DocStart,
     DocEnd,
+}
+
+/// Marker ranges revealed on the caret row.
+///
+/// W1 reveals only syntax the caret is touching or immediately next to. This
+/// keeps an active line mostly rich text instead of switching the whole line
+/// back to source, while still making `#`, `**`, link brackets, list/quote
+/// prefixes and code fences editable when the caret reaches them.
+pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usize>> {
+    row.spans
+        .iter()
+        .filter(|span| {
+            span.marker
+                && (span.range.contains(&caret_local)
+                    || caret_local == span.range.start
+                    || caret_local == span.range.end)
+        })
+        .map(|span| span.range.clone())
+        .collect()
 }
 
 /// Inline styles that W1 can create/toggle with a toolbar button or shortcut.
@@ -1091,7 +1204,61 @@ fn style_line(
             spans.push(style);
         }
     }
-    spans
+    split_inline_code_markers(spans, text, kind)
+}
+
+/// Inline code spans keep their backticks in the parser range. Treat the
+/// delimiter runs as markers so they hide on inactive rows and reveal only
+/// when the caret reaches them, like `**`/`~~`/link brackets.
+fn split_inline_code_markers(spans: Vec<StyleSpan>, text: &str, kind: RowKind) -> Vec<StyleSpan> {
+    if kind == RowKind::CodeBlock {
+        return spans;
+    }
+    let mut out = Vec::with_capacity(spans.len());
+    for span in spans {
+        if !span.code || span.marker {
+            out.push(span);
+            continue;
+        }
+        let Some(slice) = text.get(span.range.clone()) else {
+            out.push(span);
+            continue;
+        };
+        let leading = slice.len() - slice.trim_start_matches('`').len();
+        let trailing = slice.len() - slice.trim_end_matches('`').len();
+        if leading == 0 && trailing == 0 {
+            out.push(span);
+            continue;
+        }
+        let inner_start = span.range.start + leading;
+        let inner_end = span.range.end.saturating_sub(trailing);
+        if leading > 0 {
+            out.push(marker_span(span.range.start..inner_start));
+        }
+        if inner_start < inner_end {
+            out.push(StyleSpan {
+                range: inner_start..inner_end,
+                ..span.clone()
+            });
+        }
+        if trailing > 0 {
+            out.push(marker_span(inner_end..span.range.end));
+        }
+    }
+    out
+}
+
+fn marker_span(range: Range<usize>) -> StyleSpan {
+    StyleSpan {
+        range,
+        bold: false,
+        italic: false,
+        strikethrough: false,
+        code: false,
+        link: false,
+        url: None,
+        marker: true,
+    }
 }
 
 fn columns_of(text: &str) -> f32 {
@@ -1133,10 +1300,10 @@ fn character_cells(character: char) -> f32 {
         return 4.0;
     }
     if is_emoji(character) {
-        return 2.75;
+        return 1.75;
     }
     match character.width() {
-        Some(2) => 2.0,
+        Some(2) => 1.75,
         Some(1) => 1.0,
         Some(0) => 0.0,
         _ => 1.0,
@@ -1246,6 +1413,17 @@ mod tests {
                 .iter()
                 .any(|row| row.kind == RowKind::CodeBlock && row.spans[0].code)
         );
+        let paragraph = layout
+            .rows
+            .iter()
+            .find(|row| row.text.contains("行内代码") || row.text.contains("`code`"))
+            .expect("inline code row");
+        assert!(
+            paragraph
+                .spans
+                .iter()
+                .any(|span| span.marker && paragraph.text[span.range.clone()].contains('`'))
+        );
         assert!(
             layout
                 .rows
@@ -1278,8 +1456,8 @@ mod tests {
         let row = &layout.rows[0];
         let cell = row.char_width();
         assert!((row.x_at_source(1) - (row.content_x + cell)).abs() < 0.01);
-        assert!((row.x_at_source(4) - (row.content_x + 3.0 * cell)).abs() < 0.01);
-        assert!((row.x_at_source(8) - (row.content_x + 3.0 * cell + 2.75 * cell)).abs() < 0.01);
+        assert!((row.x_at_source(4) - (row.content_x + 2.75 * cell)).abs() < 0.01);
+        assert!((row.x_at_source(8) - (row.content_x + 4.5 * cell)).abs() < 0.01);
     }
 
     #[test]
@@ -1393,6 +1571,30 @@ mod tests {
         let edit = link_edit(linked, caret..caret, "new", "https://new.example").unwrap();
         assert_eq!(&linked[edit.range.clone()], "[text](https://old.example)");
         assert_eq!(edit.replacement, "[new](https://new.example)");
+    }
+
+    #[test]
+    fn visible_markers_follow_the_caret_not_the_whole_line() {
+        let source = "# 标题 **粗体** 文本";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        assert!(
+            visible_markers_for_caret(row, 0)
+                .iter()
+                .any(|range| range.start == 0)
+        );
+        let middle = source.find('题').unwrap();
+        assert!(visible_markers_for_caret(row, middle).is_empty());
+
+        let bold = source.find('粗').unwrap();
+        let visible = visible_markers_for_caret(row, bold);
+        assert!(visible.iter().any(|range| range.end == bold));
+        assert!(!visible.iter().any(|range| range.start == 0));
+
+        let bold_end = bold + "粗体".len();
+        let visible = visible_markers_for_caret(row, bold_end);
+        assert!(visible.iter().any(|range| range.start == bold_end));
+        assert!(!visible.iter().any(|range| range.start == 0));
     }
 
     #[test]

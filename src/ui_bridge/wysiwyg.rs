@@ -28,7 +28,7 @@ pub(crate) struct WysiwygState {
     pub(crate) rows: Vec<RichRow>,
     pub(crate) rows_model: Rc<VecModel<RichRow>>,
     pub(crate) selected_rows: Option<RangeInclusive<usize>>,
-    pub(crate) caret_split: Option<(usize, usize)>,
+    pub(crate) last_caret_row: Option<usize>,
     pub(crate) dragging: bool,
 }
 
@@ -39,7 +39,7 @@ impl WysiwygState {
             rows: Vec::new(),
             rows_model: Rc::new(VecModel::<RichRow>::default()),
             selected_rows: None,
-            caret_split: None,
+            last_caret_row: None,
             dragging: false,
         }
     }
@@ -71,7 +71,7 @@ pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
         state.rows_model.set_vec(rows.clone());
         state.rows = rows;
         state.selected_rows = layout.selection_row_range(&selection);
-        state.caret_split = Some((caret_row, caret_local));
+        state.last_caret_row = Some(caret_row);
         state.layout = Some(layout);
     }
 
@@ -100,10 +100,12 @@ pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
                 .map_or(0, WysiwygLayout::row_count);
             let _ = writeln!(
                 log,
-                "rebuild_ms={:.3} bytes={} rows={}",
+                "rebuild_ms={:.3} bytes={} rows={} caret_row={} caret_local={}",
                 started.elapsed().as_secs_f64() * 1000.0,
                 source.len(),
-                rows
+                rows,
+                caret_row,
+                caret_local
             );
         }
     }
@@ -118,32 +120,34 @@ pub(crate) fn after_document_change(ui: &AppWindow, shared: &Shared) {
 
 /// Update the visible caret and the hidden IME input for the current line.
 pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
-    let (cursor, anchor, mode) = {
+    let (cursor, anchor, mode, selection) = {
         let controller = shared.controller.borrow();
         (
             controller.cursor(),
             controller.anchor(),
             controller.view_mode(),
+            controller.selection(),
         )
-    };
-    let Some((caret_row, caret_x, caret_y, caret_height)) = ({
-        let state = shared.wysiwyg.borrow();
-        state.layout.as_ref().map(|layout| {
-            if layout.rows.is_empty() {
-                (0, 0.0, 0.0, 18.0)
-            } else {
-                let caret = layout.caret(cursor);
-                (caret.row, caret.x, caret.y, caret.height)
-            }
-        })
-    }) else {
-        return;
     };
     if mode == ViewMode::Source {
         return;
     }
 
-    let (row_text, local_cursor, local_anchor, readonly, offset, width, height, font_size, split) = {
+    let (
+        caret_row,
+        caret_x,
+        caret_y,
+        caret_height,
+        row_text,
+        local_cursor,
+        local_anchor,
+        readonly,
+        offset,
+        width,
+        height,
+        font_size,
+        updates,
+    ) = {
         let state = shared.wysiwyg.borrow();
         let Some(layout) = state.layout.as_ref() else {
             return;
@@ -151,18 +155,33 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         if layout.rows.is_empty() {
             return;
         }
-        let row = &layout.rows[caret_row.min(layout.rows.len() - 1)];
+        let caret_row = layout.row_for_offset(cursor);
+        let row = &layout.rows[caret_row];
         let local_cursor = cursor.clamp(row.source_start, row.source_end) - row.source_start;
         let local_anchor = anchor.clamp(row.source_start, row.source_end) - row.source_start;
-        let split = if state.caret_split == Some((caret_row, local_cursor)) {
-            None
-        } else {
-            Some((
-                ui_spans_for_range(row, 0..local_cursor, false),
-                ui_spans_for_range(row, local_cursor..row.text.len(), false),
-            ))
-        };
+        let visible = wysiwyg::visible_markers_for_caret(row, local_cursor);
+        let caret_height = row.font_size * 1.2;
+        let caret_x = row.x_at_local_visible(local_cursor, &visible);
+        let caret_y = row.top + (row.height - caret_height) * 0.5;
+        let mut updates = Vec::new();
+        if let Some(previous) = state.last_caret_row
+            && previous != caret_row
+            && previous < layout.rows.len()
+        {
+            updates.push((
+                previous,
+                build_row(layout, previous, &selection, caret_row, local_cursor),
+            ));
+        }
+        updates.push((
+            caret_row,
+            build_row(layout, caret_row, &selection, caret_row, local_cursor),
+        ));
         (
+            caret_row,
+            caret_x,
+            caret_y,
+            caret_height,
             row.text.clone(),
             local_cursor,
             local_anchor,
@@ -171,19 +190,19 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
             row.text_width() + 240.0,
             row.height,
             row.font_size,
-            split,
+            updates,
         )
     };
 
-    if let Some((prefix, suffix)) = split {
+    {
         let mut state = shared.wysiwyg.borrow_mut();
-        if let Some(ui_row) = state.rows.get_mut(caret_row) {
-            ui_row.prefix_spans = ModelRc::new(VecModel::from(prefix));
-            ui_row.suffix_spans = ModelRc::new(VecModel::from(suffix));
-            let updated = ui_row.clone();
-            state.rows_model.set_row_data(caret_row, updated);
+        for (index, row) in updates {
+            if let Some(slot) = state.rows.get_mut(index) {
+                *slot = row.clone();
+                state.rows_model.set_row_data(index, row);
+            }
         }
-        state.caret_split = Some((caret_row, local_cursor));
+        state.last_caret_row = Some(caret_row);
     }
 
     ui.set_caret_row(caret_row as i32);
@@ -215,6 +234,10 @@ pub(crate) fn update_selection(shared: &Shared) {
         return;
     };
     let caret_row = layout.row_for_offset(cursor);
+    let caret_local = cursor.clamp(
+        layout.rows[caret_row].source_start,
+        layout.rows[caret_row].source_end,
+    ) - layout.rows[caret_row].source_start;
     let new_rows = layout.selection_row_range(&selection);
     let mut changed = Vec::new();
     if let Some(old) = state.selected_rows.clone() {
@@ -231,21 +254,14 @@ pub(crate) fn update_selection(shared: &Shared) {
         if index >= state.rows.len() {
             continue;
         }
-        let hide_markers = index != caret_row && !state.rows[index].readonly;
-        let geometry = layout.selection_for_row_with_markers(index, &selection, hide_markers);
-        updates.push((index, geometry));
+        let row = build_row(layout, index, &selection, caret_row, caret_local);
+        updates.push((index, row));
     }
-    for (index, geometry) in updates {
-        let updated = {
-            let row = &mut state.rows[index];
-            row.sel_visible = geometry.is_some();
-            if let Some((x1, x2)) = geometry {
-                row.sel_x1 = x1;
-                row.sel_x2 = x2;
-            }
-            row.clone()
-        };
-        state.rows_model.set_row_data(index, updated);
+    for (index, row) in updates {
+        if let Some(slot) = state.rows.get_mut(index) {
+            *slot = row.clone();
+            state.rows_model.set_row_data(index, row);
+        }
     }
     state.selected_rows = new_rows;
 }
@@ -510,15 +526,18 @@ pub(crate) fn handle_row_pointer(
         let Some(info) = layout.rows.get(row) else {
             return;
         };
-        let caret_row = layout.row_for_offset(shared.controller.borrow().cursor());
-        let hide_markers = row != caret_row && !info.readonly;
+        let cursor = shared.controller.borrow().cursor();
+        let caret_row = layout.row_for_offset(cursor);
+        let caret = &layout.rows[caret_row];
+        let caret_local = cursor.clamp(caret.source_start, caret.source_end) - caret.source_start;
+        let visible = visible_markers_for_row(info, row, caret_row, caret_local);
         let column = if info.char_width() <= f32::EPSILON {
             0.0
         } else {
             ((x - info.content_x) / info.char_width()).max(0.0)
         };
         (
-            info.source_start + info.local_at_display_column(column, hide_markers),
+            info.source_start + info.local_at_visible_column(column, &visible),
             info.readonly,
         )
     };
@@ -576,14 +595,17 @@ pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32,
         let Some(info) = layout.rows.get(row) else {
             return;
         };
-        let caret_row = layout.row_for_offset(shared.controller.borrow().cursor());
-        let hide_markers = row != caret_row && !info.readonly;
+        let cursor = shared.controller.borrow().cursor();
+        let caret_row = layout.row_for_offset(cursor);
+        let caret = &layout.rows[caret_row];
+        let caret_local = cursor.clamp(caret.source_start, caret.source_end) - caret.source_start;
+        let visible = visible_markers_for_row(info, row, caret_row, caret_local);
         let column = if info.char_width() <= f32::EPSILON {
             0.0
         } else {
             ((x - info.content_x) / info.char_width()).max(0.0)
         };
-        info.source_start + info.local_at_display_column(column, hide_markers)
+        info.source_start + info.local_at_visible_column(column, &visible)
     };
     let anchor = shared.controller.borrow().anchor();
     shared.controller.borrow_mut().update_cursor(offset, anchor);
@@ -608,14 +630,18 @@ pub(crate) fn handle_row_double_click(ui: &AppWindow, shared: &Shared, row: i32,
         let Some(info) = layout.rows.get(row.max(0) as usize) else {
             return;
         };
-        let caret_row = layout.row_for_offset(shared.controller.borrow().cursor());
-        let hide_markers = row.max(0) as usize != caret_row && !info.readonly;
+        let index = row.max(0) as usize;
+        let cursor = shared.controller.borrow().cursor();
+        let caret_row = layout.row_for_offset(cursor);
+        let caret = &layout.rows[caret_row];
+        let caret_local = cursor.clamp(caret.source_start, caret.source_end) - caret.source_start;
+        let visible = visible_markers_for_row(info, index, caret_row, caret_local);
         let column = if info.char_width() <= f32::EPSILON {
             0.0
         } else {
             ((x - info.content_x) / info.char_width()).max(0.0)
         };
-        info.source_start + info.local_at_display_column(column, hide_markers)
+        info.source_start + info.local_at_visible_column(column, &visible)
     };
     let text = shared.controller.borrow().document().text().to_owned();
     let (start, end) = word_range(&text, offset);
@@ -955,53 +981,93 @@ fn build_rows(
     selection: &Range<usize>,
     caret: (usize, usize),
 ) -> Vec<RichRow> {
-    layout
-        .rows
-        .iter()
-        .enumerate()
-        .map(|(index, row)| {
-            let hide_markers = index != caret.0 && !row.readonly;
-            let spans = ui_spans_for_range(row, 0..row.text.len(), hide_markers);
-            let (prefix_spans, suffix_spans) = if index == caret.0 {
-                (
-                    ui_spans_for_range(row, 0..caret.1, false),
-                    ui_spans_for_range(row, caret.1..row.text.len(), false),
-                )
-            } else {
-                (Vec::new(), Vec::new())
-            };
-            let geometry = layout.selection_for_row_with_markers(index, selection, hide_markers);
-            let task = task_state(&row.text);
-            RichRow {
-                text: row.text.as_str().into(),
-                spans: ModelRc::new(VecModel::from(spans)),
-                prefix_spans: ModelRc::new(VecModel::from(prefix_spans)),
-                suffix_spans: ModelRc::new(VecModel::from(suffix_spans)),
-                kind: row.kind.label().into(),
-                level: row.level as i32,
-                font_size: row.font_size,
-                height: row.height,
-                indent: row.content_x,
-                quote: row.quote_depth as i32,
-                readonly: row.readonly,
-                show_badge: row.readonly && (index == 0 || !layout.rows[index - 1].readonly),
-                code_block: row.kind == RowKind::CodeBlock,
-                bullet: list_bullet(&row.text, row.kind, task).into(),
-                task: task.is_some(),
-                task_checked: task == Some(true),
-                sel_x1: geometry.map_or(0.0, |value| value.0),
-                sel_x2: geometry.map_or(0.0, |value| value.1),
-                sel_visible: geometry.is_some(),
-                source_start: row.source_start as i32,
-            }
-        })
+    (0..layout.rows.len())
+        .map(|index| build_row(layout, index, selection, caret.0, caret.1))
         .collect()
 }
 
-fn ui_spans_for_range(row: &LayoutRow, range: Range<usize>, hide_markers: bool) -> Vec<RichSpan> {
+fn build_row(
+    layout: &WysiwygLayout,
+    index: usize,
+    selection: &Range<usize>,
+    caret_row: usize,
+    caret_local: usize,
+) -> RichRow {
+    let row = &layout.rows[index];
+    let visible_markers = visible_markers_for_row(row, index, caret_row, caret_local);
+    let spans = ui_spans_for_range(row, 0..row.text.len(), &visible_markers);
+    let (prefix_spans, suffix_spans) = if index == caret_row {
+        // `caret_local` is already relative to this row (not the document).
+        let local = caret_local.min(row.text.len());
+        (
+            ui_spans_for_range(row, 0..local, &visible_markers),
+            ui_spans_for_range(row, local..row.text.len(), &visible_markers),
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let geometry = layout.selection_for_row_visible(index, selection, &visible_markers);
+    let task = task_state(&row.text);
+    RichRow {
+        text: row.text.as_str().into(),
+        spans: ModelRc::new(VecModel::from(spans)),
+        prefix_spans: ModelRc::new(VecModel::from(prefix_spans)),
+        suffix_spans: ModelRc::new(VecModel::from(suffix_spans)),
+        kind: row.kind.label().into(),
+        level: row.level as i32,
+        font_size: row.font_size,
+        height: row.height,
+        indent: row.content_x,
+        quote: row.quote_depth as i32,
+        readonly: row.readonly,
+        show_badge: row.readonly && (index == 0 || !layout.rows[index - 1].readonly),
+        code_block: row.kind == RowKind::CodeBlock,
+        bullet: list_bullet(&row.text, row.kind, task).into(),
+        task: task.is_some(),
+        task_checked: task == Some(true),
+        sel_x1: geometry.map_or(0.0, |value| value.0),
+        sel_x2: geometry.map_or(0.0, |value| value.1),
+        sel_visible: geometry.is_some(),
+        source_start: row.source_start as i32,
+    }
+}
+
+fn visible_markers_for_row(
+    row: &LayoutRow,
+    index: usize,
+    caret_row: usize,
+    caret_local: usize,
+) -> Vec<Range<usize>> {
+    if row.readonly {
+        return all_marker_ranges(row);
+    }
+    if index != caret_row {
+        return Vec::new();
+    }
+    wysiwyg::visible_markers_for_caret(row, caret_local)
+}
+
+fn all_marker_ranges(row: &LayoutRow) -> Vec<Range<usize>> {
     row.spans
         .iter()
-        .filter(|span| !(hide_markers && span.marker))
+        .filter(|span| span.marker)
+        .map(|span| span.range.clone())
+        .collect()
+}
+
+fn ui_spans_for_range(
+    row: &LayoutRow,
+    range: Range<usize>,
+    visible_markers: &[Range<usize>],
+) -> Vec<RichSpan> {
+    row.spans
+        .iter()
+        .filter(|span| {
+            !span.marker
+                || visible_markers.iter().any(|visible| {
+                    visible.start <= span.range.start && visible.end >= span.range.end
+                })
+        })
         .filter_map(|span| {
             let start = span.range.start.max(range.start);
             let end = span.range.end.min(range.end);
