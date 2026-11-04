@@ -23,7 +23,11 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
 - **M5.5 WYSIWYG 架构与可行性（已完成）**：自定义行级富文本原型
   `examples/spike_wysiwyg_editor.rs` 已完成，支持每页 `Wysiwyg`/`Source` 切换、
   标记弱化、选择/撤销/剪贴板/查找、只读占位与 Markdown 往返；项目所有者已完成
-  真实微软拼音手工复核，证据见 `doc/evidence/M5.5/`。下一步进入 W1。
+  真实微软拼音手工复核，证据见 `doc/evidence/M5.5/`。
+- **W1 WYSIWYG MVP（待验收）**：主应用已集成每页 `Wysiwyg`/`Source` 切换、
+  活动行显示/非活动行隐藏标记、格式化/链接事务、表格/图片/HTML 只读占位、
+  隐藏 IME 输入桥、查找/替换/撤销/剪贴板与 1 MB 性能路径；自动化门禁和 Windows
+  GUI 冒烟通过，真实微软拼音回归复核待确认。证据见 `doc/evidence/W1/`。
 - **M6 源码语法高亮**：已取消，保留 G5 验证记录。
 - **M8.5 UI 打磨与鼠标光标**：已新增发布前路标（未开始），用于统一视觉 token、
   组件状态和光标语义；详见 `doc/milestones/M8.5-ui-polish.md`。
@@ -80,18 +84,27 @@ cargo run --release -- fixtures/files/mixed-endings.md
 
 # M5.5 WYSIWYG 原型
 cargo run --release --example spike_wysiwyg_editor -- fixtures/markdown/kitchen-sink.md
+
+# W1 主应用（默认 Wysiwyg，可在页面内切换 Source）
+cargo run --release -- fixtures/markdown/kitchen-sink.md
 ```
 
 启动后显示 `Untitled — ChainNote` 和单文档编辑器：
 
-- 工具栏：New / Open / Save / Save As
+- 工具栏：New / Open / Save / Save As / Undo / Redo / Find / Replace，
+  以及 Wysiwyg/Source 切换与 B/I/S/行内代码/链接
 - `Primary` 快捷键：`N` 新建、`O` 打开、`S` 保存、`Shift+S` 另存为、
-  `W` 关闭、`Q` 退出
-- 编辑区为窗口化原生编辑器；大文档会显示“窗口化编辑”提示，并提供“上一窗/下一窗”按钮
+  `W` 关闭、`Q` 退出、`E` 切换 `Wysiwyg`/`Source`
+- Wysiwyg 默认视图：活动行显示 Markdown 标记，非活动行隐藏标记；
+  表格/图片/原始 HTML 只读占位，切到 Source 可编辑
+- 格式化：`Primary+B/I`、`Primary+Shift+X`、`` Primary+` ``；
+  插入/编辑链接：`Primary+K`；`Primary+Click` 链接需确认后打开
+- Source 模式为窗口化原生编辑器；大文档会显示“窗口化编辑”提示，并提供
+  “上一窗/下一窗”按钮
 - 状态栏：路径、`Ln/Col`、选区字符数、文档字符数、UTF-8、LF/CRLF、脏状态
 - 未保存修改在新开/打开/关闭/退出前提示 Save / Discard / Cancel
 - 文件对话框使用 `rfd` 原生实现
-- Markdown 预览已接入（M5），可左右分栏或使用 `Primary+Shift+V` 隐藏/显示
+- M5 的左右分栏预览已由 W1 的单页模式取代（隐藏的旧代码将在后续清理）
 
 完整人工验收脚本见 [M3 单文档编辑器外壳](doc/milestones/M3-editor-shell.md#8-手工验收脚本)，
 当前剩余验收项和证据见 [M3 evidence](doc/evidence/M3/README.md)。

@@ -1,0 +1,11 @@
+rebuild_ms=21.960 bytes=1049075 rows=13063
+rebuild_ms=27.246 bytes=1049076 rows=13063
+rebuild_ms=26.790 bytes=1049077 rows=13063
+rebuild_ms=26.853 bytes=1049078 rows=13063
+rebuild_ms=26.926 bytes=1049079 rows=13063
+rebuild_ms=26.796 bytes=1049080 rows=13063
+rebuild_ms=26.278 bytes=1049081 rows=13063
+rebuild_ms=26.198 bytes=1049082 rows=13063
+rebuild_ms=26.372 bytes=1049083 rows=13063
+rebuild_ms=26.929 bytes=1049084 rows=13063
+rebuild_ms=26.479 bytes=1049085 rows=13063

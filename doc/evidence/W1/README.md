@@ -1,0 +1,143 @@
+# W1 证据：WYSIWYG MVP
+
+- 状态：**待验收**（自动化与 Windows GUI 冒烟通过；真实微软拼音手工复核待项目所有者确认）
+- 实现日期：2026-11-04
+- 平台：Windows 11 Pro 10.0.26100 x64，AMD Ryzen 5 7500F，32 GB RAM，SSD
+- 工具链：rustc/cargo 1.99.1，Slint 1.18.1
+- 主要实现：
+  - `src/core/wysiwyg.rs`：行级布局、隐藏/显示标记映射、命中/选择、格式化与链接编辑
+  - `src/app/editor_controller.rs`：每文档 `ViewMode`、格式化/链接事务、只读块保护
+  - `src/ui_bridge/wysiwyg.rs`：Markdown → 富文本行 DTO、光标/选择/滚动、隐藏 IME 输入桥
+  - `ui/app-window.slint`：Wysiwyg/Source 单页切换、格式化工具栏、链接对话框、只读占位
+- 运行：
+
+```bash
+cargo run --release -- fixtures/markdown/kitchen-sink.md
+```
+
+## 1. 已实现范围
+
+- 每页 `Wysiwyg`/`Source` 切换，不并排；模式切换不修改文本、光标、脏状态或历史；
+- 标题 H1–H6、段落、软/硬换行、粗体/斜体/删除线/行内代码、有序/无序/任务列表、
+  引用（含嵌套）、围栏/缩进代码块、链接、分隔线；
+- 活动行显示 Markdown 标记，非活动行隐藏标记；列表显示项目符号/序号，任务显示只读复选框；
+- 表格、图片、原始 HTML 在 Wysiwyg 中只读占位，点击时提示切到 Source；Source 可完整编辑；
+- 光标/鼠标命中/拖拽选择/跨行选择、方向键/Home/End/PageUp/PageDown、Ctrl+A/C/X/V；
+- 微软拼音输入桥（隐藏原生 `TextInput`，当前行）；预编辑使用前缀/预编辑框/后缀布局；
+- 撤销/重做、查找/替换、保存/另存/未保存保护沿用控制器；
+- 格式化（`Ctrl+B/I`、`Ctrl+Shift+X`、`` Ctrl+` ``、工具栏）与链接（`Ctrl+K`、确认打开）走单次事务；
+- Markdown 往返与表格/HTML/图片字节保留测试。
+
+## 2. 产物索引
+
+| 产物 | 说明 |
+| --- | --- |
+| [`wysiwyg.png`](wysiwyg.png) | 1200×800：Wysiwyg 默认视图，活动行显示标记，非活动行隐藏标记 |
+| [`source-mode.png`](source-mode.png) | 同一页切换到 Source，完整 Markdown 可编辑 |
+| [`800x600.png`](800x600.png) | 最小窗口：工具栏自适应，模式切换与格式化按钮可见 |
+| [`150pct.png`](150pct.png) | `SLINT_SCALE_FACTOR=1.5`，物理 1800×1200 / 逻辑 1200×800 |
+| [`cjk-emoji.png`](cjk-emoji.png) | 中文、emoji、组合字符、韩文/日文、长英文单词 |
+| [`selection.png`](selection.png) | 鼠标拖拽跨行选择，`Sel 20` |
+| [`undo.png`](undo.png) | 输入后 `Ctrl+Z`，恢复原文与保存点 |
+| [`cut.png`](cut.png) | 选中后 `Ctrl+X`，文档变脏且选区文本被删除 |
+| [`find-wysiwyg.png`](find-wysiwyg.png) | Wysiwyg 查找 `code`，1/1 命中并滚动到代码块 |
+| [`find-source.png`](find-source.png) | Source 查找 `code`，命中与选区正确 |
+| [`link-confirm.png`](link-confirm.png) | `Ctrl+Click` 链接，协议白名单确认框 |
+| [`link-insert.png`](link-insert.png) | `Ctrl+K` 插入 `[url](url)`，渲染为链接文本 |
+| [`readonly.png`](readonly.png) | 表格只读占位 + 点击提示；Source 可编辑 |
+| [`source-bottom.png`](source-bottom.png) | Source 底部：表格/HTML/图片原文可见 |
+| [`preedit.png`](preedit.png) | `CHAINNOTE_WYSIWYG_PREEDIT` 调试预览：标题开头预编辑不遮挡后续字符 |
+| [`1mb.png`](1mb.png) | 1 MB / 13,063 行 Wysiwyg 输入 10 字符后仍可编辑 |
+| [`performance.txt`](performance.txt) | 核心/GUI 重建 p95 与内存 |
+| [`ui-rebuild-trace.txt`](ui-rebuild-trace.txt) | GUI 每次编辑后的 `rebuild_ms` 原始记录 |
+| [`quality-gate.txt`](quality-gate.txt) | `scripts/check.ps1` 全部通过 |
+
+## 3. 自动化验收
+
+命令：
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-targets
+cargo build --release
+cargo test --release large_file
+cargo test --release --test wysiwyg_performance -- --ignored --nocapture
+```
+
+结果：
+
+- `scripts/check.ps1` 全部通过（见 `quality-gate.txt`）；
+- 新增 `tests/wysiwyg_editing.rs` 7 项：
+  - 模式切换保持文本/光标/历史/脏状态；
+  - 粗体 toggle 单次撤销并恢复选区；
+  - 只读表格拒绝格式化，Source 允许；
+  - 链接插入/编辑/非法协议拒绝；
+  - 格式化后 Markdown 可重新解析；
+  - 连续输入合并为一次撤销；
+  - 查找/替换不修改 Wysiwyg 只读占位；
+- 既有 `wysiwyg_roundtrip` 5 项继续覆盖表格/HTML/图片字节保留与保存→重开；
+- 1 MB GUI 重建 p95 约 27.2 ms，内存约 101 MB（见 `performance.txt`）。
+
+## 4. 手工冒烟结果（Windows）
+
+| 场景 | 结果 | 证据 |
+| --- | --- | --- |
+| 打开 kitchen-sink，标题/强调/列表/引用/代码/链接渲染 | 通过 | `wysiwyg.png` |
+| Wysiwyg → Source → Wysiwyg，文本/脏状态/历史保持 | 通过 | `source-mode.png` + 控制器测试 |
+| 点击段落输入 ASCII，光标/脏状态/字符数更新 | 通过 | `1mb.png`、`cut.png` 等 |
+| 拖拽选择、跨行选择、`Ctrl+C/X/V` | 通过 | `selection.png`、`cut.png` |
+| `Ctrl+Z`/`Ctrl+Y` 恢复/重做 | 通过 | `undo.png` + 控制器测试 |
+| Wysiwyg/Source 查找与命中滚动 | 通过 | `find-wysiwyg.png`、`find-source.png` |
+| `Ctrl+K` 插入链接、`Ctrl+Click` 确认 | 通过 | `link-insert.png`、`link-confirm.png` |
+| 表格/HTML/图片只读占位，Source 可编辑 | 通过 | `readonly.png`、`source-bottom.png` |
+| 800×600、150% 缩放 | 通过 | `800x600.png`、`150pct.png` |
+| 中文/emoji/组合字符布局 | 通过 | `cjk-emoji.png` |
+| 预编辑前缀/后缀布局（调试预览） | 通过 | `preedit.png` |
+| 1 MB 输入/滚动 | 通过 | `1mb.png`、`performance.txt` |
+
+### 4.1 真实 IME（待项目所有者复核）
+
+W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”输入桥，但本里程碑是
+新的主应用集成。项目所有者需按以下脚本用真实微软拼音复核，通过后 W1 才能标记
+“已完成”：
+
+1. 启动 `target/release/chainnote.exe fixtures/markdown/kitchen-sink.md`；
+2. 点击标题开头/中间，输入 `nihao`，确认组合文本、候选窗跟随、提交不丢字；
+3. 在代码块、引用、列表、表格旁的段落中重复；
+4. 提交 `Ctrl+Z`、保存、重新打开，确认内容一致；
+5. 在 800×600 与 150% 缩放下重复关键步骤。
+
+自动化 `SendKeys`/`keybd_event` 不能进入真实 IME 组合路径，因此不作为证据。
+
+## 5. 已知限制
+
+- 语法标记采用 **活动行显示、非活动行隐藏** 策略；活动行仍显示 `#`/`**` 等标记，
+  便于精确定位和编辑；
+- 未实现自动折行：长行按源行水平延伸，超出窗口部分在 Wysiwyg 中不可见；
+  W1 只记录该限制，折行/水平滚动留到后续；
+- 删除线当前只使用灰色文本，没有绘制贯穿线（Slint `Text` 无删除线属性）；
+- 宽代码行可能超出视口；可切到 Source 查看/编辑；
+- 代码围栏行在 Wysiwyg 中隐藏为空白行；
+- 任务复选框只读，W1 不支持点击切换；
+- 复制/剪切使用 Markdown 源文本（含未隐藏语法的字节），不是渲染后的纯文本；
+- emoji ZWJ/肤色序列的列宽为近似值，可能有 1–2 px 误差；
+- Source 模式仍是 500 行窗口化编辑器，不是 1 MB 性能目标；
+- 三平台 IME/字体/可访问性留到 M9。
+
+## 6. W1-AC 对照
+
+| ID | 状态 | 说明 |
+| --- | --- | --- |
+| W1-AC1 | 通过（自动化） | `ViewMode` 切换保持文本/脏状态/历史/光标 |
+| W1-AC2 | 通过（截图 + 夹具） | 支持矩阵各块渲染/编辑；`wysiwyg.png` |
+| W1-AC3 | 通过（截图） | 中文/emoji/组合字符/150%：`cjk-emoji.png`、`150pct.png` |
+| W1-AC4 | 通过（截图） | 光标/命中/选择/跨行：`selection.png`；录屏待补 |
+| W1-AC5 | **待复核** | 真实微软拼音；见 4.1 |
+| W1-AC6 | 通过（自动化 + 截图） | 撤销/重做/复制/粘贴/剪切；`undo.png`、`cut.png` |
+| W1-AC7 | 通过（自动化） | `wysiwyg_roundtrip` + 格式化/链接事务测试 |
+| W1-AC8 | 通过（截图） | `readonly.png`、`source-bottom.png` |
+| W1-AC9 | 通过（截图） | `find-wysiwyg.png`、`find-source.png` |
+| W1-AC10 | 通过（基准） | p95 27.2 ms、WS 101.2 MB；`performance.txt` |
+| W1-AC11 | 通过 | `quality-gate.txt` |
+| W1-AC12 | 部分通过 | Windows GUI 冒烟通过；真实 IME 待复核 |

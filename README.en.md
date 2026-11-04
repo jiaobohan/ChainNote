@@ -14,7 +14,13 @@ Current implementation status:
   Windows development machine.
 - **M0-M5** are complete on Windows. **M5.5 WYSIWYG prototype** is complete, including
   manual Microsoft Pinyin candidate-window/composition verification; see
-  `doc/evidence/M5.5/`. **M6** source highlighting is cancelled; the next milestone is W1.
+  `doc/evidence/M5.5/`.
+- **W1 WYSIWYG MVP** is implemented and awaiting manual acceptance: per-page
+  `Wysiwyg`/`Source` switching, active-line marker visibility, formatting/link
+  transactions, read-only table/image/HTML placeholders, hidden IME input bridge, search,
+  undo and 1 MB performance path. Automated gates and Windows GUI smoke pass; real
+  Microsoft Pinyin regression confirmation is pending. See `doc/evidence/W1/`.
+- **M6** source highlighting is cancelled.
 - Cross-platform CI gating is temporarily deferred (scope change 2026-11-02). Run the
   quality gates locally during development; three-platform build/test verification must
   be restored before M9, reusing `scripts/check.*`.
