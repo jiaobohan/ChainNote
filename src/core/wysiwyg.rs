@@ -20,8 +20,12 @@ use super::markdown::{Block, MarkdownDoc, StyledRun};
 
 /// Horizontal padding inside the editor content area.
 pub const PADDING_X: f32 = 18.0;
-/// Cascadia Mono advance width as a fraction of the font size.
-pub const CHAR_WIDTH_RATIO: f32 = 0.571_428_6;
+/// Cascadia Mono advance width as rendered by Slint (measured at 28 px).
+///
+/// The font's nominal 0.571 em advance is rounded by Slint's rasterizer to
+/// about 7/12 em on Windows; using the rendered width keeps caret and selection
+/// geometry on glyph boundaries.
+pub const CHAR_WIDTH_RATIO: f32 = 7.0 / 12.0;
 /// Extra left indent per block quote level.
 pub const QUOTE_INDENT: f32 = 14.0;
 /// Extra left indent per list level.
@@ -1524,10 +1528,10 @@ fn character_cells(character: char) -> f32 {
         return 4.0;
     }
     if is_emoji(character) {
-        return 1.75;
+        return 12.0 / 7.0;
     }
     match character.width() {
-        Some(2) => 1.75,
+        Some(2) => 12.0 / 7.0,
         Some(1) => 1.0,
         Some(0) => 0.0,
         _ => 1.0,
@@ -1680,8 +1684,9 @@ mod tests {
         let row = &layout.rows[0];
         let cell = row.char_width();
         assert!((row.x_at_source(1) - (row.content_x + cell)).abs() < 0.01);
-        assert!((row.x_at_source(4) - (row.content_x + 2.75 * cell)).abs() < 0.01);
-        assert!((row.x_at_source(8) - (row.content_x + 4.5 * cell)).abs() < 0.01);
+        let cjk = 12.0 / 7.0;
+        assert!((row.x_at_source(4) - (row.content_x + (1.0 + cjk) * cell)).abs() < 0.01);
+        assert!((row.x_at_source(8) - (row.content_x + (1.0 + 2.0 * cjk) * cell)).abs() < 0.01);
     }
 
     #[test]
