@@ -25,7 +25,7 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   标记弱化、选择/撤销/剪贴板/查找、只读占位与 Markdown 往返；项目所有者已完成
   真实微软拼音手工复核，证据见 `doc/evidence/M5.5/`。
 - **W1 WYSIWYG MVP（待验收）**：主应用已集成每页 `Wysiwyg`/`Source` 切换、
-  活动行显示/非活动行隐藏标记、格式化/链接事务、表格/图片/HTML 只读占位、
+  光标附近显示/其余隐藏标记、格式化/链接事务、表格/图片/HTML 只读占位、
   隐藏 IME 输入桥、查找/替换/撤销/剪贴板与 1 MB 性能路径；自动化门禁和 Windows
   GUI 冒烟通过，真实微软拼音回归复核待确认。证据见 `doc/evidence/W1/`。
 - **M6 源码语法高亮**：已取消，保留 G5 验证记录。
@@ -95,7 +95,7 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
   以及 Wysiwyg/Source 切换与 B/I/S/行内代码/链接
 - `Primary` 快捷键：`N` 新建、`O` 打开、`S` 保存、`Shift+S` 另存为、
   `W` 关闭、`Q` 退出、`E` 切换 `Wysiwyg`/`Source`
-- Wysiwyg 默认视图：活动行显示 Markdown 标记，非活动行隐藏标记；
+- Wysiwyg 默认视图：光标附近显示 Markdown 标记，其余隐藏；
   表格/图片/原始 HTML 只读占位，切到 Source 可编辑
 - 格式化：`Primary+B/I`、`Primary+Shift+X`、`` Primary+` ``；
   插入/编辑链接：`Primary+K`；`Primary+Click` 链接需确认后打开

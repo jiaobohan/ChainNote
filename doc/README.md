@@ -33,7 +33,7 @@ ADR-0002 接受“块级布局 + 内联 `StyledText`”。M3 已完成，证据�
 主要目标（ADR-0005）；架构选定自定义富文本、禁止 WebView、目标 v0.2、每页
 `Wysiwyg`/`Source` 切换（ADR-0006）；M6 源码高亮取消。M5.5 原型已完成并通过项目所有者
 真实微软拼音手工复核，证据见 [`evidence/M5.5/`](evidence/M5.5/README.md)。
-W1 WYSIWYG MVP 已实现并进入待验收：每页 `Wysiwyg`/`Source` 切换、活动行标记显示、
+W1 WYSIWYG MVP 已实现并进入待验收：每页 `Wysiwyg`/`Source` 切换、光标附近标记显示、
 格式化/链接事务、只读占位、隐藏 IME 输入桥、查找/撤销/剪贴板与 1 MB 性能路径；
 自动化与 Windows GUI 冒烟通过，真实微软拼音回归复核待确认。证据见
 [`evidence/W1/`](evidence/W1/README.md)。三平台 CI 门禁已按 2026-11-02 的范围变更暂缓，

@@ -20,7 +20,7 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 - 每页 `Wysiwyg`/`Source` 切换，不并排；模式切换不修改文本、光标、脏状态或历史；
 - 标题 H1–H6、段落、软/硬换行、粗体/斜体/删除线/行内代码、有序/无序/任务列表、
   引用（含嵌套）、围栏/缩进代码块、链接、分隔线；
-- 活动行显示 Markdown 标记，非活动行隐藏标记；列表显示项目符号/序号，任务显示只读复选框；
+- 光标附近显示 Markdown 标记，其余标记隐藏；列表显示项目符号/序号，任务显示只读复选框；
 - 表格、图片、原始 HTML 在 Wysiwyg 中只读占位，点击时提示切到 Source；Source 可完整编辑；
 - 光标/鼠标命中/拖拽选择/跨行选择、方向键/Home/End/PageUp/PageDown、Ctrl+A/C/X/V；
 - 微软拼音输入桥（隐藏原生 `TextInput`，当前行）；预编辑使用前缀/预编辑框/后缀布局；
@@ -32,12 +32,14 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 
 | 产物 | 说明 |
 | --- | --- |
-| [`wysiwyg.png`](wysiwyg.png) | 1200×800：Wysiwyg 默认视图，活动行显示标记，非活动行隐藏标记 |
+| [`wysiwyg.png`](wysiwyg.png) | 1200×800：Wysiwyg 默认视图，光标附近显示标记，其余隐藏 |
 | [`source-mode.png`](source-mode.png) | 同一页切换到 Source，完整 Markdown 可编辑 |
 | [`800x600.png`](800x600.png) | 最小窗口：工具栏自适应，模式切换与格式化按钮可见 |
 | [`150pct.png`](150pct.png) | `SLINT_SCALE_FACTOR=1.5`，物理 1800×1200 / 逻辑 1200×800 |
 | [`cjk-emoji.png`](cjk-emoji.png) | 中文、emoji、组合字符、韩文/日文、长英文单词 |
 | [`selection.png`](selection.png) | 鼠标拖拽跨行选择，`Sel 20` |
+| [`markers-near-caret.png`](markers-near-caret.png) | 光标在 `~~删除线~~` 旁时只显示相邻 `~~`，不再整行显示源码 |
+| [`caret-same-line.png`](caret-same-line.png) | 同一行内连续点击两次，光标跟随到第二次点击位置 |
 | [`undo.png`](undo.png) | 输入后 `Ctrl+Z`，恢复原文与保存点 |
 | [`cut.png`](cut.png) | 选中后 `Ctrl+X`，文档变脏且选区文本被删除 |
 | [`find-wysiwyg.png`](find-wysiwyg.png) | Wysiwyg 查找 `code`，1/1 命中并滚动到代码块 |
@@ -77,7 +79,7 @@ cargo test --release --test wysiwyg_performance -- --ignored --nocapture
   - 连续输入合并为一次撤销；
   - 查找/替换不修改 Wysiwyg 只读占位；
 - 既有 `wysiwyg_roundtrip` 5 项继续覆盖表格/HTML/图片字节保留与保存→重开；
-- 1 MB GUI 重建 p95 约 27.2 ms，内存约 101 MB（见 `performance.txt`）。
+- 1 MB GUI 重建 p95 约 28.3 ms，内存约 103 MB（见 `performance.txt`）。
 
 ## 4. 手工冒烟结果（Windows）
 
@@ -110,10 +112,26 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
 
 自动化 `SendKeys`/`keybd_event` 不能进入真实 IME 组合路径，因此不作为证据。
 
+## 4.2 本轮问题修复（2026-11-04）
+
+- **标题中的 `M` 显示异常**：原因是 Wysiwyg 标题使用 `NSimSun` 大字号渲染，
+  Slint 在部分拉丁字形上产生异常竖线；改为 `Cascadia Mono` 并同步布局字宽比例
+  （0.571 em），中文/emoji 由系统字体回退。
+- **选中一行后整行按源码展示**：标记可见性从“活动行全部显示”改为“只显示
+  光标所在/紧邻的标记”；同时修复非活动行转为活动行时的陈旧 spans，以及
+  行内代码反引号未隐藏的问题。
+- **同一行内再次点击光标不跟随**：隐藏 IME `TextInput` 原本覆盖在 `ListView`
+  之上并拦截鼠标；现已移到 `ListView` 之下，仍通过 `focus_hidden()` 接收键盘/
+  IME，行 `TouchArea` 可正常命中。
+
 ## 5. 已知限制
 
-- 语法标记采用 **活动行显示、非活动行隐藏** 策略；活动行仍显示 `#`/`**` 等标记，
-  便于精确定位和编辑；
+- 语法标记采用 **光标附近显示、其余隐藏** 策略：标题/列表/引用前缀只在光标
+  仍位于前缀时显示，强调/链接/行内代码标记只在光标触及或紧邻时显示；
+- Wysiwyg 使用 `Cascadia Mono`（ASCII 0.571 em）；CJK/emoji 由系统字体回退，
+  布局按 ASCII 1 cell、CJK 1.75 cell 近似；
+- 此前 `NSimSun` 在大字号标题上会把 `M` 等拉丁字母画成异常竖线，已改用
+  Cascadia Mono；
 - 未实现自动折行：长行按源行水平延伸，超出窗口部分在 Wysiwyg 中不可见；
   W1 只记录该限制，折行/水平滚动留到后续；
 - 删除线当前只使用灰色文本，没有绘制贯穿线（Slint `Text` 无删除线属性）；
@@ -138,6 +156,6 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
 | W1-AC7 | 通过（自动化） | `wysiwyg_roundtrip` + 格式化/链接事务测试 |
 | W1-AC8 | 通过（截图） | `readonly.png`、`source-bottom.png` |
 | W1-AC9 | 通过（截图） | `find-wysiwyg.png`、`find-source.png` |
-| W1-AC10 | 通过（基准） | p95 27.2 ms、WS 101.2 MB；`performance.txt` |
+| W1-AC10 | 通过（基准） | p95 28.3 ms、WS 102.7 MB；`performance.txt` |
 | W1-AC11 | 通过 | `quality-gate.txt` |
 | W1-AC12 | 部分通过 | Windows GUI 冒烟通过；真实 IME 待复核 |
