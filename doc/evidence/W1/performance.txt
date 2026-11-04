@@ -5,8 +5,8 @@ A. Core parse + layout (tests/wysiwyg_performance.rs)
 Command:
   cargo test --release --test wysiwyg_performance -- --ignored --nocapture
 Result:
-  wysiwyg_initial_1mb: bytes=1048646 rows=55291 parse_layout_ms=39.711
-  wysiwyg_edit_1mb: samples=16 median_ms=38.362 p95_ms=40.083
+  wysiwyg_initial_1mb: bytes=1048646 rows=55291 parse_layout_ms=42.843
+  wysiwyg_edit_1mb: samples=16 median_ms=38.082 p95_ms=48.332
 Target: 1 MB supported-subset rebuild p95 < 100 ms. PASS.
 Note: this sample is deliberately denser (55k rows) than the GUI trace.
 
@@ -16,8 +16,8 @@ Method:
   with target/w1-1mb-15k.md; click a paragraph and type 10 ASCII characters.
   Each rebuild writes rebuild_ms, bytes and rows to target/wysiwyg-w1-perf.log.
 Result (raw trace in ui-rebuild-trace.txt):
-  initial rebuild: 27.435 ms
-  subsequent rebuilds: 26.603-28.279 ms, median ~26.9 ms, p95 ~28.3 ms
+  initial rebuild: 24.931 ms
+  subsequent rebuilds: 26.766-27.773 ms, median ~27.3 ms, p95 ~27.8 ms
 Target: p95 < 100 ms. PASS.
 The rebuild includes Markdown parse, line layout, marker hiding/display mapping,
 Slint row DTO rebuild and caret/hidden-input sync; GPU frame time is excluded.
@@ -28,7 +28,7 @@ Method:
   wait 15 s, read WorkingSet64 and PeakWorkingSet64 once, stop process.
 Fixture: 1,049,075 bytes, 13,063 source lines, supported subset.
 Result:
-  WS 102.7 MB, peak WS 102.7 MB
+  WS 102.9 MB, peak WS 102.9 MB
 Targets (doc/verification.md 7.1): 1 MB / 10k-20k lines <= 200 MB. PASS.
 Notes:
   - The fixture is generated in target/ and is not committed.

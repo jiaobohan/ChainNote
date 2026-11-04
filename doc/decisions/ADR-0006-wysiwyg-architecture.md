@@ -99,7 +99,7 @@ W1 在主应用落地了 ADR-0006：
 
 - `EditorController::view_mode` 保存每文档 `Wysiwyg`/`Source` 状态；切换不修改
   文本、光标、历史、脏状态或保存点；
-- Wysiwyg 使用 `core::wysiwyg` 行级布局；**光标附近显示 Markdown 标记，其余隐藏**
+- Wysiwyg 使用 `core::wysiwyg` 行级布局；**光标附近显示 Markdown 标记，其余隐藏**；进入某个强调/链接/行内代码时显示其完整标记对
   （Typora 式），列表渲染为项目符号/序号、任务渲染为只读复选框；
 - 表格/图片/原始 HTML 行保持只读源文本占位，点击提示切到 Source；格式化、链接、
   查找替换均拒绝修改这些块；
