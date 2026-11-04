@@ -42,6 +42,10 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 | [`markers-left.png`](markers-left.png) | 光标在 `~~删除线~~` 最左侧（开头 `~~`）时显示完整一对标记 |
 | [`markers-close.png`](markers-close.png) | 光标在 `~~删除线~~` 最右侧（结尾 `~~`）时显示完整一对标记 |
 | [`caret-same-line.png`](caret-same-line.png) | 同一行内连续点击两次，光标跟随到第二次点击位置 |
+| [`heading-click.png`](heading-click.png) | 点击标题文字内部时仍显示 `#` 前缀 |
+| [`list-enter.png`](list-enter.png) | 无序列表项末尾回车，新行保留相同缩进/项目符号 |
+| [`task-enter.png`](task-enter.png) | 任务项末尾回车，新行生成对齐的只读复选框 |
+| [`task-start.png`](task-start.png) | 任务行开头显示 `- [ ]` 时不同时显示复选框 |
 | [`undo.png`](undo.png) | 输入后 `Ctrl+Z`，恢复原文与保存点 |
 | [`cut.png`](cut.png) | 选中后 `Ctrl+X`，文档变脏且选区文本被删除 |
 | [`find-wysiwyg.png`](find-wysiwyg.png) | Wysiwyg 查找 `code`，1/1 命中并滚动到代码块 |
@@ -81,7 +85,7 @@ cargo test --release --test wysiwyg_performance -- --ignored --nocapture
   - 连续输入合并为一次撤销；
   - 查找/替换不修改 Wysiwyg 只读占位；
 - 既有 `wysiwyg_roundtrip` 5 项继续覆盖表格/HTML/图片字节保留与保存→重开；
-- 1 MB GUI 重建 p95 约 27.8 ms，内存约 103 MB（见 `performance.txt`）。
+- 1 MB GUI 重建 p95 约 28.0 ms，内存约 103 MB（见 `performance.txt`）。
 
 ## 4. 手工冒烟结果（Windows）
 
@@ -126,6 +130,18 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
   之上并拦截鼠标；现已移到 `ListView` 之下，仍通过 `focus_hidden()` 接收键盘/
   IME，行 `TouchArea` 可正常命中。
 
+## 4.3 第二轮问题修复（2026-11-04）
+
+- **标题 `#` 显示**：光标位于标题任意位置时都显示块级 `#` 前缀；行内强调/链接
+  仍只在光标进入对应样式或标记时显示完整标记对。
+- **列表/任务回车缩进**：`Enter` 通过 `core::wysiwyg::list_continuation` 生成
+  `
+` + 引用前缀 + 原缩进 + 同级标记；任务新行固定为未勾选 `[ ]`；
+  有序列表递增当前编号。
+- **任务行标记与复选框互斥**：光标在 `- [ ]` 内时显示源码前缀并隐藏复选框；
+  光标进入任务文字后隐藏源码前缀并显示复选框。列表项目符号同理，避免
+  `- ` 与 `•` 同时出现。
+
 ## 5. 已知限制
 
 - 语法标记采用 **光标附近显示、其余隐藏** 策略：标题/列表/引用前缀只在光标
@@ -140,6 +156,8 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
 - 宽代码行可能超出视口；可切到 Source 查看/编辑；
 - 代码围栏行在 Wysiwyg 中隐藏为空白行；
 - 任务复选框只读，W1 不支持点击切换；
+- 有序列表回车只递增当前行编号，不自动重排后续行编号；
+- 空列表项回车暂不自动退出列表；
 - 复制/剪切使用 Markdown 源文本（含未隐藏语法的字节），不是渲染后的纯文本；
 - emoji ZWJ/肤色序列的列宽为近似值，可能有 1–2 px 误差；
 - Source 模式仍是 500 行窗口化编辑器，不是 1 MB 性能目标；
@@ -158,6 +176,6 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
 | W1-AC7 | 通过（自动化） | `wysiwyg_roundtrip` + 格式化/链接事务测试 |
 | W1-AC8 | 通过（截图） | `readonly.png`、`source-bottom.png` |
 | W1-AC9 | 通过（截图） | `find-wysiwyg.png`、`find-source.png` |
-| W1-AC10 | 通过（基准） | p95 27.8 ms、WS 102.9 MB；`performance.txt` |
+| W1-AC10 | 通过（基准） | p95 28.0 ms、WS 102.8 MB；`performance.txt` |
 | W1-AC11 | 通过 | `quality-gate.txt` |
 | W1-AC12 | 部分通过 | Windows GUI 冒烟通过；真实 IME 待复核 |
