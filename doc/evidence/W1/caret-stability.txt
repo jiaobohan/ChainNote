@@ -1,0 +1,16 @@
+W1 caret stability probe (Windows 11, release, 1200x800)
+
+Problem: clicking between letters of the same word re-split the active row into
+prefix/suffix Text elements on every caret move. Text columns shifted by 1-3 px,
+which looked like jitter.
+
+Fix: when no IME preedit is active, the caret row renders the complete `spans`
+model. Prefix/preedit/suffix layout is used only while preedit-text is non-empty
+(or CHAINNOTE_WYSIWYG_PREEDIT debug preview is set).
+
+Probe: click the title "ChainNote Markdown kitchen-sink" at x = 120, 130, 140,
+150 (y = 96), capture each settled frame, find dark pixel columns in the title
+band.
+
+Before fix: last dark columns 564, 564, 567, 567 (1-3 px shift).
+After fix:  last dark columns 564, 565, 566 for every click position (stable).

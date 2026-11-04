@@ -42,10 +42,13 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 | [`markers-left.png`](markers-left.png) | 光标在 `~~删除线~~` 最左侧（开头 `~~`）时显示完整一对标记 |
 | [`markers-close.png`](markers-close.png) | 光标在 `~~删除线~~` 最右侧（结尾 `~~`）时显示完整一对标记 |
 | [`caret-same-line.png`](caret-same-line.png) | 同一行内连续点击两次，光标跟随到第二次点击位置 |
+| [`caret-stability.txt`](caret-stability.txt) | 同一标题内 4 个点击位置的字列稳定探针（修复前后对比） |
 | [`heading-click.png`](heading-click.png) | 点击标题文字内部时仍显示 `#` 前缀 |
 | [`list-enter.png`](list-enter.png) | 无序列表项末尾回车，新行保留相同缩进/项目符号 |
 | [`task-enter.png`](task-enter.png) | 任务项末尾回车，新行生成对齐的只读复选框 |
 | [`task-start.png`](task-start.png) | 任务行开头显示 `- [ ]` 时不同时显示复选框 |
+| [`list-backspace.png`](list-backspace.png) | 列表新行按一次 Backspace，整个标记被移除且空白行回到左边距 |
+| [`list-backspace-second.png`](list-backspace-second.png) | 再按一次 Backspace 合并空行，不再出现残留编号字符 |
 | [`undo.png`](undo.png) | 输入后 `Ctrl+Z`，恢复原文与保存点 |
 | [`cut.png`](cut.png) | 选中后 `Ctrl+X`，文档变脏且选区文本被删除 |
 | [`find-wysiwyg.png`](find-wysiwyg.png) | Wysiwyg 查找 `code`，1/1 命中并滚动到代码块 |
@@ -85,7 +88,7 @@ cargo test --release --test wysiwyg_performance -- --ignored --nocapture
   - 连续输入合并为一次撤销；
   - 查找/替换不修改 Wysiwyg 只读占位；
 - 既有 `wysiwyg_roundtrip` 5 项继续覆盖表格/HTML/图片字节保留与保存→重开；
-- 1 MB GUI 重建 p95 约 28.0 ms，内存约 103 MB（见 `performance.txt`）。
+- 1 MB GUI 重建 p95 约 29.3 ms，内存约 104 MB（见 `performance.txt`）。
 
 ## 4. 手工冒烟结果（Windows）
 
@@ -142,6 +145,20 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
   光标进入任务文字后隐藏源码前缀并显示复选框。列表项目符号同理，避免
   `- ` 与 `•` 同时出现。
 
+## 4.4 第三轮问题修复（2026-11-04）
+
+- **光标点击时字母抖动**：根因是每次光标移动都把活动行重新拆成
+  `prefix-spans` + `suffix-spans` 两组 `Text`，不同切分点导致字体塑形/布局
+  出现 1–3 px 位移。现在无预编辑时活动行直接渲染完整的 `spans`，只有 IME
+  预编辑激活时才使用前缀/预编辑/后缀三段布局。稳定性探针见
+  [`caret-stability.txt`](caret-stability.txt)：修复前后同一标题 4 个点击位置
+  的字列从 564/564/567/567 变为 564/565/566。
+- **列表新行 Backspace 异常**：新增 `core::wysiwyg::list_prefix_removal`；当光标
+  位于列表/任务内容起点时，一次 Backspace 删除整个缩进+标记（引用前缀保留），
+  不再逐字符删除被隐藏的 `4.`/`- [ ]`。
+- **空白行缩进**：空白分隔行不再继承列表/引用缩进，因此退出列表后光标回到
+  左边距，而不是留在列表缩进位置。
+
 ## 5. 已知限制
 
 - 语法标记采用 **光标附近显示、其余隐藏** 策略：标题/列表/引用前缀只在光标
@@ -176,6 +193,6 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
 | W1-AC7 | 通过（自动化） | `wysiwyg_roundtrip` + 格式化/链接事务测试 |
 | W1-AC8 | 通过（截图） | `readonly.png`、`source-bottom.png` |
 | W1-AC9 | 通过（截图） | `find-wysiwyg.png`、`find-source.png` |
-| W1-AC10 | 通过（基准） | p95 28.0 ms、WS 102.8 MB；`performance.txt` |
+| W1-AC10 | 通过（基准） | p95 29.3 ms、WS 103.5 MB；`performance.txt` |
 | W1-AC11 | 通过 | `quality-gate.txt` |
 | W1-AC12 | 部分通过 | Windows GUI 冒烟通过；真实 IME 待复核 |

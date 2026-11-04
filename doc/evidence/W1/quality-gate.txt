@@ -1,13 +1,13 @@
 ==> cargo fmt --all -- --check
 ==> cargo clippy --all-targets --all-features -- -D warnings
-cargo.exe :     Checking chainnote v0.1.0 (D:\Code\è¯­é“¾\ChainNote)
+cargo.exe :    Compiling chainnote v0.1.0 (D:\Code\è¯­é“¾\ChainNote)
 ËùÔÚÎ»ÖÃ D:\Code\ÓïÁ´\ChainNote\scripts\check.ps1:12 ×Ö·û: 5
 +     & cargo @Arguments 2>&1 | Out-Host
 +     ~~~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : NotSpecified: (    Checking ch...\è¯­é“¾\ChainNote):String) [], RemoteException
+    + CategoryInfo          : NotSpecified: (   Compiling ch...\è¯­é“¾\ChainNote):String) [], RemoteException
     + FullyQualifiedErrorId : NativeCommandError
  
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.35s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.85s
 ==> cargo test --all-targets
 cargo.exe :    Compiling chainnote v0.1.0 (D:\Code\è¯­é“¾\ChainNote)
 ËùÔÚÎ»ÖÃ D:\Code\ÓïÁ´\ChainNote\scripts\check.ps1:12 ×Ö·û: 5
@@ -16,20 +16,20 @@ cargo.exe :    Compiling chainnote v0.1.0 (D:\Code\è¯­é“¾\ChainNote)
     + CategoryInfo          : NotSpecified: (   Compiling ch...\è¯­é“¾\ChainNote):String) [], RemoteException
     + FullyQualifiedErrorId : NativeCommandError
  
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.40s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.66s
      Running unittests src\lib.rs (target\debug\deps\chainnote-4703172e5f375276.exe)
 
 running 97 tests
-test app::platform::shortcut::tests::primary_is_the_slint_control_modifier ... ok
-test app::platform::opener::tests::blocked_schemes_never_reach_the_opener ... ok
-test app::platform::opener::tests::opener_failure_is_reported ... ok
-test app::platform::opener::tests::allowed_schemes_reach_the_opener ... ok
-test app::file_service::tests::render_bytes_respects_bom_and_line_ending ... ok
 test app::file_service::tests::newline_detection_matrix ... ok
+test app::file_service::tests::render_bytes_respects_bom_and_line_ending ... ok
+test app::platform::opener::tests::blocked_schemes_never_reach_the_opener ... ok
+test app::platform::opener::tests::allowed_schemes_reach_the_opener ... ok
+test app::platform::shortcut::tests::primary_is_the_slint_control_modifier ... ok
+test core::document::tests::line_index_empty_text ... ok
 test core::document::tests::from_file_preserves_encoding_metadata ... ok
 test core::document::tests::line_index_counts_combining_marks_as_separate_columns ... ok
 test core::document::tests::line_index_counts_unicode_scalar_values ... ok
-test core::document::tests::line_index_empty_text ... ok
+test app::platform::opener::tests::opener_failure_is_reported ... ok
 test core::document::tests::line_index_handles_consecutive_and_trailing_newlines ... ok
 test core::document::tests::line_index_rejects_non_boundary_offsets ... ok
 test core::document::tests::line_index_trailing_newline_creates_empty_last_line ... ok
@@ -70,51 +70,51 @@ test core::markdown::model::tests::link_whitelist_accepts_only_safe_schemes ... 
 test core::markdown::model::tests::plain_text_concatenates_runs ... ok
 test core::markdown::model::tests::styled_markdown_escapes_literal_markup ... ok
 test core::markdown::model::tests::styled_markdown_wraps_styles_and_links ... ok
+test core::markdown::tests::block_quote_and_nested_list_keep_children ... ok
+test core::markdown::tests::all_ranges_are_char_boundaries ... ok
+test core::markdown::tests::code_blocks_keep_language_and_text ... ok
 test core::markdown::tests::empty_document_has_no_blocks ... ok
 test core::markdown::tests::heading_levels_and_ranges ... ok
 test core::markdown::tests::inline_image_becomes_literal_placeholder ... ok
-test core::markdown::tests::code_blocks_keep_language_and_text ... ok
-test core::markdown::tests::block_quote_and_nested_list_keep_children ... ok
-test core::markdown::tests::all_ranges_are_char_boundaries ... ok
 test core::markdown::tests::inline_styles_nest_and_runs_keep_source_ranges ... ok
 test core::markdown::tests::links_are_whitelisted_and_invalid_links_are_plain_text ... ok
 test core::markdown::tests::loose_list_is_not_tight ... ok
-test core::markdown::tests::malformed_markdown_does_not_panic ... ok
 test core::markdown::tests::raw_html_is_literal_text ... ok
-test core::markdown::tests::reconstruction_escapes_literal_markup ... ok
 test core::markdown::tests::setext_headings_are_h1_and_h2 ... ok
+test core::markdown::tests::reconstruction_escapes_literal_markup ... ok
+test core::markdown::tests::malformed_markdown_does_not_panic ... ok
 test core::markdown::tests::smart_punctuation_stays_disabled ... ok
 test core::markdown::tests::soft_break_is_a_visible_newline ... ok
 test core::markdown::tests::standalone_image_becomes_placeholder_block ... ok
 test core::markdown::tests::table_alignment_header_and_rows ... ok
 test core::markdown::tests::task_items_capture_checked_state ... ok
 test core::search::tests::empty_query_has_no_matches ... ok
+test app::file_service::tests::temporary_file_is_created_next_to_target_and_replaced ... ok
+test app::file_service::tests::injected_replace_failure_keeps_original_and_removes_temp ... ok
 test core::wysiwyg::tests::bold_toggle_wraps_selection_and_removes_existing_markers ... ok
 test core::wysiwyg::tests::caret_and_hit_test_round_trip_for_ascii_and_cjk ... ok
-test core::wysiwyg::tests::caret_movement_uses_graphemes_and_visual_columns ... ok
-test core::search::tests::replacement_edits_are_newest_first_and_literal ... ok
-test core::search::tests::replacement_edits_skip_identical_text ... ok
-test core::search::tests::refresh_keeps_or_advances_current_match ... ok
-test core::search::tests::session_navigation_wraps_and_respects_cursor ... ok
-test core::search::tests::multiline_needles_and_non_overlapping_matches ... ok
 test core::wysiwyg::tests::hidden_markers_map_display_columns_back_to_source ... ok
 test core::wysiwyg::tests::inline_code_and_strike_toggle ... ok
+test core::wysiwyg::tests::caret_movement_uses_graphemes_and_visual_columns ... ok
 test core::wysiwyg::tests::italic_toggle_on_bold_text_keeps_bold_markers ... ok
 test core::wysiwyg::tests::line_diff_is_minimal_and_grapheme_safe ... ok
-test app::file_service::tests::injected_replace_failure_keeps_original_and_removes_temp ... ok
-test app::file_service::tests::temporary_file_is_created_next_to_target_and_replaced ... ok
 test core::wysiwyg::tests::link_edit_wraps_selection_and_replaces_existing_link ... ok
 test core::wysiwyg::tests::link_offsets_expose_the_whitelisted_destination ... ok
 test core::wysiwyg::tests::list_continuation_preserves_marker_indent_and_numbering ... ok
-test core::search::tests::unicode_case_folding_and_offsets_are_correct ... ok
+test core::search::tests::replacement_edits_are_newest_first_and_literal ... ok
+test core::search::tests::replacement_edits_skip_identical_text ... ok
+test core::search::tests::session_navigation_wraps_and_respects_cursor ... ok
+test core::search::tests::multiline_needles_and_non_overlapping_matches ... ok
 test core::wysiwyg::tests::monospace_metrics_match_the_ui_font_assumptions ... ok
+test core::search::tests::refresh_keeps_or_advances_current_match ... ok
 test core::wysiwyg::tests::readonly_blocks_reject_edits ... ok
-test core::search::tests::literal_search_is_case_sensitive_by_default ... ok
+test core::search::tests::unicode_case_folding_and_offsets_are_correct ... ok
 test core::wysiwyg::tests::selection_geometry_spans_lines_and_skips_empty_selection ... ok
-test core::search::tests::whole_word_does_not_match_inside_words ... ok
 test core::wysiwyg::tests::rows_cover_every_source_line_and_keep_markers ... ok
-test tests::library_smoke_test ... ok
 test core::wysiwyg::tests::visible_markers_follow_the_caret_not_the_whole_line ... ok
+test tests::library_smoke_test ... ok
+test core::search::tests::literal_search_is_case_sensitive_by_default ... ok
+test core::search::tests::whole_word_does_not_match_inside_words ... ok
 test core::search::tests::cjk_whole_word_uses_unicode_word_boundaries ... ok
 test core::wysiwyg::tests::visible_rows_are_bounded ... ok
 
@@ -124,15 +124,15 @@ test result: ok. 97 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 
 running 10 tests
 test ui_bridge::preview_model::tests::code_rows_keep_language_and_text ... ok
-test ui_bridge::preview_model::tests::raw_html_is_a_literal_row ... ok
 test ui_bridge::preview_model::tests::image_rows_keep_alt_text ... ok
-test ui_bridge::preview_model::tests::list_item_with_only_a_nested_list_keeps_its_marker ... ok
-test ui_bridge::preview_model::tests::task_markers_are_read_only_text ... ok
+test ui_bridge::preview_model::tests::raw_html_is_a_literal_row ... ok
 test ui_bridge::preview_model::tests::quote_depth_is_recorded ... ok
-test ui_bridge::preview_model::tests::heading_and_paragraph_rows_keep_plain_text ... ok
 test ui_bridge::preview_model::tests::list_markers_and_nested_indent ... ok
-test ui_bridge::preview_model::tests::table_is_one_row_with_nested_rows ... ok
+test ui_bridge::preview_model::tests::heading_and_paragraph_rows_keep_plain_text ... ok
 test ui_bridge::preview_model::tests::wrapped_paragraph_height_grows_as_width_shrinks ... ok
+test ui_bridge::preview_model::tests::task_markers_are_read_only_text ... ok
+test ui_bridge::preview_model::tests::table_is_one_row_with_nested_rows ... ok
+test ui_bridge::preview_model::tests::list_item_with_only_a_nested_list_keeps_its_marker ... ok
 
 test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
@@ -141,22 +141,22 @@ test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 running 26 tests
 test opening_an_empty_search_does_not_clear_an_existing_editor_selection ... ok
 test paste_and_typing_are_separate_undo_steps ... ok
-test continuous_typing_is_one_undo_step ... ok
 test opening_a_file_and_new_document_clear_history ... ok
+test continuous_typing_is_one_undo_step ... ok
 test same_text_does_not_record_history ... ok
-test find_navigation_wraps_at_both_ends ... ok
 test clearing_the_search_query_removes_the_stale_match_selection ... ok
+test find_navigation_wraps_at_both_ends ... ok
 test clearing_query_preserves_an_unrelated_editor_selection ... ok
 test prefill_search_keeps_a_matching_selection_unchanged ... ok
-test replace_all_does_not_repeat_matches_created_by_the_replacement ... ok
 test search_matches_refresh_after_editing ... ok
 test replace_all_handles_unicode_offsets ... ok
+test replace_all_does_not_repeat_matches_created_by_the_replacement ... ok
 test replace_current_is_one_undoable_edit_and_moves_to_next_match ... ok
 test replace_all_is_a_single_undoable_transaction ... ok
-test selected_text_is_available_as_a_search_seed ... ok
 test search_seeded_from_a_selection_keeps_that_occurrence_current ... ok
-test zero_match_query_preserves_an_unrelated_editor_selection ... ok
+test selected_text_is_available_as_a_search_seed ... ok
 test search_handles_unicode_and_multiline_needles ... ok
+test zero_match_query_preserves_an_unrelated_editor_selection ... ok
 test toggling_whole_word_to_zero_matches_collapses_the_stale_selection ... ok
 test toggling_case_sensitivity_to_zero_matches_collapses_the_stale_selection ... ok
 test search_options_and_navigation_use_literal_matches ... ok
@@ -172,12 +172,12 @@ test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 
 running 20 tests
 test cursor_and_selection_status_use_unicode_scalars ... ok
-test new_controller_is_untitled_and_clean ... ok
 test editing_marks_dirty_and_same_text_does_not_bump_revision ... ok
-test mixed_line_endings_are_labeled_for_the_status_bar ... ok
-test pasted_crlf_is_normalized_to_internal_lf ... ok
-test new_document_resets_view_and_clears_errors ... ok
 test missing_file_error_keeps_current_document ... ok
+test mixed_line_endings_are_labeled_for_the_status_bar ... ok
+test new_controller_is_untitled_and_clean ... ok
+test new_document_resets_view_and_clears_errors ... ok
+test pasted_crlf_is_normalized_to_internal_lf ... ok
 test open_preserves_line_endings_and_bom_metadata ... ok
 test open_error_keeps_current_document_and_window_unchanged ... ok
 test unsaved_new_open_and_close_decisions ... ok
@@ -185,8 +185,8 @@ test save_failure_keeps_document_dirty_and_path_unchanged ... ok
 test oversized_window_is_recentred_around_the_cursor ... ok
 test rebalance_does_not_discard_a_selection ... ok
 test window_edit_is_mapped_back_without_loss_or_duplication ... ok
-test window_local_and_global_offsets_clamp ... ok
 test window_swap_keeps_a_cursor_that_is_inside_the_overlap ... ok
+test window_local_and_global_offsets_clamp ... ok
 test window_navigation_uses_overlap_and_stops_at_edges ... ok
 test save_needs_save_as_when_document_has_no_path ... ok
 test untitled_save_requires_a_path_then_save_as_clears_dirty ... ok
@@ -197,32 +197,32 @@ test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
      Running tests\file_service.rs (target\debug\deps\file_service-757d325fe72767b1.exe)
 
 running 24 tests
+test invalid_utf8_is_reported_with_byte_offset ... ok
 test reads_bom_fixture_and_strips_only_the_leading_bom ... ok
 test reads_crlf_fixture ... ok
-test invalid_utf8_is_reported_with_byte_offset ... ok
 test reads_lf_fixture ... ok
-test reads_mixed_and_lone_cr_as_lf_with_mixed_flag ... ok
 test reads_empty_no_newline_and_unicode_fixtures ... ok
+test reads_mixed_and_lone_cr_as_lf_with_mixed_flag ... ok
 test save_document_without_path_returns_no_path_and_keeps_dirty ... ok
 test missing_file_and_directory_are_typed ... ok
 test save_to_directory_fails_and_leaves_no_temporaries ... ok
 test document_state_is_unchanged_when_save_fails ... ok
 test save_document_as_failure_keeps_old_path_and_bytes ... ok
 test save_document_failure_keeps_path_and_dirty_state ... ok
-test document_and_file_service_round_trip_metadata ... ok
 test save_with_missing_parent_fails_without_creating_directories ... ok
-test unicode_file_name_keeps_path_as_os_string ... ok
+test document_and_file_service_round_trip_metadata ... ok
 test atomic_save_replaces_existing_file_without_leaving_temporaries ... ok
 test save_to_read_only_file_fails_and_keeps_original_bytes ... ok
+test unicode_file_name_keeps_path_as_os_string ... ok
+test save_document_clears_mixed_line_ending_flag ... ok
+test unicode_and_space_paths_round_trip ... ok
 test save_document_as_updates_path_only_on_success ... ok
 test save_document_writes_current_path_and_marks_clean ... ok
-test unicode_and_space_paths_round_trip ... ok
 test mixed_and_lone_cr_files_are_saved_as_lf ... ok
-test save_document_clears_mixed_line_ending_flag ... ok
 test round_trip_preserves_bytes_for_single_style_files ... ok
 test repeated_saves_do_not_leave_temporaries ... ok
 
-test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
 
      Running tests\large_file.rs (target\debug\deps\large_file-7263bd8d10a7c3ef.exe)
 
@@ -237,8 +237,8 @@ running 7 tests
 test empty_fixture_document_is_stable ... ok
 test heading_plain_text_matches_source_without_markers ... ok
 test raw_html_fixture_is_text_only ... ok
-test fixture_ranges_are_valid ... ok
 test fixtures_never_emit_unsafe_links ... ok
+test fixture_ranges_are_valid ... ok
 test styled_runs_reconstruct_into_slint_styled_text ... ok
 test fixtures_snapshot ... ok
 
@@ -278,8 +278,8 @@ test view_mode_switch_preserves_text_cursor_history_and_dirty_state ... ok
 test consecutive_typing_merges_into_one_undo ... ok
 test bold_toggle_is_one_undoable_edit_and_restores_selection ... ok
 test formatting_round_trips_through_markdown_parse ... ok
-test link_commands_insert_and_edit_links_as_one_transaction ... ok
 test formatting_toggles_existing_markers_and_rejects_readonly_blocks ... ok
+test link_commands_insert_and_edit_links_as_one_transaction ... ok
 test find_replace_does_not_edit_readonly_placeholders_in_wysiwyg ... ok
 
 test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
@@ -343,14 +343,13 @@ running 0 tests
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 ==> cargo build --release
-cargo.exe :    Compiling chainnote v0.1.0 (D:\Code\è¯­é“¾\ChainNote)
+cargo.exe :     Finished `release` profile [optimized] target(s) in 0.32s
 ËùÔÚÎ»ÖÃ D:\Code\ÓïÁ´\ChainNote\scripts\check.ps1:12 ×Ö·û: 5
 +     & cargo @Arguments 2>&1 | Out-Host
 +     ~~~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : NotSpecified: (   Compiling ch...\è¯­é“¾\ChainNote):String) [], RemoteException
+    + CategoryInfo          : NotSpecified: (    Finished `r...get(s) in 0.32s:String) [], RemoteException
     + FullyQualifiedErrorId : NativeCommandError
  
-    Finished `release` profile [optimized] target(s) in 21.10s
 ==> cargo test --release large_file
 cargo.exe :    Compiling chainnote v0.1.0 (D:\Code\è¯­é“¾\ChainNote)
 ËùÔÚÎ»ÖÃ D:\Code\ÓïÁ´\ChainNote\scripts\check.ps1:12 ×Ö·û: 5
@@ -359,7 +358,7 @@ cargo.exe :    Compiling chainnote v0.1.0 (D:\Code\è¯­é“¾\ChainNote)
     + CategoryInfo          : NotSpecified: (   Compiling ch...\è¯­é“¾\ChainNote):String) [], RemoteException
     + FullyQualifiedErrorId : NativeCommandError
  
-    Finished `release` profile [optimized] target(s) in 22.86s
+    Finished `release` profile [optimized] target(s) in 23.99s
      Running unittests src\lib.rs (target\release\deps\chainnote-6862d3abe1cdd65b.exe)
 
 running 0 tests
