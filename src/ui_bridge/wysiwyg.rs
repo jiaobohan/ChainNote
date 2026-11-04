@@ -416,7 +416,7 @@ pub(crate) fn handle_key(
             true
         }
         "\u{a}" => {
-            insert_text(ui, shared, "\n");
+            insert_newline(ui, shared);
             true
         }
         "\u{1b}" => {
@@ -900,6 +900,26 @@ fn insert_text(ui: &AppWindow, shared: &Shared, text: &str) {
     apply_range(ui, shared, range, text, cursor_after, cursor_after);
 }
 
+fn insert_newline(ui: &AppWindow, shared: &Shared) {
+    let (selection, cursor, source) = {
+        let controller = shared.controller.borrow();
+        (
+            controller.selection(),
+            controller.cursor(),
+            controller.document().text().to_owned(),
+        )
+    };
+    let range = if selection.is_empty() {
+        cursor..cursor
+    } else {
+        selection
+    };
+    let inserted =
+        wysiwyg::list_continuation(&source, range.start).unwrap_or_else(|| "\n".to_owned());
+    let cursor_after = range.start + inserted.len();
+    apply_range(ui, shared, range, &inserted, cursor_after, cursor_after);
+}
+
 fn apply_range(
     ui: &AppWindow,
     shared: &Shared,
@@ -1008,6 +1028,13 @@ fn build_row(
     };
     let geometry = layout.selection_for_row_visible(index, selection, &visible_markers);
     let task = task_state(&row.text);
+    let raw_prefix_visible = matches!(row.kind, RowKind::List | RowKind::ListItem)
+        && leading_block_marker_visible(row, &visible_markers);
+    let bullet = if raw_prefix_visible {
+        String::new()
+    } else {
+        list_bullet(&row.text, row.kind, task)
+    };
     RichRow {
         text: row.text.as_str().into(),
         spans: ModelRc::new(VecModel::from(spans)),
@@ -1022,9 +1049,10 @@ fn build_row(
         readonly: row.readonly,
         show_badge: row.readonly && (index == 0 || !layout.rows[index - 1].readonly),
         code_block: row.kind == RowKind::CodeBlock,
-        bullet: list_bullet(&row.text, row.kind, task).into(),
+        bullet: bullet.into(),
         task: task.is_some(),
         task_checked: task == Some(true),
+        show_task: task.is_some() && !raw_prefix_visible,
         sel_x1: geometry.map_or(0.0, |value| value.0),
         sel_x2: geometry.map_or(0.0, |value| value.1),
         sel_visible: geometry.is_some(),
@@ -1053,6 +1081,17 @@ fn all_marker_ranges(row: &LayoutRow) -> Vec<Range<usize>> {
         .filter(|span| span.marker)
         .map(|span| span.range.clone())
         .collect()
+}
+
+fn leading_block_marker_visible(row: &LayoutRow, visible: &[Range<usize>]) -> bool {
+    row.spans
+        .iter()
+        .find(|span| span.marker && span.range.start == 0)
+        .is_some_and(|span| {
+            visible
+                .iter()
+                .any(|range| range.start <= span.range.start && range.end >= span.range.end)
+        })
 }
 
 fn ui_spans_for_range(

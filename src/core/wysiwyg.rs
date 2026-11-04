@@ -674,10 +674,11 @@ pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usi
 
     if let Some(index) = block_prefix {
         let span = &row.spans[index];
-        if span.range.contains(&caret_local)
-            || caret_local == span.range.start
-            || caret_local == span.range.end
-        {
+        let always_visible = matches!(
+            row.kind,
+            RowKind::Heading(_) | RowKind::CodeBlock | RowKind::Rule
+        );
+        if always_visible || span.range.contains(&caret_local) || caret_local == span.range.start {
             visible.push(span.range.clone());
         }
     }
@@ -962,6 +963,103 @@ pub fn link_edit(
         cursor_after,
         anchor_after: start,
     })
+}
+
+/// Prefix inserted when Enter continues a list/task item.
+///
+/// Returns `None` for non-list lines, empty items, or a caret inside the list
+/// marker. The result starts with a newline and keeps quote prefixes,
+/// indentation, bullet character and ordered-list numbering; task items
+/// continue unchecked.
+pub fn list_continuation(source: &str, cursor: usize) -> Option<String> {
+    let cursor = clamp_to_char_boundary(source, cursor);
+    let line_start = source[..cursor].rfind('\u{a}').map_or(0, |index| index + 1);
+    let line_end = source[cursor..]
+        .find('\u{a}')
+        .map_or(source.len(), |index| cursor + index);
+    let line = source.get(line_start..line_end)?;
+    let local = cursor - line_start;
+
+    let mut position = 0usize;
+    while let Some(rest) = line.get(position..)
+        && rest.starts_with('>')
+    {
+        position += 1;
+        if line
+            .get(position..)
+            .is_some_and(|rest| rest.starts_with(' '))
+        {
+            position += 1;
+        }
+    }
+    let quote_prefix = &line[..position];
+    let rest = line.get(position..)?;
+    let indent_len = rest.len() - rest.trim_start_matches([' ', '\u{9}']).len();
+    let indent = &rest[..indent_len];
+    position += indent_len;
+
+    let marker = parse_list_marker(line.get(position..)?)?;
+    let content_start = position + marker.marker_len;
+    if local < content_start {
+        return None;
+    }
+    if line.get(content_start..)?.trim().is_empty() {
+        return None;
+    }
+    Some(format!("\u{a}{quote_prefix}{indent}{}", marker.next_marker))
+}
+
+struct ListMarker {
+    marker_len: usize,
+    next_marker: String,
+}
+
+fn parse_list_marker(rest: &str) -> Option<ListMarker> {
+    for bullet in ['-', '*', '+'] {
+        if let Some(after) = rest.strip_prefix(bullet)
+            && let Some(after_space) = after.strip_prefix(' ')
+        {
+            let task = if after_space.starts_with("[ ]") {
+                true
+            } else {
+                after_space.starts_with("[x]") || after_space.starts_with("[X]")
+            };
+            if task {
+                let mut marker_len = 5;
+                if after_space
+                    .get(3..)
+                    .is_some_and(|rest| rest.starts_with(' '))
+                {
+                    marker_len += 1;
+                }
+                return Some(ListMarker {
+                    marker_len,
+                    next_marker: format!("{bullet} [ ] "),
+                });
+            }
+            return Some(ListMarker {
+                marker_len: 2,
+                next_marker: format!("{bullet} "),
+            });
+        }
+    }
+
+    let digits_len = rest
+        .chars()
+        .take_while(|character| character.is_ascii_digit())
+        .count();
+    if digits_len > 0 {
+        let number = rest.get(..digits_len)?.parse::<u64>().ok()?;
+        let after = rest.get(digits_len..)?;
+        if after.starts_with(". ") || after.starts_with(") ") {
+            let delimiter = after.chars().next()?;
+            return Some(ListMarker {
+                marker_len: digits_len + 2,
+                next_marker: format!("{}{delimiter} ", number.saturating_add(1)),
+            });
+        }
+    }
+    None
 }
 
 /// Minimal changed range between two versions of one source line.
@@ -1664,7 +1762,9 @@ mod tests {
                 .any(|range| range.start == 0)
         );
         let middle = source.find('题').unwrap();
-        assert!(visible_markers_for_caret(row, middle).is_empty());
+        let visible = visible_markers_for_caret(row, middle);
+        assert!(visible.iter().any(|range| range.start == 0));
+        assert_eq!(visible.len(), 1);
 
         let bold = source.find('粗').unwrap();
         let visible = visible_markers_for_caret(row, bold);
@@ -1674,7 +1774,18 @@ mod tests {
                 .iter()
                 .any(|range| range.start == bold + "粗体".len())
         );
-        assert!(!visible.iter().any(|range| range.start == 0));
+        assert!(visible.iter().any(|range| range.start == 0));
+
+        let task = "- [ ] todo";
+        let task_layout = WysiwygLayout::build(task, &markdown::parse(task));
+        let task_row = &task_layout.rows[0];
+        assert!(
+            visible_markers_for_caret(task_row, 0)
+                .iter()
+                .any(|range| range.start == 0)
+        );
+        let task_content = task.find("todo").unwrap();
+        assert!(visible_markers_for_caret(task_row, task_content).is_empty());
 
         let strike = "~~删除线~~、后续";
         let strike_layout = WysiwygLayout::build(strike, &markdown::parse(strike));
@@ -1707,6 +1818,37 @@ mod tests {
             .selection_for_row_with_markers(0, &(b..b + 1), true)
             .unwrap();
         assert!((x2 - x1 - row.char_width()).abs() < 0.01);
+    }
+
+    #[test]
+    fn list_continuation_preserves_marker_indent_and_numbering() {
+        assert_eq!(
+            list_continuation("- item", "- item".len()).as_deref(),
+            Some("\u{a}- ")
+        );
+        assert_eq!(
+            list_continuation("  * item", "  * item".len()).as_deref(),
+            Some("\u{a}  * ")
+        );
+        assert_eq!(
+            list_continuation("1. item", "1. item".len()).as_deref(),
+            Some("\u{a}2. ")
+        );
+        assert_eq!(
+            list_continuation("1) item", "1) item".len()).as_deref(),
+            Some("\u{a}2) ")
+        );
+        assert_eq!(
+            list_continuation("- [x] done", "- [x] done".len()).as_deref(),
+            Some("\u{a}- [ ] ")
+        );
+        assert_eq!(
+            list_continuation("> - item", "> - item".len()).as_deref(),
+            Some("\u{a}> - ")
+        );
+        assert_eq!(list_continuation("- abc", 4).as_deref(), Some("\u{a}- "));
+        assert!(list_continuation("plain", 5).is_none());
+        assert!(list_continuation("- ", 2).is_none());
     }
 
     #[test]

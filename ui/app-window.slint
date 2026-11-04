@@ -63,6 +63,7 @@ export struct RichRow {
     bullet: string,
     task: bool,
     task-checked: bool,
+    show-task: bool,
     sel-x1: length,
     sel-x2: length,
     sel-visible: bool,
@@ -962,7 +963,7 @@ export component AppWindow inherits Window {
                             vertical-alignment: center;
                         }
 
-                        if row.task : Rectangle {
+                        if row.show-task : Rectangle {
                             x: max(2px, row.indent - 16px);
                             y: (parent.height - 12px) / 2;
                             width: 12px;
