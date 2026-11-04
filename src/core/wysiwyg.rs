@@ -372,8 +372,14 @@ impl WysiwygLayout {
                 context.kind
             };
             let (font_size, line_height) = row_metrics(kind);
-            let quote_depth = context.quote;
-            let list_depth = context.list;
+            // A blank separator line is not rendered with list/quote
+            // indentation. This lets Backspace remove an empty list marker and
+            // leave a true left-margin blank line instead of an indented ghost.
+            let (quote_depth, list_depth) = if kind == RowKind::Blank {
+                (0, 0)
+            } else {
+                (context.quote, context.list)
+            };
             let content_x =
                 PADDING_X + quote_depth as f32 * QUOTE_INDENT + list_depth as f32 * LIST_INDENT;
             let spans = style_line(&text, kind, context.readonly, start, &inline_runs);
@@ -979,10 +985,53 @@ pub fn list_continuation(source: &str, cursor: usize) -> Option<String> {
         .map_or(source.len(), |index| cursor + index);
     let line = source.get(line_start..line_end)?;
     let local = cursor - line_start;
+    let prefix = parse_list_prefix(line)?;
+    if local < prefix.content_start {
+        return None;
+    }
+    if line.get(prefix.content_start..)?.trim().is_empty() {
+        return None;
+    }
+    Some(format!(
+        "\u{a}{}{}{}",
+        &line[..prefix.quote_end],
+        &line[prefix.quote_end..prefix.marker_start],
+        prefix.next_marker
+    ))
+}
 
+/// Range to remove when Backspace is pressed at the start of list content.
+///
+/// The quote prefix is kept (`> - item` becomes `> `), while indentation and
+/// the list/task marker are removed. This makes one Backspace exit an empty
+/// new list item instead of deleting the hidden marker one byte at a time.
+pub fn list_prefix_removal(source: &str, cursor: usize) -> Option<Range<usize>> {
+    let cursor = clamp_to_char_boundary(source, cursor);
+    let line_start = source[..cursor].rfind('\u{a}').map_or(0, |index| index + 1);
+    let line_end = source[cursor..]
+        .find('\u{a}')
+        .map_or(source.len(), |index| cursor + index);
+    let line = source.get(line_start..line_end)?;
+    let local = cursor - line_start;
+    let prefix = parse_list_prefix(line)?;
+    if local != prefix.content_start {
+        return None;
+    }
+    Some(line_start + prefix.quote_end..line_start + prefix.content_start)
+}
+
+struct ListPrefix {
+    quote_end: usize,
+    marker_start: usize,
+    content_start: usize,
+    next_marker: String,
+}
+
+fn parse_list_prefix(line: &str) -> Option<ListPrefix> {
     let mut position = 0usize;
-    while let Some(rest) = line.get(position..)
-        && rest.starts_with('>')
+    while line
+        .get(position..)
+        .is_some_and(|rest| rest.starts_with('>'))
     {
         position += 1;
         if line
@@ -992,21 +1041,18 @@ pub fn list_continuation(source: &str, cursor: usize) -> Option<String> {
             position += 1;
         }
     }
-    let quote_prefix = &line[..position];
+    let quote_end = position;
     let rest = line.get(position..)?;
     let indent_len = rest.len() - rest.trim_start_matches([' ', '\u{9}']).len();
-    let indent = &rest[..indent_len];
-    position += indent_len;
-
-    let marker = parse_list_marker(line.get(position..)?)?;
-    let content_start = position + marker.marker_len;
-    if local < content_start {
-        return None;
-    }
-    if line.get(content_start..)?.trim().is_empty() {
-        return None;
-    }
-    Some(format!("\u{a}{quote_prefix}{indent}{}", marker.next_marker))
+    let marker_start = position + indent_len;
+    let marker = parse_list_marker(line.get(marker_start..)?)?;
+    let content_start = marker_start + marker.marker_len;
+    Some(ListPrefix {
+        quote_end,
+        marker_start,
+        content_start,
+        next_marker: marker.next_marker,
+    })
 }
 
 struct ListMarker {
@@ -1849,6 +1895,12 @@ mod tests {
         assert_eq!(list_continuation("- abc", 4).as_deref(), Some("\u{a}- "));
         assert!(list_continuation("plain", 5).is_none());
         assert!(list_continuation("- ", 2).is_none());
+
+        assert_eq!(list_prefix_removal("- item", 2), Some(0..2));
+        assert_eq!(list_prefix_removal("- [ ] ", 6), Some(0..6));
+        assert_eq!(list_prefix_removal("> - item", 4), Some(2..4));
+        assert!(list_prefix_removal("- item", 0).is_none());
+        assert!(list_prefix_removal("plain", 1).is_none());
     }
 
     #[test]

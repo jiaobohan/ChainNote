@@ -990,7 +990,8 @@ export component AppWindow inherits Window {
                             background: #d0d7de;
                         }
 
-                        if index == root.caret-row : HorizontalLayout {
+                        if index == root.caret-row
+                            && (hidden.preedit-text != "" || root.preedit-preview != "") : HorizontalLayout {
                             x: row.indent;
                             y: 0px;
                             width: parent.width - row.indent;
@@ -1011,7 +1012,7 @@ export component AppWindow inherits Window {
                                 vertical-stretch: 0;
                             }
 
-                            if hidden.preedit-text != "" || root.preedit-preview != "" : Rectangle {
+                            Rectangle {
                                 y: 0px;
                                 width: max(8px, preedit-text.preferred-width + 8px);
                                 height: parent.height;
@@ -1035,6 +1036,30 @@ export component AppWindow inherits Window {
                             }
 
                             for span in row.suffix-spans : Text {
+                                text: span.text;
+                                font-family: "Cascadia Mono";
+                                font-size: row.font-size;
+                                font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
+                                font-italic: span.italic;
+                                color: span.marker ? #9aa4b2 : (span.link ? #0969da : (span.code ? #953800 : (span.strike ? #6e7781 : #24292f)));
+                                wrap: TextWrap.no-wrap;
+                                vertical-alignment: center;
+                                horizontal-stretch: 0;
+                                vertical-stretch: 0;
+                            }
+                        }
+
+                        if index == root.caret-row
+                            && hidden.preedit-text == ""
+                            && root.preedit-preview == "" : HorizontalLayout {
+                            x: row.indent;
+                            y: 0px;
+                            width: parent.width - row.indent;
+                            height: parent.height;
+                            spacing: 0px;
+                            alignment: start;
+
+                            for span in row.spans : Text {
                                 text: span.text;
                                 font-family: "Cascadia Mono";
                                 font-size: row.font-size;

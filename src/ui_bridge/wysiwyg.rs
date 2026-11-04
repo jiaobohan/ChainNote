@@ -843,6 +843,13 @@ fn delete_backward(ui: &AppWindow, shared: &Shared) {
             controller.document().text().to_owned(),
         )
     };
+    if selection.is_empty()
+        && let Some(range) = wysiwyg::list_prefix_removal(&source, cursor)
+    {
+        let cursor_after = range.start;
+        apply_range(ui, shared, range, "", cursor_after, cursor_after);
+        return;
+    }
     let range = if selection.is_empty() {
         if cursor == 0 {
             return;
