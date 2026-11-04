@@ -655,16 +655,96 @@ pub enum CaretMotion {
 /// back to source, while still making `#`, `**`, link brackets, list/quote
 /// prefixes and code fences editable when the caret reaches them.
 pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usize>> {
-    row.spans
+    let block_prefix = if matches!(
+        row.kind,
+        RowKind::Heading(_)
+            | RowKind::List
+            | RowKind::ListItem
+            | RowKind::BlockQuote
+            | RowKind::CodeBlock
+            | RowKind::Rule
+    ) {
+        row.spans
+            .iter()
+            .position(|span| span.marker && span.range.start == 0)
+    } else {
+        None
+    };
+    let mut visible = Vec::new();
+
+    if let Some(index) = block_prefix {
+        let span = &row.spans[index];
+        if span.range.contains(&caret_local)
+            || caret_local == span.range.start
+            || caret_local == span.range.end
+        {
+            visible.push(span.range.clone());
+        }
+    }
+
+    if let Some(index) = row
+        .spans
         .iter()
-        .filter(|span| {
-            span.marker
-                && (span.range.contains(&caret_local)
-                    || caret_local == span.range.start
-                    || caret_local == span.range.end)
-        })
-        .map(|span| span.range.clone())
-        .collect()
+        .position(|span| span.range.start <= caret_local && caret_local <= span.range.end)
+    {
+        let span = &row.spans[index];
+        if !span.marker {
+            add_style_marker_pair(row, index, &mut visible);
+        } else if Some(index) != block_prefix {
+            if index + 1 < row.spans.len() && !row.spans[index + 1].marker {
+                add_style_marker_pair(row, index + 1, &mut visible);
+            }
+            if index > 0 && !row.spans[index - 1].marker {
+                add_style_marker_pair(row, index - 1, &mut visible);
+            }
+            if visible.is_empty() {
+                visible.push(span.range.clone());
+            }
+        }
+    }
+
+    visible.sort_by(|left, right| left.start.cmp(&right.start).then(left.end.cmp(&right.end)));
+    visible.dedup();
+    visible
+}
+
+/// Reveal the complete marker groups before/after a styled text run.
+///
+/// `~~删除线~~` therefore shows both `~~` whether the caret is on the opening
+/// marker, inside the CJK text, or on the closing marker.
+fn add_style_marker_pair(row: &Row, text_index: usize, visible: &mut Vec<Range<usize>>) {
+    let Some(text) = row.spans.get(text_index) else {
+        return;
+    };
+    if text.marker || !(text.bold || text.italic || text.strikethrough || text.code || text.link) {
+        return;
+    }
+
+    let mut before = text_index;
+    while before > 0 && row.spans[before - 1].marker {
+        before -= 1;
+        visible.push(row.spans[before].range.clone());
+        if before > 0
+            && row.spans[before - 1].marker
+            && row.spans[before - 1].range.end == row.spans[before].range.start
+        {
+            continue;
+        }
+        break;
+    }
+
+    let mut after = text_index + 1;
+    while after < row.spans.len() && row.spans[after].marker {
+        visible.push(row.spans[after].range.clone());
+        if after + 1 < row.spans.len()
+            && row.spans[after + 1].marker
+            && row.spans[after].range.end == row.spans[after + 1].range.start
+        {
+            after += 1;
+            continue;
+        }
+        break;
+    }
 }
 
 /// Inline styles that W1 can create/toggle with a toolbar button or shortcut.
@@ -1173,7 +1253,7 @@ fn style_line(
             },
             |run| StyleSpan {
                 range: 0..0,
-                bold: run.bold || matches!(kind, RowKind::Heading(_)),
+                bold: run.bold,
                 italic: run.italic,
                 strikethrough: run.strikethrough,
                 code: run.code,
@@ -1406,7 +1486,7 @@ mod tests {
         assert_eq!(layout.rows[0].text, "# 标题");
         assert_eq!(layout.rows[0].kind, RowKind::Heading(1));
         assert!(layout.rows[0].spans.iter().any(|span| span.marker));
-        assert!(layout.rows[0].spans.iter().any(|span| span.bold));
+        assert!(!layout.rows[0].spans.iter().any(|span| span.bold));
         assert!(
             layout
                 .rows
@@ -1589,12 +1669,28 @@ mod tests {
         let bold = source.find('粗').unwrap();
         let visible = visible_markers_for_caret(row, bold);
         assert!(visible.iter().any(|range| range.end == bold));
+        assert!(
+            visible
+                .iter()
+                .any(|range| range.start == bold + "粗体".len())
+        );
         assert!(!visible.iter().any(|range| range.start == 0));
 
-        let bold_end = bold + "粗体".len();
-        let visible = visible_markers_for_caret(row, bold_end);
-        assert!(visible.iter().any(|range| range.start == bold_end));
-        assert!(!visible.iter().any(|range| range.start == 0));
+        let strike = "~~删除线~~、后续";
+        let strike_layout = WysiwygLayout::build(strike, &markdown::parse(strike));
+        let strike_row = &strike_layout.rows[0];
+        let strike_end = strike.find('、').unwrap();
+        for caret in [0, 1, 2, 5, strike_end - 1, strike_end] {
+            let visible = visible_markers_for_caret(strike_row, caret);
+            assert!(
+                visible.iter().any(|range| range.start == 0),
+                "opening marker for caret {caret}: {visible:?}"
+            );
+            assert!(
+                visible.iter().any(|range| range.end == strike_end),
+                "closing marker for caret {caret}: {visible:?}"
+            );
+        }
     }
 
     #[test]

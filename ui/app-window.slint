@@ -1001,7 +1001,7 @@ export component AppWindow inherits Window {
                                 text: span.text;
                                 font-family: "Cascadia Mono";
                                 font-size: row.font-size;
-                                font-weight: span.bold ? 700 : 400;
+                                font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
                                 font-italic: span.italic;
                                 color: span.marker ? #9aa4b2 : (span.link ? #0969da : (span.code ? #953800 : (span.strike ? #6e7781 : #24292f)));
                                 wrap: TextWrap.no-wrap;
@@ -1037,7 +1037,7 @@ export component AppWindow inherits Window {
                                 text: span.text;
                                 font-family: "Cascadia Mono";
                                 font-size: row.font-size;
-                                font-weight: span.bold ? 700 : 400;
+                                font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
                                 font-italic: span.italic;
                                 color: span.marker ? #9aa4b2 : (span.link ? #0969da : (span.code ? #953800 : (span.strike ? #6e7781 : #24292f)));
                                 wrap: TextWrap.no-wrap;
@@ -1059,7 +1059,7 @@ export component AppWindow inherits Window {
                                 text: span.text;
                                 font-family: "Cascadia Mono";
                                 font-size: row.font-size;
-                                font-weight: span.bold ? 700 : 400;
+                                font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
                                 font-italic: span.italic;
                                 color: span.marker ? #9aa4b2 : (span.link ? #0969da : (span.code ? #953800 : (span.strike ? #6e7781 : #24292f)));
                                 wrap: TextWrap.no-wrap;
