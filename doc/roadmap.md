@@ -166,7 +166,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 - 2026-11-04：**W1 WYSIWYG MVP 实现完成，进入待验收**。主应用新增每页
   `Wysiwyg`/`Source` 切换、光标附近标记显示、其余隐藏、格式化与链接事务、
   表格/图片/HTML 只读占位、隐藏 IME 输入桥、查找/替换与撤销/剪贴板集成；
-  新增 `tests/wysiwyg_editing.rs`，1 MB GUI 重建 p95 约 29.3 ms、内存约 104 MB。
+  新增 `tests/wysiwyg_editing.rs`，1 MB GUI 重建 p95 约 30.9 ms、内存约 103 MB。
   自动化门禁和 Windows GUI 冒烟通过；真实微软拼音手工复核待项目所有者确认。
   证据见 `doc/evidence/W1/`。
 - 2026-11-03：**M5.5 WYSIWYG 原型完成并验收通过**。新增 `core::wysiwyg`

@@ -43,6 +43,8 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 | [`markers-close.png`](markers-close.png) | 光标在 `~~删除线~~` 最右侧（结尾 `~~`）时显示完整一对标记 |
 | [`caret-same-line.png`](caret-same-line.png) | 同一行内连续点击两次，光标跟随到第二次点击位置 |
 | [`caret-stability.txt`](caret-stability.txt) | 同一标题内 4 个点击位置的字列稳定探针（修复前后对比） |
+| [`title-select-all.png`](title-select-all.png) | 标题整行选中时末尾 `k` 完整高亮 |
+| [`title-caret.png`](title-caret.png) | 点击 `Markdown` 附近，光标落在字符边界而非字母内部 |
 | [`heading-click.png`](heading-click.png) | 点击标题文字内部时仍显示 `#` 前缀 |
 | [`list-enter.png`](list-enter.png) | 无序列表项末尾回车，新行保留相同缩进/项目符号 |
 | [`task-enter.png`](task-enter.png) | 任务项末尾回车，新行生成对齐的只读复选框 |
@@ -88,7 +90,7 @@ cargo test --release --test wysiwyg_performance -- --ignored --nocapture
   - 连续输入合并为一次撤销；
   - 查找/替换不修改 Wysiwyg 只读占位；
 - 既有 `wysiwyg_roundtrip` 5 项继续覆盖表格/HTML/图片字节保留与保存→重开；
-- 1 MB GUI 重建 p95 约 29.3 ms，内存约 104 MB（见 `performance.txt`）。
+- 1 MB GUI 重建 p95 约 30.9 ms，内存约 103 MB（见 `performance.txt`）。
 
 ## 4. 手工冒烟结果（Windows）
 
@@ -159,6 +161,19 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
 - **空白行缩进**：空白分隔行不再继承列表/引用缩进，因此退出列表后光标回到
   左边距，而不是留在列表缩进位置。
 
+## 4.5 字宽标定与选择/光标对齐（2026-11-04）
+
+- **现象**：标题整行选中时末尾 `k` 背景缺失；点击 `Markdown` 附近时光标落在
+  字母内部。
+- **根因**：Slint 在 Windows 上实际把 Cascadia Mono 28 px 的字宽栅格化为
+  约 16.33 px（7/12 em），而布局仍使用标称 16.0 px（4/7 em）。标题 31 个字符
+  累计误差约 10 px，导致选区终点和光标 x 偏移。
+- **修复**：`CHAR_WIDTH_RATIO` 从 4/7 调整为 **7/12**；CJK/emoji 的 cell 数
+  同步从 1.75 调整为 **12/7**，保持 CJK 约 1 em。
+- **验证**：`title-select-all.png` 末尾 `k` 完整高亮；`title-caret.png` 光标
+  落在 `Markdown`/`kitchen` 字符边界。Windows 上以实测字宽为准，其他平台字体
+  度量留到 M9。
+
 ## 5. 已知限制
 
 - 语法标记采用 **光标附近显示、其余隐藏** 策略：标题/列表/引用前缀只在光标
@@ -193,6 +208,6 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
 | W1-AC7 | 通过（自动化） | `wysiwyg_roundtrip` + 格式化/链接事务测试 |
 | W1-AC8 | 通过（截图） | `readonly.png`、`source-bottom.png` |
 | W1-AC9 | 通过（截图） | `find-wysiwyg.png`、`find-source.png` |
-| W1-AC10 | 通过（基准） | p95 29.3 ms、WS 103.5 MB；`performance.txt` |
+| W1-AC10 | 通过（基准） | p95 30.9 ms、WS 102.9 MB；`performance.txt` |
 | W1-AC11 | 通过 | `quality-gate.txt` |
 | W1-AC12 | 部分通过 | Windows GUI 冒烟通过；真实 IME 待复核 |

@@ -115,7 +115,7 @@ W1 在主应用落地了 ADR-0006：
 - 格式化（粗体/斜体/删除线/行内代码）与链接插入/编辑走 `replace_source_range`，
   一次撤销可恢复；
 - 查找/替换、撤销/重做、保存/未保存保护继续复用 M3–M5 控制器；
-- Wysiwyg 使用 `Cascadia Mono`（ASCII 0.571 em、CJK/emoji 由系统字体回退）；
+- Wysiwyg 使用 `Cascadia Mono`（Windows 实测 ASCII 7/12 em、CJK/emoji 由系统字体回退，cell 12/7）；
   M5.5 的 `NSimSun` 在大字号标题上会出现拉丁字形异常，W1 已替换；
 - 证据见 `doc/evidence/W1/`，真实微软拼音回归复核仍待项目所有者确认。
 
