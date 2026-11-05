@@ -70,6 +70,15 @@ export struct RichRow {
     source-start: int,
 }
 
+// M7 outline entry. Source ranges stay in Rust; the UI only displays level/text.
+export struct OutlineEntry {
+    level: int,
+    text: string,
+    source-index: int,
+    has-children: bool,
+    collapsed: bool,
+}
+
 export component AppWindow inherits Window {
     title: root.window-title;
     preferred-width: 1200px;
@@ -84,6 +93,7 @@ export component AppWindow inherits Window {
     in-out property <string> status-position: "Ln 1, Col 1";
     in-out property <string> status-selection: "Sel 0";
     in-out property <string> status-chars: "0 chars";
+    in-out property <string> status-words: "0 词 · 约 0 分钟";
     in-out property <string> status-encoding: "UTF-8";
     in-out property <string> status-line-ending: "LF";
     in-out property <string> status-dirty: "已保存";
@@ -104,6 +114,8 @@ export component AppWindow inherits Window {
     in-out property <bool> search-case-sensitive: true;
     in-out property <bool> search-whole-word: false;
     in-out property <length> caret-y: 0px;
+    in-out property <length> caret-row-top: 0px;
+    in-out property <bool> suppress-caret-scroll: false;
     in-out property <bool> unsaved-visible: false;
     in-out property <string> unsaved-action: "";
 
@@ -131,6 +143,10 @@ export component AppWindow inherits Window {
     in-out property <bool> link-edit-visible: false;
     in-out property <string> link-edit-text;
     in-out property <string> link-edit-url;
+    in-out property <[OutlineEntry]> outline-items;
+    in-out property <int> outline-active-index: -1;
+    in-out property <bool> outline-visible: false;
+    in-out property <length> outline-width: 220px;
 
     in-out property <[PreviewRow]> preview-rows;
     in-out property <bool> preview-visible: false;
@@ -141,6 +157,8 @@ export component AppWindow inherits Window {
     in-out property <length> preview-scroll-y <=> preview-view.content-y;
     out property <length> preview-content-width: preview-view.visible-width;
     out property <length> editor-width: root.editor-pane-width();
+    out property <length> editor-content-height: editor-view.content-height;
+    out property <length> editor-scroll-y: editor-view.content-y;
 
     out property <int> editor-cursor: editor.cursor-position-byte-offset;
     out property <int> editor-anchor: editor.anchor-position-byte-offset;
@@ -179,6 +197,9 @@ export component AppWindow inherits Window {
     // W1 rich-text callbacks.
     callback mode-toggled();
     callback format-requested(string);
+    callback block-format-requested(string);
+    callback outline-item-clicked(int);
+    callback outline-toggle-child(int);
     callback link-edit-requested();
     callback link-edit-confirm();
     callback link-edit-cancel();
@@ -191,6 +212,7 @@ export component AppWindow inherits Window {
     callback sync-hidden(string, int, int, bool, length, length, length, length);
     callback focus-hidden();
     callback focus-link-edit();
+    callback focus-link-text();
     callback ensure-caret-visible(length, length);
     callback reset-wysiwyg-scroll();
 
@@ -207,6 +229,7 @@ export component AppWindow inherits Window {
     callback scroll-top();
     callback scroll-bottom();
     callback scroll-to-caret();
+    callback scroll-wysiwyg-to(length);
     callback previous-window-requested();
     callback next-window-requested();
 
@@ -328,6 +351,114 @@ export component AppWindow inherits Window {
                     font-size: 11px;
                     vertical-alignment: center;
                     overflow: elide;
+                }
+            }
+        }
+
+        // M7 block formatting row. It stays available in both Wysiwyg and
+        // Source mode; the bridge applies one undoable transaction.
+        Rectangle {
+            height: 34px;
+            background: #f6f8fa;
+            border-color: #d0d7de;
+            border-width: 1px;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 4px;
+                alignment: start;
+
+                Button {
+                    text: root.outline-visible ? "Hide outline" : "Outline";
+                    width: 86px;
+                    height: 24px;
+                    clicked => { root.outline-visible = !root.outline-visible; }
+                }
+
+                Rectangle {
+                    width: 1px;
+                    height: 20px;
+                    background: #d0d7de;
+                }
+
+                Button {
+                    text: "H1";
+                    width: 30px;
+                    height: 24px;
+                    clicked => { root.block-format-requested("h1"); }
+                }
+                Button {
+                    text: "H2";
+                    width: 30px;
+                    height: 24px;
+                    clicked => { root.block-format-requested("h2"); }
+                }
+                Button {
+                    text: "H3";
+                    width: 30px;
+                    height: 24px;
+                    clicked => { root.block-format-requested("h3"); }
+                }
+                Button {
+                    text: "H4";
+                    width: 30px;
+                    height: 24px;
+                    clicked => { root.block-format-requested("h4"); }
+                }
+                Button {
+                    text: "H5";
+                    width: 30px;
+                    height: 24px;
+                    clicked => { root.block-format-requested("h5"); }
+                }
+                Button {
+                    text: "H6";
+                    width: 30px;
+                    height: 24px;
+                    clicked => { root.block-format-requested("h6"); }
+                }
+
+                Rectangle {
+                    width: 1px;
+                    height: 20px;
+                    background: #d0d7de;
+                }
+
+                Button {
+                    text: "•";
+                    width: 30px;
+                    height: 24px;
+                    clicked => { root.block-format-requested("ul"); }
+                }
+                Button {
+                    text: "1.";
+                    width: 34px;
+                    height: 24px;
+                    clicked => { root.block-format-requested("ol"); }
+                }
+                Button {
+                    text: "☑";
+                    width: 30px;
+                    height: 24px;
+                    clicked => { root.block-format-requested("task"); }
+                }
+                Button {
+                    text: ">";
+                    width: 30px;
+                    height: 24px;
+                    clicked => { root.block-format-requested("quote"); }
+                }
+                Button {
+                    text: "Fence";
+                    width: 54px;
+                    height: 24px;
+                    clicked => { root.block-format-requested("fence"); }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: transparent;
                 }
             }
         }
@@ -543,10 +674,128 @@ export component AppWindow inherits Window {
             vertical-stretch: 1;
             background: #f2f2f2;
 
-            editor-pane := Rectangle {
-                x: 0;
+            // M7 collapsible outline. Clicking an entry only moves the
+            // caret; it never edits the document or creates history.
+            // The outline lives on the right; the left content edge stays free
+            // for the future project-structure pane.
+            outline-pane := Rectangle {
+                x: root.width - root.outline-width;
                 y: 0;
-                width: root.editor-pane-width();
+                width: root.outline-visible ? root.outline-width : 0px;
+                height: parent.height;
+                visible: root.outline-visible;
+                background: #fbfcfd;
+                border-color: #d0d7de;
+                border-width: 1px;
+                clip: true;
+
+                VerticalLayout {
+                    Rectangle {
+                        height: 30px;
+                        background: #f6f8fa;
+
+                        Text {
+                            x: 10px;
+                            text: "大纲";
+                            color: #57606a;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if root.outline-items.length == 0 : Rectangle {
+                        height: 56px;
+                        background: transparent;
+
+                        Text {
+                            x: 12px;
+                            y: 12px;
+                            width: max(20px, parent.width - 24px);
+                            text: "当前文档没有标题";
+                            color: #8c959f;
+                            font-size: 12px;
+                            horizontal-alignment: left;
+                            vertical-alignment: top;
+                            wrap: TextWrap.word-wrap;
+                        }
+                    }
+
+                    outline-view := ListView {
+                        vertical-stretch: 1;
+                        for entry in root.outline-items : Rectangle {
+                            height: 28px;
+                            background: entry.source-index == root.outline-active-index ? #dbeafe : transparent;
+
+                            if entry.has-children : Text {
+                                x: 8px + (entry.level - 1) * 12px;
+                                width: 16px;
+                                height: parent.height;
+                                text: entry.collapsed ? "+" : "−";
+                                color: #57606a;
+                                font-size: 13px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                x: 26px + (entry.level - 1) * 12px;
+                                width: max(20px, outline-view.visible-width - self.x - 8px);
+                                text: entry.text;
+                                color: entry.source-index == root.outline-active-index ? #0958a8 : #24292f;
+                                font-size: 12px;
+                                font-weight: entry.level <= 2 ? 600 : 400;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                wrap: TextWrap.no-wrap;
+                            }
+
+                            if entry.has-children : TouchArea {
+                                x: 8px + (entry.level - 1) * 12px;
+                                width: 16px;
+                                height: parent.height;
+                                clicked => { root.outline-toggle-child(entry.source-index); }
+                            }
+
+                            TouchArea {
+                                x: 26px + (entry.level - 1) * 12px;
+                                width: max(20px, parent.width - self.x);
+                                height: parent.height;
+                                clicked => { root.outline-item-clicked(entry.source-index); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            outline-drag := Rectangle {
+                x: outline-pane.x - 5px;
+                y: 0;
+                width: 5px;
+                height: parent.height;
+                visible: root.outline-visible;
+                background: outline-drag-area.has-hover ? #b6d7ff : #eaeef2;
+
+                outline-drag-area := TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    moved => {
+                        root.outline-width = clamp(
+                            root.width - (self.absolute-position.x + self.mouse-x),
+                            180px,
+                            max(180px, root.width - 420px)
+                        );
+                    }
+                    double-clicked => {
+                        root.outline-width = 220px;
+                    }
+                }
+            }
+
+            editor-pane := Rectangle {
+                x: 0px;
+                y: 0;
+                width: max(0px, root.editor-pane-width() - (root.outline-visible ? root.outline-width + 5px : 0px));
                 height: parent.height;
                 visible: root.source-mode;
                 background: #ffffff;
@@ -615,7 +864,7 @@ export component AppWindow inherits Window {
             }
 
             split-handle := Rectangle {
-                x: editor-pane.width;
+                x: editor-pane.x + editor-pane.width;
                 y: 0;
                 width: 6px;
                 height: parent.height;
@@ -870,17 +1119,22 @@ export component AppWindow inherits Window {
             // the list only instantiates visible rows, while a hidden native
             // TextInput handles IME composition for the current line.
             wysiwyg-pane := Rectangle {
-                x: 0;
+                x: 0px;
                 y: 0;
-                width: parent.width;
+                width: max(0px, parent.width - (root.outline-visible ? root.outline-width + 5px : 0px));
                 height: parent.height;
                 visible: !root.source-mode;
                 background: #ffffff;
                 clip: true;
 
                 hidden := TextInput {
-                    x: root.caret-x - root.hidden-offset;
-                    y: root.caret-y + editor-view.content-y;
+                    // Keep the hidden IME bridge inside the clipped pane. If it
+                    // is fully clipped, Slint treats it as invisible and drops
+                    // keyboard focus on the next key press; a few pixels of
+                    // drift at the end of a variable-height ListView must not
+                    // make arrows/Enter stop working.
+                    x: clamp(root.caret-x - root.hidden-offset, 0px, max(0px, parent.width - root.hidden-width));
+                    y: clamp(root.caret-y + editor-view.content-y, 0px, max(0px, editor-view.height - root.hidden-height));
                     width: max(2px, root.hidden-width);
                     height: max(2px, root.hidden-height);
                     opacity: 0;
@@ -1183,6 +1437,12 @@ export component AppWindow inherits Window {
                     vertical-alignment: center;
                 }
                 Text {
+                    text: root.status-words;
+                    color: #555555;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                Text {
                     text: root.status-encoding;
                     color: #555555;
                     font-size: 11px;
@@ -1461,10 +1721,14 @@ export component AppWindow inherits Window {
     focus-link-edit => {
         link-url-input.focus();
     }
+    focus-link-text => {
+        link-text-input.focus();
+        link-text-input.select-all();
+    }
     ensure-caret-visible(y, h) => {
-        if (!root.source-mode && editor-view.height > 1px) {
+        if (!root.source-mode && !root.suppress-caret-scroll && editor-view.height > 1px) {
             if (y + editor-view.content-y < 0px) {
-                editor-view.content-y = 0px - y;
+                editor-view.content-y = min(0px, 0px - root.caret-row-top);
             } else if (y + h + editor-view.content-y > editor-view.height) {
                 editor-view.content-y = editor-view.height - y - h;
             }
@@ -1510,6 +1774,12 @@ export component AppWindow inherits Window {
         } else {
             editor-view.content-y = min(0px, editor-view.visible-height - editor-view.content-height);
         }
+    }
+    scroll-wysiwyg-to(y) => {
+        // Clamp to the real scroll range; aligning a heading near the end at
+        // the viewport top would otherwise scroll past the content and leave
+        // the ListView blank.
+        editor-view.content-y = min(0px, max(editor-view.visible-height - editor-view.content-height, -y));
     }
     scroll-to-caret => {
         if (root.source-mode) {

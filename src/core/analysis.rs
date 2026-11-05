@@ -1,0 +1,365 @@
+//! Document analysis for M7: outline extraction and writing statistics.
+//!
+//! Both algorithms operate on the stable Markdown model from
+//! [`super::markdown`]. They never touch the filesystem or UI, and the outline
+//! keeps source byte ranges so the editor can jump without rewriting text.
+
+use std::ops::Range;
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::markdown::{Block, MarkdownDoc, StyledRun, plain_text};
+
+/// One heading in the document outline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutlineItem {
+    /// Heading level 1..=6.
+    pub level: u8,
+    /// Heading text with inline Markdown removed; empty headings use `(无标题)`.
+    pub text: String,
+    /// Source byte range of the complete heading block.
+    pub source_range: Range<usize>,
+}
+
+/// Word/reading-time statistics for the preview plain text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TextStats {
+    /// Unicode words plus one per CJK character.
+    pub words: usize,
+    /// `ceil(words / 200)`, matching the M7 reading-time rule.
+    pub reading_minutes: usize,
+}
+
+/// Complete M7 analysis result for one document revision.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DocumentAnalysis {
+    pub outline: Vec<OutlineItem>,
+    pub stats: TextStats,
+}
+
+/// Analyze a parsed Markdown document once for the UI's debounced metadata.
+pub fn analyze(doc: &MarkdownDoc) -> DocumentAnalysis {
+    DocumentAnalysis {
+        outline: outline(doc),
+        stats: stats(doc),
+    }
+}
+
+/// Parse and analyze Markdown source.
+pub fn analyze_source(source: &str) -> DocumentAnalysis {
+    analyze(&super::markdown::parse(source))
+}
+
+/// Extract top-level outline headings in source order.
+///
+/// Block-quote headings are intentionally excluded in v0.2 (M7 scope).
+/// Headings nested in list items are kept because they are ordinary
+/// document-order headings in the Markdown model.
+pub fn outline(doc: &MarkdownDoc) -> Vec<OutlineItem> {
+    let mut items = Vec::new();
+    collect_outline(&doc.blocks, &mut items);
+    items
+}
+
+fn collect_outline(blocks: &[Block], out: &mut Vec<OutlineItem>) {
+    for block in blocks {
+        match block {
+            Block::Heading { level, runs, range } => {
+                let text = plain_text(runs);
+                out.push(OutlineItem {
+                    level: *level,
+                    text: if text.is_empty() {
+                        "(无标题)".to_owned()
+                    } else {
+                        text
+                    },
+                    source_range: range.clone(),
+                });
+            }
+            // M7 v0.2: quote headings are not part of the outline.
+            Block::BlockQuote { .. } => {}
+            Block::List { items, .. } => {
+                for item in items {
+                    collect_outline(&item.blocks, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Last heading whose source range starts at or before `cursor`.
+///
+/// Returns `None` before the first heading. This is the single implementation
+/// used by the UI's "current section" highlight.
+pub fn active_outline_index(items: &[OutlineItem], cursor: usize) -> Option<usize> {
+    items
+        .iter()
+        .rposition(|item| item.source_range.start <= cursor)
+}
+
+/// Whether an outline heading has any deeper headings immediately after it.
+pub fn heading_has_children(items: &[OutlineItem], index: usize) -> bool {
+    let Some(item) = items.get(index) else {
+        return false;
+    };
+    items
+        .get(index + 1)
+        .is_some_and(|next| next.level > item.level)
+}
+
+/// Flatten the outline while hiding the children of collapsed headings.
+///
+/// `collapsed` is indexed by the original outline index. A collapsed heading
+/// hides every following heading with a deeper level until the next heading at
+/// the same or a shallower level; nested collapsed sections work naturally.
+pub fn visible_outline_indices(items: &[OutlineItem], collapsed: &[bool]) -> Vec<usize> {
+    let mut visible = Vec::new();
+    let mut hidden_below: Option<u8> = None;
+    for (index, item) in items.iter().enumerate() {
+        if let Some(level) = hidden_below {
+            if item.level > level {
+                continue;
+            }
+            hidden_below = None;
+        }
+        visible.push(index);
+        if collapsed.get(index).copied().unwrap_or(false) && heading_has_children(items, index) {
+            hidden_below = Some(item.level);
+        }
+    }
+    visible
+}
+
+/// Preview plain text: Markdown markers are excluded, code block content and
+/// image alt text are included. Raw HTML blocks are excluded because Wysiwyg
+/// renders them as read-only placeholders, not prose.
+pub fn preview_text(doc: &MarkdownDoc) -> String {
+    let mut text = String::new();
+    push_blocks(&doc.blocks, &mut text);
+    text
+}
+
+fn push_blocks(blocks: &[Block], out: &mut String) {
+    for block in blocks {
+        match block {
+            Block::Heading { runs, .. } | Block::Paragraph { runs, .. } => {
+                push_runs(runs, out);
+                out.push('\n');
+            }
+            Block::CodeBlock { text, .. } => {
+                out.push_str(text);
+                out.push('\n');
+            }
+            Block::BlockQuote { blocks, .. } => push_blocks(blocks, out),
+            Block::List { items, .. } => {
+                for item in items {
+                    push_blocks(&item.blocks, out);
+                }
+            }
+            Block::Table { header, rows, .. } => {
+                for cell in header {
+                    push_runs(cell, out);
+                    out.push(' ');
+                }
+                out.push('\n');
+                for row in rows {
+                    for cell in row {
+                        push_runs(cell, out);
+                        out.push(' ');
+                    }
+                    out.push('\n');
+                }
+            }
+            Block::Image { alt, .. } => {
+                if !alt.is_empty() {
+                    out.push_str(alt);
+                    out.push('\n');
+                }
+            }
+            Block::Rule { .. } | Block::RawHtml { .. } => {}
+        }
+    }
+}
+
+fn push_runs(runs: &[StyledRun], out: &mut String) {
+    for run in runs {
+        out.push_str(&run.text);
+    }
+    out.push(' ');
+}
+
+/// Count words with Unicode word boundaries and CJK-per-character rules.
+///
+/// A word that contains CJK characters contributes one count per CJK character
+/// plus one for any remaining non-CJK run. This makes `你好`, `hello`, and
+/// `你好world` count as 2, 1, and 3 respectively.
+pub fn count_words(text: &str) -> usize {
+    text.unicode_words()
+        .map(|word| {
+            let mut cjk = 0usize;
+            let mut has_other = false;
+            for character in word.chars() {
+                if is_cjk(character) {
+                    cjk += 1;
+                } else {
+                    has_other = true;
+                }
+            }
+            cjk + usize::from(has_other)
+        })
+        .sum()
+}
+
+/// Compute word count and reading time for a parsed document.
+pub fn stats(doc: &MarkdownDoc) -> TextStats {
+    let words = count_words(&preview_text(doc));
+    TextStats {
+        words,
+        reading_minutes: words.div_ceil(200),
+    }
+}
+
+/// CJK scripts counted per character. Emoji and punctuation are not CJK.
+fn is_cjk(character: char) -> bool {
+    matches!(character as u32,
+        0x3040..=0x30FF     // Hiragana / Katakana
+        | 0x3400..=0x4DBF   // CJK Extension A
+        | 0x4E00..=0x9FFF   // CJK Unified Ideographs
+        | 0xAC00..=0xD7AF   // Hangul syllables
+        | 0xF900..=0xFAFF   // CJK Compatibility Ideographs
+        | 0x20000..=0x2FA1F // CJK Extensions B-F / compatibility supplement
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outline_of(source: &str) -> Vec<OutlineItem> {
+        outline(&super::super::markdown::parse(source))
+    }
+
+    #[test]
+    fn outline_covers_atx_setext_and_ignores_code_and_quotes() {
+        let source = "\
+# One
+## Two **bold** and `code`
+Setext H1
+=========
+> # quoted
+```md
+# not a heading
+```
+List item
+- ### nested heading
+";
+        let items = outline_of(source);
+        let levels: Vec<u8> = items.iter().map(|item| item.level).collect();
+        assert_eq!(levels, vec![1, 2, 1, 3]);
+        assert_eq!(items[0].text, "One");
+        assert_eq!(items[1].text, "Two bold and code");
+        assert_eq!(items[2].text, "Setext H1");
+        assert_eq!(items[3].text, "nested heading");
+        assert_eq!(source[items[0].source_range.clone()].trim_end(), "# One");
+        assert_eq!(
+            source[items[2].source_range.clone()].trim_end(),
+            "Setext H1\n========="
+        );
+    }
+
+    #[test]
+    fn outline_keeps_duplicate_and_empty_headings() {
+        let source = "#\n\n# Same\n\n# Same\n";
+        let items = outline_of(source);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].text, "(无标题)");
+        assert_eq!(items[1].text, "Same");
+        assert_eq!(items[2].text, "Same");
+    }
+
+    #[test]
+    fn active_outline_uses_last_heading_at_or_before_cursor() {
+        let source = "# A\ntext\n\n## B\n";
+        let items = outline_of(source);
+        assert_eq!(active_outline_index(&items, 0), Some(0));
+        assert_eq!(active_outline_index(&items, 3), Some(0));
+        assert_eq!(
+            active_outline_index(&items, source.find("## B").unwrap()),
+            Some(1)
+        );
+        assert_eq!(active_outline_index(&[], 10), None);
+        assert_eq!(
+            active_outline_index(&items, source.find("text").unwrap()),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn preview_text_excludes_markers_and_includes_code() {
+        let source = "# Title\n\n**bold** and `code`\n\n```\nlet x = 1;\n```\n";
+        let text = preview_text(&super::super::markdown::parse(source));
+        assert!(text.contains("Title"));
+        assert!(text.contains("bold"));
+        assert!(text.contains("code"));
+        assert!(text.contains("let x = 1;"));
+        assert!(!text.contains('#'));
+        assert!(!text.contains("```"));
+        assert!(!text.contains("**"));
+    }
+
+    #[test]
+    fn word_count_uses_unicode_words_and_cjk_characters() {
+        assert_eq!(count_words("hello world"), 2);
+        assert_eq!(count_words("你好 世界"), 4);
+        assert_eq!(count_words("hello 你好 world"), 4);
+        assert_eq!(count_words("don't stop"), 2);
+        assert_eq!(count_words("你好world"), 3);
+        assert_eq!(count_words("😀 emoji"), 1);
+    }
+
+    #[test]
+    fn outline_folding_hides_only_deeper_sections() {
+        let items = outline_of(
+            "# H1
+## H2
+### H3
+## H2b
+# H1b
+",
+        );
+        assert!(heading_has_children(&items, 0));
+        assert!(heading_has_children(&items, 1));
+        assert!(!heading_has_children(&items, 2));
+        assert_eq!(
+            visible_outline_indices(&items, &[false; 5]),
+            vec![0, 1, 2, 3, 4]
+        );
+        assert_eq!(
+            visible_outline_indices(&items, &[true, false, false, false, false]),
+            vec![0, 4]
+        );
+        assert_eq!(
+            visible_outline_indices(&items, &[false, true, false, false, false]),
+            vec![0, 1, 3, 4]
+        );
+        assert_eq!(
+            visible_outline_indices(&items, &[true, true, false, false, false]),
+            vec![0, 4]
+        );
+    }
+
+    #[test]
+    fn stats_use_preview_text_and_reading_time() {
+        let source = "# 标题\n\n```\ncode\n```\n\nplain words\n";
+        let short = stats(&super::super::markdown::parse(source));
+        // 标题 counts as 2 CJK chars; code and plain/words are 3 words.
+        assert_eq!(short.words, 5);
+        assert_eq!(short.reading_minutes, 1);
+
+        let long = "word ".repeat(400);
+        let stats = stats(&super::super::markdown::parse(&long));
+        assert_eq!(stats.words, 400);
+        assert_eq!(stats.reading_minutes, 2);
+    }
+}

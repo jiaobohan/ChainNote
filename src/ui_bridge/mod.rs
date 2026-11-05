@@ -4,6 +4,7 @@
 //! `AppWindow` type. The controller itself stays in the Slint-free library.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -15,8 +16,10 @@ use chainnote::app::editor_controller::{
     UnsavedResolution, ViewMode,
 };
 use chainnote::app::platform::{file_dialog, opener, shortcut};
+use chainnote::core::analysis::{self, OutlineItem};
+use chainnote::core::wysiwyg::{BlockStyle, InlineStyle};
 
-use crate::AppWindow;
+use crate::{AppWindow, OutlineEntry};
 
 mod preview_model;
 mod wysiwyg;
@@ -25,6 +28,8 @@ mod wysiwyg;
 const PREVIEW_DEBOUNCE_MS: u64 = 150;
 /// Rebuild estimated row heights after the split/resize settles.
 const PREVIEW_RESIZE_DEBOUNCE_MS: u64 = 120;
+/// M7: outline and word statistics refresh after typing settles.
+const DOCUMENT_META_DEBOUNCE_MS: u64 = 200;
 
 #[derive(Clone)]
 pub(crate) struct Shared {
@@ -39,6 +44,12 @@ pub(crate) struct Shared {
     preview_resize_generation: Rc<Cell<u64>>,
     last_preview_width: Rc<Cell<f32>>,
     preview_auto_hidden: Rc<Cell<bool>>,
+    outline: Rc<RefCell<Vec<OutlineItem>>>,
+    outline_collapsed: Rc<RefCell<HashSet<usize>>>,
+    outline_model: Rc<VecModel<OutlineEntry>>,
+    meta_generation: Rc<Cell<u64>>,
+    meta_key: Rc<Cell<Option<(u64, u64)>>>,
+    top_scroll_generation: Rc<Cell<u64>>,
 }
 
 impl Shared {
@@ -55,6 +66,12 @@ impl Shared {
             preview_resize_generation: Rc::new(Cell::new(0)),
             last_preview_width: Rc::new(Cell::new(0.0)),
             preview_auto_hidden: Rc::new(Cell::new(false)),
+            outline: Rc::new(RefCell::new(Vec::new())),
+            outline_collapsed: Rc::new(RefCell::new(HashSet::new())),
+            outline_model: Rc::new(VecModel::<OutlineEntry>::default()),
+            meta_generation: Rc::new(Cell::new(0)),
+            meta_key: Rc::new(Cell::new(None)),
+            top_scroll_generation: Rc::new(Cell::new(0)),
         }
     }
 }
@@ -70,6 +87,7 @@ pub fn run(initial_path: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     let shared = Shared::new();
     ui.set_wysiwyg_rows(ModelRc::new(shared.wysiwyg.borrow().rows_model.clone()));
+    ui.set_outline_items(ModelRc::new(shared.outline_model.clone()));
 
     install_callbacks(&ui, &shared);
     install_close_handler(&ui, &shared);
@@ -438,13 +456,26 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             let Some(ui) = weak.upgrade() else {
                 return false;
             };
+            if text == "\u{9}" && !control {
+                apply_indent(&ui, &shared, shift);
+                return true;
+            }
             if shortcut::is_primary(control) {
-                match text.to_lowercase().as_str() {
+                let lowered = text.to_lowercase();
+                if let Some(style) = block_shortcut(&lowered, shift) {
+                    apply_block_style(&ui, &shared, style);
+                    return true;
+                }
+                match lowered.as_str() {
                     "n" if !shift => {
                         request_action(&ui, &shared, PendingAction::New);
                         true
                     }
-                    "o" if !shift => {
+                    "o" if shift => {
+                        toggle_outline(&ui);
+                        true
+                    }
+                    "o" => {
                         request_action(&ui, &shared, PendingAction::Open);
                         true
                     }
@@ -464,8 +495,32 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                         request_action(&ui, &shared, PendingAction::Quit);
                         true
                     }
-                    "e" if !shift => {
+                    "e" if shift => {
                         toggle_mode(&ui, &shared);
+                        true
+                    }
+                    "e" => {
+                        wysiwyg::toggle_format(&ui, &shared, InlineStyle::Code);
+                        true
+                    }
+                    "`" if !shift => {
+                        wysiwyg::toggle_format(&ui, &shared, InlineStyle::Code);
+                        true
+                    }
+                    "b" if !shift => {
+                        wysiwyg::toggle_format(&ui, &shared, InlineStyle::Bold);
+                        true
+                    }
+                    "i" if !shift => {
+                        wysiwyg::toggle_format(&ui, &shared, InlineStyle::Italic);
+                        true
+                    }
+                    "x" if shift => {
+                        wysiwyg::toggle_format(&ui, &shared, InlineStyle::Strikethrough);
+                        true
+                    }
+                    "k" if !shift => {
+                        wysiwyg::prepare_link_edit(&ui, &shared);
                         true
                     }
                     "z" if shift => {
@@ -532,6 +587,59 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                 _ => return,
             };
             wysiwyg::toggle_format(&ui, &shared, style);
+        }
+    });
+
+    ui.on_outline_item_clicked({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |index| {
+            if let Some(ui) = weak.upgrade() {
+                jump_to_outline(&ui, &shared, index);
+            }
+        }
+    });
+
+    ui.on_outline_toggle_child({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |source_index| {
+            if let Some(ui) = weak.upgrade() {
+                toggle_outline_item(&ui, &shared, source_index);
+            }
+        }
+    });
+
+    ui.on_block_format_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |style| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let style = match style.as_str() {
+                "ul" => BlockStyle::UnorderedList,
+                "ol" => BlockStyle::OrderedList,
+                "task" => BlockStyle::TaskList,
+                "quote" => BlockStyle::Quote,
+                "fence" => BlockStyle::CodeFence,
+                "h1" => BlockStyle::Heading(1),
+                "h2" => BlockStyle::Heading(2),
+                "h3" => BlockStyle::Heading(3),
+                "h4" => BlockStyle::Heading(4),
+                "h5" => BlockStyle::Heading(5),
+                "h6" => BlockStyle::Heading(6),
+                "indent" => {
+                    apply_indent(&ui, &shared, false);
+                    return;
+                }
+                "outdent" => {
+                    apply_indent(&ui, &shared, true);
+                    return;
+                }
+                _ => return,
+            };
+            apply_block_style(&ui, &shared, style);
         }
     });
 
@@ -666,6 +774,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                 schedule_edge_swap(&ui, &shared);
             }
             schedule_preview(&ui, &shared);
+            schedule_document_meta(&ui, &shared);
         }
     });
 
@@ -689,6 +798,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                 .borrow_mut()
                 .update_cursor_from_window(cursor, anchor);
             refresh_status(&ui, &shared.controller.borrow());
+            refresh_outline_active(&ui, &shared);
             if shared.controller.borrow().window_line_count()
                 > shared.controller.borrow().window_capacity()
             {
@@ -1168,6 +1278,285 @@ fn restore_preview_after_search(ui: &AppWindow, shared: &Shared) {
     }
 }
 
+/// Recompute the outline and word count for the current document revision.
+fn refresh_document_meta(ui: &AppWindow, shared: &Shared) {
+    let (key, document_analysis) = {
+        let controller = shared.controller.borrow();
+        let key = (
+            controller.document_serial(),
+            controller.document().revision(),
+        );
+        if shared.meta_key.get() == Some(key) {
+            drop(controller);
+            refresh_outline_active(ui, shared);
+            return;
+        }
+        (key, controller.analysis())
+    };
+
+    if shared
+        .meta_key
+        .get()
+        .is_some_and(|(serial, _)| serial != key.0)
+    {
+        shared.outline_collapsed.borrow_mut().clear();
+    }
+    *shared.outline.borrow_mut() = document_analysis.outline;
+    shared.meta_key.set(Some(key));
+    ui.set_status_words(
+        format!(
+            "{} 词 · 约 {} 分钟",
+            document_analysis.stats.words, document_analysis.stats.reading_minutes
+        )
+        .into(),
+    );
+    refresh_outline_model(ui, shared);
+}
+
+/// Rebuild the visible outline rows from the current collapse state.
+fn refresh_outline_model(ui: &AppWindow, shared: &Shared) {
+    let collapsed_flags = {
+        let outline = shared.outline.borrow();
+        let collapsed = shared.outline_collapsed.borrow();
+        outline
+            .iter()
+            .map(|item| collapsed.contains(&item.source_range.start))
+            .collect::<Vec<_>>()
+    };
+    let outline = shared.outline.borrow();
+    let visible = analysis::visible_outline_indices(&outline, &collapsed_flags);
+    let entries: Vec<OutlineEntry> = visible
+        .iter()
+        .map(|&index| {
+            let item = &outline[index];
+            OutlineEntry {
+                level: i32::from(item.level),
+                text: item.text.as_str().into(),
+                source_index: index as i32,
+                has_children: analysis::heading_has_children(&outline, index),
+                collapsed: collapsed_flags[index],
+            }
+        })
+        .collect();
+    drop(outline);
+    shared.outline_model.set_vec(entries);
+    refresh_outline_active(ui, shared);
+}
+
+pub(crate) fn toggle_outline_item(ui: &AppWindow, shared: &Shared, source_index: i32) {
+    let Some(index) = usize::try_from(source_index).ok() else {
+        return;
+    };
+    let Some(start) = shared
+        .outline
+        .borrow()
+        .get(index)
+        .map(|item| item.source_range.start)
+    else {
+        return;
+    };
+    if !analysis::heading_has_children(&shared.outline.borrow(), index) {
+        return;
+    }
+    {
+        let mut collapsed = shared.outline_collapsed.borrow_mut();
+        if !collapsed.remove(&start) {
+            collapsed.insert(start);
+        }
+    }
+    refresh_outline_model(ui, shared);
+}
+
+pub(crate) fn toggle_outline(ui: &AppWindow) {
+    let visible = !ui.get_outline_visible();
+    ui.set_outline_visible(visible);
+}
+
+pub(crate) fn refresh_outline_active(ui: &AppWindow, shared: &Shared) {
+    let cursor = shared.controller.borrow().cursor();
+    let outline = shared.outline.borrow();
+    let Some(active) = analysis::active_outline_index(&outline, cursor) else {
+        ui.set_outline_active_index(-1);
+        return;
+    };
+    let collapsed_flags = {
+        let collapsed = shared.outline_collapsed.borrow();
+        outline
+            .iter()
+            .map(|item| collapsed.contains(&item.source_range.start))
+            .collect::<Vec<_>>()
+    };
+    let visible = analysis::visible_outline_indices(&outline, &collapsed_flags);
+    let selected = if visible.contains(&active) {
+        Some(active)
+    } else {
+        visible
+            .iter()
+            .rev()
+            .copied()
+            .find(|&index| index < active && outline[index].level < outline[active].level)
+    };
+    ui.set_outline_active_index(selected.map_or(-1, |index| index as i32));
+}
+
+fn schedule_document_meta(ui: &AppWindow, shared: &Shared) {
+    let generation = shared.meta_generation.get().wrapping_add(1);
+    shared.meta_generation.set(generation);
+    let weak = ui.as_weak();
+    let shared = shared.clone();
+    Timer::single_shot(
+        Duration::from_millis(DOCUMENT_META_DEBOUNCE_MS),
+        move || {
+            if shared.meta_generation.get() != generation {
+                return;
+            }
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            refresh_document_meta(&ui, &shared);
+        },
+    );
+}
+
+pub(crate) fn jump_to_outline(ui: &AppWindow, shared: &Shared, index: i32) {
+    let Some(item) = shared.outline.borrow().get(index.max(0) as usize).cloned() else {
+        return;
+    };
+    // Cancel a top-scroll animation from a previous click before moving.
+    shared
+        .top_scroll_generation
+        .set(shared.top_scroll_generation.get().wrapping_add(1));
+    shared
+        .controller
+        .borrow_mut()
+        .jump_to(item.source_range.start);
+    if shared.controller.borrow().view_mode() == ViewMode::Wysiwyg {
+        ui.set_suppress_caret_scroll(true);
+        // Jumping changes only the cursor. Rebuilding every row would reset
+        // the ListView model and make the jump a two-step scroll; update the
+        // selection/caret rows in place instead.
+        if shared.wysiwyg.borrow().layout.is_some() {
+            wysiwyg::update_selection(shared);
+            wysiwyg::sync_caret(ui, shared);
+        } else {
+            wysiwyg::rebuild(ui, shared);
+        }
+        let scroll = {
+            let state = shared.wysiwyg.borrow();
+            state.layout.as_ref().map(|layout| {
+                let target_row = layout.row_for_offset(item.source_range.start);
+                (
+                    target_row,
+                    wysiwyg::scroll_top_for_row(ui, layout, target_row, 120.0),
+                )
+            })
+        };
+        match scroll {
+            Some((0, _)) => {
+                // A single programmatic scroll to content-y 0 leaves the top
+                // rows above the viewport because ListView clamps positive
+                // content-y. Step towards the top like a wheel scroll so its
+                // prepend path reaches offset 0 and the first heading is
+                // actually visible.
+                start_top_scroll(ui, shared);
+            }
+            Some((_, scroll_top)) => {
+                ui.invoke_scroll_wysiwyg_to(scroll_top);
+            }
+            None => {}
+        }
+        // Clicking the outline row can leave Slint focus on the list.
+        // Restore the editor's hidden IME input after the jump so arrows and
+        // Enter immediately work at the destination.
+        ui.invoke_focus_hidden();
+        if !matches!(scroll, Some((0, _))) {
+            ui.set_suppress_caret_scroll(false);
+        }
+    } else {
+        load_window(ui, shared, ScrollTarget::Caret);
+    }
+    refresh_outline_active(ui, shared);
+    refresh_status(ui, &shared.controller.borrow());
+}
+
+fn start_top_scroll(ui: &AppWindow, shared: &Shared) {
+    let generation = shared.top_scroll_generation.get().wrapping_add(1);
+    shared.top_scroll_generation.set(generation);
+    step_top_scroll(ui.as_weak(), shared.clone(), generation, 0);
+}
+
+fn step_top_scroll(weak: slint::Weak<AppWindow>, shared: Shared, generation: u64, attempt: u8) {
+    let Some(ui) = weak.upgrade() else {
+        return;
+    };
+    if shared.top_scroll_generation.get() != generation {
+        return;
+    }
+    let current = ui.get_editor_scroll_y();
+    if current < -1.0 && attempt < 200 {
+        // Halve the remaining distance so long documents converge quickly,
+        // but keep wheel-sized steps near the top where ListView's prepend
+        // path needs several layout passes to settle at offset 0.
+        let step = (-current * 0.5).max(120.0);
+        let next = (current + step).min(0.0);
+        ui.invoke_scroll_wysiwyg_to(-next);
+        let weak = ui.as_weak();
+        Timer::single_shot(Duration::from_millis(16), move || {
+            step_top_scroll(weak, shared, generation, attempt + 1);
+        });
+        return;
+    }
+    ui.invoke_scroll_wysiwyg_to(0.0);
+    ui.invoke_focus_hidden();
+    ui.set_suppress_caret_scroll(false);
+}
+
+/// Shared block-format keyboard mapping for Wysiwyg and Source.
+pub(crate) fn block_shortcut(text: &str, shift: bool) -> Option<BlockStyle> {
+    match (text, shift) {
+        ("1", false) => Some(BlockStyle::Heading(1)),
+        ("2", false) => Some(BlockStyle::Heading(2)),
+        ("3", false) => Some(BlockStyle::Heading(3)),
+        ("4", false) => Some(BlockStyle::Heading(4)),
+        ("5", false) => Some(BlockStyle::Heading(5)),
+        ("6", false) => Some(BlockStyle::Heading(6)),
+        ("8", true) | ("*", true) => Some(BlockStyle::UnorderedList),
+        ("7", true) | ("&", true) => Some(BlockStyle::OrderedList),
+        ("9", true) | ("(", true) => Some(BlockStyle::Quote),
+        ("t", true) => Some(BlockStyle::TaskList),
+        ("`", true) => Some(BlockStyle::CodeFence),
+        _ => None,
+    }
+}
+
+pub(crate) fn apply_block_style(ui: &AppWindow, shared: &Shared, style: BlockStyle) {
+    let changed = shared.controller.borrow_mut().toggle_block_style(style);
+    if changed {
+        after_edit(ui, shared);
+    } else {
+        refresh_status(ui, &shared.controller.borrow());
+        ui.invoke_focus_editor();
+    }
+}
+
+pub(crate) fn apply_indent(ui: &AppWindow, shared: &Shared, outdent: bool) {
+    let changed = shared.controller.borrow_mut().indent_selection(outdent);
+    if changed {
+        after_edit(ui, shared);
+    } else {
+        refresh_status(ui, &shared.controller.borrow());
+        ui.invoke_focus_editor();
+    }
+}
+
+pub(crate) fn after_edit(ui: &AppWindow, shared: &Shared) {
+    if shared.controller.borrow().view_mode() == ViewMode::Wysiwyg {
+        wysiwyg::after_document_change(ui, shared);
+    } else {
+        load_window(ui, shared, ScrollTarget::Caret);
+    }
+}
+
 fn schedule_preview(ui: &AppWindow, shared: &Shared) {
     if !ui.get_preview_visible() {
         return;
@@ -1330,6 +1719,7 @@ fn load_window_with_focus(
         if focus_editor {
             ui.invoke_focus_hidden();
         }
+        refresh_document_meta(ui, shared);
         return;
     }
 
@@ -1351,6 +1741,7 @@ fn load_window_with_focus(
         ui.invoke_focus_editor();
     }
     refresh_status(ui, &shared.controller.borrow());
+    refresh_document_meta(ui, shared);
     schedule_preview(ui, shared);
 
     let weak = ui.as_weak();

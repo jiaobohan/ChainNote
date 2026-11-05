@@ -121,6 +121,8 @@ pub struct Row {
     pub height: f32,
     /// Left content offset (padding + quote/list indentation).
     pub content_x: f32,
+    /// Whether this row is the underline of a Setext heading.
+    pub setext_underline: bool,
     pub spans: Vec<StyleSpan>,
 }
 
@@ -220,56 +222,71 @@ impl Row {
         offset
     }
 
-    /// Visual columns before `local`, skipping markers not in `visible_markers`.
+    /// Horizontal display position for a row-local byte offset.
     ///
-    /// W1 reveals only syntax markers adjacent to the caret. This mapping keeps
-    /// caret/selection geometry aligned with the filtered display text.
-    pub fn visible_columns_up_to(&self, local: usize, visible_markers: &[Range<usize>]) -> f32 {
+    /// The UI renders one Slint `Text` per visible style span. Slint's
+    /// preferred width rounds each span to whole pixels, so summing character
+    /// cells directly drifts by a few pixels on mixed CJK/style rows. Sum the
+    /// same rounded span widths here to keep selection/caret geometry attached
+    /// to the painted glyphs.
+    pub fn x_at_local_visible(&self, local: usize, visible_markers: &[Range<usize>]) -> f32 {
         let local = local.min(self.text.len());
-        let mut columns = 0.0;
-        for (offset, character) in self.text.char_indices() {
-            if offset >= local {
+        let mut x = self.content_x;
+        for span in &self.spans {
+            if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
+                continue;
+            }
+            if span.range.start >= local {
                 break;
             }
-            if self.is_hidden_marker_at(offset, visible_markers) {
+            let end = span.range.end.min(local);
+            if end <= span.range.start {
                 continue;
             }
-            columns += character_cells(character);
-        }
-        columns
-    }
-
-    /// Row-local byte offset for a display column with partial marker visibility.
-    pub fn local_at_visible_column(&self, target: f32, visible_markers: &[Range<usize>]) -> usize {
-        if target <= 0.0 {
-            return 0;
-        }
-        let mut columns = 0.0;
-        for (offset, character) in self.text.char_indices() {
-            if self.is_hidden_marker_at(offset, visible_markers) {
-                continue;
-            }
-            let width = character_cells(character);
-            if columns + width > target + 0.01 {
-                return self.advance_past_hidden_markers(offset, visible_markers);
-            }
-            columns += width;
-            if columns >= target - 0.01 {
-                return self
-                    .advance_past_hidden_markers(offset + character.len_utf8(), visible_markers);
+            if end == span.range.end {
+                x += self.span_display_width(span);
+            } else if let Some(text) = self.text.get(span.range.start..end) {
+                x += columns_of(text) * self.char_width();
             }
         }
-        self.text.len()
-    }
-
-    /// Horizontal display position for a row-local byte offset.
-    pub fn x_at_local_visible(&self, local: usize, visible_markers: &[Range<usize>]) -> f32 {
-        self.content_x + self.visible_columns_up_to(local, visible_markers) * self.char_width()
+        x
     }
 
     /// Horizontal display position for a global source offset.
     pub fn x_at_source_visible(&self, offset: usize, visible_markers: &[Range<usize>]) -> f32 {
         self.x_at_local_visible(offset.saturating_sub(self.source_start), visible_markers)
+    }
+
+    /// Row-local byte offset nearest a content-space x position.
+    ///
+    /// Uses the same per-span rounded widths as [`Self::x_at_local_visible`].
+    pub fn local_at_visible_x(&self, target_x: f32, visible_markers: &[Range<usize>]) -> usize {
+        let mut x = self.content_x;
+        for span in &self.spans {
+            if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
+                continue;
+            }
+            let width = self.span_display_width(span);
+            if target_x < x + width {
+                let column = ((target_x - x).max(0.0) / self.char_width()).max(0.0);
+                let text = self.text.get(span.range.clone()).unwrap_or_default();
+                return span.range.start + local_at_column(text, column);
+            }
+            x += width;
+        }
+        self.text.len()
+    }
+
+    /// Width of one visible Slint `Text` span.
+    ///
+    /// `space_extra_cells` compensates for Slint's rendered space advance,
+    /// which is slightly wider than the calibrated monospace cell. The result
+    /// is rounded to a whole pixel like `Text.preferred-width`.
+    fn span_display_width(&self, span: &StyleSpan) -> f32 {
+        let text = self.text.get(span.range.clone()).unwrap_or_default();
+        let spaces = text.chars().filter(|character| *character == ' ').count();
+        let columns = columns_of(text) + spaces as f32 / 28.0;
+        (columns * self.char_width()).round()
     }
 
     fn is_hidden_marker_at(&self, local: usize, visible_markers: &[Range<usize>]) -> bool {
@@ -280,17 +297,6 @@ impl Row {
                     .iter()
                     .any(|range| range.start <= span.range.start && range.end >= span.range.end)
         })
-    }
-
-    fn advance_past_hidden_markers(
-        &self,
-        mut offset: usize,
-        visible_markers: &[Range<usize>],
-    ) -> usize {
-        while offset < self.text.len() && self.is_hidden_marker_at(offset, visible_markers) {
-            offset += self.text[offset..].chars().next().map_or(0, char::len_utf8);
-        }
-        offset
     }
 
     /// Horizontal display position for a row-local byte offset.
@@ -386,6 +392,8 @@ impl WysiwygLayout {
             };
             let content_x =
                 PADDING_X + quote_depth as f32 * QUOTE_INDENT + list_depth as f32 * LIST_INDENT;
+            let setext_underline =
+                matches!(kind, RowKind::Heading(_)) && is_setext_underline(&text);
             let spans = style_line(&text, kind, context.readonly, start, &inline_runs);
             let height = line_height;
             let row = Row {
@@ -405,6 +413,7 @@ impl WysiwygLayout {
                 top,
                 height,
                 content_x,
+                setext_underline,
                 spans,
             };
             content_width = content_width.max(row.content_x + row.text_width() + PADDING_X);
@@ -631,6 +640,31 @@ impl WysiwygLayout {
             .min(self.rows.len());
         first..last.max(first)
     }
+
+    /// First row that should sit at the viewport top when `row` is requested
+    /// with at most `context` pixels of preceding rows.
+    ///
+    /// The Slint `ListView` anchors variable-height rows at an offset derived
+    /// from the average visible row height. Choosing the anchor from the real
+    /// row heights keeps the requested context stable instead of drifting by
+    /// one or two rows when headings are mixed with body text.
+    pub fn anchor_row_for_context(&self, row: usize, context: f32) -> usize {
+        if self.rows.is_empty() {
+            return 0;
+        }
+        let row = row.min(self.rows.len() - 1);
+        let mut anchor = row;
+        let mut above = 0.0;
+        while anchor > 0 {
+            let height = self.rows[anchor - 1].height;
+            if above + height > context {
+                break;
+            }
+            above += height;
+            anchor -= 1;
+        }
+        anchor
+    }
 }
 
 /// Caret geometry in content coordinates.
@@ -807,6 +841,10 @@ pub struct FormatEdit {
 /// all other source text is kept unchanged. Formatting is intentionally
 /// conservative for nested markers: removing bold from `***text***` leaves the
 /// italic run as `*text*`, removing italic leaves `**text**`.
+///
+/// A selection spanning multiple lines is formatted per non-empty line while
+/// preserving the newlines and each line's leading/trailing whitespace. The
+/// whole operation remains one edit, so the controller records one undo step.
 pub fn toggle_inline_style(
     source: &str,
     selection: Range<usize>,
@@ -816,7 +854,99 @@ pub fn toggle_inline_style(
     let end = clamp_to_char_boundary(source, selection.end.max(selection.start));
     let doc = super::markdown::parse(source);
     let runs = styled_runs(&doc);
+    if source.get(start..end)?.contains('\n') {
+        toggle_inline_multiline(source, start, end, &runs, style)
+    } else {
+        let line_start = line_start(source, start);
+        let line_end = line_end(source, start);
+        let prefix_end = line_start + block_prefix_end(&source[line_start..line_end]);
+        if start == end {
+            if start < prefix_end {
+                return None;
+            }
+        } else {
+            let start = start.max(prefix_end);
+            if start >= end {
+                return None;
+            }
+            return toggle_inline_range(source, start, end, &runs, style);
+        }
+        toggle_inline_range(source, start, end, &runs, style)
+    }
+}
 
+fn toggle_inline_multiline(
+    source: &str,
+    start: usize,
+    end: usize,
+    runs: &[StyledRun],
+    style: InlineStyle,
+) -> Option<FormatEdit> {
+    let mut edits = Vec::new();
+    let mut line_start = start;
+    while line_start < end {
+        let line_end = source[line_start..end]
+            .find('\n')
+            .map_or(end, |index| line_start + index);
+        let prefix_end = line_start + block_prefix_end(&source[line_start..line_end]);
+        if prefix_end < line_end
+            && let Some(edit) = toggle_inline_range(source, prefix_end, line_end, runs, style)
+        {
+            edits.push(edit);
+        }
+        line_start = line_end.saturating_add(1);
+    }
+    edits.sort_by_key(|edit| edit.range.start);
+
+    // An already-styled run can span lines; keep the first edit for that run
+    // and skip the overlapping per-line fragment.
+    let mut merged: Vec<FormatEdit> = Vec::new();
+    for edit in edits {
+        if merged
+            .last()
+            .is_some_and(|last| edit.range.start < last.range.end)
+        {
+            continue;
+        }
+        merged.push(edit);
+    }
+    if merged.is_empty() {
+        return None;
+    }
+
+    let range_start = merged
+        .first()
+        .map_or(start, |edit| edit.range.start.min(start));
+    let range_end = merged.last().map_or(end, |edit| edit.range.end.max(end));
+    let mut replacement = String::new();
+    let mut cursor = range_start;
+    for edit in &merged {
+        if edit.range.start < cursor || edit.range.end > range_end {
+            continue;
+        }
+        replacement.push_str(source.get(cursor..edit.range.start)?);
+        replacement.push_str(&edit.replacement);
+        cursor = edit.range.end;
+    }
+    replacement.push_str(source.get(cursor..range_end)?);
+    if replacement == source.get(range_start..range_end)? {
+        return None;
+    }
+    Some(FormatEdit {
+        range: range_start..range_end,
+        cursor_after: range_start + replacement.len(),
+        anchor_after: range_start,
+        replacement,
+    })
+}
+
+fn toggle_inline_range(
+    source: &str,
+    start: usize,
+    end: usize,
+    runs: &[StyledRun],
+    style: InlineStyle,
+) -> Option<FormatEdit> {
     let active = if start == end {
         runs.iter()
             .find(|run| run.range.start <= start && start <= run.range.end && style.matches(run))
@@ -848,13 +978,15 @@ pub fn toggle_inline_style(
             let trailing = run_text.chars().rev().take_while(|c| *c == '`').count();
             let remove = leading.min(trailing);
             if remove > 0 {
-                let range = run_start..run_end;
-                let replacement = source.get(run_start + remove..run_end - remove)?.to_owned();
+                let mut inner = source.get(run_start + remove..run_end - remove)?;
+                if inner.len() >= 2 && inner.starts_with(' ') && inner.ends_with(' ') {
+                    inner = &inner[1..inner.len() - 1];
+                }
                 return Some(FormatEdit {
-                    cursor_after: run_end - remove,
-                    anchor_after: run_start + remove,
-                    range,
-                    replacement,
+                    range: run_start..run_end,
+                    replacement: inner.to_owned(),
+                    cursor_after: run_start + inner.len(),
+                    anchor_after: run_start,
                 });
             }
         }
@@ -897,21 +1029,493 @@ pub fn toggle_inline_style(
         return None;
     }
     let inner = source.get(inner_start..inner_end)?;
-    let marker = if style == InlineStyle::Code && inner.contains('`') {
-        "``"
+    let (wrapped, content_offset) = if style == InlineStyle::Code {
+        wrap_code_span(inner)
     } else {
-        style.marker()
+        let marker = style.marker();
+        (format!("{marker}{inner}{marker}"), marker.len())
     };
     let replacement = format!(
-        "{}{marker}{inner}{marker}{}",
-        &source[start..inner_start],
-        &source[inner_end..end]
+        "{}{wrapped}{}",
+        source.get(start..inner_start)?,
+        source.get(inner_end..end)?
     );
     Some(FormatEdit {
         range: start..end,
         replacement,
-        cursor_after: inner_start + marker.len() + inner.len(),
-        anchor_after: inner_start + marker.len(),
+        cursor_after: inner_start + content_offset + inner.len(),
+        anchor_after: inner_start + content_offset,
+    })
+}
+
+/// Wrap inline code with enough backticks to survive the content.
+///
+/// Returns the wrapped text and the byte offset from the wrapper start to the
+/// first content byte (used for the post-command selection).
+fn wrap_code_span(inner: &str) -> (String, usize) {
+    let longest_run = inner
+        .chars()
+        .fold((0usize, 0usize), |(longest, current), character| {
+            if character == '`' {
+                let current = current + 1;
+                (longest.max(current), current)
+            } else {
+                (longest, 0)
+            }
+        })
+        .0;
+    let marker = "`".repeat((longest_run + 1).max(1));
+    let pad = inner.starts_with('`') || inner.ends_with('`');
+    if pad {
+        (
+            format!("{marker} {inner} {marker}"),
+            marker.len().saturating_add(1),
+        )
+    } else {
+        (format!("{marker}{inner}{marker}"), marker.len())
+    }
+}
+
+/// Block-level Markdown formatting commands (M7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockStyle {
+    UnorderedList,
+    OrderedList,
+    TaskList,
+    Quote,
+    CodeFence,
+    Heading(u8),
+}
+
+/// Toggle one block style over the complete lines covered by the selection.
+///
+/// An empty selection applies to the caret's line. The returned edit replaces
+/// the complete affected lines and selects them after the command, so the same
+/// command can be applied again to toggle it back.
+pub fn toggle_block_style(
+    source: &str,
+    selection: Range<usize>,
+    style: BlockStyle,
+) -> Option<FormatEdit> {
+    let start = clamp_to_char_boundary(source, selection.start.min(selection.end));
+    let end = clamp_to_char_boundary(source, selection.end.max(selection.start));
+    let (first, last) = selected_line_range(source, start, end);
+    if style == BlockStyle::CodeFence {
+        return toggle_code_fence(source, first, last);
+    }
+
+    let range = first..last;
+    let text = source.get(range.clone())?;
+    let lines: Vec<&str> = text.split('\n').collect();
+    let non_empty = lines
+        .iter()
+        .filter(|line| !line_layout(line).content.trim().is_empty())
+        .count();
+    if non_empty == 0 {
+        if lines.len() != 1 {
+            return None;
+        }
+        let marker = match style {
+            BlockStyle::Quote => "> ".to_owned(),
+            BlockStyle::Heading(level) => {
+                format!("{} ", "#".repeat(level.clamp(1, 6) as usize))
+            }
+            BlockStyle::UnorderedList => "- ".to_owned(),
+            BlockStyle::OrderedList => "1. ".to_owned(),
+            BlockStyle::TaskList => "- [ ] ".to_owned(),
+            BlockStyle::CodeFence => unreachable!("handled above"),
+        };
+        return finish_line_edit(source, range, &lines, vec![marker]);
+    }
+
+    let replacement = match style {
+        BlockStyle::Quote => toggle_quote_lines(&lines),
+        BlockStyle::Heading(level) => toggle_heading_lines(&lines, level),
+        BlockStyle::UnorderedList | BlockStyle::OrderedList | BlockStyle::TaskList => {
+            toggle_list_lines(&lines, style)
+        }
+        BlockStyle::CodeFence => unreachable!("handled above"),
+    };
+    finish_line_edit(source, range, &lines, replacement)
+}
+
+/// Indent or outdent the complete lines covered by the selection.
+///
+/// With no selection, Tab inserts four spaces at the caret and Shift+Tab
+/// removes the current line's indentation. Selection edits remain one
+/// controller transaction.
+pub fn indent_selection(
+    source: &str,
+    selection: Range<usize>,
+    outdent: bool,
+) -> Option<FormatEdit> {
+    let start = clamp_to_char_boundary(source, selection.start.min(selection.end));
+    let end = clamp_to_char_boundary(source, selection.end.max(selection.start));
+    if selection.is_empty() && !outdent {
+        let replacement = "    ";
+        return Some(FormatEdit {
+            range: start..start,
+            replacement: replacement.to_owned(),
+            cursor_after: start + replacement.len(),
+            anchor_after: start + replacement.len(),
+        });
+    }
+
+    let (first, last) = selected_line_range(source, start, end);
+    let range = first..last;
+    let text = source.get(range.clone())?;
+    let lines: Vec<&str> = text.split('\n').collect();
+    let replacement = lines
+        .iter()
+        .map(|line| {
+            let layout = line_layout(line);
+            if outdent {
+                let indent = &line[layout.quote_len..layout.content_start];
+                let remove = if indent.starts_with('\t') {
+                    1
+                } else {
+                    indent
+                        .chars()
+                        .take_while(|character| *character == ' ')
+                        .count()
+                        .min(4)
+                };
+                if remove == 0 {
+                    (*line).to_owned()
+                } else {
+                    format!(
+                        "{}{}",
+                        &line[..layout.quote_len],
+                        &line[layout.quote_len + remove..]
+                    )
+                }
+            } else if layout.content.is_empty() {
+                (*line).to_owned()
+            } else {
+                format!("{}    {}", &line[..layout.content_start], layout.content)
+            }
+        })
+        .collect::<Vec<_>>();
+    finish_line_edit(source, range, &lines, replacement)
+}
+
+/// End offset of a line's structural prefix (quote, indent, list/task, heading).
+///
+/// Inline formatting starts after this prefix so selecting a whole visible
+/// heading/line cannot turn `## title` into `**## title**`.
+fn block_prefix_end(line: &str) -> usize {
+    let layout = line_layout(line);
+    let content = layout.content;
+    if let Some((_, prefix_len)) = parse_heading_prefix(content) {
+        return layout.content_start + prefix_len;
+    }
+    if let Some(marker) = parse_list_marker(content) {
+        return layout.content_start + marker.marker_len;
+    }
+    layout.content_start
+}
+
+fn finish_line_edit(
+    source: &str,
+    range: Range<usize>,
+    original_lines: &[&str],
+    replacement_lines: Vec<String>,
+) -> Option<FormatEdit> {
+    let replacement = replacement_lines.join("\n");
+    let original = original_lines.join("\n");
+    if replacement == original || replacement == source.get(range.clone())? {
+        return None;
+    }
+    Some(FormatEdit {
+        cursor_after: range.start + replacement.len(),
+        anchor_after: range.start,
+        range,
+        replacement,
+    })
+}
+
+/// Complete lines touched by a selection. An end offset at a line start does
+/// not include the following line.
+fn selected_line_range(source: &str, start: usize, end: usize) -> (usize, usize) {
+    let first = line_start(source, start);
+    let last_offset = if end > start {
+        previous_char_boundary(source, end)
+    } else {
+        start
+    };
+    (first, line_end(source, last_offset))
+}
+
+/// Start offset of the character immediately before `offset`.
+///
+/// Block commands use this instead of `end - 1`; the latter can split a
+/// multi-byte CJK character and panic in a UTF-8 slice.
+fn previous_char_boundary(source: &str, offset: usize) -> usize {
+    let offset = clamp_to_char_boundary(source, offset);
+    source
+        .get(..offset)
+        .and_then(|prefix| prefix.char_indices().next_back())
+        .map_or(0, |(index, _)| index)
+}
+
+fn line_start(source: &str, offset: usize) -> usize {
+    let offset = clamp_to_char_boundary(source, offset);
+    source[..offset].rfind('\n').map_or(0, |index| index + 1)
+}
+
+fn line_end(source: &str, offset: usize) -> usize {
+    let offset = clamp_to_char_boundary(source, offset);
+    source[offset..]
+        .find('\n')
+        .map_or(source.len(), |index| offset + index)
+}
+
+struct LineLayout<'a> {
+    quote_len: usize,
+    content_start: usize,
+    content: &'a str,
+}
+
+/// Split one source line into quote prefix, indentation and block content.
+fn line_layout(line: &str) -> LineLayout<'_> {
+    let mut quote_len = 0usize;
+    loop {
+        let rest = line.get(quote_len..).unwrap_or_default();
+        let Some(after) = rest.strip_prefix('>') else {
+            break;
+        };
+        quote_len += 1;
+        if after.starts_with(' ') {
+            quote_len += 1;
+        }
+    }
+    let rest = line.get(quote_len..).unwrap_or_default();
+    let indent_len = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+    let content_start = quote_len + indent_len;
+    LineLayout {
+        quote_len,
+        content_start,
+        content: line.get(content_start..).unwrap_or_default(),
+    }
+}
+
+fn strip_quote_prefix(line: &str) -> &str {
+    let layout = line_layout(line);
+    line.get(layout.quote_len..).unwrap_or_default()
+}
+
+fn toggle_quote_lines(lines: &[&str]) -> Vec<String> {
+    let all_quoted = lines
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .all(|line| line.starts_with('>'));
+    lines
+        .iter()
+        .map(|line| {
+            if line.trim().is_empty() {
+                return (*line).to_owned();
+            }
+            if all_quoted {
+                strip_quote_prefix(line).to_owned()
+            } else if line.starts_with('>') {
+                (*line).to_owned()
+            } else {
+                format!("> {line}")
+            }
+        })
+        .collect()
+}
+
+fn parse_heading_prefix(content: &str) -> Option<(u8, usize)> {
+    let hashes = content
+        .chars()
+        .take_while(|character| *character == '#')
+        .count();
+    if hashes == 0 || hashes > 6 {
+        return None;
+    }
+    let rest = content.get(hashes..)?;
+    if rest.is_empty() {
+        Some((hashes as u8, hashes))
+    } else if rest.starts_with(' ') {
+        Some((hashes as u8, hashes + 1))
+    } else {
+        None
+    }
+}
+
+fn toggle_heading_lines(lines: &[&str], level: u8) -> Vec<String> {
+    let level = level.clamp(1, 6);
+    let all_target = lines
+        .iter()
+        .filter(|line| !line_layout(line).content.trim().is_empty())
+        .all(|line| {
+            parse_heading_prefix(line_layout(line).content)
+                .is_some_and(|(current, _)| current == level)
+        });
+    lines
+        .iter()
+        .map(|line| {
+            let layout = line_layout(line);
+            if layout.content.trim().is_empty() {
+                return (*line).to_owned();
+            }
+            let (_, prefix_len) = parse_heading_prefix(layout.content).unwrap_or((0, 0));
+            let content = &layout.content[prefix_len..];
+            let prefix = &line[..layout.content_start];
+            if all_target {
+                format!("{prefix}{content}")
+            } else {
+                format!("{prefix}{} {content}", "#".repeat(level as usize))
+            }
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListMarkerKind {
+    Unordered,
+    Ordered,
+    Task,
+}
+
+fn toggle_list_lines(lines: &[&str], style: BlockStyle) -> Vec<String> {
+    let markers: Vec<Option<ListMarker>> = lines
+        .iter()
+        .map(|line| parse_list_marker(line_layout(line).content))
+        .collect();
+    let all_target = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| !line_layout(line).content.trim().is_empty())
+        .all(|(index, _)| {
+            markers[index]
+                .as_ref()
+                .is_some_and(|marker| list_marker_matches(style, marker))
+        });
+
+    let all_checked = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| !line_layout(line).content.trim().is_empty())
+        .all(|(index, _)| markers[index].as_ref().and_then(|marker| marker.checked) == Some(true));
+
+    let mut number = 1usize;
+    lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| {
+            let layout = line_layout(line);
+            if layout.content.trim().is_empty() {
+                return (*line).to_owned();
+            }
+            let prefix = &line[..layout.content_start];
+            let marker = markers[index].as_ref();
+            if style == BlockStyle::TaskList && all_target {
+                let marker = marker.expect("all_target requires a marker");
+                let checked = !all_checked;
+                let rest = &layout.content[marker.marker_len..];
+                return format!("{prefix}- [{}] {rest}", if checked { "x" } else { " " });
+            }
+            if all_target {
+                let marker = marker.expect("all_target requires a marker");
+                return format!("{prefix}{}", &layout.content[marker.marker_len..]);
+            }
+            let rest = marker.map_or(layout.content, |marker| {
+                &layout.content[marker.marker_len..]
+            });
+            let marker = match style {
+                BlockStyle::UnorderedList => "- ".to_owned(),
+                BlockStyle::OrderedList => {
+                    let marker = format!("{number}. ");
+                    number += 1;
+                    marker
+                }
+                BlockStyle::TaskList => "- [ ] ".to_owned(),
+                BlockStyle::Quote | BlockStyle::CodeFence | BlockStyle::Heading(_) => {
+                    unreachable!("not a list style")
+                }
+            };
+            format!("{prefix}{marker}{rest}")
+        })
+        .collect()
+}
+
+fn list_marker_matches(style: BlockStyle, marker: &ListMarker) -> bool {
+    match style {
+        BlockStyle::UnorderedList => {
+            matches!(
+                marker.kind,
+                ListMarkerKind::Unordered | ListMarkerKind::Task
+            )
+        }
+        BlockStyle::OrderedList => marker.kind == ListMarkerKind::Ordered,
+        BlockStyle::TaskList => marker.kind == ListMarkerKind::Task,
+        _ => false,
+    }
+}
+
+fn fence_len(line: &str) -> Option<usize> {
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    let count = trimmed
+        .chars()
+        .take_while(|character| *character == '`')
+        .count();
+    (count >= 3).then_some(count)
+}
+
+fn toggle_code_fence(source: &str, first: usize, last: usize) -> Option<FormatEdit> {
+    let range = first..last;
+    let text = source.get(range.clone())?;
+    let lines: Vec<&str> = text.split('\n').collect();
+    if lines.len() >= 2
+        && lines.first().is_some_and(|line| fence_len(line).is_some())
+        && lines.last().is_some_and(|line| fence_len(line).is_some())
+    {
+        let remove_end = if source.as_bytes().get(last) == Some(&b'\n') {
+            last + 1
+        } else {
+            last
+        };
+        let content_start = first + lines[0].len() + 1;
+        let content_end = last - lines.last()?.len();
+        let mut replacement = source.get(content_start..content_end)?.to_owned();
+        if remove_end == last && replacement.ends_with('\n') {
+            replacement.pop();
+        }
+        let edit_range = first..remove_end;
+        if replacement == source.get(edit_range.clone())? {
+            return None;
+        }
+        return Some(FormatEdit {
+            cursor_after: edit_range.start + replacement.len(),
+            anchor_after: edit_range.start,
+            range: edit_range,
+            replacement,
+        });
+    }
+
+    let longest_run = text
+        .chars()
+        .fold((0usize, 0usize), |(longest, current), character| {
+            if character == '`' {
+                let current = current + 1;
+                (longest.max(current), current)
+            } else {
+                (longest, 0)
+            }
+        })
+        .0;
+    let fence = "`".repeat((longest_run + 1).max(3));
+    let indent = lines.first().map_or("", |line| {
+        &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
+    });
+    let replacement = format!("{indent}{fence}\n{text}\n{indent}{fence}");
+    Some(FormatEdit {
+        cursor_after: range.start + replacement.len(),
+        anchor_after: range.start,
+        range,
+        replacement,
     })
 }
 
@@ -929,8 +1533,21 @@ pub fn link_edit(
     if url.is_empty() {
         return None;
     }
-    let start = clamp_to_char_boundary(source, selection.start.min(selection.end));
-    let end = clamp_to_char_boundary(source, selection.end.max(selection.start));
+    let mut start = clamp_to_char_boundary(source, selection.start.min(selection.end));
+    let mut end = clamp_to_char_boundary(source, selection.end.max(selection.start));
+    let line_start = line_start(source, start);
+    let line_end = line_end(source, start);
+    let prefix_end = line_start + block_prefix_end(&source[line_start..line_end]);
+    if start < prefix_end {
+        if start == end {
+            start = prefix_end;
+            end = prefix_end;
+        } else if end < prefix_end {
+            return None;
+        } else {
+            start = prefix_end;
+        }
+    }
     let selected = source.get(start..end)?;
     let text = if text.trim().is_empty() {
         if selected.is_empty() {
@@ -944,10 +1561,12 @@ pub fn link_edit(
     if text.is_empty() {
         return None;
     }
+    let escaped_text = escape_link_text(&text);
+    let escaped_url = escape_link_url(url);
 
     if start == end {
         if let Some(range) = link_source_range(source, start) {
-            let replacement = format!("[{text}]({url})");
+            let replacement = format!("[{escaped_text}]({escaped_url})");
             let after = range.start + replacement.len();
             return Some(FormatEdit {
                 range,
@@ -956,16 +1575,16 @@ pub fn link_edit(
                 replacement,
             });
         }
-        let replacement = format!("[{text}]({url})");
+        let replacement = format!("[{escaped_text}]({escaped_url})");
         return Some(FormatEdit {
             range: start..start,
             replacement,
-            cursor_after: start + text.len() + 2,
+            cursor_after: start + 1 + escaped_text.len(),
             anchor_after: start + 1,
         });
     }
 
-    let replacement = format!("[{text}]({url})");
+    let replacement = format!("[{escaped_text}]({escaped_url})");
     let cursor_after = start + replacement.len();
     Some(FormatEdit {
         range: start..end,
@@ -973,6 +1592,36 @@ pub fn link_edit(
         cursor_after,
         anchor_after: start,
     })
+}
+
+/// Minimal Markdown escaping for link text (`[`, `]`, `\`).
+fn escape_link_text(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '\\' | '[' | ']' => {
+                escaped.push('\\');
+                escaped.push(character);
+            }
+            _ => escaped.push(character),
+        }
+    }
+    escaped
+}
+
+/// Minimal Markdown escaping for link destinations (`)`, `\`).
+fn escape_link_url(url: &str) -> String {
+    let mut escaped = String::with_capacity(url.len());
+    for character in url.chars() {
+        match character {
+            '\\' | ')' => {
+                escaped.push('\\');
+                escaped.push(character);
+            }
+            _ => escaped.push(character),
+        }
+    }
+    escaped
 }
 
 /// Prefix inserted when Enter continues a list/task item.
@@ -1062,6 +1711,8 @@ fn parse_list_prefix(line: &str) -> Option<ListPrefix> {
 struct ListMarker {
     marker_len: usize,
     next_marker: String,
+    kind: ListMarkerKind,
+    checked: Option<bool>,
 }
 
 fn parse_list_marker(rest: &str) -> Option<ListMarker> {
@@ -1085,11 +1736,15 @@ fn parse_list_marker(rest: &str) -> Option<ListMarker> {
                 return Some(ListMarker {
                     marker_len,
                     next_marker: format!("{bullet} [ ] "),
+                    kind: ListMarkerKind::Task,
+                    checked: Some(after_space.starts_with("[x]") || after_space.starts_with("[X]")),
                 });
             }
             return Some(ListMarker {
                 marker_len: 2,
                 next_marker: format!("{bullet} "),
+                kind: ListMarkerKind::Unordered,
+                checked: None,
             });
         }
     }
@@ -1106,6 +1761,8 @@ fn parse_list_marker(rest: &str) -> Option<ListMarker> {
             return Some(ListMarker {
                 marker_len: digits_len + 2,
                 next_marker: format!("{}{delimiter} ", number.saturating_add(1)),
+                kind: ListMarkerKind::Ordered,
+                checked: None,
             });
         }
     }
@@ -1311,6 +1968,19 @@ fn collect_inline_runs(block: &Block, out: &mut Vec<StyledRun>) {
     }
 }
 
+/// Setext underline rows contain only one repeated `=` or `-` run.
+fn is_setext_underline(text: &str) -> bool {
+    let trimmed = text.trim();
+    let mut characters = trimmed.chars();
+    let Some(first) = characters.next() else {
+        return false;
+    };
+    if first != '=' && first != '-' {
+        return false;
+    }
+    characters.all(|character| character == first)
+}
+
 fn row_metrics(kind: RowKind) -> (f32, f32) {
     match kind {
         RowKind::Heading(1) => (28.0, 42.0),
@@ -1432,7 +2102,45 @@ fn style_line(
             spans.push(style);
         }
     }
-    split_inline_code_markers(spans, text, kind)
+    let mut spans = split_inline_code_markers(spans, text, kind);
+    unmark_trailing_whitespace_markers(&mut spans, text);
+    spans
+}
+
+/// Trailing spaces are content, not hidden syntax.
+///
+/// The Markdown parser's heading/list runs end before trailing whitespace, so
+/// `style_line` used to mark it as syntax. Hiding it makes the caret sit
+/// before a space that was just typed; reveal the whitespace so its cell is
+/// part of the caret and selection geometry.
+fn unmark_trailing_whitespace_markers(spans: &mut Vec<StyleSpan>, text: &str) {
+    let Some(last) = spans.last() else {
+        return;
+    };
+    if !last.marker || last.range.end != text.len() {
+        return;
+    }
+    let Some(slice) = text.get(last.range.clone()) else {
+        return;
+    };
+    let trimmed = slice.trim_end_matches([' ', '\t']);
+    if trimmed.len() == slice.len() {
+        return;
+    }
+    let split = last.range.start + trimmed.len();
+    if split == last.range.start {
+        if let Some(last) = spans.last_mut() {
+            last.marker = false;
+        }
+        return;
+    }
+    let mut tail = last.clone();
+    tail.range = split..last.range.end;
+    tail.marker = false;
+    if let Some(last) = spans.last_mut() {
+        last.range.end = split;
+    }
+    spans.push(tail);
 }
 
 /// Inline code spans keep their backticks in the parser range. Treat the
@@ -1659,6 +2367,73 @@ mod tests {
                 .any(|row| row.kind == RowKind::Table && row.readonly)
         );
         assert!(layout.rows.last().unwrap().text.is_empty());
+    }
+
+    #[test]
+    fn trailing_space_at_heading_end_moves_the_caret() {
+        let plain = layout("# 标题\n");
+        let spaced = layout("# 标题 \n");
+        let plain_row = &plain.rows[0];
+        let spaced_row = &spaced.rows[0];
+        assert_eq!(spaced_row.text, "# 标题 ");
+        assert!(
+            spaced_row.spans.last().is_some_and(|span| !span.marker),
+            "trailing space must not be a hidden marker: {:?}",
+            spaced_row.spans
+        );
+
+        let plain_visible = visible_markers_for_caret(plain_row, plain_row.text.len());
+        let spaced_visible = visible_markers_for_caret(spaced_row, spaced_row.text.len());
+        let plain_x = plain_row.x_at_local_visible(plain_row.text.len(), &plain_visible);
+        let spaced_x = spaced_row.x_at_local_visible(spaced_row.text.len(), &spaced_visible);
+        assert!(
+            spaced_x > plain_x,
+            "caret after a trailing space must advance: plain={plain_x} spaced={spaced_x}"
+        );
+    }
+
+    #[test]
+    fn closing_heading_markers_stay_hidden_when_trailing_space_follows() {
+        let layout = layout("## 标题 ## \n");
+        let row = &layout.rows[0];
+        let last = row.spans.last().expect("trailing space span");
+        assert!(!last.marker);
+        assert_eq!(&row.text[last.range.clone()], " ");
+        assert!(
+            row.spans
+                .iter()
+                .any(|span| span.marker && row.text[span.range.clone()].contains("##")),
+            "closing ## must remain a hidden marker: {:?}",
+            row.spans
+        );
+    }
+
+    #[test]
+    fn anchor_row_keeps_requested_context_from_real_heights() {
+        let layout = layout(SAMPLE);
+        assert_eq!(layout.anchor_row_for_context(0, 120.0), 0);
+        assert_eq!(layout.anchor_row_for_context(5, 0.0), 5);
+
+        let target = layout.rows.len() - 1;
+        let context = 48.0;
+        let anchor = layout.anchor_row_for_context(target, context);
+        let above: f32 = layout.rows[anchor..target]
+            .iter()
+            .map(|row| row.height)
+            .sum();
+        assert!(above <= context, "context {above} exceeds {context}");
+        if anchor > 0 {
+            assert!(
+                above + layout.rows[anchor - 1].height > context,
+                "anchor could have included one more row"
+            );
+        }
+    }
+
+    #[test]
+    fn anchor_row_uses_all_available_rows_when_context_is_large() {
+        let layout = layout(SAMPLE);
+        assert_eq!(layout.anchor_row_for_context(4, 10_000.0), 0);
     }
 
     #[test]
@@ -1933,5 +2708,209 @@ mod tests {
         let visible = layout.visible_rows(100.0, 200.0);
         assert!(!visible.is_empty());
         assert!(visible.end - visible.start < 30);
+    }
+
+    #[test]
+    fn multiline_inline_formatting_wraps_each_non_empty_line() {
+        let source = "first\n\n第二行\n";
+        let selection = 0..source.trim_end().len();
+        let edit = toggle_inline_style(source, selection, InlineStyle::Bold).unwrap();
+        assert_eq!(edit.replacement, "**first**\n\n**第二行**");
+        assert_eq!(edit.range, 0..source.trim_end().len());
+    }
+
+    #[test]
+    fn multiline_inline_formatting_preserves_leading_and_trailing_space() {
+        let source = "  alpha  \n  beta\n";
+        let selection = 0..source.trim_end().len();
+        let edit = toggle_inline_style(source, selection, InlineStyle::Italic).unwrap();
+        assert_eq!(edit.replacement, "  *alpha*  \n  *beta*");
+    }
+
+    #[test]
+    fn setext_underline_rows_are_tagged() {
+        let layout = layout(
+            "Title
+=====
+
+Sub
+---
+",
+        );
+        assert_eq!(layout.rows[0].kind, RowKind::Heading(1));
+        assert!(!layout.rows[0].setext_underline);
+        assert_eq!(layout.rows[1].text, "=====");
+        assert!(layout.rows[1].setext_underline);
+        assert_eq!(layout.rows[3].kind, RowKind::Heading(2));
+        assert!(layout.rows[4].setext_underline);
+    }
+
+    #[test]
+    fn mixed_heading_selection_end_uses_rendered_span_widths() {
+        let source = "## 带 **强调** 和 `代码` 的标题
+";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        let local = row.source_end - row.source_start;
+        let visible = visible_markers_for_caret(row, local);
+        // Each visible Slint Text span rounds to whole pixels; the final span
+        // contains a leading space and three CJK characters.
+        assert!((row.x_at_local_visible(local, &visible) - 336.0).abs() < 0.01);
+        assert_eq!(
+            row.local_at_visible_x(row.x_at_local_visible(local, &visible), &visible),
+            local
+        );
+    }
+
+    #[test]
+    fn inline_formatting_keeps_block_prefixes_intact() {
+        fn apply(source: &str, edit: FormatEdit) -> String {
+            let mut text = source.to_owned();
+            text.replace_range(edit.range, &edit.replacement);
+            text
+        }
+
+        let source = "## Title";
+        let edit = toggle_inline_style(source, 0..source.len(), InlineStyle::Bold).unwrap();
+        let formatted = apply(source, edit);
+        assert_eq!(formatted, "## **Title**");
+        let edit = toggle_inline_style(&formatted, 0..formatted.len(), InlineStyle::Bold).unwrap();
+        assert_eq!(apply(&formatted, edit), source);
+
+        let source = "## Title\n- item";
+        let edit = toggle_inline_style(source, 0..source.len(), InlineStyle::Italic).unwrap();
+        assert_eq!(apply(source, edit), "## *Title*\n- *item*");
+    }
+
+    #[test]
+    fn inline_code_uses_a_longer_backtick_fence() {
+        let source = "a `` b";
+        let edit = toggle_inline_style(source, 2..6, InlineStyle::Code).unwrap();
+        assert_eq!(edit.replacement, "``` `` b ```");
+
+        let wrapped = "```a `` b```";
+        assert_eq!(
+            toggle_inline_style(wrapped, 0..wrapped.len(), InlineStyle::Code)
+                .unwrap()
+                .replacement,
+            "a `` b"
+        );
+    }
+
+    #[test]
+    fn inline_code_round_trips_content_that_starts_with_a_backtick() {
+        let source = "`x";
+        let edit = toggle_inline_style(source, 0..source.len(), InlineStyle::Code).unwrap();
+        let mut formatted = source.to_owned();
+        formatted.replace_range(edit.range.clone(), &edit.replacement);
+        assert_eq!(formatted, "`` `x ``");
+        let edit = toggle_inline_style(&formatted, 0..formatted.len(), InlineStyle::Code).unwrap();
+        let mut restored = formatted.clone();
+        restored.replace_range(edit.range, &edit.replacement);
+        assert_eq!(restored, source);
+    }
+
+    #[test]
+    fn block_styles_toggle_lists_tasks_quotes_and_headings() {
+        let source = "one\ntwo\n";
+        let bullets = toggle_block_style(
+            source,
+            0..source.trim_end().len(),
+            BlockStyle::UnorderedList,
+        )
+        .unwrap();
+        assert_eq!(bullets.replacement, "- one\n- two");
+        let numbered = toggle_block_style(
+            &bullets.replacement,
+            0..bullets.replacement.trim_end().len(),
+            BlockStyle::OrderedList,
+        )
+        .unwrap();
+        assert_eq!(numbered.replacement, "1. one\n2. two");
+        let tasks = toggle_block_style(
+            &numbered.replacement,
+            0..numbered.replacement.trim_end().len(),
+            BlockStyle::TaskList,
+        )
+        .unwrap();
+        assert_eq!(tasks.replacement, "- [ ] one\n- [ ] two");
+        let checked = toggle_block_style(
+            &tasks.replacement,
+            0..tasks.replacement.trim_end().len(),
+            BlockStyle::TaskList,
+        )
+        .unwrap();
+        assert_eq!(checked.replacement, "- [x] one\n- [x] two");
+        let quoted = toggle_block_style(
+            &checked.replacement,
+            0..checked.replacement.trim_end().len(),
+            BlockStyle::Quote,
+        )
+        .unwrap();
+        assert_eq!(quoted.replacement, "> - [x] one\n> - [x] two");
+
+        let heading = toggle_block_style("title\nnext", 0..10, BlockStyle::Heading(2)).unwrap();
+        assert_eq!(heading.replacement, "## title\n## next");
+        let unheading = toggle_block_style(
+            &heading.replacement,
+            0..heading.replacement.trim_end().len(),
+            BlockStyle::Heading(2),
+        )
+        .unwrap();
+        assert_eq!(unheading.replacement, "title\nnext");
+    }
+
+    #[test]
+    fn block_toggle_removes_existing_list_markers_and_preserves_indent() {
+        let source = "  - one\n  - two\n";
+        let edit = toggle_block_style(
+            source,
+            0..source.trim_end().len(),
+            BlockStyle::UnorderedList,
+        )
+        .unwrap();
+        assert_eq!(edit.replacement, "  one\n  two");
+    }
+
+    #[test]
+    fn block_commands_do_not_split_multibyte_characters() {
+        let source = "普通中文，结束。";
+        let edit = toggle_block_style(source, 0..source.len(), BlockStyle::UnorderedList).unwrap();
+        assert_eq!(edit.replacement, "- 普通中文，结束。");
+    }
+
+    #[test]
+    fn code_fence_uses_a_fence_longer_than_content_and_toggles_off() {
+        let source = "a ``` b\nc";
+        let edit = toggle_block_style(source, 0..source.len(), BlockStyle::CodeFence).unwrap();
+        assert!(edit.replacement.starts_with("````\n"));
+        assert_eq!(
+            toggle_block_style(
+                &edit.replacement,
+                0..edit.replacement.trim_end().len(),
+                BlockStyle::CodeFence
+            )
+            .unwrap()
+            .replacement,
+            source
+        );
+    }
+
+    #[test]
+    fn indentation_uses_four_spaces_and_outdents_up_to_four() {
+        let source = "one\n  two\n";
+        let edit = indent_selection(source, 0..source.trim_end().len(), false).unwrap();
+        assert_eq!(edit.replacement, "    one\n      two");
+        let out = indent_selection(
+            &edit.replacement,
+            0..edit.replacement.trim_end().len(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(out.replacement, source.trim_end());
+
+        let inserted = indent_selection("abc", 1..1, false).unwrap();
+        assert_eq!(inserted.replacement, "    ");
+        assert_eq!(inserted.cursor_after, 5);
     }
 }

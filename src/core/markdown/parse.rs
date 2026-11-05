@@ -514,9 +514,8 @@ impl<'a> Builder<'a> {
         let Some(inline) = self.inline.take() else {
             return;
         };
-        if inline.runs.is_empty() {
-            return;
-        }
+        // An empty ATX heading (for example `#`) is still a heading. The
+        // outline shows it as `(无标题)` so it must stay in the model.
         let start = inline.start;
         let end = range
             .map(|range| range.end)

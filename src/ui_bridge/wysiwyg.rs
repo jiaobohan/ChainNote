@@ -115,7 +115,51 @@ pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
 /// editor. Source mode never calls this path.
 pub(crate) fn after_document_change(ui: &AppWindow, shared: &Shared) {
     rebuild(ui, shared);
+    super::schedule_document_meta(ui, shared);
     ui.invoke_focus_hidden();
+}
+
+/// Average row height used by the Slint `ListView` anchor.
+///
+/// `ListView` does not lay rows out at `WysiwygLayout::Row::top`; it anchors
+/// the viewport at an offset estimated from the average height of the rows it
+/// currently has instantiated, and reports a matching `content-height`
+/// (`cached_average * row_count`). Caret geometry and outline jumps must use
+/// the same virtual coordinate space, otherwise `content-y` and `caret-y`
+/// describe different scroll positions and the hidden IME input can end up
+/// outside the clipped pane (which makes Slint drop keyboard focus).
+fn listview_row_height(ui: &AppWindow, layout: &WysiwygLayout) -> f32 {
+    let row_count = layout.rows.len();
+    if row_count == 0 {
+        return 0.0;
+    }
+    let content_height = ui.get_editor_content_height();
+    let average = if content_height > 1.0 {
+        content_height / row_count as f32
+    } else {
+        layout.total_height / row_count as f32
+    };
+    average.max(1.0)
+}
+
+/// Scroll offset that brings `row` near the top with at most `context` pixels
+/// of preceding rows, in the `ListView` virtual coordinate space.
+///
+/// The anchor row is chosen from the real row heights so the requested
+/// context survives the average-height anchor; a fixed `average * row` target
+/// drifts whenever the viewport mixes headings and body text.
+pub(crate) fn scroll_top_for_row(
+    ui: &AppWindow,
+    layout: &WysiwygLayout,
+    row: usize,
+    context: f32,
+) -> f32 {
+    let row_count = layout.rows.len();
+    if row_count == 0 {
+        return 0.0;
+    }
+    let anchor = layout.anchor_row_for_context(row, context);
+    (listview_row_height(ui, layout) * anchor as f32).max(0.0)
 }
 
 /// Update the visible caret and the hidden IME input for the current line.
@@ -137,6 +181,7 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         caret_row,
         caret_x,
         caret_y,
+        caret_row_top,
         caret_height,
         row_text,
         local_cursor,
@@ -162,7 +207,11 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         let visible = wysiwyg::visible_markers_for_caret(row, local_cursor);
         let caret_height = row.font_size * 1.2;
         let caret_x = row.x_at_local_visible(local_cursor, &visible);
-        let caret_y = row.top + (row.height - caret_height) * 0.5;
+        // Keep `caret-y` in the same virtual space as `ListView.content-y`.
+        // The row itself paints the visible caret, so this value is only used
+        // for the hidden IME input and for scroll-into-view calculations.
+        let caret_row_top = listview_row_height(ui, layout) * caret_row as f32;
+        let caret_y = caret_row_top + (row.height - caret_height) * 0.5;
         let mut updates = Vec::new();
         if let Some(previous) = state.last_caret_row
             && previous != caret_row
@@ -181,6 +230,7 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
             caret_row,
             caret_x,
             caret_y,
+            caret_row_top,
             caret_height,
             row.text.clone(),
             local_cursor,
@@ -208,6 +258,7 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
     ui.set_caret_row(caret_row as i32);
     ui.set_caret_x(caret_x);
     ui.set_caret_y(caret_y);
+    ui.set_caret_row_top(caret_row_top);
     ui.set_caret_height(caret_height);
     ui.set_caret_visible(true);
     ui.invoke_ensure_caret_visible(caret_y, caret_height);
@@ -221,6 +272,7 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         height,
         font_size,
     );
+    super::refresh_outline_active(ui, shared);
 }
 
 /// Update only the rows whose selection geometry changed.
@@ -276,7 +328,12 @@ pub(crate) fn handle_key(
     alt: bool,
 ) -> bool {
     if control {
-        match text.to_lowercase().as_str() {
+        let lowered = text.to_lowercase();
+        if let Some(style) = super::block_shortcut(&lowered, shift) {
+            super::apply_block_style(ui, shared, style);
+            return true;
+        }
+        match lowered.as_str() {
             "z" if shift => {
                 redo(ui, shared);
                 return true;
@@ -327,6 +384,10 @@ pub(crate) fn handle_key(
                 super::save_current(ui, shared);
                 return true;
             }
+            "o" if shift => {
+                super::toggle_outline(ui);
+                return true;
+            }
             "o" => {
                 super::request_action(
                     ui,
@@ -359,8 +420,12 @@ pub(crate) fn handle_key(
                 );
                 return true;
             }
-            "e" => {
+            "e" if shift => {
                 super::toggle_mode(ui, shared);
+                return true;
+            }
+            "e" => {
+                toggle_format(ui, shared, InlineStyle::Code);
                 return true;
             }
             "b" => {
@@ -426,7 +491,7 @@ pub(crate) fn handle_key(
             true
         }
         "\u{9}" => {
-            insert_text(ui, shared, "    ");
+            super::apply_indent(ui, shared, shift);
             true
         }
         "\u{F702}" => move_or_select(ui, shared, CaretMotion::Left, shift),
@@ -530,14 +595,11 @@ pub(crate) fn handle_row_pointer(
         let caret_row = layout.row_for_offset(cursor);
         let caret = &layout.rows[caret_row];
         let caret_local = cursor.clamp(caret.source_start, caret.source_end) - caret.source_start;
-        let visible = visible_markers_for_row(info, row, caret_row, caret_local);
-        let column = if info.char_width() <= f32::EPSILON {
-            0.0
-        } else {
-            ((x - info.content_x) / info.char_width()).max(0.0)
-        };
+        let selection = shared.controller.borrow().selection();
+        let visible =
+            visible_markers_for_row(layout, info, row, caret_row, caret_local, &selection);
         (
-            info.source_start + info.local_at_visible_column(column, &visible),
+            info.source_start + info.local_at_visible_x(x, &visible),
             info.readonly,
         )
     };
@@ -572,14 +634,12 @@ pub(crate) fn handle_row_pointer(
         offset
     };
     shared.controller.borrow_mut().update_cursor(offset, anchor);
-    if readonly {
-        shared
-            .controller
-            .borrow_mut()
-            .set_error("该块是只读占位：表格/图片/原始 HTML 请在 Source 模式编辑。");
-    } else {
+    if !readonly {
         shared.controller.borrow_mut().dismiss_error();
     }
+    // Read-only rows already show a persistent "只读占位" badge. Do not open
+    // the error strip on click: its layout height would shift the whole
+    // document while the user is inspecting a table/image/HTML placeholder.
     finish_selection(ui, shared);
     ui.invoke_focus_hidden();
 }
@@ -599,13 +659,10 @@ pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32,
         let caret_row = layout.row_for_offset(cursor);
         let caret = &layout.rows[caret_row];
         let caret_local = cursor.clamp(caret.source_start, caret.source_end) - caret.source_start;
-        let visible = visible_markers_for_row(info, row, caret_row, caret_local);
-        let column = if info.char_width() <= f32::EPSILON {
-            0.0
-        } else {
-            ((x - info.content_x) / info.char_width()).max(0.0)
-        };
-        info.source_start + info.local_at_visible_column(column, &visible)
+        let selection = shared.controller.borrow().selection();
+        let visible =
+            visible_markers_for_row(layout, info, row, caret_row, caret_local, &selection);
+        info.source_start + info.local_at_visible_x(x, &visible)
     };
     let anchor = shared.controller.borrow().anchor();
     shared.controller.borrow_mut().update_cursor(offset, anchor);
@@ -635,13 +692,10 @@ pub(crate) fn handle_row_double_click(ui: &AppWindow, shared: &Shared, row: i32,
         let caret_row = layout.row_for_offset(cursor);
         let caret = &layout.rows[caret_row];
         let caret_local = cursor.clamp(caret.source_start, caret.source_end) - caret.source_start;
-        let visible = visible_markers_for_row(info, index, caret_row, caret_local);
-        let column = if info.char_width() <= f32::EPSILON {
-            0.0
-        } else {
-            ((x - info.content_x) / info.char_width()).max(0.0)
-        };
-        info.source_start + info.local_at_visible_column(column, &visible)
+        let selection = shared.controller.borrow().selection();
+        let visible =
+            visible_markers_for_row(layout, info, index, caret_row, caret_local, &selection);
+        info.source_start + info.local_at_visible_x(x, &visible)
     };
     let text = shared.controller.borrow().document().text().to_owned();
     let (start, end) = word_range(&text, offset);
@@ -662,7 +716,7 @@ pub(crate) fn toggle_format(ui: &AppWindow, shared: &Shared, style: InlineStyle)
     }
     let changed = shared.controller.borrow_mut().toggle_inline_style(style);
     if changed {
-        after_document_change(ui, shared);
+        super::after_edit(ui, shared);
     } else {
         sync_caret(ui, shared);
         super::refresh_status(ui, &shared.controller.borrow());
@@ -708,10 +762,18 @@ pub(crate) fn prepare_link_edit(ui: &AppWindow, shared: &Shared) {
     {
         url = link;
     }
+    let insert_placeholder = text.is_empty() && url.is_empty();
+    if insert_placeholder {
+        text = "链接文字".to_owned();
+    }
     ui.set_link_edit_text(text.as_str().into());
     ui.set_link_edit_url(url.as_str().into());
     ui.set_link_edit_visible(true);
-    ui.invoke_focus_link_edit();
+    if insert_placeholder {
+        ui.invoke_focus_link_text();
+    } else {
+        ui.invoke_focus_link_edit();
+    }
 }
 
 /// Apply the link dialog and close it.
@@ -730,16 +792,16 @@ pub(crate) fn confirm_link_edit(ui: &AppWindow, shared: &Shared) {
     ui.set_link_edit_visible(false);
     let changed = shared.controller.borrow_mut().apply_link(&text, &url);
     if changed {
-        after_document_change(ui, shared);
+        super::after_edit(ui, shared);
     } else {
         super::refresh_status(ui, &shared.controller.borrow());
-        ui.invoke_focus_hidden();
+        ui.invoke_focus_editor();
     }
 }
 
 pub(crate) fn cancel_link_edit(ui: &AppWindow) {
     ui.set_link_edit_visible(false);
-    ui.invoke_focus_hidden();
+    ui.invoke_focus_editor();
 }
 
 fn selection_editable(shared: &Shared) -> bool {
@@ -958,8 +1020,7 @@ fn apply_range(
             .replace_source_range(range, replacement, cursor, anchor);
     if changed {
         shared.controller.borrow_mut().dismiss_error();
-        rebuild(ui, shared);
-        ui.invoke_focus_hidden();
+        super::after_edit(ui, shared);
     } else {
         sync_caret(ui, shared);
         super::refresh_status(ui, &shared.controller.borrow());
@@ -1021,7 +1082,8 @@ fn build_row(
     caret_local: usize,
 ) -> RichRow {
     let row = &layout.rows[index];
-    let visible_markers = visible_markers_for_row(row, index, caret_row, caret_local);
+    let visible_markers =
+        visible_markers_for_row(layout, row, index, caret_row, caret_local, selection);
     let spans = ui_spans_for_range(row, 0..row.text.len(), &visible_markers);
     let (prefix_spans, suffix_spans) = if index == caret_row {
         // `caret_local` is already relative to this row (not the document).
@@ -1068,18 +1130,45 @@ fn build_row(
 }
 
 fn visible_markers_for_row(
+    layout: &WysiwygLayout,
     row: &LayoutRow,
     index: usize,
     caret_row: usize,
     caret_local: usize,
+    selection: &Range<usize>,
 ) -> Vec<Range<usize>> {
     if row.readonly {
         return all_marker_ranges(row);
     }
     if index != caret_row {
+        if row.setext_underline && setext_underline_is_active(layout, index, caret_row, selection) {
+            return all_marker_ranges(row);
+        }
         return Vec::new();
     }
     wysiwyg::visible_markers_for_caret(row, caret_local)
+}
+
+/// Show a Setext underline while its heading text row is active or selected.
+fn setext_underline_is_active(
+    layout: &WysiwygLayout,
+    index: usize,
+    caret_row: usize,
+    selection: &Range<usize>,
+) -> bool {
+    let Some(owner_index) = index.checked_sub(1) else {
+        return false;
+    };
+    let Some(owner) = layout.rows.get(owner_index) else {
+        return false;
+    };
+    if owner.setext_underline || !matches!(owner.kind, RowKind::Heading(_)) {
+        return false;
+    }
+    caret_row == owner_index
+        || (!selection.is_empty()
+            && selection.start < owner.source_end
+            && selection.end > owner.source_start)
 }
 
 fn all_marker_ranges(row: &LayoutRow) -> Vec<Range<usize>> {

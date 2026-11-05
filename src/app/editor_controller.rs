@@ -9,12 +9,13 @@ use std::path::Path;
 use std::time::Instant;
 
 use crate::app::file_service::{self, FileError, SaveError};
+use crate::core::analysis::{self as doc_analysis, DocumentAnalysis};
 use crate::core::document::{Document, LineCol};
 use crate::core::editor_window::EditorWindow;
 use crate::core::history::{Edit, EditHistory, EditKind, HistorySelection};
 use crate::core::markdown::{self, MarkdownDoc};
 use crate::core::search::{self, SearchQuery, SearchSession, SearchStatus};
-use crate::core::wysiwyg::{self, InlineStyle};
+use crate::core::wysiwyg::{self, BlockStyle, InlineStyle};
 
 /// Default number of lines loaded into the native editor control (ADR-0001).
 pub const DEFAULT_WINDOW_LINES: usize = 500;
@@ -109,6 +110,7 @@ pub struct EditorController {
     error: Option<String>,
     pending: Option<PendingAction>,
     view_mode: ViewMode,
+    document_serial: u64,
 }
 
 impl Default for EditorController {
@@ -143,6 +145,7 @@ impl EditorController {
             error: None,
             pending: None,
             view_mode: ViewMode::default(),
+            document_serial: 0,
         }
     }
 
@@ -182,6 +185,19 @@ impl EditorController {
 
     pub fn char_count(&self) -> usize {
         self.document.text().chars().count()
+    }
+
+    /// Identity of the currently loaded document (new/open increments it).
+    ///
+    /// The UI uses this together with [`Document::revision`] to avoid
+    /// recomputing the outline/word count on cursor-only changes.
+    pub fn document_serial(&self) -> u64 {
+        self.document_serial
+    }
+
+    /// Parse the document once for the M7 outline and word statistics.
+    pub fn analysis(&self) -> DocumentAnalysis {
+        doc_analysis::analyze_source(self.document.text())
     }
 
     pub fn title(&self) -> String {
@@ -469,6 +485,52 @@ impl EditorController {
         true
     }
 
+    /// Move the caret to a source offset without creating history or dirtying
+    /// the document. Used by outline navigation.
+    pub fn jump_to(&mut self, offset: usize) {
+        self.update_cursor(offset, offset);
+        self.reveal_selection();
+    }
+
+    /// Toggle a block-level Markdown style over the selected complete lines.
+    ///
+    /// The pure command returns one contiguous edit; rejecting read-only
+    /// Wysiwyg placeholders and recording history happen here.
+    pub fn toggle_block_style(&mut self, style: BlockStyle) -> bool {
+        let source = self.document.text();
+        let selection = self.selection();
+        let Some(edit) = wysiwyg::toggle_block_style(source, selection, style) else {
+            return false;
+        };
+        if !self.wysiwyg_range_editable(&edit.range) {
+            return false;
+        }
+        self.replace_source_range(
+            edit.range,
+            &edit.replacement,
+            edit.cursor_after,
+            edit.anchor_after,
+        )
+    }
+
+    /// Indent or outdent selected lines (M7 Tab/Shift+Tab).
+    pub fn indent_selection(&mut self, outdent: bool) -> bool {
+        let source = self.document.text();
+        let selection = self.selection();
+        let Some(edit) = wysiwyg::indent_selection(source, selection, outdent) else {
+            return false;
+        };
+        if !self.wysiwyg_range_editable(&edit.range) {
+            return false;
+        }
+        self.replace_source_range(
+            edit.range,
+            &edit.replacement,
+            edit.cursor_after,
+            edit.anchor_after,
+        )
+    }
+
     /// Toggle an inline Markdown style around the current selection.
     ///
     /// Formatting is one controller edit, so a single undo restores the text
@@ -498,6 +560,9 @@ impl EditorController {
             return false;
         }
         let url = url.trim();
+        if url.is_empty() {
+            return false;
+        }
         if !markdown::is_allowed_link(url) {
             self.error = Some("无法插入链接：仅支持 http、https 和 mailto 协议。".to_owned());
             return false;
@@ -928,6 +993,7 @@ impl EditorController {
 
     pub fn new_document(&mut self) {
         self.document = Document::untitled();
+        self.document_serial = self.document_serial.saturating_add(1);
         self.reset_view();
     }
 
@@ -935,6 +1001,7 @@ impl EditorController {
         match file_service::read(path) {
             Ok(content) => {
                 self.document = Document::from_file(path.to_path_buf(), content);
+                self.document_serial = self.document_serial.saturating_add(1);
                 self.reset_view();
                 Ok(())
             }
