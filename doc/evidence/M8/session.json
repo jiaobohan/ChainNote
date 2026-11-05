@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "window": {
+    "width": 1200.0,
+    "height": 800.0,
+    "x": 182,
+    "y": 182
+  },
+  "active_tab": 0,
+  "tabs": [
+    {
+      "path": "<workspace>\\target\\m8-evidence\\docs\\a.md",
+      "cursor": 0,
+      "anchor": 0,
+      "editor_scroll": 0.0,
+      "wysiwyg_scroll": 0.0,
+      "preview_scroll": 0.0,
+      "preview_visible": false,
+      "preview_ratio": 0.0,
+      "outline_visible": false,
+      "view_mode": "wysiwyg"
+    },
+    {
+      "path": "<workspace>\\target\\m8-evidence\\docs\\b.md",
+      "cursor": 0,
+      "anchor": 0,
+      "editor_scroll": 0.0,
+      "wysiwyg_scroll": 0.0,
+      "preview_scroll": 0.0,
+      "preview_visible": false,
+      "preview_ratio": 0.0,
+      "outline_visible": false,
+      "view_mode": "wysiwyg"
+    },
+    {
+      "path": "<workspace>\\target\\m8-evidence\\docs\\c.md",
+      "cursor": 0,
+      "anchor": 0,
+      "editor_scroll": 0.0,
+      "wysiwyg_scroll": 0.0,
+      "preview_scroll": 0.0,
+      "preview_visible": false,
+      "preview_ratio": 0.0,
+      "outline_visible": false,
+      "view_mode": "wysiwyg"
+    }
+  ],
+  "recent_files": [
+    "<workspace>\\target\\m8-evidence\\docs\\c.md",
+    "<workspace>\\target\\m8-evidence\\docs\\b.md",
+    "<workspace>\\target\\m8-evidence\\docs\\a.md"
+  ],
+  "preview_visible": false,
+  "preview_ratio": 0.0
+}

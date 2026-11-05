@@ -1,0 +1,388 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use chainnote::app::editor_controller::ViewMode;
+use chainnote::app::tab_manager::{CloseScope, CloseStep, SaveAsError, TabManager, TabViewState};
+
+fn temp_file(directory: &tempfile::TempDir, name: &str, text: &str) -> PathBuf {
+    let path = directory.path().join(name);
+    fs::write(&path, text).unwrap();
+    path
+}
+
+fn type_text(manager: &mut TabManager, text: &str) {
+    let cursor = text.len();
+    manager.on_full_text_edited_with_cursor(text.to_owned(), cursor, cursor);
+}
+
+#[test]
+fn tabs_keep_independent_documents_history_and_mode() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = temp_file(&directory, "a.md", "alpha\n");
+    let b = temp_file(&directory, "b.md", "bravo\n");
+    let mut manager = TabManager::new();
+    let a_id = manager.open_in_new_tab(&a).unwrap();
+    let b_id = manager.open_in_new_tab(&b).unwrap();
+    assert_ne!(a_id, b_id);
+    assert_eq!(manager.tab_count(), 2);
+    assert_eq!(manager.active_id(), b_id);
+
+    type_text(&mut manager, "bravo edited\n");
+    assert!(manager.active().is_dirty());
+    assert!(manager.active().can_undo());
+
+    assert!(manager.activate_id(a_id));
+    assert_eq!(manager.active().document().text(), "alpha\n");
+    assert!(!manager.active().is_dirty());
+    assert!(!manager.active().can_undo());
+
+    type_text(&mut manager, "alpha edited\n");
+    manager.active_mut().set_view_mode(ViewMode::Source);
+    assert!(manager.active().can_undo());
+    assert!(manager.active_mut().undo());
+    assert_eq!(manager.active().document().text(), "alpha\n");
+    assert!(!manager.active().is_dirty());
+
+    assert!(manager.activate_id(b_id));
+    assert_eq!(manager.active().document().text(), "bravo edited\n");
+    assert!(manager.active().is_dirty());
+    assert_eq!(manager.active().view_mode(), ViewMode::Wysiwyg);
+}
+
+#[test]
+fn duplicate_paths_activate_the_existing_tab() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = temp_file(&directory, "a.md", "a\n");
+    let mut manager = TabManager::new();
+    let first = manager.open_in_new_tab(&a).unwrap();
+    manager.new_tab();
+    assert_eq!(manager.tab_count(), 2);
+    let second = manager.open_in_new_tab(&a).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(manager.tab_count(), 2);
+    assert_eq!(manager.active_id(), first);
+
+    let report = manager.open_paths(&[a.clone(), a.clone()]);
+    assert_eq!(report.opened, [first]);
+    assert_eq!(manager.tab_count(), 2);
+}
+
+#[test]
+fn command_line_paths_open_in_order_and_skip_missing() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = temp_file(&directory, "a.md", "a\n");
+    let b = temp_file(&directory, "b.md", "b\n");
+    let missing = directory.path().join("missing.md");
+    let mut manager = TabManager::new();
+    let report = manager.open_paths(&[missing.clone(), a.clone(), b.clone()]);
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(report.opened.len(), 2);
+    assert_eq!(manager.tab_count(), 2);
+    assert_eq!(manager.active().path(), Some(a.as_path()));
+    assert_eq!(manager.tabs()[0].controller().path(), Some(a.as_path()));
+    assert_eq!(manager.tabs()[1].controller().path(), Some(b.as_path()));
+}
+
+#[test]
+fn close_single_tab_honors_cancel_discard_and_save() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = temp_file(&directory, "a.md", "original\n");
+    let mut manager = TabManager::new();
+    manager.new_tab();
+    let id = manager.open_in_new_tab(&a).unwrap();
+    type_text(&mut manager, "changed\n");
+
+    assert_eq!(
+        manager.begin_close(CloseScope::Tab(id)),
+        CloseStep::Prompt(id)
+    );
+    assert_eq!(manager.close_cancel(), CloseStep::Cancelled);
+    assert_eq!(manager.tab_count(), 3);
+    assert!(manager.active().is_dirty());
+
+    assert_eq!(
+        manager.begin_close(CloseScope::Tab(id)),
+        CloseStep::Prompt(id)
+    );
+    assert_eq!(
+        manager.close_discard(),
+        CloseStep::Done(CloseScope::Tab(id))
+    );
+    assert_eq!(manager.tab_count(), 2);
+    assert_eq!(manager.active().document().text(), "");
+    assert_eq!(fs::read_to_string(&a).unwrap(), "original\n");
+
+    let b = temp_file(&directory, "b.md", "b\n");
+    let id = manager.open_in_new_tab(&b).unwrap();
+    type_text(&mut manager, "saved\n");
+    assert_eq!(
+        manager.begin_close(CloseScope::Tab(id)),
+        CloseStep::Prompt(id)
+    );
+    assert_eq!(manager.close_save(), CloseStep::Done(CloseScope::Tab(id)));
+    assert_eq!(fs::read_to_string(&b).unwrap(), "saved\n");
+}
+
+#[test]
+fn close_last_tab_reports_window_scope() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = temp_file(&directory, "a.md", "a\n");
+    let mut manager = TabManager::new();
+    let id = manager.open_in_new_tab(&a).unwrap();
+    assert_eq!(
+        manager.begin_close(CloseScope::Tab(id)),
+        CloseStep::Done(CloseScope::Window)
+    );
+    assert_eq!(manager.tab_count(), 1);
+    assert_eq!(manager.active().document().text(), "");
+}
+
+#[test]
+fn window_close_prompts_each_dirty_tab_and_keeps_tabs() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = temp_file(&directory, "a.md", "a\n");
+    let b = temp_file(&directory, "b.md", "b\n");
+    let mut manager = TabManager::new();
+    let a_id = manager.open_in_new_tab(&a).unwrap();
+    type_text(&mut manager, "a changed\n");
+    let b_id = manager.open_in_new_tab(&b).unwrap();
+    type_text(&mut manager, "b changed\n");
+
+    assert_eq!(
+        manager.begin_close(CloseScope::Window),
+        CloseStep::Prompt(a_id)
+    );
+    assert_eq!(manager.close_save(), CloseStep::Prompt(b_id));
+    assert_eq!(manager.close_discard(), CloseStep::Done(CloseScope::Window));
+    assert_eq!(manager.tab_count(), 2);
+    assert_eq!(fs::read_to_string(&a).unwrap(), "a changed\n");
+    assert_eq!(fs::read_to_string(&b).unwrap(), "b\n");
+}
+
+#[test]
+fn close_window_cancel_and_save_failure_abort_the_whole_flow() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = temp_file(&directory, "a.md", "a\n");
+    let b = temp_file(&directory, "b.md", "b\n");
+    let mut manager = TabManager::new();
+    let a_id = manager.open_in_new_tab(&a).unwrap();
+    type_text(&mut manager, "a changed\n");
+    let b_id = manager.open_in_new_tab(&b).unwrap();
+    type_text(&mut manager, "b changed\n");
+
+    assert_eq!(
+        manager.begin_close(CloseScope::Window),
+        CloseStep::Prompt(a_id)
+    );
+    assert_eq!(manager.close_discard(), CloseStep::Prompt(b_id));
+    assert_eq!(manager.close_cancel(), CloseStep::Cancelled);
+    assert!(!manager.is_closing());
+    assert_eq!(manager.tab_count(), 2);
+
+    // Save failure keeps the window open and the tab dirty.
+    let mut permissions = fs::metadata(&a).unwrap().permissions();
+    let original = permissions.clone();
+    permissions.set_readonly(true);
+    fs::set_permissions(&a, permissions).unwrap();
+    assert_eq!(
+        manager.begin_close(CloseScope::Window),
+        CloseStep::Prompt(a_id)
+    );
+    assert_eq!(manager.close_save(), CloseStep::SaveFailed);
+    assert!(!manager.is_closing());
+    assert!(manager.tabs()[0].controller().is_dirty());
+    fs::set_permissions(&a, original).unwrap();
+    assert_eq!(manager.tab_count(), 2);
+}
+
+#[test]
+fn save_as_rejects_paths_open_in_another_tab() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = temp_file(&directory, "a.md", "a\n");
+    let b = temp_file(&directory, "b.md", "b\n");
+    let mut manager = TabManager::new();
+    let a_id = manager.open_in_new_tab(&a).unwrap();
+    let b_id = manager.open_in_new_tab(&b).unwrap();
+    assert!(manager.activate_id(a_id));
+
+    assert!(matches!(
+        manager.save_active_as(&b),
+        Err(SaveAsError::Conflict(_))
+    ));
+    assert_eq!(manager.active_id(), a_id);
+    assert_eq!(manager.tabs()[1].id(), b_id);
+}
+
+#[test]
+fn close_save_as_for_untitled_then_remove_tab() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("draft.md");
+    let mut manager = TabManager::new();
+    let id = manager.new_tab();
+    type_text(&mut manager, "draft\n");
+    assert_eq!(
+        manager.begin_close(CloseScope::Tab(id)),
+        CloseStep::Prompt(id)
+    );
+    assert_eq!(manager.close_save(), CloseStep::NeedsSaveAs(id));
+    assert_eq!(
+        manager.close_save_as(&target),
+        CloseStep::Done(CloseScope::Tab(id))
+    );
+    assert_eq!(fs::read_to_string(&target).unwrap(), "draft\n");
+}
+
+#[test]
+fn close_save_as_conflict_aborts_and_keeps_both_tabs() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = temp_file(&directory, "a.md", "a\n");
+    let mut manager = TabManager::new();
+    let a_id = manager.open_in_new_tab(&a).unwrap();
+    let untitled = manager.new_tab();
+    type_text(&mut manager, "draft\n");
+    assert_eq!(
+        manager.begin_close(CloseScope::Tab(untitled)),
+        CloseStep::Prompt(untitled)
+    );
+    assert_eq!(manager.close_save(), CloseStep::NeedsSaveAs(untitled));
+    assert_eq!(manager.close_save_as(&a), CloseStep::Conflict(a.clone()));
+    assert!(!manager.is_closing());
+    assert_eq!(manager.tab_count(), 2);
+    assert_eq!(manager.tabs()[0].id(), a_id);
+}
+
+#[test]
+fn view_state_is_stored_per_tab() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = temp_file(&directory, "a.md", "a\n");
+    let b = temp_file(&directory, "b.md", "b\n");
+    let mut manager = TabManager::new();
+    manager.open_in_new_tab(&a).unwrap();
+    manager.update_active_view(TabViewState {
+        editor_scroll: -120.0,
+        wysiwyg_scroll: -80.0,
+        preview_scroll: -40.0,
+        preview_visible: true,
+        preview_ratio: 0.3,
+        outline_visible: true,
+    });
+    let a_id = manager.active_id();
+    manager.open_in_new_tab(&b).unwrap();
+    let b_view = manager.active_view();
+    assert_eq!(b_view, TabViewState::default());
+
+    assert!(manager.activate_id(a_id));
+    let a_view = manager.active_view();
+    assert_eq!(a_view.editor_scroll, -120.0);
+    assert_eq!(a_view.preview_ratio, 0.3);
+    assert!(a_view.preview_visible);
+    assert!(a_view.outline_visible);
+
+    manager.update_active_view(TabViewState {
+        editor_scroll: f32::NAN,
+        preview_ratio: f32::INFINITY,
+        ..TabViewState::default()
+    });
+    let sanitized = manager.active_view();
+    assert_eq!(sanitized.editor_scroll, 0.0);
+    assert_eq!(sanitized.preview_ratio, 0.0);
+}
+
+#[test]
+fn recent_files_record_and_limit() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut manager = TabManager::new();
+    for index in 0..12 {
+        let path = temp_file(&directory, &format!("note-{index}.md"), "x");
+        manager.open_in_new_tab(&path).unwrap();
+    }
+    assert_eq!(manager.recent_files().len(), 10);
+    assert_eq!(manager.recent_files()[0].file_name().unwrap(), "note-11.md");
+    let missing = directory.path().join("gone.md");
+    manager.remove_recent(&missing);
+    assert_eq!(manager.recent_files().len(), 10);
+}
+
+#[test]
+fn missing_recent_files_are_removed_and_returned() {
+    let directory = tempfile::tempdir().unwrap();
+    let existing = temp_file(&directory, "exists.md", "x");
+    let missing = directory.path().join("missing.md");
+    let mut manager = TabManager::new();
+    manager.open_in_new_tab(&existing).unwrap();
+    let _ = manager.open_in_new_tab(&missing);
+    // Manually add the missing path as if loaded from a session.
+    let dto = chainnote::app::session::SessionDto {
+        recent_files: vec![
+            missing.to_string_lossy().into_owned(),
+            existing.to_string_lossy().into_owned(),
+        ],
+        ..Default::default()
+    };
+    manager.set_recent_files(chainnote::app::session::recent_files_from(&dto));
+    let removed = manager.remove_missing_recent();
+    assert_eq!(removed, vec![missing]);
+    assert_eq!(manager.recent_files(), std::slice::from_ref(&existing));
+}
+
+#[test]
+fn open_in_active_reuses_a_clean_untitled_tab() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = temp_file(&directory, "a.md", "a\n");
+    let mut manager = TabManager::new();
+    let id = manager.active_id();
+    let opened = manager.open_in_active(&a).unwrap();
+    assert_eq!(opened, id);
+    assert_eq!(manager.tab_count(), 1);
+}
+
+#[test]
+fn manager_without_tabs_always_has_an_untitled_tab() {
+    let manager = TabManager::from_restored(Vec::new(), 99, Default::default());
+    assert_eq!(manager.tab_count(), 1);
+    assert_eq!(manager.active_index(), 0);
+    assert_eq!(manager.active().document().text(), "");
+}
+
+#[test]
+fn close_discard_does_not_touch_other_tabs_history() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = temp_file(&directory, "a.md", "a\n");
+    let b = temp_file(&directory, "b.md", "b\n");
+    let mut manager = TabManager::new();
+    let a_id = manager.open_in_new_tab(&a).unwrap();
+    type_text(&mut manager, "a changed\n");
+    let b_id = manager.open_in_new_tab(&b).unwrap();
+    type_text(&mut manager, "b changed\n");
+
+    assert_eq!(
+        manager.begin_close(CloseScope::Tab(a_id)),
+        CloseStep::Prompt(a_id)
+    );
+    assert_eq!(
+        manager.close_discard(),
+        CloseStep::Done(CloseScope::Tab(a_id))
+    );
+    assert_eq!(manager.tab_count(), 1);
+    assert_eq!(manager.active_id(), b_id);
+    assert!(manager.active().is_dirty());
+    assert!(manager.active().can_undo());
+}
+
+#[test]
+fn paths_are_compared_through_the_platform_key() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = temp_file(&directory, "a.md", "a\n");
+    let mut manager = TabManager::new();
+    manager.open_in_new_tab(&a).unwrap();
+    let mut equivalent = a.clone();
+    if cfg!(target_os = "windows") {
+        equivalent = PathBuf::from(a.to_string_lossy().to_uppercase());
+        assert!(equivalent.is_file() || cfg!(not(target_os = "windows")));
+    }
+    let found = manager.find_tab_by_path(&equivalent);
+    if cfg!(target_os = "windows") {
+        assert!(found.is_some());
+    }
+    let _ = Path::new("unused");
+}

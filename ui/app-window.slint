@@ -5,7 +5,7 @@
 // `app::editor_controller`; the Slint bridge in `src/ui_bridge` owns the
 // controller and file dialogs.
 
-import { Button, LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, ListView, ScrollView } from "std-widgets.slint";
 
 export struct PreviewCell {
     text: string,
@@ -79,6 +79,22 @@ export struct OutlineEntry {
     collapsed: bool,
 }
 
+// M8 tab strip entry.
+export struct TabEntry {
+    index: int,
+    title: string,
+    dirty: bool,
+    active: bool,
+}
+
+// M8 crash-recovery dialog entry.
+export struct RecoveryEntry {
+    title: string,
+    saved-at: string,
+    preview: string,
+    conflict: bool,
+}
+
 export component AppWindow inherits Window {
     title: root.window-title;
     preferred-width: 1200px;
@@ -148,6 +164,17 @@ export component AppWindow inherits Window {
     in-out property <bool> outline-visible: false;
     in-out property <length> outline-width: 220px;
 
+    // M8 tabs, recent files and crash recovery.
+    in-out property <[TabEntry]> tab-items;
+    in-out property <[string]> recent-files;
+    in-out property <int> recent-index: -1;
+    in-out property <[RecoveryEntry]> recovery-items;
+    in-out property <bool> recovery-visible: false;
+    in-out property <length> source-scroll-y <=> scroll.content-y;
+    in-out property <length> wysiwyg-scroll-y <=> editor-view.content-y;
+    in-out property <length> tabs-scroll-x <=> tabs-view.content-x;
+    out property <length> tabs-visible-width: tabs-view.visible-width;
+
     in-out property <[PreviewRow]> preview-rows;
     in-out property <bool> preview-visible: false;
     in-out property <length> split-position: 0px;
@@ -168,6 +195,12 @@ export component AppWindow inherits Window {
     callback save-requested();
     callback save-as-requested();
     callback close-requested();
+    callback tab-selected(int);
+    callback tab-close-requested(int);
+    callback recent-selected(int);
+    callback recent-clear-requested();
+    callback recovery-restore(int);
+    callback recovery-discard(int);
     callback undo-requested();
     callback redo-requested();
     callback find-requested(bool);
@@ -351,6 +384,113 @@ export component AppWindow inherits Window {
                     font-size: 11px;
                     vertical-alignment: center;
                     overflow: elide;
+                }
+            }
+        }
+
+        // M8 tab strip. The ListView-free horizontal ScrollView keeps the
+        // active tab reachable when many documents are open.
+        Rectangle {
+            height: 38px;
+            background: #f6f8fa;
+            border-color: #d0d7de;
+            border-width: 1px;
+
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                spacing: 6px;
+
+                tabs-view := ScrollView {
+                    horizontal-stretch: 1;
+                    height: 30px;
+                    content-width: max(self.visible-width, tab-strip.width);
+                    content-height: self.visible-height;
+
+                    tab-strip := Rectangle {
+                        width: max(tabs-view.visible-width, root.tab-items.length * 158px);
+                        height: tabs-view.visible-height;
+
+                        HorizontalLayout {
+                            spacing: 2px;
+
+                            for tab[index] in root.tab-items : Rectangle {
+                                width: 154px;
+                                height: 28px;
+                                background: tab.active ? #ffffff : #eaeef2;
+                                border-width: 1px;
+                                border-color: tab.active ? #8c959f : #d0d7de;
+                                border-radius: 4px;
+
+                                Text {
+                                    x: 8px;
+                                    width: parent.width - 34px;
+                                    height: parent.height;
+                                    text: tab.title;
+                                    color: tab.active ? #24292f : #57606a;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    wrap: TextWrap.no-wrap;
+                                }
+
+                                TouchArea {
+                                    width: parent.width - 28px;
+                                    height: parent.height;
+                                    clicked => { root.tab-selected(index); }
+                                }
+
+                                close-tab := TouchArea {
+                                    x: parent.width - 25px;
+                                    width: 24px;
+                                    height: parent.height;
+                                    clicked => { root.tab-close-requested(tab.index); }
+                                }
+
+                                Text {
+                                    x: parent.width - 22px;
+                                    width: 18px;
+                                    height: parent.height;
+                                    text: "×";
+                                    color: close-tab.has-hover ? #a8071a : #57606a;
+                                    font-size: 14px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Button {
+                    text: "+";
+                    width: 28px;
+                    height: 28px;
+                    clicked => { root.new-requested(); }
+                }
+
+                Text {
+                    text: "Recent";
+                    width: 44px;
+                    height: 28px;
+                    color: #57606a;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+
+                ComboBox {
+                    width: 156px;
+                    height: 28px;
+                    model: root.recent-files;
+                    current-index <=> root.recent-index;
+                    selected => { root.recent-selected(root.recent-index); }
+                }
+
+                if root.recent-files.length > 0 : Button {
+                    text: "×";
+                    width: 26px;
+                    height: 28px;
+                    clicked => { root.recent-clear-requested(); }
                 }
             }
         }
@@ -1692,6 +1832,117 @@ export component AppWindow inherits Window {
                         width: 84px;
                         height: 28px;
                         clicked => { root.link-edit-confirm(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // M8 crash-recovery dialog. Opening a draft never writes the original
+    // file; each entry is restored as a dirty tab or discarded explicitly.
+    Rectangle {
+        visible: root.recovery-visible;
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: #00000055;
+        z: 130;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            clicked => {}
+        }
+
+        recovery-dialog := Rectangle {
+            width: 660px;
+            height: 460px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: #ffffff;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: #d0d7de;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 10px;
+
+                Text {
+                    text: "恢复未保存的草稿";
+                    font-size: 16px;
+                    font-weight: 600;
+                    color: #24292f;
+                }
+                Text {
+                    text: "检测到上次运行留下的草稿。恢复后只会打开为未保存标签，不会自动覆盖原文件。";
+                    font-size: 12px;
+                    color: #57606a;
+                    wrap: word-wrap;
+                }
+
+                recovery-list := ListView {
+                    vertical-stretch: 1;
+
+                    for entry[index] in root.recovery-items : Rectangle {
+                        height: 82px;
+                        background: transparent;
+                        border-color: #d0d7de;
+                        border-width: 1px;
+
+                        Text {
+                            x: 10px;
+                            y: 6px;
+                            width: parent.width - 190px;
+                            height: 20px;
+                            text: entry.title;
+                            color: #24292f;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            wrap: TextWrap.no-wrap;
+                        }
+                        Text {
+                            x: 10px;
+                            y: 26px;
+                            width: parent.width - 190px;
+                            height: 18px;
+                            text: entry.saved-at + (entry.conflict ? " · 磁盘文件已变化" : "");
+                            color: entry.conflict ? #a8071a : #57606a;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            x: 10px;
+                            y: 46px;
+                            width: parent.width - 190px;
+                            height: 28px;
+                            text: entry.preview;
+                            color: #57606a;
+                            font-size: 11px;
+                            vertical-alignment: top;
+                            overflow: elide;
+                            wrap: TextWrap.no-wrap;
+                        }
+
+                        Button {
+                            x: parent.width - 170px;
+                            y: 8px;
+                            width: 74px;
+                            height: 28px;
+                            text: "恢复";
+                            clicked => { root.recovery-restore(index); }
+                        }
+                        Button {
+                            x: parent.width - 170px;
+                            y: 44px;
+                            width: 74px;
+                            height: 28px;
+                            text: "丢弃";
+                            clicked => { root.recovery-discard(index); }
+                        }
                     }
                 }
             }

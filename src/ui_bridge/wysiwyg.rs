@@ -49,7 +49,7 @@ impl WysiwygState {
 pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
     let started = Instant::now();
     let (source, selection, cursor, mode) = {
-        let controller = shared.controller.borrow();
+        let controller = shared.tabs.borrow();
         (
             controller.document().text().to_owned(),
             controller.selection(),
@@ -84,7 +84,7 @@ pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
     ui.set_wysiwyg_content_width(content_width);
     ui.set_source_mode(mode == ViewMode::Source);
     sync_caret(ui, shared);
-    super::refresh_status(ui, &shared.controller.borrow());
+    super::refresh_ui_status(ui, shared);
     if std::env::var_os("CHAINNOTE_WYSIWYG_TRACE").is_some() {
         use std::io::Write as _;
         if let Ok(mut log) = std::fs::OpenOptions::new()
@@ -116,6 +116,7 @@ pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
 pub(crate) fn after_document_change(ui: &AppWindow, shared: &Shared) {
     rebuild(ui, shared);
     super::schedule_document_meta(ui, shared);
+    super::schedule_recovery(ui, shared);
     ui.invoke_focus_hidden();
 }
 
@@ -165,7 +166,7 @@ pub(crate) fn scroll_top_for_row(
 /// Update the visible caret and the hidden IME input for the current line.
 pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
     let (cursor, anchor, mode, selection) = {
-        let controller = shared.controller.borrow();
+        let controller = shared.tabs.borrow();
         (
             controller.cursor(),
             controller.anchor(),
@@ -278,7 +279,7 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
 /// Update only the rows whose selection geometry changed.
 pub(crate) fn update_selection(shared: &Shared) {
     let (selection, cursor) = {
-        let controller = shared.controller.borrow();
+        let controller = shared.tabs.borrow();
         (controller.selection(), controller.cursor())
     };
     let mut state = shared.wysiwyg.borrow_mut();
@@ -327,7 +328,14 @@ pub(crate) fn handle_key(
     shift: bool,
     alt: bool,
 ) -> bool {
+    if shared.tabs.borrow().is_closing() || ui.get_unsaved_visible() {
+        return true;
+    }
     if control {
+        if text == "	" {
+            super::switch_tab(ui, shared, shift);
+            return true;
+        }
         let lowered = text.to_lowercase();
         if let Some(style) = super::block_shortcut(&lowered, shift) {
             super::apply_block_style(ui, shared, style);
@@ -347,8 +355,8 @@ pub(crate) fn handle_key(
                 return true;
             }
             "a" => {
-                let end = shared.controller.borrow().document().text().len();
-                shared.controller.borrow_mut().update_cursor(end, 0);
+                let end = shared.tabs.borrow().document().text().len();
+                shared.tabs.borrow_mut().update_cursor(end, 0);
                 finish_selection(ui, shared);
                 return true;
             }
@@ -485,8 +493,8 @@ pub(crate) fn handle_key(
             true
         }
         "\u{1b}" => {
-            let cursor = shared.controller.borrow().cursor();
-            shared.controller.borrow_mut().update_cursor(cursor, cursor);
+            let cursor = shared.tabs.borrow().cursor();
+            shared.tabs.borrow_mut().update_cursor(cursor, cursor);
             finish_selection(ui, shared);
             true
         }
@@ -506,7 +514,7 @@ pub(crate) fn handle_key(
             if text.is_empty() {
                 return false;
             }
-            if shared.controller.borrow().selection().is_empty() {
+            if shared.tabs.borrow().selection().is_empty() {
                 // Let the hidden native input handle composition/carets.
                 false
             } else {
@@ -523,7 +531,7 @@ pub(crate) fn handle_key(
 /// Apply the hidden input's line text to the controller.
 pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) {
     let (mode, selection, cursor) = {
-        let controller = shared.controller.borrow();
+        let controller = shared.tabs.borrow();
         (
             controller.view_mode(),
             controller.selection(),
@@ -591,11 +599,11 @@ pub(crate) fn handle_row_pointer(
         let Some(info) = layout.rows.get(row) else {
             return;
         };
-        let cursor = shared.controller.borrow().cursor();
+        let cursor = shared.tabs.borrow().cursor();
         let caret_row = layout.row_for_offset(cursor);
         let caret = &layout.rows[caret_row];
         let caret_local = cursor.clamp(caret.source_start, caret.source_end) - caret.source_start;
-        let selection = shared.controller.borrow().selection();
+        let selection = shared.tabs.borrow().selection();
         let visible =
             visible_markers_for_row(layout, info, row, caret_row, caret_local, &selection);
         (
@@ -614,7 +622,7 @@ pub(crate) fn handle_row_pointer(
                 .map(str::to_owned)
         }
     {
-        let decision = shared.controller.borrow_mut().request_link(&url);
+        let decision = shared.tabs.borrow_mut().request_link(&url);
         match decision {
             chainnote::app::editor_controller::LinkDecision::Confirm => {
                 ui.set_link_url(url.as_str().into());
@@ -622,20 +630,20 @@ pub(crate) fn handle_row_pointer(
                 ui.invoke_focus_link();
             }
             chainnote::app::editor_controller::LinkDecision::Rejected => {
-                super::refresh_status(ui, &shared.controller.borrow());
+                super::refresh_ui_status(ui, shared);
             }
         }
         return;
     }
 
     let anchor = if shift {
-        shared.controller.borrow().anchor()
+        shared.tabs.borrow().anchor()
     } else {
         offset
     };
-    shared.controller.borrow_mut().update_cursor(offset, anchor);
+    shared.tabs.borrow_mut().update_cursor(offset, anchor);
     if !readonly {
-        shared.controller.borrow_mut().dismiss_error();
+        shared.tabs.borrow_mut().dismiss_error();
     }
     // Read-only rows already show a persistent "只读占位" badge. Do not open
     // the error strip on click: its layout height would shift the whole
@@ -655,17 +663,17 @@ pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32,
         let Some(info) = layout.rows.get(row) else {
             return;
         };
-        let cursor = shared.controller.borrow().cursor();
+        let cursor = shared.tabs.borrow().cursor();
         let caret_row = layout.row_for_offset(cursor);
         let caret = &layout.rows[caret_row];
         let caret_local = cursor.clamp(caret.source_start, caret.source_end) - caret.source_start;
-        let selection = shared.controller.borrow().selection();
+        let selection = shared.tabs.borrow().selection();
         let visible =
             visible_markers_for_row(layout, info, row, caret_row, caret_local, &selection);
         info.source_start + info.local_at_visible_x(x, &visible)
     };
-    let anchor = shared.controller.borrow().anchor();
-    shared.controller.borrow_mut().update_cursor(offset, anchor);
+    let anchor = shared.tabs.borrow().anchor();
+    shared.tabs.borrow_mut().update_cursor(offset, anchor);
     {
         let mut state = shared.wysiwyg.borrow_mut();
         state.dragging = true;
@@ -688,18 +696,18 @@ pub(crate) fn handle_row_double_click(ui: &AppWindow, shared: &Shared, row: i32,
             return;
         };
         let index = row.max(0) as usize;
-        let cursor = shared.controller.borrow().cursor();
+        let cursor = shared.tabs.borrow().cursor();
         let caret_row = layout.row_for_offset(cursor);
         let caret = &layout.rows[caret_row];
         let caret_local = cursor.clamp(caret.source_start, caret.source_end) - caret.source_start;
-        let selection = shared.controller.borrow().selection();
+        let selection = shared.tabs.borrow().selection();
         let visible =
             visible_markers_for_row(layout, info, index, caret_row, caret_local, &selection);
         info.source_start + info.local_at_visible_x(x, &visible)
     };
-    let text = shared.controller.borrow().document().text().to_owned();
+    let text = shared.tabs.borrow().document().text().to_owned();
     let (start, end) = word_range(&text, offset);
-    shared.controller.borrow_mut().update_cursor(end, start);
+    shared.tabs.borrow_mut().update_cursor(end, start);
     finish_selection(ui, shared);
     ui.invoke_focus_hidden();
 }
@@ -708,25 +716,25 @@ pub(crate) fn handle_row_double_click(ui: &AppWindow, shared: &Shared, row: i32,
 pub(crate) fn toggle_format(ui: &AppWindow, shared: &Shared, style: InlineStyle) {
     if !selection_editable(shared) {
         shared
-            .controller
+            .tabs
             .borrow_mut()
             .set_error("该块为只读占位；请切换到 Source 模式编辑表格、图片或 HTML。");
-        super::refresh_status(ui, &shared.controller.borrow());
+        super::refresh_ui_status(ui, shared);
         return;
     }
-    let changed = shared.controller.borrow_mut().toggle_inline_style(style);
+    let changed = shared.tabs.borrow_mut().toggle_inline_style(style);
     if changed {
         super::after_edit(ui, shared);
     } else {
         sync_caret(ui, shared);
-        super::refresh_status(ui, &shared.controller.borrow());
+        super::refresh_ui_status(ui, shared);
     }
 }
 
 /// Prefill and show the link dialog from the current selection/link.
 pub(crate) fn prepare_link_edit(ui: &AppWindow, shared: &Shared) {
     let (selection, cursor, source) = {
-        let controller = shared.controller.borrow();
+        let controller = shared.tabs.borrow();
         (
             controller.selection(),
             controller.cursor(),
@@ -783,18 +791,18 @@ pub(crate) fn confirm_link_edit(ui: &AppWindow, shared: &Shared) {
     if !selection_editable(shared) {
         ui.set_link_edit_visible(false);
         shared
-            .controller
+            .tabs
             .borrow_mut()
             .set_error("该块为只读占位；请切换到 Source 模式编辑表格、图片或 HTML。");
-        super::refresh_status(ui, &shared.controller.borrow());
+        super::refresh_ui_status(ui, shared);
         return;
     }
     ui.set_link_edit_visible(false);
-    let changed = shared.controller.borrow_mut().apply_link(&text, &url);
+    let changed = shared.tabs.borrow_mut().apply_link(&text, &url);
     if changed {
         super::after_edit(ui, shared);
     } else {
-        super::refresh_status(ui, &shared.controller.borrow());
+        super::refresh_ui_status(ui, shared);
         ui.invoke_focus_editor();
     }
 }
@@ -805,7 +813,7 @@ pub(crate) fn cancel_link_edit(ui: &AppWindow) {
 }
 
 fn selection_editable(shared: &Shared) -> bool {
-    let controller = shared.controller.borrow();
+    let controller = shared.tabs.borrow();
     if controller.view_mode() != ViewMode::Wysiwyg {
         return true;
     }
@@ -818,24 +826,24 @@ fn selection_editable(shared: &Shared) -> bool {
 }
 
 fn undo(ui: &AppWindow, shared: &Shared) {
-    if shared.controller.borrow_mut().undo() {
+    if shared.tabs.borrow_mut().undo() {
         after_document_change(ui, shared);
     } else {
-        super::refresh_status(ui, &shared.controller.borrow());
+        super::refresh_ui_status(ui, shared);
     }
 }
 
 fn redo(ui: &AppWindow, shared: &Shared) {
-    if shared.controller.borrow_mut().redo() {
+    if shared.tabs.borrow_mut().redo() {
         after_document_change(ui, shared);
     } else {
-        super::refresh_status(ui, &shared.controller.borrow());
+        super::refresh_ui_status(ui, shared);
     }
 }
 
 fn move_or_select(ui: &AppWindow, shared: &Shared, motion: CaretMotion, shift: bool) -> bool {
     let (source, cursor, anchor) = {
-        let controller = shared.controller.borrow();
+        let controller = shared.tabs.borrow();
         (
             controller.document().text().to_owned(),
             controller.cursor(),
@@ -852,14 +860,14 @@ fn move_or_select(ui: &AppWindow, shared: &Shared, motion: CaretMotion, shift: b
         return true;
     };
     let anchor = if shift { anchor } else { next };
-    shared.controller.borrow_mut().update_cursor(next, anchor);
+    shared.tabs.borrow_mut().update_cursor(next, anchor);
     finish_selection(ui, shared);
     true
 }
 
 fn page_move(ui: &AppWindow, shared: &Shared, up: bool, shift: bool) -> bool {
     let (source, mut cursor) = {
-        let controller = shared.controller.borrow();
+        let controller = shared.tabs.borrow();
         (controller.document().text().to_owned(), controller.cursor())
     };
     let motion = if up {
@@ -881,11 +889,11 @@ fn page_move(ui: &AppWindow, shared: &Shared, up: bool, shift: bool) -> bool {
         cursor = next;
     }
     let anchor = if shift {
-        shared.controller.borrow().anchor()
+        shared.tabs.borrow().anchor()
     } else {
         cursor
     };
-    shared.controller.borrow_mut().update_cursor(cursor, anchor);
+    shared.tabs.borrow_mut().update_cursor(cursor, anchor);
     finish_selection(ui, shared);
     true
 }
@@ -893,12 +901,12 @@ fn page_move(ui: &AppWindow, shared: &Shared, up: bool, shift: bool) -> bool {
 fn finish_selection(ui: &AppWindow, shared: &Shared) {
     update_selection(shared);
     sync_caret(ui, shared);
-    super::refresh_status(ui, &shared.controller.borrow());
+    super::refresh_ui_status(ui, shared);
 }
 
 fn delete_backward(ui: &AppWindow, shared: &Shared) {
     let (selection, cursor, source) = {
-        let controller = shared.controller.borrow();
+        let controller = shared.tabs.borrow();
         (
             controller.selection(),
             controller.cursor(),
@@ -932,7 +940,7 @@ fn delete_backward(ui: &AppWindow, shared: &Shared) {
 
 fn delete_forward(ui: &AppWindow, shared: &Shared) {
     let (selection, cursor, source) = {
-        let controller = shared.controller.borrow();
+        let controller = shared.tabs.borrow();
         (
             controller.selection(),
             controller.cursor(),
@@ -958,9 +966,9 @@ fn delete_forward(ui: &AppWindow, shared: &Shared) {
 }
 
 fn insert_text(ui: &AppWindow, shared: &Shared, text: &str) {
-    let selection = shared.controller.borrow().selection();
+    let selection = shared.tabs.borrow().selection();
     let range = if selection.is_empty() {
-        let cursor = shared.controller.borrow().cursor();
+        let cursor = shared.tabs.borrow().cursor();
         cursor..cursor
     } else {
         selection
@@ -971,7 +979,7 @@ fn insert_text(ui: &AppWindow, shared: &Shared, text: &str) {
 
 fn insert_newline(ui: &AppWindow, shared: &Shared) {
     let (selection, cursor, source) = {
-        let controller = shared.controller.borrow();
+        let controller = shared.tabs.borrow();
         (
             controller.selection(),
             controller.cursor(),
@@ -1006,48 +1014,43 @@ fn apply_range(
     };
     if !editable {
         shared
-            .controller
+            .tabs
             .borrow_mut()
             .set_error("该块为只读占位；请切换到 Source 模式编辑表格、图片或 HTML。");
-        super::refresh_status(ui, &shared.controller.borrow());
+        super::refresh_ui_status(ui, shared);
         sync_caret(ui, shared);
         return;
     }
-    let changed =
-        shared
-            .controller
-            .borrow_mut()
-            .replace_source_range(range, replacement, cursor, anchor);
+    let changed = shared
+        .tabs
+        .borrow_mut()
+        .replace_source_range(range, replacement, cursor, anchor);
     if changed {
-        shared.controller.borrow_mut().dismiss_error();
+        shared.tabs.borrow_mut().dismiss_error();
         super::after_edit(ui, shared);
     } else {
         sync_caret(ui, shared);
-        super::refresh_status(ui, &shared.controller.borrow());
+        super::refresh_ui_status(ui, shared);
     }
 }
 
 fn copy(ui: &AppWindow, shared: &Shared) {
-    let selected = shared
-        .controller
-        .borrow()
-        .selected_text()
-        .map(str::to_owned);
+    let selected = shared.tabs.borrow().selected_text().map(str::to_owned);
     if let Some(text) = selected
         && let Ok(mut clipboard) = arboard::Clipboard::new()
     {
         let _ = clipboard.set_text(text);
     }
     sync_caret(ui, shared);
-    super::refresh_status(ui, &shared.controller.borrow());
+    super::refresh_ui_status(ui, shared);
 }
 
 fn cut(ui: &AppWindow, shared: &Shared) {
-    if shared.controller.borrow().selection().is_empty() {
+    if shared.tabs.borrow().selection().is_empty() {
         return;
     }
     copy(ui, shared);
-    let range = shared.controller.borrow().selection();
+    let range = shared.tabs.borrow().selection();
     let cursor = range.start;
     apply_range(ui, shared, range, "", cursor, cursor);
 }

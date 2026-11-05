@@ -1,0 +1,307 @@
+//! Session persistence and restore for M8.
+//!
+//! `SessionDto` is the external persistence schema; it never serializes the
+//! core `Document` directly. Paths are stored as UTF-8 strings, unknown or
+//! corrupt sessions degrade to an empty session, and writes go through the
+//! atomic file service. Unsaved text is never written here; crash drafts live
+//! in `app::recovery`.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::app::editor_controller::{EditorController, ViewMode};
+use crate::app::file_service::{self, FileError};
+use crate::app::platform::paths;
+use crate::app::recent_files::RecentFiles;
+use crate::app::tab_manager::{Tab, TabManager, TabViewState};
+
+/// Current session schema version.
+pub const SESSION_VERSION: u32 = 1;
+
+/// Persisted window geometry.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowBounds {
+    pub width: f32,
+    pub height: f32,
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+}
+
+impl Default for WindowBounds {
+    fn default() -> Self {
+        Self {
+            width: 1200.0,
+            height: 800.0,
+            x: None,
+            y: None,
+        }
+    }
+}
+
+impl WindowBounds {
+    /// Clamp sizes and drop invalid/off-screen positions.
+    pub fn sanitized(self) -> Self {
+        let width = if self.width.is_finite() {
+            self.width.clamp(800.0, 10_000.0)
+        } else {
+            Self::default().width
+        };
+        let height = if self.height.is_finite() {
+            self.height.clamp(600.0, 10_000.0)
+        } else {
+            Self::default().height
+        };
+        let position_ok = |value: i32| (-10_000..=10_000).contains(&value);
+        Self {
+            width,
+            height,
+            x: self.x.filter(|value| position_ok(*value)),
+            y: self.y.filter(|value| position_ok(*value)),
+        }
+    }
+}
+
+/// One persisted tab. The document text always comes from disk on restore;
+/// dirty drafts are handled by `app::recovery`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionTabDto {
+    pub path: Option<String>,
+    pub cursor: usize,
+    pub anchor: usize,
+    pub editor_scroll: f32,
+    pub wysiwyg_scroll: f32,
+    pub preview_scroll: f32,
+    pub preview_visible: bool,
+    pub preview_ratio: f32,
+    pub outline_visible: bool,
+    /// `"wysiwyg"` or `"source"`.
+    pub view_mode: String,
+}
+
+impl Default for SessionTabDto {
+    fn default() -> Self {
+        Self {
+            path: None,
+            cursor: 0,
+            anchor: 0,
+            editor_scroll: 0.0,
+            wysiwyg_scroll: 0.0,
+            preview_scroll: 0.0,
+            preview_visible: false,
+            preview_ratio: 0.0,
+            outline_visible: false,
+            view_mode: "wysiwyg".to_owned(),
+        }
+    }
+}
+
+/// External session schema.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionDto {
+    pub version: u32,
+    pub window: WindowBounds,
+    pub active_tab: usize,
+    pub tabs: Vec<SessionTabDto>,
+    pub recent_files: Vec<String>,
+    /// Legacy top-level preview state; tab state is authoritative.
+    pub preview_visible: bool,
+    pub preview_ratio: f32,
+}
+
+impl Default for SessionDto {
+    fn default() -> Self {
+        Self {
+            version: SESSION_VERSION,
+            window: WindowBounds::default(),
+            active_tab: 0,
+            tabs: Vec::new(),
+            recent_files: Vec::new(),
+            preview_visible: false,
+            preview_ratio: 0.0,
+        }
+    }
+}
+
+/// Session load/write failures. A corrupt session is never deleted by the app.
+#[derive(Debug, Error)]
+pub enum SessionError {
+    #[error(transparent)]
+    File(#[from] FileError),
+    #[error("session JSON is invalid: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("unsupported session version {0}")]
+    UnsupportedVersion(u32),
+}
+
+/// Restored session state ready for the UI bridge.
+#[derive(Debug)]
+pub struct RestoredSession {
+    pub manager: TabManager,
+    pub window: Option<WindowBounds>,
+    pub warnings: Vec<String>,
+}
+
+/// Full path of the session file.
+pub fn session_path() -> PathBuf {
+    paths::session_file()
+}
+
+/// Load the platform session file. A missing file yields `Ok(None)`.
+pub fn load() -> Result<Option<SessionDto>, SessionError> {
+    load_from(&session_path())
+}
+
+/// Testable loader with an explicit path.
+pub fn load_from(path: &Path) -> Result<Option<SessionDto>, SessionError> {
+    let Some(text) = file_service::read_optional_text(path)? else {
+        return Ok(None);
+    };
+    let dto: SessionDto = serde_json::from_str(&text)?;
+    if dto.version > SESSION_VERSION {
+        return Err(SessionError::UnsupportedVersion(dto.version));
+    }
+    Ok(Some(dto))
+}
+
+/// Save to the platform session file with an atomic replace.
+pub fn save(dto: &SessionDto) -> Result<(), SessionError> {
+    save_to(&session_path(), dto)
+}
+
+/// Testable writer with an explicit path.
+pub fn save_to(path: &Path, dto: &SessionDto) -> Result<(), SessionError> {
+    let json = serde_json::to_string_pretty(dto)?;
+    file_service::write_text_atomic(path, &json)?;
+    Ok(())
+}
+
+/// Build a DTO snapshot from the current manager and window geometry.
+pub fn to_dto(manager: &TabManager, window: WindowBounds) -> SessionDto {
+    let tabs: Vec<SessionTabDto> = manager
+        .tabs()
+        .iter()
+        .map(|tab| {
+            let controller = tab.controller();
+            let view = tab.view();
+            SessionTabDto {
+                path: controller
+                    .path()
+                    .map(paths::storage_path)
+                    .and_then(|path| path.to_str().map(str::to_owned)),
+                cursor: controller.cursor(),
+                anchor: controller.anchor(),
+                editor_scroll: view.editor_scroll,
+                wysiwyg_scroll: view.wysiwyg_scroll,
+                preview_scroll: view.preview_scroll,
+                preview_visible: view.preview_visible,
+                preview_ratio: view.preview_ratio,
+                outline_visible: view.outline_visible,
+                view_mode: match controller.view_mode() {
+                    ViewMode::Wysiwyg => "wysiwyg",
+                    ViewMode::Source => "source",
+                }
+                .to_owned(),
+            }
+        })
+        .collect();
+    let recent_files: Vec<String> = manager
+        .recent_files()
+        .iter()
+        .map(|path| paths::storage_path(path))
+        .filter_map(|path| path.to_str().map(str::to_owned))
+        .collect();
+    let active_view = manager.active_view();
+    SessionDto {
+        version: SESSION_VERSION,
+        window: window.sanitized(),
+        active_tab: manager.active_index(),
+        tabs,
+        recent_files,
+        preview_visible: active_view.preview_visible,
+        preview_ratio: active_view.preview_ratio,
+    }
+}
+
+/// Rebuild tabs from a session DTO. Missing files and non-UTF-8 paths are
+/// skipped with a non-blocking warning. Content always comes from disk.
+pub fn restore(dto: &SessionDto) -> RestoredSession {
+    let mut warnings = Vec::new();
+    let mut tabs = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (index, tab_dto) in dto.tabs.iter().enumerate() {
+        let Some(path_text) = tab_dto.path.as_deref() else {
+            // A path-less session tab only makes sense as a clean Untitled tab.
+            let mut controller = EditorController::new();
+            controller.set_view_mode(parse_view_mode(&tab_dto.view_mode));
+            tabs.push(Tab::with_controller(controller, view_from_dto(tab_dto)));
+            continue;
+        };
+        let path = PathBuf::from(path_text);
+        if !seen.insert(paths::path_key(&path)) {
+            warnings.push(format!("会话中的重复路径已跳过：{path_text}"));
+            continue;
+        }
+        let mut controller = EditorController::new();
+        match controller.open_path(&path) {
+            Ok(()) => {
+                controller.set_view_mode(parse_view_mode(&tab_dto.view_mode));
+                controller.jump_to(tab_dto.cursor);
+                controller.update_cursor(tab_dto.cursor, tab_dto.anchor);
+                tabs.push(Tab::with_controller(controller, view_from_dto(tab_dto)));
+            }
+            Err(_) => warnings.push(format!(
+                "无法恢复会话标签（第 {} 个）：{path_text}",
+                index + 1
+            )),
+        }
+    }
+    if tabs.is_empty() && !dto.tabs.is_empty() {
+        warnings.push("上次会话的标签都不可用，已从空文档启动。".to_owned());
+    }
+    let recent_files = RecentFiles::new(
+        dto.recent_files
+            .iter()
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from),
+    );
+    let manager = TabManager::from_restored(tabs, dto.active_tab, recent_files);
+    RestoredSession {
+        manager,
+        window: Some(dto.window.sanitized()),
+        warnings,
+    }
+}
+
+/// Recent files from a session that is not fully restored (CLI startup).
+pub fn recent_files_from(dto: &SessionDto) -> RecentFiles {
+    RecentFiles::new(
+        dto.recent_files
+            .iter()
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from),
+    )
+}
+
+fn parse_view_mode(value: &str) -> ViewMode {
+    match value {
+        "source" => ViewMode::Source,
+        _ => ViewMode::Wysiwyg,
+    }
+}
+
+fn view_from_dto(dto: &SessionTabDto) -> TabViewState {
+    TabViewState {
+        editor_scroll: dto.editor_scroll,
+        wysiwyg_scroll: dto.wysiwyg_scroll,
+        preview_scroll: dto.preview_scroll,
+        preview_visible: dto.preview_visible,
+        preview_ratio: dto.preview_ratio,
+        outline_visible: dto.outline_visible,
+    }
+    .sanitized()
+}

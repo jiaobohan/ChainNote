@@ -201,8 +201,14 @@ impl EditorController {
     }
 
     pub fn title(&self) -> String {
+        format!("{} — ChainNote", self.display_title())
+    }
+
+    /// Tab/window title without the application suffix, including the dirty
+    /// marker.
+    pub fn display_title(&self) -> String {
         let marker = if self.is_dirty() { "* " } else { "" };
-        format!("{marker}{} — ChainNote", self.display_name())
+        format!("{marker}{}", self.display_name())
     }
 
     pub fn status(&self) -> EditorStatus {
@@ -990,6 +996,21 @@ impl EditorController {
     }
 
     // -- file actions ---------------------------------------------------
+
+    /// Create a controller around an already-loaded document (session/recovery
+    /// restore). Undo history starts empty, which is an accepted M8 limitation.
+    pub fn from_document(document: Document) -> Self {
+        let mut controller = Self::new();
+        controller.adopt_document(document);
+        controller
+    }
+
+    /// Replace the loaded document and reset all per-document view state.
+    pub fn adopt_document(&mut self, document: Document) {
+        self.document = document;
+        self.document_serial = self.document_serial.saturating_add(1);
+        self.reset_view();
+    }
 
     pub fn new_document(&mut self) {
         self.document = Document::untitled();

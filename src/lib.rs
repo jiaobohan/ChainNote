@@ -14,6 +14,7 @@ pub use app::file_service::{
     FileContent, FileError, SaveContent, SaveError, read as read_file, save_document,
     save_document_as, write_atomic as write_file_atomic,
 };
+pub use app::tab_manager::{Tab, TabId, TabManager};
 pub use core::document::{Document, LineCol, LineEnding, LineIndex};
 pub use core::editor_window::EditorWindow;
 

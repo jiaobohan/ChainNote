@@ -231,7 +231,7 @@ ChainNote/
 | `serde` / `serde_json` | 会话、设置序列化 | M8/M9 |
 | `open`（或等价 crate） | 用户确认后打开外部链接 | M5 |
 | `unicode-segmentation` | 字数统计 | M7 |
-| `directories` | 配置/恢复目录定位 | M8 |
+| 平台环境变量（`app::platform::paths`） | 配置/恢复目录定位（APPDATA/XDG/Application Support），不新增依赖 | M8 |
 | `insta`（dev） | Markdown 渲染模型快照测试 | M5 |
 | `proptest`（dev） | 编辑/撤销/搜索不变量 | M4/M9 |
 | `criterion`（dev） | 性能基准 | M9 |

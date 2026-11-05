@@ -1,0 +1,713 @@
+//! Multi-document tab state for M8.
+//!
+//! Every [`Tab`] owns a complete [`EditorController`], so document text,
+//! history, cursor, search state and `Wysiwyg`/`Source` mode never leak between
+//! tabs. The manager also owns the per-tab UI view state, recent files and the
+//! close-with-unsaved-changes state machine. It has no Slint or filesystem
+//! dependencies beyond the controller/file service used for open/save.
+
+use std::collections::HashSet;
+use std::ops::{Deref, DerefMut};
+use std::path::{Path, PathBuf};
+use std::process;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use thiserror::Error;
+
+use crate::app::editor_controller::{
+    ActionDecision, EditorController, PendingAction, UnsavedChoice, UnsavedResolution, ViewMode,
+};
+use crate::app::file_service::{FileError, SaveError};
+use crate::app::platform::paths;
+use crate::app::recent_files::RecentFiles;
+use crate::core::document::Document;
+
+/// Stable identity of a tab during one process lifetime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TabId(u64);
+
+impl TabId {
+    /// Numeric value used in recovery snapshot file names.
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+}
+
+fn next_tab_id() -> TabId {
+    static COUNTER: OnceLock<AtomicU64> = OnceLock::new();
+    let counter = COUNTER.get_or_init(|| {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos() as u64;
+        // Mix in the process id so a quick restart cannot collide with
+        // recovery snapshots written by the previous process.
+        AtomicU64::new(nanos ^ (u64::from(process::id()) << 32) ^ 1)
+    });
+    TabId(counter.fetch_add(1, Ordering::Relaxed))
+}
+
+/// UI state that must survive tab switches and session restarts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TabViewState {
+    /// Source-mode `ScrollView.content-y` (zero/negative).
+    pub editor_scroll: f32,
+    /// Wysiwyg ListView `content-y` (zero/negative).
+    pub wysiwyg_scroll: f32,
+    /// Markdown preview `content-y` (zero/negative).
+    pub preview_scroll: f32,
+    pub preview_visible: bool,
+    /// Editor pane ratio (0.0 means the default half split).
+    pub preview_ratio: f32,
+    pub outline_visible: bool,
+}
+
+impl Default for TabViewState {
+    fn default() -> Self {
+        Self {
+            editor_scroll: 0.0,
+            wysiwyg_scroll: 0.0,
+            preview_scroll: 0.0,
+            preview_visible: false,
+            preview_ratio: 0.0,
+            outline_visible: false,
+        }
+    }
+}
+
+impl TabViewState {
+    /// Clamp restored values from a session file to sane ranges.
+    pub fn sanitized(self) -> Self {
+        Self {
+            editor_scroll: finite_or_zero(self.editor_scroll),
+            wysiwyg_scroll: finite_or_zero(self.wysiwyg_scroll),
+            preview_scroll: finite_or_zero(self.preview_scroll),
+            preview_visible: self.preview_visible,
+            preview_ratio: if self.preview_ratio.is_finite() {
+                self.preview_ratio.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            outline_visible: self.outline_visible,
+        }
+    }
+}
+
+fn finite_or_zero(value: f32) -> f32 {
+    if value.is_finite() {
+        value.min(0.0)
+    } else {
+        0.0
+    }
+}
+
+/// One open document.
+#[derive(Debug)]
+pub struct Tab {
+    id: TabId,
+    controller: EditorController,
+    view: TabViewState,
+}
+
+impl Tab {
+    fn new_untitled() -> Self {
+        Self {
+            id: next_tab_id(),
+            controller: EditorController::new(),
+            view: TabViewState::default(),
+        }
+    }
+
+    pub(crate) fn with_controller(controller: EditorController, view: TabViewState) -> Self {
+        Self {
+            id: next_tab_id(),
+            controller,
+            view: view.sanitized(),
+        }
+    }
+
+    pub const fn id(&self) -> TabId {
+        self.id
+    }
+
+    pub fn controller(&self) -> &EditorController {
+        &self.controller
+    }
+
+    pub fn view(&self) -> TabViewState {
+        self.view
+    }
+
+    pub fn set_view(&mut self, view: TabViewState) {
+        self.view = view.sanitized();
+    }
+
+    /// Tab label without the application suffix.
+    pub fn title(&self) -> String {
+        self.controller.display_title()
+    }
+
+    fn is_reusable_untitled(&self) -> bool {
+        self.controller.path().is_none()
+            && !self.controller.is_dirty()
+            && self.controller.document().text().is_empty()
+    }
+}
+
+/// Which close operation a close flow is handling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseScope {
+    Tab(TabId),
+    Window,
+}
+
+/// Result of advancing a close flow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CloseStep {
+    /// The tab is dirty; the UI must show Save/Discard/Cancel.
+    Prompt(TabId),
+    /// Saving needs a path; the UI must show the Save As dialog.
+    NeedsSaveAs(TabId),
+    /// All decisions are complete. A `Tab` scope removed the tab; `Window`
+    /// keeps the tabs in the manager so they can be persisted as the session.
+    Done(CloseScope),
+    /// A save failed or the Save As path is already open; the whole close flow
+    /// was aborted and the window/tab stays open.
+    SaveFailed,
+    /// The Save As target is already open in another tab.
+    Conflict(PathBuf),
+    Cancelled,
+    /// Another close flow is already running.
+    Busy,
+}
+
+#[derive(Debug)]
+struct CloseFlow {
+    scope: CloseScope,
+    current: Option<TabId>,
+    resolved: HashSet<TabId>,
+}
+
+/// Errors from a tab-aware Save As.
+#[derive(Debug, Error)]
+pub enum SaveAsError {
+    #[error("path is already open in another tab: {0}")]
+    Conflict(PathBuf),
+    #[error(transparent)]
+    Save(#[from] SaveError),
+}
+
+/// Report from opening command-line paths.
+#[derive(Debug, Default)]
+pub struct OpenPathsReport {
+    pub opened: Vec<TabId>,
+    pub failures: Vec<(PathBuf, FileError)>,
+}
+
+/// Multi-tab editor state. The manager dereferences to the active controller
+/// so read-only call sites can keep using their existing controller API.
+#[derive(Debug)]
+pub struct TabManager {
+    tabs: Vec<Tab>,
+    active: usize,
+    recent_files: RecentFiles,
+    close: Option<CloseFlow>,
+}
+
+impl Default for TabManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TabManager {
+    /// Create a manager with one clean Untitled tab.
+    pub fn new() -> Self {
+        Self {
+            tabs: vec![Tab::new_untitled()],
+            active: 0,
+            recent_files: RecentFiles::default(),
+            close: None,
+        }
+    }
+
+    /// Build a manager around restored tabs. An empty list becomes one
+    /// Untitled tab so the active-controller invariant always holds.
+    pub fn from_restored(tabs: Vec<Tab>, active: usize, recent_files: RecentFiles) -> Self {
+        let tabs = if tabs.is_empty() {
+            vec![Tab::new_untitled()]
+        } else {
+            tabs
+        };
+        let active = active.min(tabs.len().saturating_sub(1));
+        Self {
+            tabs,
+            active,
+            recent_files,
+            close: None,
+        }
+    }
+
+    pub fn tabs(&self) -> &[Tab] {
+        &self.tabs
+    }
+
+    pub fn tab_count(&self) -> usize {
+        self.tabs.len()
+    }
+
+    pub fn active_index(&self) -> usize {
+        self.active
+    }
+
+    pub fn active_id(&self) -> TabId {
+        self.tab().id
+    }
+
+    pub fn tab(&self) -> &Tab {
+        // `tabs` is never empty; every close path restores an Untitled tab.
+        &self.tabs[self.active]
+    }
+
+    pub fn tab_by_id(&self, id: TabId) -> Option<&Tab> {
+        self.tabs.iter().find(|tab| tab.id == id)
+    }
+
+    pub fn tab_index(&self, id: TabId) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.id == id)
+    }
+
+    pub fn active(&self) -> &EditorController {
+        &self.tab().controller
+    }
+
+    pub fn active_mut(&mut self) -> &mut EditorController {
+        &mut self.tabs[self.active].controller
+    }
+
+    pub fn active_view(&self) -> TabViewState {
+        self.tab().view
+    }
+
+    pub fn view_for(&self, id: TabId) -> Option<TabViewState> {
+        self.tab_by_id(id).map(Tab::view)
+    }
+
+    pub fn update_active_view(&mut self, view: TabViewState) {
+        self.tabs[self.active].set_view(view);
+    }
+
+    /// Activate a tab. Returns `false` for out-of-range indices or while a
+    /// close flow is running.
+    pub fn activate(&mut self, index: usize) -> bool {
+        if self.is_closing() {
+            return false;
+        }
+        if index >= self.tabs.len() || index == self.active {
+            return false;
+        }
+        self.active = index;
+        true
+    }
+
+    pub fn activate_id(&mut self, id: TabId) -> bool {
+        let Some(index) = self.tab_index(id) else {
+            return false;
+        };
+        self.activate(index)
+    }
+
+    pub fn next_tab(&mut self) -> bool {
+        if self.is_closing() || self.tabs.len() < 2 {
+            return false;
+        }
+        self.active = (self.active + 1) % self.tabs.len();
+        true
+    }
+
+    pub fn previous_tab(&mut self) -> bool {
+        if self.is_closing() || self.tabs.len() < 2 {
+            return false;
+        }
+        self.active = (self.active + self.tabs.len() - 1) % self.tabs.len();
+        true
+    }
+
+    /// Create a new empty tab and activate it.
+    pub fn new_tab(&mut self) -> TabId {
+        let tab = Tab::new_untitled();
+        let id = tab.id;
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+        id
+    }
+
+    /// Open a path in the active tab or switch to an existing tab with that
+    /// path. An unmodified empty Untitled tab is reused for a new document.
+    pub fn open_in_active(&mut self, path: &Path) -> Result<TabId, FileError> {
+        if let Some(index) = self.find_tab_by_path(path) {
+            self.active = index;
+            return Ok(self.tabs[index].id);
+        }
+        self.tabs[self.active].controller.open_path(path)?;
+        let id = self.tabs[self.active].id;
+        self.tabs[self.active].view = TabViewState::default();
+        self.recent_files.record(path);
+        Ok(id)
+    }
+
+    /// Open a path in a new tab, or activate the existing tab for that path.
+    pub fn open_in_new_tab(&mut self, path: &Path) -> Result<TabId, FileError> {
+        if let Some(index) = self.find_tab_by_path(path) {
+            self.active = index;
+            return Ok(self.tabs[index].id);
+        }
+        let mut controller = EditorController::new();
+        controller.open_path(path)?;
+        self.remove_initial_untitled();
+        let tab = Tab::with_controller(controller, TabViewState::default());
+        let id = tab.id;
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+        self.recent_files.record(path);
+        Ok(id)
+    }
+
+    /// Open command-line files in order. Duplicate arguments are ignored;
+    /// failures are reported and skipped. The first opened file becomes active.
+    pub fn open_paths(&mut self, input: &[PathBuf]) -> OpenPathsReport {
+        let mut report = OpenPathsReport::default();
+        let mut seen = HashSet::new();
+        let mut first = None;
+        for path in input {
+            let key = paths::path_key(path);
+            if !seen.insert(key) {
+                continue;
+            }
+            match self.open_in_new_tab(path) {
+                Ok(id) => {
+                    report.opened.push(id);
+                    if first.is_none() {
+                        first = Some(id);
+                    }
+                }
+                Err(error) => report.failures.push((path.clone(), error)),
+            }
+        }
+        if let Some(id) = first
+            && let Some(index) = self.tab_index(id)
+        {
+            self.active = index;
+        }
+        report
+    }
+
+    pub fn save_active(&mut self) -> Result<(), SaveError> {
+        self.active_mut().save()?;
+        if let Some(path) = self.active().path().map(Path::to_path_buf) {
+            self.recent_files.record(&path);
+        }
+        Ok(())
+    }
+
+    /// Save the active tab under a new path. Rejects a path that is already
+    /// open in another tab so two tabs can never point at one file.
+    pub fn save_active_as(&mut self, path: &Path) -> Result<(), SaveAsError> {
+        if let Some(index) = self.find_tab_by_path(path)
+            && index != self.active
+        {
+            let message = format!("该路径已在另一个标签中打开：{}", path.display());
+            self.active_mut().set_error(message);
+            return Err(SaveAsError::Conflict(path.to_path_buf()));
+        }
+        self.active_mut().save_as(path)?;
+        self.recent_files.record(path);
+        Ok(())
+    }
+
+    /// Restore a crash draft. If the path is already open, replace that tab's
+    /// document; otherwise create a new tab. The tab stays dirty.
+    pub fn restore_draft(
+        &mut self,
+        document: Document,
+        cursor: usize,
+        anchor: usize,
+        view_mode: ViewMode,
+        view: TabViewState,
+    ) -> TabId {
+        let existing = document.path().and_then(|path| self.find_tab_by_path(path));
+        if let Some(index) = existing {
+            let mut controller = std::mem::take(&mut self.tabs[index].controller);
+            controller.adopt_document(document);
+            controller.set_view_mode(view_mode);
+            controller.jump_to(cursor);
+            controller.update_cursor(cursor, anchor);
+            self.tabs[index].controller = controller;
+            self.tabs[index].view = view.sanitized();
+            self.active = index;
+            return self.tabs[index].id;
+        }
+        let mut controller = EditorController::from_document(document);
+        controller.set_view_mode(view_mode);
+        controller.jump_to(cursor);
+        controller.update_cursor(cursor, anchor);
+        let tab = Tab::with_controller(controller, view);
+        let id = tab.id;
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+        id
+    }
+
+    // -- recent files ---------------------------------------------------
+
+    pub fn recent_files(&self) -> &[PathBuf] {
+        self.recent_files.paths()
+    }
+
+    /// Replace the recent list (loaded from a session during CLI startup).
+    pub fn set_recent_files(&mut self, recent_files: RecentFiles) {
+        self.recent_files = recent_files;
+    }
+
+    pub fn recent_path(&self, index: usize) -> Option<&Path> {
+        self.recent_files.paths().get(index).map(PathBuf::as_path)
+    }
+
+    pub fn remove_missing_recent(&mut self) -> Vec<PathBuf> {
+        self.recent_files.remove_missing()
+    }
+
+    pub fn remove_recent(&mut self, path: &Path) {
+        self.recent_files.remove(path);
+    }
+
+    pub fn clear_recent(&mut self) {
+        self.recent_files.clear();
+    }
+
+    // -- close flow -----------------------------------------------------
+
+    pub fn is_closing(&self) -> bool {
+        self.close.is_some()
+    }
+
+    /// Start closing one tab or the whole window. Clean tabs are skipped; the
+    /// first dirty tab produces a prompt.
+    pub fn begin_close(&mut self, scope: CloseScope) -> CloseStep {
+        if self.close.is_some() {
+            return CloseStep::Busy;
+        }
+        if let CloseScope::Tab(id) = scope
+            && self.tab_index(id).is_none()
+        {
+            return CloseStep::Done(CloseScope::Tab(id));
+        }
+        self.close = Some(CloseFlow {
+            scope,
+            current: None,
+            resolved: HashSet::new(),
+        });
+        self.advance_close()
+    }
+
+    pub fn close_prompted_tab(&self) -> Option<TabId> {
+        self.close.as_ref().and_then(|flow| flow.current)
+    }
+
+    /// Save the currently prompted tab.
+    pub fn close_save(&mut self) -> CloseStep {
+        let Some(current) = self.close_prompted_tab() else {
+            return CloseStep::Cancelled;
+        };
+        let Some(index) = self.tab_index(current) else {
+            return self.finish_current(current);
+        };
+        match self.tabs[index]
+            .controller
+            .resolve_unsaved(UnsavedChoice::Save)
+        {
+            UnsavedResolution::Continue(_) => self.finish_current(current),
+            UnsavedResolution::NeedsSaveAs => CloseStep::NeedsSaveAs(current),
+            UnsavedResolution::SaveFailed => {
+                self.abort_close();
+                CloseStep::SaveFailed
+            }
+            UnsavedResolution::Cancelled => {
+                self.abort_close();
+                CloseStep::Cancelled
+            }
+        }
+    }
+
+    /// Complete Save As for the currently prompted tab.
+    pub fn close_save_as(&mut self, path: &Path) -> CloseStep {
+        let Some(current) = self.close_prompted_tab() else {
+            return CloseStep::Cancelled;
+        };
+        if let Some(index) = self.find_tab_by_path(path)
+            && Some(self.tabs[index].id) != Some(current)
+        {
+            let message = format!("该路径已在另一个标签中打开：{}", path.display());
+            if let Some(tab) = self.tab_index(current) {
+                self.tabs[tab].controller.set_error(message);
+            }
+            self.abort_close();
+            return CloseStep::Conflict(path.to_path_buf());
+        }
+        let Some(index) = self.tab_index(current) else {
+            return self.finish_current(current);
+        };
+        if self.tabs[index].controller.save_as(path).is_err() {
+            self.abort_close();
+            return CloseStep::SaveFailed;
+        }
+        self.recent_files.record(path);
+        self.finish_current(current)
+    }
+
+    /// Discard changes for the currently prompted tab.
+    pub fn close_discard(&mut self) -> CloseStep {
+        let Some(current) = self.close_prompted_tab() else {
+            return CloseStep::Cancelled;
+        };
+        let Some(index) = self.tab_index(current) else {
+            return self.finish_current(current);
+        };
+        let resolution = self.tabs[index]
+            .controller
+            .resolve_unsaved(UnsavedChoice::Discard);
+        let _ = resolution;
+        self.finish_current(current)
+    }
+
+    /// Cancel the whole close flow; the window/tab stays open.
+    pub fn close_cancel(&mut self) -> CloseStep {
+        self.abort_close();
+        CloseStep::Cancelled
+    }
+
+    fn finish_current(&mut self, id: TabId) -> CloseStep {
+        if let Some(flow) = self.close.as_mut() {
+            flow.resolved.insert(id);
+            flow.current = None;
+        }
+        self.advance_close()
+    }
+
+    fn abort_close(&mut self) {
+        self.close = None;
+        for tab in &mut self.tabs {
+            tab.controller.cancel_pending();
+        }
+    }
+
+    fn advance_close(&mut self) -> CloseStep {
+        let Some(scope) = self.close.as_ref().map(|flow| flow.scope) else {
+            return CloseStep::Cancelled;
+        };
+        let ids: Vec<TabId> = match scope {
+            CloseScope::Tab(id) => vec![id],
+            CloseScope::Window => self.tabs.iter().map(Tab::id).collect(),
+        };
+        for id in ids {
+            if self
+                .close
+                .as_ref()
+                .is_some_and(|flow| flow.resolved.contains(&id))
+            {
+                continue;
+            }
+            let Some(index) = self.tab_index(id) else {
+                if let Some(flow) = self.close.as_mut() {
+                    flow.resolved.insert(id);
+                }
+                continue;
+            };
+            if !self.tabs[index].controller.is_dirty() {
+                if let Some(flow) = self.close.as_mut() {
+                    flow.resolved.insert(id);
+                }
+                continue;
+            }
+            self.active = index;
+            self.tabs[index].controller.cancel_pending();
+            let decision = self.tabs[index]
+                .controller
+                .request_action(PendingAction::Close);
+            if let Some(flow) = self.close.as_mut() {
+                flow.current = Some(id);
+            }
+            return match decision {
+                ActionDecision::NeedsDecision => CloseStep::Prompt(id),
+                ActionDecision::Proceed => {
+                    if let Some(flow) = self.close.as_mut() {
+                        flow.resolved.insert(id);
+                    }
+                    continue;
+                }
+            };
+        }
+        self.finalize_close(scope)
+    }
+
+    fn finalize_close(&mut self, scope: CloseScope) -> CloseStep {
+        self.close = None;
+        for tab in &mut self.tabs {
+            tab.controller.cancel_pending();
+        }
+        match scope {
+            CloseScope::Tab(id) => {
+                if let Some(index) = self.tab_index(id) {
+                    self.tabs.remove(index);
+                    if self.tabs.is_empty() {
+                        self.tabs.push(Tab::new_untitled());
+                        self.active = 0;
+                        // Closing the last tab is a window close.
+                        return CloseStep::Done(CloseScope::Window);
+                    }
+                    if self.active >= self.tabs.len() {
+                        self.active = self.tabs.len() - 1;
+                    } else if index < self.active {
+                        self.active -= 1;
+                    }
+                }
+                CloseStep::Done(CloseScope::Tab(id))
+            }
+            CloseScope::Window => CloseStep::Done(CloseScope::Window),
+        }
+    }
+
+    // -- helpers --------------------------------------------------------
+
+    pub fn find_tab_by_path(&self, path: &Path) -> Option<usize> {
+        let key = paths::path_key(path);
+        self.tabs.iter().position(|tab| {
+            tab.controller
+                .path()
+                .is_some_and(|p| paths::path_key(p) == key)
+        })
+    }
+
+    fn remove_initial_untitled(&mut self) {
+        if self.tabs.len() == 1 && self.tabs[0].is_reusable_untitled() {
+            self.tabs.clear();
+            self.active = 0;
+        }
+    }
+}
+
+impl Deref for TabManager {
+    type Target = EditorController;
+
+    fn deref(&self) -> &Self::Target {
+        self.active()
+    }
+}
+
+impl DerefMut for TabManager {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.active_mut()
+    }
+}

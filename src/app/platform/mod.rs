@@ -3,4 +3,5 @@
 pub mod file_dialog;
 pub mod fs;
 pub mod opener;
+pub mod paths;
 pub mod shortcut;

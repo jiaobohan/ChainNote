@@ -193,6 +193,81 @@ where
     Ok(())
 }
 
+/// Write a small UTF-8 auxiliary file (session/recovery JSON) atomically.
+///
+/// Parent directories are created first. The file always uses LF and no BOM.
+pub fn write_text_atomic(path: &Path, text: &str) -> Result<(), FileError> {
+    ensure_directory(
+        path.parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new(".")),
+    )?;
+    write_atomic(
+        path,
+        SaveContent {
+            text,
+            line_ending: LineEnding::Lf,
+            has_bom: false,
+        },
+    )
+}
+
+/// Read an auxiliary UTF-8 file, returning `None` when it does not exist.
+pub fn read_optional_text(path: &Path) -> Result<Option<String>, FileError> {
+    match read(path) {
+        Ok(content) => Ok(Some(content.text)),
+        Err(FileError::NotFound(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Create a directory and all of its parents if needed.
+pub fn ensure_directory(path: &Path) -> Result<(), FileError> {
+    fs::create_dir_all(path).map_err(|error| FileError::from_io(path, error))
+}
+
+/// List regular files in `directory`. A missing directory is treated as empty.
+pub fn list_files(directory: &Path) -> Result<Vec<PathBuf>, FileError> {
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(FileError::from_io(directory, error)),
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| FileError::from_io(directory, error))?;
+        let path = entry.path();
+        if entry
+            .file_type()
+            .map_err(|error| FileError::from_io(&path, error))?
+            .is_file()
+        {
+            files.push(path);
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// Remove a file, treating an already-missing file as success.
+pub fn delete_file_if_exists(path: &Path) -> Result<(), FileError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(FileError::from_io(path, error)),
+    }
+}
+
+/// Last modification time in milliseconds since the Unix epoch, if available.
+pub fn file_modified_ms(path: &Path) -> Option<u64> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    let millis = modified
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    u64::try_from(millis).ok()
+}
+
 /// Normalize CRLF, lone CR and LF to the internal `\n` representation.
 ///
 /// This is also used by the editor controller for text arriving from the UI

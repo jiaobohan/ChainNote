@@ -1,7 +1,7 @@
-//! Slint bridge for the single-document editor.
+//! Slint bridge for the multi-document editor.
 //!
 //! This module is part of the binary crate, so it may use the generated
-//! `AppWindow` type. The controller itself stays in the Slint-free library.
+//! `AppWindow` type. The controller/tab state stays in the Slint-free library.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -9,17 +9,23 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use slint::{CloseRequestResponse, ComponentHandle, ModelRc, Timer, VecModel};
+use slint::{
+    CloseRequestResponse, ComponentHandle, LogicalPosition, LogicalSize, ModelRc, SharedString,
+    Timer, VecModel,
+};
 
 use chainnote::app::editor_controller::{
     ActionDecision, EditorController, LinkDecision, PendingAction, UnsavedChoice,
     UnsavedResolution, ViewMode,
 };
 use chainnote::app::platform::{file_dialog, opener, shortcut};
+use chainnote::app::recovery;
+use chainnote::app::session::{self, WindowBounds};
+use chainnote::app::tab_manager::{CloseScope, CloseStep, TabId, TabManager, TabViewState};
 use chainnote::core::analysis::{self, OutlineItem};
 use chainnote::core::wysiwyg::{BlockStyle, InlineStyle};
 
-use crate::{AppWindow, OutlineEntry};
+use crate::{AppWindow, OutlineEntry, RecoveryEntry, TabEntry};
 
 mod preview_model;
 mod wysiwyg;
@@ -33,7 +39,7 @@ const DOCUMENT_META_DEBOUNCE_MS: u64 = 200;
 
 #[derive(Clone)]
 pub(crate) struct Shared {
-    controller: Rc<RefCell<EditorController>>,
+    tabs: Rc<RefCell<TabManager>>,
     wysiwyg: Rc<RefCell<wysiwyg::WysiwygState>>,
     suppress: Rc<Cell<bool>>,
     load_generation: Rc<Cell<u64>>,
@@ -50,12 +56,18 @@ pub(crate) struct Shared {
     meta_generation: Rc<Cell<u64>>,
     meta_key: Rc<Cell<Option<(u64, u64)>>>,
     top_scroll_generation: Rc<Cell<u64>>,
+    tab_model: Rc<VecModel<TabEntry>>,
+    recent_model: Rc<VecModel<SharedString>>,
+    recovery_model: Rc<VecModel<RecoveryEntry>>,
+    recovery_entries: Rc<RefCell<Vec<recovery::StoredSnapshot>>>,
+    recovery_generation: Rc<Cell<u64>>,
+    recovery_refresh_scheduled: Rc<Cell<bool>>,
 }
 
 impl Shared {
-    fn new() -> Self {
+    fn new(tabs: TabManager) -> Self {
         Self {
-            controller: Rc::new(RefCell::new(EditorController::new())),
+            tabs: Rc::new(RefCell::new(tabs)),
             wysiwyg: Rc::new(RefCell::new(wysiwyg::WysiwygState::new())),
             suppress: Rc::new(Cell::new(false)),
             load_generation: Rc::new(Cell::new(0)),
@@ -72,6 +84,12 @@ impl Shared {
             meta_generation: Rc::new(Cell::new(0)),
             meta_key: Rc::new(Cell::new(None)),
             top_scroll_generation: Rc::new(Cell::new(0)),
+            tab_model: Rc::new(VecModel::<TabEntry>::default()),
+            recent_model: Rc::new(VecModel::<SharedString>::default()),
+            recovery_model: Rc::new(VecModel::<RecoveryEntry>::default()),
+            recovery_entries: Rc::new(RefCell::new(Vec::new())),
+            recovery_generation: Rc::new(Cell::new(0)),
+            recovery_refresh_scheduled: Rc::new(Cell::new(false)),
         }
     }
 }
@@ -83,11 +101,55 @@ enum ScrollTarget {
     Caret,
 }
 
-pub fn run(initial_path: Option<PathBuf>) -> Result<(), slint::PlatformError> {
+pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
-    let shared = Shared::new();
+    let loaded_session = session::load();
+    let (mut manager, window, mut warnings) = if initial_paths.is_empty() {
+        match loaded_session {
+            Ok(Some(dto)) => {
+                let restored = session::restore(&dto);
+                (restored.manager, restored.window, restored.warnings)
+            }
+            Ok(None) => (TabManager::new(), None, Vec::new()),
+            Err(error) => (
+                TabManager::new(),
+                None,
+                vec![format!("无法读取上次会话，已从空文档启动：{error}")],
+            ),
+        }
+    } else {
+        let mut manager = TabManager::new();
+        if let Ok(Some(dto)) = &loaded_session {
+            manager.set_recent_files(session::recent_files_from(dto));
+        }
+        let report = manager.open_paths(&initial_paths);
+        let mut warnings = report
+            .failures
+            .iter()
+            .map(|(path, error)| format!("无法打开 {}：{error}", path.display()))
+            .collect::<Vec<_>>();
+        if report.opened.is_empty() && !initial_paths.is_empty() {
+            warnings.push("命令行文件都不可用，已从空文档启动。".to_owned());
+        }
+        (manager, None, warnings)
+    };
+    let missing_recent = manager.remove_missing_recent();
+    if !missing_recent.is_empty() {
+        warnings.push(format!(
+            "已从最近文件移除 {} 个不存在的路径。",
+            missing_recent.len()
+        ));
+    }
+    let shared = Shared::new(manager);
+    if let Some(window) = window {
+        apply_window_bounds(&ui, window);
+    }
+
     ui.set_wysiwyg_rows(ModelRc::new(shared.wysiwyg.borrow().rows_model.clone()));
     ui.set_outline_items(ModelRc::new(shared.outline_model.clone()));
+    ui.set_tab_items(ModelRc::new(shared.tab_model.clone()));
+    ui.set_recent_files(ModelRc::new(shared.recent_model.clone()));
+    ui.set_recovery_items(ModelRc::new(shared.recovery_model.clone()));
 
     install_callbacks(&ui, &shared);
     install_close_handler(&ui, &shared);
@@ -95,18 +157,17 @@ pub fn run(initial_path: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         ui.set_preedit_preview(preview.into());
     }
 
-    if let Some(path) = initial_path.as_deref() {
-        let result = shared.controller.borrow_mut().open_path(path);
-        match result {
-            Ok(()) => load_window(&ui, &shared, ScrollTarget::Top),
-            Err(_) => {
-                load_window(&ui, &shared, ScrollTarget::Top);
-                refresh_status(&ui, &shared.controller.borrow());
-            }
-        }
-    } else {
-        load_window(&ui, &shared, ScrollTarget::Top);
+    if !warnings.is_empty() {
+        shared
+            .tabs
+            .borrow_mut()
+            .active_mut()
+            .set_error(warnings.join("；"));
     }
+    refresh_tabs(&ui, &shared);
+    refresh_recent(&ui, &shared);
+    load_active_tab(&ui, &shared);
+    show_recovery_if_needed(&ui, &shared);
 
     ui.run()
 }
@@ -117,7 +178,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         let shared = shared.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
-                request_action(&ui, &shared, PendingAction::New);
+                new_tab(&ui, &shared);
             }
         }
     });
@@ -157,7 +218,69 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         let shared = shared.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
-                request_close(&ui, &shared);
+                request_close_active_tab(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_tab_selected({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |index| {
+            if let Some(ui) = weak.upgrade() {
+                select_tab(&ui, &shared, index);
+            }
+        }
+    });
+
+    ui.on_tab_close_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |index| {
+            if let Some(ui) = weak.upgrade() {
+                request_close_tab_index(&ui, &shared, index);
+            }
+        }
+    });
+
+    ui.on_recent_selected({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |index| {
+            if let Some(ui) = weak.upgrade() {
+                open_recent(&ui, &shared, index);
+            }
+        }
+    });
+
+    ui.on_recent_clear_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                shared.tabs.borrow_mut().clear_recent();
+                refresh_recent(&ui, &shared);
+                ui.invoke_focus_editor();
+            }
+        }
+    });
+
+    ui.on_recovery_restore({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |index| {
+            if let Some(ui) = weak.upgrade() {
+                restore_recovery(&ui, &shared, index);
+            }
+        }
+    });
+
+    ui.on_recovery_discard({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |index| {
+            if let Some(ui) = weak.upgrade() {
+                discard_recovery(&ui, &shared, index);
             }
         }
     });
@@ -278,7 +401,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            let decision = shared.controller.borrow_mut().request_link(url.as_str());
+            let decision = shared.tabs.borrow_mut().request_link(url.as_str());
             match decision {
                 LinkDecision::Confirm => {
                     ui.set_link_url(url);
@@ -286,7 +409,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                     ui.invoke_focus_link();
                 }
                 LinkDecision::Rejected => {
-                    refresh_status(&ui, &shared.controller.borrow());
+                    refresh_ui_status(&ui, &shared);
                     ui.invoke_focus_editor();
                 }
             }
@@ -301,14 +424,14 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                 return;
             };
             ui.set_link_visible(false);
-            let url = shared.controller.borrow_mut().take_pending_link();
+            let url = shared.tabs.borrow_mut().take_pending_link();
             if let Some(url) = url
                 && let Err(error) = opener::open_external(&url)
             {
-                shared.controller.borrow_mut().set_error(error.to_string());
+                shared.tabs.borrow_mut().set_error(error.to_string());
             }
             ui.invoke_focus_editor();
-            refresh_status(&ui, &shared.controller.borrow());
+            refresh_ui_status(&ui, &shared);
         }
     });
 
@@ -343,7 +466,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                     if !ui.get_preview_visible() {
                         return;
                     }
-                    if shared.controller.borrow().preview().is_some() {
+                    if shared.tabs.borrow().preview().is_some() {
                         rebuild_preview(&ui, &shared, width);
                     } else {
                         refresh_preview_now(&ui, &shared);
@@ -360,10 +483,10 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            shared.controller.borrow_mut().cancel_pending_link();
+            shared.tabs.borrow_mut().cancel_pending_link();
             ui.set_link_visible(false);
             ui.invoke_focus_editor();
-            refresh_status(&ui, &shared.controller.borrow());
+            refresh_ui_status(&ui, &shared);
         }
     });
 
@@ -394,9 +517,9 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         let shared = shared.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
-                shared.controller.borrow_mut().dismiss_error();
+                shared.tabs.borrow_mut().dismiss_error();
                 ui.invoke_focus_editor();
-                refresh_status(&ui, &shared.controller.borrow());
+                refresh_ui_status(&ui, &shared);
             }
         }
     });
@@ -408,7 +531,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             if let Some(ui) = weak.upgrade() {
                 ui.set_notice_suppressed(true);
                 ui.invoke_focus_editor();
-                refresh_status(&ui, &shared.controller.borrow());
+                refresh_ui_status(&ui, &shared);
             }
         }
     });
@@ -438,13 +561,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         let shared = shared.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
-                shared
-                    .controller
-                    .borrow_mut()
-                    .resolve_unsaved(UnsavedChoice::Cancel);
-                ui.set_unsaved_visible(false);
-                ui.invoke_focus_editor();
-                refresh_status(&ui, &shared.controller.borrow());
+                resolve_cancel(&ui, &shared);
             }
         }
     });
@@ -456,6 +573,13 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             let Some(ui) = weak.upgrade() else {
                 return false;
             };
+            if text == "\u{9}" && control {
+                switch_tab(&ui, &shared, shift);
+                return true;
+            }
+            if shared.tabs.borrow().is_closing() {
+                return true;
+            }
             if text == "\u{9}" && !control {
                 apply_indent(&ui, &shared, shift);
                 return true;
@@ -468,7 +592,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                 }
                 match lowered.as_str() {
                     "n" if !shift => {
-                        request_action(&ui, &shared, PendingAction::New);
+                        new_tab(&ui, &shared);
                         true
                     }
                     "o" if shift => {
@@ -488,11 +612,11 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                         true
                     }
                     "w" if !shift => {
-                        request_close(&ui, &shared);
+                        request_close_active_tab(&ui, &shared);
                         true
                     }
                     "q" if !shift => {
-                        request_action(&ui, &shared, PendingAction::Quit);
+                        request_window_close(&ui, &shared);
                         true
                     }
                     "e" if shift => {
@@ -714,6 +838,9 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             let Some(ui) = weak.upgrade() else {
                 return false;
             };
+            if shared.tabs.borrow().is_closing() {
+                return true;
+            }
             wysiwyg::handle_key(&ui, &shared, text.as_str(), control, shift, alt)
         }
     });
@@ -722,9 +849,13 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         let weak = ui.as_weak();
         let shared = shared.clone();
         move |text| {
-            if let Some(ui) = weak.upgrade() {
-                wysiwyg::handle_hidden_edited(&ui, &shared, text.as_str());
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if shared.tabs.borrow().is_closing() {
+                return;
             }
+            wysiwyg::handle_hidden_edited(&ui, &shared, text.as_str());
         }
     });
 
@@ -735,19 +866,22 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             if shared.suppress.get() {
                 return;
             }
-            if shared.controller.borrow().view_mode() != ViewMode::Source {
+            if shared.tabs.borrow().view_mode() != ViewMode::Source {
                 return;
             }
             let text = text.to_string();
             let Some(ui) = weak.upgrade() else {
                 return;
             };
+            if shared.tabs.borrow().is_closing() || ui.get_unsaved_visible() {
+                return;
+            }
             let (cursor, anchor) = (
                 ui.get_editor_cursor().max(0) as usize,
                 ui.get_editor_anchor().max(0) as usize,
             );
             let (changed, oversized, needs_reload) = {
-                let mut controller = shared.controller.borrow_mut();
+                let mut controller = shared.tabs.borrow_mut();
                 let changed = controller.on_text_edited_with_cursor(text.clone(), cursor, anchor);
                 let oversized =
                     changed && controller.window_line_count() > controller.window_capacity();
@@ -765,16 +899,17 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                 return;
             }
             if oversized {
-                refresh_status(&ui, &shared.controller.borrow());
+                refresh_ui_status(&ui, &shared);
                 schedule_rebalance(&ui, &shared);
             } else if needs_reload {
                 load_window(&ui, &shared, ScrollTarget::Caret);
             } else {
-                refresh_status(&ui, &shared.controller.borrow());
+                refresh_ui_status(&ui, &shared);
                 schedule_edge_swap(&ui, &shared);
             }
             schedule_preview(&ui, &shared);
             schedule_document_meta(&ui, &shared);
+            schedule_recovery(&ui, &shared);
         }
     });
 
@@ -783,8 +918,8 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         let shared = shared.clone();
         move || {
             if shared.suppress.get()
-                || shared.controller.borrow().pending_action().is_some()
-                || shared.controller.borrow().view_mode() != ViewMode::Source
+                || shared.tabs.borrow().pending_action().is_some()
+                || shared.tabs.borrow().view_mode() != ViewMode::Source
             {
                 return;
             }
@@ -794,14 +929,12 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             let cursor = ui.get_editor_cursor().max(0) as usize;
             let anchor = ui.get_editor_anchor().max(0) as usize;
             shared
-                .controller
+                .tabs
                 .borrow_mut()
                 .update_cursor_from_window(cursor, anchor);
-            refresh_status(&ui, &shared.controller.borrow());
+            refresh_ui_status(&ui, &shared);
             refresh_outline_active(&ui, &shared);
-            if shared.controller.borrow().window_line_count()
-                > shared.controller.borrow().window_capacity()
-            {
+            if shared.tabs.borrow().window_line_count() > shared.tabs.borrow().window_capacity() {
                 schedule_rebalance(&ui, &shared);
             } else {
                 schedule_edge_swap(&ui, &shared);
@@ -814,7 +947,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         let shared = shared.clone();
         move |scroll_y, content_height, visible_height| {
             let previous = shared.last_scroll_y.replace(scroll_y);
-            if shared.suppress.get() || shared.controller.borrow().view_mode() != ViewMode::Source {
+            if shared.suppress.get() || shared.tabs.borrow().view_mode() != ViewMode::Source {
                 return;
             }
             if content_height <= visible_height + 0.5 {
@@ -827,7 +960,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             let at_top = scroll_y >= -0.5;
             let at_bottom = scroll_y <= visible_height - content_height + 0.5;
             let target = {
-                let mut controller = shared.controller.borrow_mut();
+                let mut controller = shared.tabs.borrow_mut();
                 if !controller.selection().is_empty() {
                     None
                 } else if scroll_y > previous + 0.01 && at_top && controller.can_previous_window() {
@@ -858,10 +991,10 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            if shared.controller.borrow().view_mode() != ViewMode::Source {
+            if shared.tabs.borrow().view_mode() != ViewMode::Source {
                 return;
             }
-            if shared.controller.borrow_mut().previous_window() {
+            if shared.tabs.borrow_mut().previous_window() {
                 load_window(&ui, &shared, ScrollTarget::Bottom);
                 shared.last_scroll_y.set(f32::NEG_INFINITY);
             }
@@ -875,10 +1008,10 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            if shared.controller.borrow().view_mode() != ViewMode::Source {
+            if shared.tabs.borrow().view_mode() != ViewMode::Source {
                 return;
             }
-            if shared.controller.borrow_mut().next_window() {
+            if shared.tabs.borrow_mut().next_window() {
                 load_window(&ui, &shared, ScrollTarget::Top);
                 shared.last_scroll_y.set(0.0);
             }
@@ -886,7 +1019,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
     });
 
     ui.invoke_scroll_top();
-    refresh_status(ui, &shared.controller.borrow());
+    refresh_ui_status(ui, shared);
 }
 
 fn install_close_handler(ui: &AppWindow, shared: &Shared) {
@@ -896,7 +1029,7 @@ fn install_close_handler(ui: &AppWindow, shared: &Shared) {
         let Some(ui) = weak.upgrade() else {
             return CloseRequestResponse::KeepWindowShown;
         };
-        if request_close(&ui, &shared) {
+        if request_window_close(&ui, &shared) {
             CloseRequestResponse::HideWindow
         } else {
             CloseRequestResponse::KeepWindowShown
@@ -904,25 +1037,296 @@ fn install_close_handler(ui: &AppWindow, shared: &Shared) {
     });
 }
 
-fn request_close(ui: &AppWindow, shared: &Shared) -> bool {
-    let decision = shared
-        .controller
-        .borrow_mut()
-        .request_action(PendingAction::Close);
-    match decision {
-        ActionDecision::Proceed => {
-            let _ = ui.hide();
-            true
-        }
-        ActionDecision::NeedsDecision => {
+fn request_window_close(ui: &AppWindow, shared: &Shared) -> bool {
+    if shared.tabs.borrow().is_closing() {
+        return false;
+    }
+    capture_view(ui, shared);
+    let step = shared.tabs.borrow_mut().begin_close(CloseScope::Window);
+    handle_close_step(ui, shared, step)
+}
+
+fn request_close_active_tab(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let id = shared.tabs.borrow().active_id();
+    request_close_tab_id(ui, shared, id);
+}
+
+fn request_close_tab_id(ui: &AppWindow, shared: &Shared, id: TabId) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    capture_view(ui, shared);
+    let step = shared.tabs.borrow_mut().begin_close(CloseScope::Tab(id));
+    handle_close_step(ui, shared, step);
+}
+
+/// Apply a close-flow step. Returns `true` only when the window should hide.
+fn handle_close_step(ui: &AppWindow, shared: &Shared, step: CloseStep) -> bool {
+    cleanup_clean_tab_snapshots(shared);
+    match step {
+        CloseStep::Prompt(_) => {
+            load_active_tab(ui, shared);
             show_unsaved(ui, shared, PendingAction::Close);
             false
+        }
+        CloseStep::NeedsSaveAs(_) => {
+            let Some(path) = choose_save_path(ui, shared) else {
+                let step = shared.tabs.borrow_mut().close_cancel();
+                return handle_close_step(ui, shared, step);
+            };
+            let step = shared.tabs.borrow_mut().close_save_as(&path);
+            handle_close_step(ui, shared, step)
+        }
+        CloseStep::Done(scope) => {
+            ui.set_unsaved_visible(false);
+            match scope {
+                CloseScope::Tab(id) => {
+                    let _ = recovery::delete_for_tab(id.value());
+                    load_active_tab(ui, shared);
+                    refresh_ui_status(ui, shared);
+                    ui.invoke_focus_editor();
+                    false
+                }
+                CloseScope::Window => {
+                    save_session(ui, shared);
+                    let _ = recovery::clear_all();
+                    shared.recovery_entries.borrow_mut().clear();
+                    refresh_recovery(ui, shared);
+                    ui.set_recovery_visible(false);
+                    let _ = ui.hide();
+                    true
+                }
+            }
+        }
+        CloseStep::SaveFailed | CloseStep::Conflict(_) | CloseStep::Cancelled => {
+            ui.set_unsaved_visible(false);
+            ui.invoke_focus_editor();
+            refresh_ui_status(ui, shared);
+            false
+        }
+        CloseStep::Busy => false,
+    }
+}
+
+fn cleanup_clean_tab_snapshots(shared: &Shared) {
+    let clean_ids: Vec<u64> = shared
+        .tabs
+        .borrow()
+        .tabs()
+        .iter()
+        .filter(|tab| !tab.controller().is_dirty())
+        .map(|tab| tab.id().value())
+        .collect();
+    for id in clean_ids {
+        let _ = recovery::delete_for_tab(id);
+    }
+}
+
+fn save_session(ui: &AppWindow, shared: &Shared) {
+    capture_view(ui, shared);
+    let bounds = current_window_bounds(ui);
+    let dto = session::to_dto(&shared.tabs.borrow(), bounds);
+    let _ = session::save(&dto);
+}
+
+fn current_window_bounds(ui: &AppWindow) -> WindowBounds {
+    let scale = ui.window().scale_factor().max(0.5);
+    let size = ui.window().size();
+    let position = ui.window().position();
+    WindowBounds {
+        width: size.width as f32 / scale,
+        height: size.height as f32 / scale,
+        x: Some((position.x as f32 / scale).round() as i32),
+        y: Some((position.y as f32 / scale).round() as i32),
+    }
+    .sanitized()
+}
+
+fn apply_window_bounds(ui: &AppWindow, bounds: WindowBounds) {
+    let bounds = bounds.sanitized();
+    ui.window()
+        .set_size(LogicalSize::new(bounds.width, bounds.height));
+    if let (Some(x), Some(y)) = (bounds.x, bounds.y) {
+        ui.window()
+            .set_position(LogicalPosition::new(x as f32, y as f32));
+    }
+}
+
+fn capture_view(ui: &AppWindow, shared: &Shared) {
+    let previous = shared.tabs.borrow().active_view();
+    let width = logical_width(ui);
+    let preview_visible = ui.get_preview_visible();
+    let ratio = if preview_visible && width > 1.0 {
+        ui.get_split_position() / width
+    } else {
+        previous.preview_ratio
+    };
+    let view = TabViewState {
+        editor_scroll: normalize_scroll(ui.get_source_scroll_y()),
+        wysiwyg_scroll: normalize_scroll(ui.get_wysiwyg_scroll_y()),
+        preview_scroll: normalize_scroll(ui.get_preview_scroll_y()),
+        preview_visible,
+        preview_ratio: ratio,
+        outline_visible: ui.get_outline_visible(),
+    };
+    shared.tabs.borrow_mut().update_active_view(view);
+}
+
+fn logical_width(ui: &AppWindow) -> f32 {
+    let scale = ui.window().scale_factor().max(0.5);
+    ui.window().size().width as f32 / scale
+}
+
+fn normalize_scroll(value: f32) -> f32 {
+    if value.is_finite() {
+        value.min(0.0)
+    } else {
+        0.0
+    }
+}
+
+fn new_tab(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    capture_view(ui, shared);
+    shared.tabs.borrow_mut().new_tab();
+    reset_search_ui(ui, shared);
+    ui.set_notice_suppressed(false);
+    load_active_tab(ui, shared);
+    refresh_recent(ui, shared);
+    ui.invoke_focus_editor();
+}
+
+fn select_tab(ui: &AppWindow, shared: &Shared, index: i32) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Ok(index) = usize::try_from(index) else {
+        return;
+    };
+    if index == shared.tabs.borrow().active_index() {
+        return;
+    }
+    capture_view(ui, shared);
+    if !shared.tabs.borrow_mut().activate(index) {
+        return;
+    }
+    reset_search_ui(ui, shared);
+    ui.set_notice_suppressed(false);
+    load_active_tab(ui, shared);
+    ui.invoke_focus_editor();
+}
+
+fn switch_tab(ui: &AppWindow, shared: &Shared, backwards: bool) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    capture_view(ui, shared);
+    let changed = if backwards {
+        shared.tabs.borrow_mut().previous_tab()
+    } else {
+        shared.tabs.borrow_mut().next_tab()
+    };
+    if changed {
+        reset_search_ui(ui, shared);
+        ui.set_notice_suppressed(false);
+        load_active_tab(ui, shared);
+        ui.invoke_focus_editor();
+    }
+}
+
+fn load_active_tab(ui: &AppWindow, shared: &Shared) {
+    reset_search_ui(ui, shared);
+    shared.meta_key.set(None);
+    shared.outline_collapsed.borrow_mut().clear();
+    let (mode, view) = {
+        let tabs = shared.tabs.borrow();
+        (tabs.active().view_mode(), tabs.active_view())
+    };
+    ui.set_source_mode(mode == ViewMode::Source);
+    ui.set_preview_visible(view.preview_visible);
+    ui.set_outline_visible(view.outline_visible);
+    let width = logical_width(ui);
+    let ratio = if view.preview_ratio > 0.0 {
+        view.preview_ratio
+    } else {
+        0.5
+    };
+    ui.set_split_position(width * ratio);
+    load_window(ui, shared, ScrollTarget::Top);
+    if view.preview_visible {
+        refresh_preview_now(ui, shared);
+    }
+    let weak = ui.as_weak();
+    let source_scroll = view.editor_scroll;
+    let wysiwyg_scroll = view.wysiwyg_scroll;
+    let preview_scroll = view.preview_scroll;
+    let preview_visible = view.preview_visible;
+    Timer::single_shot(Duration::from_millis(0), move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        ui.set_source_scroll_y(source_scroll);
+        ui.set_wysiwyg_scroll_y(wysiwyg_scroll);
+        if preview_visible {
+            ui.set_preview_scroll_y(preview_scroll);
+        }
+    });
+    refresh_tabs(ui, shared);
+    refresh_ui_status(ui, shared);
+}
+
+fn open_recent(ui: &AppWindow, shared: &Shared, index: i32) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Ok(index) = usize::try_from(index) else {
+        return;
+    };
+    let Some(path) = shared
+        .tabs
+        .borrow()
+        .recent_path(index)
+        .map(Path::to_path_buf)
+    else {
+        return;
+    };
+    capture_view(ui, shared);
+    if !path.is_file() {
+        shared.tabs.borrow_mut().remove_recent(&path);
+        shared
+            .tabs
+            .borrow_mut()
+            .active_mut()
+            .set_error(format!("最近文件不存在：{}", path.display()));
+        refresh_recent(ui, shared);
+        refresh_ui_status(ui, shared);
+        return;
+    }
+    match shared.tabs.borrow_mut().open_in_new_tab(&path) {
+        Ok(_) => {
+            reset_search_ui(ui, shared);
+            ui.set_notice_suppressed(false);
+            load_active_tab(ui, shared);
+            refresh_recent(ui, shared);
+            ui.invoke_focus_editor();
+        }
+        Err(_) => {
+            refresh_recent(ui, shared);
+            refresh_ui_status(ui, shared);
         }
     }
 }
 
 pub(crate) fn request_action(ui: &AppWindow, shared: &Shared, action: PendingAction) {
-    let decision = shared.controller.borrow_mut().request_action(action);
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let decision = shared.tabs.borrow_mut().request_action(action);
     match decision {
         ActionDecision::Proceed => perform_action(ui, shared, action),
         ActionDecision::NeedsDecision => show_unsaved(ui, shared, action),
@@ -931,77 +1335,92 @@ pub(crate) fn request_action(ui: &AppWindow, shared: &Shared, action: PendingAct
 
 fn perform_action(ui: &AppWindow, shared: &Shared, action: PendingAction) {
     match action {
-        PendingAction::New => {
-            shared.controller.borrow_mut().new_document();
-            reset_search_ui(ui, shared);
-            ui.set_notice_suppressed(false);
-            load_window(ui, shared, ScrollTarget::Top);
-        }
+        PendingAction::New => new_tab(ui, shared),
         PendingAction::Open => match file_dialog::open_file() {
             Ok(Some(path)) => open_path(ui, shared, &path),
             Ok(None) => ui.invoke_focus_editor(),
             Err(error) => {
-                shared.controller.borrow_mut().set_error(error.to_string());
+                shared.tabs.borrow_mut().set_error(error.to_string());
                 ui.invoke_focus_editor();
-                refresh_status(ui, &shared.controller.borrow());
+                refresh_ui_status(ui, shared);
             }
         },
-        PendingAction::Close | PendingAction::Quit => {
-            let _ = ui.hide();
+        PendingAction::Close => {
+            let id = shared.tabs.borrow().active_id();
+            request_close_tab_id(ui, shared, id);
+        }
+        PendingAction::Quit => {
+            let _ = request_window_close(ui, shared);
         }
     }
 }
 
 fn open_path(ui: &AppWindow, shared: &Shared, path: &Path) {
-    let result = shared.controller.borrow_mut().open_path(path);
+    capture_view(ui, shared);
+    let result = shared.tabs.borrow_mut().open_in_active(path);
     match result {
-        Ok(()) => {
+        Ok(_) => {
             reset_search_ui(ui, shared);
             ui.set_notice_suppressed(false);
-            load_window(ui, shared, ScrollTarget::Top);
+            load_active_tab(ui, shared);
+            refresh_recent(ui, shared);
+            ui.invoke_focus_editor();
         }
         Err(_) => {
             ui.invoke_focus_editor();
-            refresh_status(ui, &shared.controller.borrow());
+            refresh_ui_status(ui, shared);
         }
     }
 }
 
 pub(crate) fn save_current(ui: &AppWindow, shared: &Shared) {
-    let has_path = shared.controller.borrow().path().is_some();
+    let has_path = shared.tabs.borrow().path().is_some();
     if !has_path {
         save_as_current(ui, shared);
         return;
     }
-    let _ = shared.controller.borrow_mut().save();
+    let id = shared.tabs.borrow().active_id();
+    let result = shared.tabs.borrow_mut().save_active();
+    if result.is_ok() {
+        let _ = recovery::delete_for_tab(id.value());
+    }
     ui.invoke_focus_editor();
-    refresh_status(ui, &shared.controller.borrow());
+    refresh_ui_status(ui, shared);
+    refresh_recent(ui, shared);
 }
 
 pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let id = shared.tabs.borrow().active_id();
     let Some(path) = choose_save_path(ui, shared) else {
         ui.invoke_focus_editor();
         return;
     };
-    let result = shared.controller.borrow_mut().save_as(&path);
+    let result = shared.tabs.borrow_mut().save_active_as(&path);
+    if result.is_ok() {
+        let _ = recovery::delete_for_tab(id.value());
+    }
     ui.invoke_focus_editor();
-    refresh_status(ui, &shared.controller.borrow());
+    refresh_ui_status(ui, shared);
+    refresh_recent(ui, shared);
     if result.is_err() {
         return;
     }
-    if let Some(action) = shared.controller.borrow_mut().take_pending_action() {
+    if let Some(action) = shared.tabs.borrow_mut().take_pending_action() {
         ui.set_unsaved_visible(false);
         perform_action(ui, shared, action);
     }
 }
 
 fn choose_save_path(ui: &AppWindow, shared: &Shared) -> Option<PathBuf> {
-    let default_name = shared.controller.borrow().save_default_name();
+    let default_name = shared.tabs.borrow().save_default_name();
     match file_dialog::save_file(&default_name) {
         Ok(path) => path,
         Err(error) => {
-            shared.controller.borrow_mut().set_error(error.to_string());
-            refresh_status(ui, &shared.controller.borrow());
+            shared.tabs.borrow_mut().set_error(error.to_string());
+            refresh_ui_status(ui, shared);
             None
         }
     }
@@ -1017,12 +1436,17 @@ fn show_unsaved(ui: &AppWindow, shared: &Shared, action: PendingAction) {
     ui.set_unsaved_action(label.into());
     ui.set_unsaved_visible(true);
     ui.invoke_focus_unsaved();
-    refresh_status(ui, &shared.controller.borrow());
+    refresh_ui_status(ui, shared);
 }
 
 fn resolve_save(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        let step = shared.tabs.borrow_mut().close_save();
+        handle_close_step(ui, shared, step);
+        return;
+    }
     let resolution = shared
-        .controller
+        .tabs
         .borrow_mut()
         .resolve_unsaved(UnsavedChoice::Save);
     match resolution {
@@ -1033,32 +1457,40 @@ fn resolve_save(ui: &AppWindow, shared: &Shared) {
         UnsavedResolution::NeedsSaveAs => {
             ui.set_unsaved_visible(false);
             let Some(path) = choose_save_path(ui, shared) else {
-                shared.controller.borrow_mut().cancel_pending();
+                shared.tabs.borrow_mut().cancel_pending();
                 ui.invoke_focus_editor();
-                refresh_status(ui, &shared.controller.borrow());
+                refresh_ui_status(ui, shared);
                 return;
             };
-            let result = shared.controller.borrow_mut().save_as(&path);
-            if result.is_ok()
-                && let Some(action) = shared.controller.borrow_mut().take_pending_action()
-            {
-                perform_action(ui, shared, action);
-                return;
+            let result = shared.tabs.borrow_mut().save_active_as(&path);
+            if result.is_ok() {
+                let id = shared.tabs.borrow().active_id();
+                let _ = recovery::delete_for_tab(id.value());
+                if let Some(action) = shared.tabs.borrow_mut().take_pending_action() {
+                    perform_action(ui, shared, action);
+                    return;
+                }
             }
             ui.invoke_focus_editor();
-            refresh_status(ui, &shared.controller.borrow());
+            refresh_ui_status(ui, shared);
+            refresh_recent(ui, shared);
         }
         UnsavedResolution::SaveFailed | UnsavedResolution::Cancelled => {
             ui.set_unsaved_visible(false);
             ui.invoke_focus_editor();
-            refresh_status(ui, &shared.controller.borrow());
+            refresh_ui_status(ui, shared);
         }
     }
 }
 
 fn resolve_discard(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        let step = shared.tabs.borrow_mut().close_discard();
+        handle_close_step(ui, shared, step);
+        return;
+    }
     let resolution = shared
-        .controller
+        .tabs
         .borrow_mut()
         .resolve_unsaved(UnsavedChoice::Discard);
     if let UnsavedResolution::Continue(action) = resolution {
@@ -1067,21 +1499,38 @@ fn resolve_discard(ui: &AppWindow, shared: &Shared) {
     }
 }
 
+fn resolve_cancel(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        let step = shared.tabs.borrow_mut().close_cancel();
+        handle_close_step(ui, shared, step);
+        return;
+    }
+    shared
+        .tabs
+        .borrow_mut()
+        .resolve_unsaved(UnsavedChoice::Cancel);
+    ui.set_unsaved_visible(false);
+    ui.invoke_focus_editor();
+    refresh_ui_status(ui, shared);
+}
+
 fn undo(ui: &AppWindow, shared: &Shared) {
-    if shared.controller.borrow_mut().undo() {
+    if shared.tabs.borrow_mut().undo() {
         load_window(ui, shared, ScrollTarget::Caret);
+        schedule_recovery(ui, shared);
     } else {
         ui.invoke_focus_editor();
-        refresh_status(ui, &shared.controller.borrow());
+        refresh_ui_status(ui, shared);
     }
 }
 
 fn redo(ui: &AppWindow, shared: &Shared) {
-    if shared.controller.borrow_mut().redo() {
+    if shared.tabs.borrow_mut().redo() {
         load_window(ui, shared, ScrollTarget::Caret);
+        schedule_recovery(ui, shared);
     } else {
         ui.invoke_focus_editor();
-        refresh_status(ui, &shared.controller.borrow());
+        refresh_ui_status(ui, shared);
     }
 }
 
@@ -1089,11 +1538,7 @@ pub(crate) fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {
     let was_visible = ui.get_search_visible();
     if !was_visible {
         ensure_search_fits(ui, shared);
-        let selected = shared
-            .controller
-            .borrow()
-            .selected_text()
-            .map(str::to_owned);
+        let selected = shared.tabs.borrow().selected_text().map(str::to_owned);
         if let Some(selected) = selected {
             ui.set_search_query(selected.into());
         }
@@ -1114,9 +1559,9 @@ pub(crate) fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            if shared.controller.borrow().view_mode() == ViewMode::Source {
+            if shared.tabs.borrow().view_mode() == ViewMode::Source {
                 let (cursor, anchor) = {
-                    let controller = shared.controller.borrow();
+                    let controller = shared.tabs.borrow();
                     (
                         controller.global_to_window_local(controller.cursor()),
                         controller.global_to_window_local(controller.anchor()),
@@ -1132,7 +1577,7 @@ pub(crate) fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {
 fn apply_search_query(ui: &AppWindow, shared: &Shared) {
     let needle = ui.get_search_query().to_string();
     let selection_changed = {
-        let mut controller = shared.controller.borrow_mut();
+        let mut controller = shared.tabs.borrow_mut();
         let before = controller.selection();
         controller.set_search_query(
             needle.clone(),
@@ -1147,13 +1592,13 @@ fn apply_search_query(ui: &AppWindow, shared: &Shared) {
         // would clear the visible highlight until the next F3.
         load_window_with_focus(ui, shared, ScrollTarget::Caret, false);
     } else {
-        refresh_status(ui, &shared.controller.borrow());
+        refresh_ui_status(ui, shared);
     }
 }
 
 fn step_search(ui: &AppWindow, shared: &Shared, backwards: bool) {
     let status = {
-        let mut controller = shared.controller.borrow_mut();
+        let mut controller = shared.tabs.borrow_mut();
         if backwards {
             controller.find_previous()
         } else {
@@ -1163,16 +1608,16 @@ fn step_search(ui: &AppWindow, shared: &Shared, backwards: bool) {
     if status.total > 0 {
         load_window_with_focus(ui, shared, ScrollTarget::Caret, false);
     } else {
-        refresh_status(ui, &shared.controller.borrow());
+        refresh_ui_status(ui, shared);
     }
 }
 
 fn close_search(ui: &AppWindow, shared: &Shared) {
     ui.set_search_visible(false);
-    shared.controller.borrow_mut().clear_search();
+    shared.tabs.borrow_mut().clear_search();
     restore_preview_after_search(ui, shared);
     ui.invoke_focus_editor();
-    refresh_status(ui, &shared.controller.borrow());
+    refresh_ui_status(ui, shared);
 }
 
 fn reset_search_ui(ui: &AppWindow, shared: &Shared) {
@@ -1180,28 +1625,30 @@ fn reset_search_ui(ui: &AppWindow, shared: &Shared) {
     ui.set_search_replace_mode(false);
     ui.set_search_query("".into());
     ui.set_search_replacement("".into());
-    shared.controller.borrow_mut().clear_search();
+    shared.tabs.borrow_mut().clear_search();
     restore_preview_after_search(ui, shared);
 }
 
 fn replace_current(ui: &AppWindow, shared: &Shared) {
     let replacement = ui.get_search_replacement().to_string();
-    let count = shared.controller.borrow_mut().replace_current(&replacement);
+    let count = shared.tabs.borrow_mut().replace_current(&replacement);
     if count > 0 {
         load_window_with_focus(ui, shared, ScrollTarget::Caret, false);
+        schedule_recovery(ui, shared);
     } else {
-        refresh_status(ui, &shared.controller.borrow());
+        refresh_ui_status(ui, shared);
     }
     ui.invoke_focus_search_input();
 }
 
 fn replace_all(ui: &AppWindow, shared: &Shared) {
     let replacement = ui.get_search_replacement().to_string();
-    let count = shared.controller.borrow_mut().replace_all(&replacement);
+    let count = shared.tabs.borrow_mut().replace_all(&replacement);
     if count > 0 {
         load_window_with_focus(ui, shared, ScrollTarget::Caret, false);
+        schedule_recovery(ui, shared);
     } else {
-        refresh_status(ui, &shared.controller.borrow());
+        refresh_ui_status(ui, shared);
     }
     ui.invoke_focus_search_input();
 }
@@ -1281,7 +1728,7 @@ fn restore_preview_after_search(ui: &AppWindow, shared: &Shared) {
 /// Recompute the outline and word count for the current document revision.
 fn refresh_document_meta(ui: &AppWindow, shared: &Shared) {
     let (key, document_analysis) = {
-        let controller = shared.controller.borrow();
+        let controller = shared.tabs.borrow();
         let key = (
             controller.document_serial(),
             controller.document().revision(),
@@ -1373,7 +1820,7 @@ pub(crate) fn toggle_outline(ui: &AppWindow) {
 }
 
 pub(crate) fn refresh_outline_active(ui: &AppWindow, shared: &Shared) {
-    let cursor = shared.controller.borrow().cursor();
+    let cursor = shared.tabs.borrow().cursor();
     let outline = shared.outline.borrow();
     let Some(active) = analysis::active_outline_index(&outline, cursor) else {
         ui.set_outline_active_index(-1);
@@ -1426,11 +1873,8 @@ pub(crate) fn jump_to_outline(ui: &AppWindow, shared: &Shared, index: i32) {
     shared
         .top_scroll_generation
         .set(shared.top_scroll_generation.get().wrapping_add(1));
-    shared
-        .controller
-        .borrow_mut()
-        .jump_to(item.source_range.start);
-    if shared.controller.borrow().view_mode() == ViewMode::Wysiwyg {
+    shared.tabs.borrow_mut().jump_to(item.source_range.start);
+    if shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
         ui.set_suppress_caret_scroll(true);
         // Jumping changes only the cursor. Rebuilding every row would reset
         // the ListView model and make the jump a two-step scroll; update the
@@ -1476,7 +1920,7 @@ pub(crate) fn jump_to_outline(ui: &AppWindow, shared: &Shared, index: i32) {
         load_window(ui, shared, ScrollTarget::Caret);
     }
     refresh_outline_active(ui, shared);
-    refresh_status(ui, &shared.controller.borrow());
+    refresh_ui_status(ui, shared);
 }
 
 fn start_top_scroll(ui: &AppWindow, shared: &Shared) {
@@ -1530,31 +1974,32 @@ pub(crate) fn block_shortcut(text: &str, shift: bool) -> Option<BlockStyle> {
 }
 
 pub(crate) fn apply_block_style(ui: &AppWindow, shared: &Shared, style: BlockStyle) {
-    let changed = shared.controller.borrow_mut().toggle_block_style(style);
+    let changed = shared.tabs.borrow_mut().toggle_block_style(style);
     if changed {
         after_edit(ui, shared);
     } else {
-        refresh_status(ui, &shared.controller.borrow());
+        refresh_ui_status(ui, shared);
         ui.invoke_focus_editor();
     }
 }
 
 pub(crate) fn apply_indent(ui: &AppWindow, shared: &Shared, outdent: bool) {
-    let changed = shared.controller.borrow_mut().indent_selection(outdent);
+    let changed = shared.tabs.borrow_mut().indent_selection(outdent);
     if changed {
         after_edit(ui, shared);
     } else {
-        refresh_status(ui, &shared.controller.borrow());
+        refresh_ui_status(ui, shared);
         ui.invoke_focus_editor();
     }
 }
 
 pub(crate) fn after_edit(ui: &AppWindow, shared: &Shared) {
-    if shared.controller.borrow().view_mode() == ViewMode::Wysiwyg {
+    if shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
         wysiwyg::after_document_change(ui, shared);
     } else {
         load_window(ui, shared, ScrollTarget::Caret);
     }
+    schedule_recovery(ui, shared);
 }
 
 fn schedule_preview(ui: &AppWindow, shared: &Shared) {
@@ -1582,13 +2027,13 @@ fn refresh_preview_now(ui: &AppWindow, shared: &Shared) {
     }
     let width = ui.get_preview_content_width();
     let width_changed = (width - shared.last_preview_width.get()).abs() >= 1.0;
-    let updated = shared.controller.borrow_mut().refresh_preview();
+    let updated = shared.tabs.borrow_mut().refresh_preview();
     if !updated && !width_changed {
         return;
     }
     shared.last_preview_width.set(width);
     let status = {
-        let controller = shared.controller.borrow();
+        let controller = shared.tabs.borrow();
         let Some(doc) = controller.preview() else {
             return;
         };
@@ -1601,7 +2046,7 @@ fn refresh_preview_now(ui: &AppWindow, shared: &Shared) {
 fn rebuild_preview(ui: &AppWindow, shared: &Shared, width: f32) {
     let scroll_y = ui.get_preview_scroll_y();
     let rows = {
-        let controller = shared.controller.borrow();
+        let controller = shared.tabs.borrow();
         let Some(doc) = controller.preview() else {
             return;
         };
@@ -1620,6 +2065,231 @@ fn rebuild_preview(ui: &AppWindow, shared: &Shared, width: f32) {
             }
         }
     });
+}
+
+pub(crate) fn refresh_ui_status(ui: &AppWindow, shared: &Shared) {
+    refresh_status(ui, &shared.tabs.borrow());
+    refresh_tabs(ui, shared);
+}
+
+fn refresh_tabs(ui: &AppWindow, shared: &Shared) {
+    let tabs = shared.tabs.borrow();
+    let active = tabs.active_index();
+    let entries: Vec<TabEntry> = tabs
+        .tabs()
+        .iter()
+        .enumerate()
+        .map(|(index, tab)| TabEntry {
+            index: index as i32,
+            title: tab.title().into(),
+            dirty: tab.controller().is_dirty(),
+            active: index == active,
+        })
+        .collect();
+    drop(tabs);
+    shared.tab_model.set_vec(entries);
+    keep_active_tab_visible(ui, active);
+}
+
+fn keep_active_tab_visible(ui: &AppWindow, active: usize) {
+    const TAB_WIDTH: f32 = 154.0;
+    const TAB_PITCH: f32 = 156.0;
+    let viewport = ui.get_tabs_visible_width().max(1.0);
+    let left = active as f32 * TAB_PITCH;
+    let right = left + TAB_WIDTH;
+    let mut offset = (-ui.get_tabs_scroll_x()).max(0.0);
+    if left < offset {
+        offset = left;
+    } else if right > offset + viewport {
+        offset = right - viewport;
+    }
+    ui.set_tabs_scroll_x(-offset.max(0.0));
+}
+
+fn refresh_recent(ui: &AppWindow, shared: &Shared) {
+    let entries: Vec<SharedString> = shared
+        .tabs
+        .borrow()
+        .recent_files()
+        .iter()
+        .map(|path| SharedString::from(path.display().to_string()))
+        .collect();
+    shared.recent_model.set_vec(entries);
+    ui.set_recent_index(-1);
+}
+
+fn request_close_tab_index(ui: &AppWindow, shared: &Shared, index: i32) {
+    let Ok(index) = usize::try_from(index) else {
+        return;
+    };
+    let id = shared.tabs.borrow().tabs().get(index).map(|tab| tab.id());
+    if let Some(id) = id {
+        request_close_tab_id(ui, shared, id);
+    }
+}
+
+fn show_recovery_if_needed(ui: &AppWindow, shared: &Shared) {
+    let entries = match recovery::scan() {
+        Ok(entries) => entries,
+        Err(error) => {
+            shared
+                .tabs
+                .borrow_mut()
+                .active_mut()
+                .set_error(format!("无法扫描恢复草稿：{error}"));
+            return;
+        }
+    };
+    if entries.is_empty() {
+        return;
+    }
+    *shared.recovery_entries.borrow_mut() = entries;
+    refresh_recovery(ui, shared);
+    ui.set_recovery_visible(true);
+    refresh_ui_status(ui, shared);
+}
+
+fn refresh_recovery(ui: &AppWindow, shared: &Shared) {
+    let entries: Vec<RecoveryEntry> = shared
+        .recovery_entries
+        .borrow()
+        .iter()
+        .map(|stored| {
+            let path = stored.snapshot.path.as_deref().unwrap_or("Untitled");
+            let preview = stored
+                .snapshot
+                .text
+                .replace('\n', " ")
+                .chars()
+                .take(120)
+                .collect::<String>();
+            RecoveryEntry {
+                title: path.to_owned().into(),
+                saved_at: recovery::format_saved_at(stored.snapshot.saved_at_ms).into(),
+                preview: preview.into(),
+                conflict: stored.disk_conflict,
+            }
+        })
+        .collect();
+    shared.recovery_model.set_vec(entries);
+    let _ = ui;
+}
+
+fn remove_recovery_entry(ui: &AppWindow, shared: &Shared, index: usize) {
+    let mut entries = shared.recovery_entries.borrow_mut();
+    if index < entries.len() {
+        entries.remove(index);
+    }
+    drop(entries);
+    refresh_recovery(ui, shared);
+    if shared.recovery_entries.borrow().is_empty() {
+        ui.set_recovery_visible(false);
+        ui.invoke_focus_editor();
+    }
+}
+
+fn restore_recovery(ui: &AppWindow, shared: &Shared, index: i32) {
+    let Ok(index) = usize::try_from(index) else {
+        return;
+    };
+    let stored = shared.recovery_entries.borrow().get(index).cloned();
+    let Some(stored) = stored else {
+        return;
+    };
+    let conflict = stored.disk_conflict;
+    let restored = {
+        let mut tabs = shared.tabs.borrow_mut();
+        recovery::restore_into(&mut tabs, &stored)
+    };
+    match restored {
+        Ok(_) => {
+            if conflict {
+                shared.tabs.borrow_mut().active_mut().set_error(
+                    "已恢复草稿，但磁盘上的原文件在崩溃后发生了变化；保存会覆盖该文件，请先确认。"
+                        .to_owned(),
+                );
+            }
+            remove_recovery_entry(ui, shared, index);
+            reset_search_ui(ui, shared);
+            ui.set_notice_suppressed(false);
+            load_active_tab(ui, shared);
+            refresh_recent(ui, shared);
+            schedule_recovery(ui, shared);
+            ui.invoke_focus_editor();
+        }
+        Err(error) => {
+            shared
+                .tabs
+                .borrow_mut()
+                .active_mut()
+                .set_error(format!("恢复草稿失败：{error}"));
+            refresh_ui_status(ui, shared);
+        }
+    }
+}
+
+fn discard_recovery(ui: &AppWindow, shared: &Shared, index: i32) {
+    let Ok(index) = usize::try_from(index) else {
+        return;
+    };
+    let stored = shared.recovery_entries.borrow().get(index).cloned();
+    let Some(stored) = stored else {
+        return;
+    };
+    if let Err(error) = recovery::delete_snapshot(&stored) {
+        shared
+            .tabs
+            .borrow_mut()
+            .active_mut()
+            .set_error(format!("删除恢复快照失败：{error}"));
+        refresh_ui_status(ui, shared);
+        return;
+    }
+    remove_recovery_entry(ui, shared, index);
+    refresh_ui_status(ui, shared);
+}
+
+fn schedule_recovery(ui: &AppWindow, shared: &Shared) {
+    if !shared.tabs.borrow().active().is_dirty() {
+        return;
+    }
+    let generation = shared.recovery_generation.get().wrapping_add(1);
+    shared.recovery_generation.set(generation);
+    shared.recovery_refresh_scheduled.set(true);
+    let weak = ui.as_weak();
+    let shared = shared.clone();
+    Timer::single_shot(
+        Duration::from_millis(recovery::RECOVERY_DEBOUNCE_MS),
+        move || {
+            repeat_recovery(weak, shared, generation);
+        },
+    );
+}
+
+fn repeat_recovery(weak: slint::Weak<AppWindow>, shared: Shared, generation: u64) {
+    if shared.recovery_generation.get() != generation {
+        return;
+    }
+    let Some(_ui) = weak.upgrade() else {
+        return;
+    };
+    let _ = recovery::save_dirty_tabs(&shared.tabs.borrow());
+    let dirty = shared
+        .tabs
+        .borrow()
+        .tabs()
+        .iter()
+        .any(|tab| tab.controller().is_dirty());
+    if !dirty {
+        shared.recovery_refresh_scheduled.set(false);
+        return;
+    }
+    Timer::single_shot(
+        Duration::from_millis(recovery::RECOVERY_REFRESH_MS),
+        move || {
+            repeat_recovery(weak, shared, generation);
+        },
+    );
 }
 
 pub(crate) fn refresh_status(ui: &AppWindow, controller: &EditorController) {
@@ -1677,7 +2347,7 @@ pub(crate) fn refresh_status(ui: &AppWindow, controller: &EditorController) {
 
 pub(crate) fn toggle_mode(ui: &AppWindow, shared: &Shared) {
     let mode = {
-        let mut controller = shared.controller.borrow_mut();
+        let mut controller = shared.tabs.borrow_mut();
         let mode = controller.toggle_view_mode();
         if mode == ViewMode::Source {
             let line = controller.line_col().line;
@@ -1705,7 +2375,7 @@ fn load_window_with_focus(
     target: ScrollTarget,
     focus_editor: bool,
 ) {
-    if shared.controller.borrow().view_mode() == ViewMode::Wysiwyg {
+    if shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
         let generation = shared.load_generation.get().wrapping_add(1);
         shared.load_generation.set(generation);
         shared.suppress.set(false);
@@ -1728,7 +2398,7 @@ fn load_window_with_focus(
     shared.suppress.set(true);
 
     let (text, cursor, anchor) = {
-        let controller = shared.controller.borrow();
+        let controller = shared.tabs.borrow();
         (
             controller.window_text().to_owned(),
             controller.global_to_window_local(controller.cursor()),
@@ -1740,7 +2410,7 @@ fn load_window_with_focus(
     if focus_editor {
         ui.invoke_focus_editor();
     }
-    refresh_status(ui, &shared.controller.borrow());
+    refresh_ui_status(ui, shared);
     refresh_document_meta(ui, shared);
     schedule_preview(ui, shared);
 
@@ -1783,14 +2453,14 @@ fn schedule_rebalance(ui: &AppWindow, shared: &Shared) {
             ui.get_editor_anchor().max(0) as usize,
         );
         let rebalanced = {
-            let mut controller = shared.controller.borrow_mut();
+            let mut controller = shared.tabs.borrow_mut();
             controller.update_cursor_from_window(cursor, anchor);
             controller.rebalance_window()
         };
         if rebalanced {
             load_window(&ui, &shared, ScrollTarget::Caret);
         } else {
-            refresh_status(&ui, &shared.controller.borrow());
+            refresh_ui_status(&ui, &shared);
         }
     });
 }
@@ -1806,12 +2476,12 @@ fn schedule_edge_swap(ui: &AppWindow, shared: &Shared) {
         let Some(ui) = weak.upgrade() else {
             return;
         };
-        if shared.suppress.get() || shared.controller.borrow().pending_action().is_some() {
+        if shared.suppress.get() || shared.tabs.borrow().pending_action().is_some() {
             return;
         }
 
         let (line, start, last, can_previous, can_next, has_selection) = {
-            let controller = shared.controller.borrow();
+            let controller = shared.tabs.borrow();
             (
                 controller.line_col().line,
                 controller.window_start_line(),
@@ -1826,12 +2496,11 @@ fn schedule_edge_swap(ui: &AppWindow, shared: &Shared) {
         }
 
         if line >= last && can_next {
-            if shared.controller.borrow_mut().next_window() {
+            if shared.tabs.borrow_mut().next_window() {
                 load_window(&ui, &shared, ScrollTarget::Top);
                 shared.last_scroll_y.set(0.0);
             }
-        } else if line <= start && can_previous && shared.controller.borrow_mut().previous_window()
-        {
+        } else if line <= start && can_previous && shared.tabs.borrow_mut().previous_window() {
             load_window(&ui, &shared, ScrollTarget::Bottom);
         }
     });

@@ -238,6 +238,31 @@ impl Document {
         }
     }
 
+    /// Create a dirty document from a crash-recovery draft.
+    ///
+    /// The draft keeps the original path when present but starts with a save
+    /// point older than its revision, so the user must explicitly save. This
+    /// is the only constructor that creates a dirty document.
+    pub fn from_draft(
+        path: Option<PathBuf>,
+        text: String,
+        line_ending: LineEnding,
+        has_bom: bool,
+        mixed_line_endings: bool,
+    ) -> Self {
+        let line_index = LineIndex::new(&text);
+        Self {
+            text,
+            path,
+            revision: 1,
+            saved_revision: 0,
+            line_ending,
+            has_bom,
+            mixed_line_endings,
+            line_index,
+        }
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -419,6 +444,25 @@ mod tests {
         assert!(!document.mixed_line_endings());
         assert!(!document.is_dirty());
         assert_eq!(document.save_content().text, "first\nsecond\n");
+    }
+
+    #[test]
+    fn from_draft_starts_dirty_and_keeps_recovery_metadata() {
+        let document = Document::from_draft(
+            Some(PathBuf::from("notes.md")),
+            "draft\n".to_owned(),
+            LineEnding::Crlf,
+            true,
+            false,
+        );
+        assert!(document.is_dirty());
+        assert_eq!(document.revision(), 1);
+        assert_eq!(document.saved_revision(), 0);
+        assert_eq!(document.path(), Some(Path::new("notes.md")));
+        assert_eq!(document.line_ending(), LineEnding::Crlf);
+        assert!(document.has_bom());
+        assert_eq!(document.text(), "draft\n");
+        document.save_content();
     }
 
     #[test]
