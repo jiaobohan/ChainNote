@@ -1,8 +1,8 @@
 # ChainNote 路标文档
 
-> 状态：M0–M5 已完成；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M6 已取消；CI 门禁暂缓
+> 状态：M0–M5 已完成；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M6 已取消；CI 门禁暂缓
 >
-> 更新日期：2026-11-04
+> 更新日期：2026-11-05
 >
 > 目标平台：Windows 10/11 x64、macOS 13+（Intel/Apple Silicon）、Linux x86_64（Tier 1，见 3.5）
 >
@@ -36,7 +36,11 @@ ADR-0002 接受“块级布局 + 内联 `StyledText`”。M3 已完成，证据�
 W1 WYSIWYG MVP 已完成并验收通过：每页 `Wysiwyg`/`Source` 切换、光标附近标记显示、
 格式化/链接事务、只读占位、隐藏 IME 输入桥、查找/撤销/剪贴板与 1 MB 性能路径；
 自动化、Windows GUI 冒烟与项目所有者真实微软拼音复核均通过。证据见
-[`evidence/W1/`](evidence/W1/README.md)；下一步进入 M7。三平台 CI 门禁已按 2026-11-02 的范围变更暂缓，
+[`evidence/W1/`](evidence/W1/README.md)。
+M7 导航与写作辅助已完成并验收通过：大纲提取/面板/跳转/当前章节高亮、行内与块级
+格式化、Tab 缩进、字数与阅读时间；自动化、Windows GUI 冒烟、1 MB 分析性能与
+项目所有者真实微软拼音复核均通过，证据见
+[`evidence/M7/`](evidence/M7/README.md)。三平台 CI 门禁已按 2026-11-02 的范围变更暂缓，
 详见 [roadmap.md](roadmap.md) 第 6 节。
 
 ## 2. 产品定义
@@ -323,7 +327,8 @@ M1 与 M2 可以在 M0 完成后并行。M2 是决策门：M3/M5 的具体实现
 ## 9. 下一步
 
 1. M5.5 已完成（含真实微软拼音手工复核）；
-2. [W1](milestones/W1-wysiwyg-mvp.md) 已完成并验收通过；下一步进入 [M7](milestones/M7-navigation-formatting.md)；
+2. [W1](milestones/W1-wysiwyg-mvp.md) 与 [M7](milestones/M7-navigation-formatting.md) 均已完成并验收通过；
+   下一步进入 [M8](milestones/M8-tabs-session.md)；
 3. 确认 3.5 的 Tier 1 平台组合与发布产物（Windows/macOS/Linux）；
 4. M9 前重新评估三平台验证方式（恢复 CI 或手工/VM），并补齐 M0/M1 未跑的三平台证据；
 5. WYSIWYG 架构确定后重新基线化 v1.0，并评估 P1/P2 链接需求；

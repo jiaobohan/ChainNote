@@ -19,7 +19,8 @@ Current implementation status:
   switching, caret-near marker visibility, formatting/link transactions, read-only
   table/image/HTML placeholders, hidden IME input bridge, search, undo and 1 MB
   performance path. Automated gates, Windows GUI smoke and real Microsoft Pinyin
-  verification pass. See `doc/evidence/W1/`; the next milestone is M7.
+  verification pass. See `doc/evidence/W1/`; M7 navigation/formatting is also
+  complete and accepted, so the next milestone is M8.
 - **M6** source highlighting is cancelled.
 - Cross-platform CI gating is temporarily deferred (scope change 2026-11-02). Run the
   quality gates locally during development; three-platform build/test verification must

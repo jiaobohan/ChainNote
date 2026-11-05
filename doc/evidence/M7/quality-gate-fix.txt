@@ -1,0 +1,20 @@
+ChainNote M7 2026-11-05 fix quality gate
+host: Windows 11 x64; rustc/cargo 1.99.1; Slint 1.18.1
+note: release artifacts built in target/release-gate to avoid the running release instance lock
+
+==> cargo fmt --all -- --check
+PASS
+==> cargo clippy --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.36s
+PASS
+==> cargo test --all-targets
+21
+PASS
+==> CARGO_TARGET_DIR=target/release-gate cargo build --release
+    Finished `release` profile [optimized] target(s) in 21.96s
+PASS
+==> CARGO_TARGET_DIR=target/release-gate cargo test --release large_file
+test large_file_roundtrip ... ok
+PASS
+
+All quality gates passed.

@@ -27,8 +27,10 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
 - **W1 WYSIWYG MVP（已完成）**：主应用已集成每页 `Wysiwyg`/`Source` 切换、
   光标附近显示/其余隐藏标记、格式化/链接事务、表格/图片/HTML 只读占位、
   隐藏 IME 输入桥、查找/替换/撤销/剪贴板与 1 MB 性能路径；自动化门禁、Windows
-  GUI 冒烟与项目所有者真实微软拼音复核均通过。证据见 `doc/evidence/W1/`；
-  下一步进入 M7。
+  GUI 冒烟与项目所有者真实微软拼音复核均通过。证据见 `doc/evidence/W1/`。
+- **M7 导航与写作辅助（已完成并验收通过）**：大纲面板/跳转/当前章节、
+  行内与块级格式化、Tab 缩进、字数/阅读时间；自动化、Windows GUI 冒烟、
+  1 MB 分析性能与项目所有者真实微软拼音复核均通过，证据见 `doc/evidence/M7/`。
 - **M6 源码语法高亮**：已取消，保留 G5 验证记录。
 - **M8.5 UI 打磨与鼠标光标**：已新增发布前路标（未开始），用于统一视觉 token、
   组件状态和光标语义；详见 `doc/milestones/M8.5-ui-polish.md`。
@@ -93,16 +95,25 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 启动后显示 `Untitled — ChainNote` 和单文档编辑器：
 
 - 工具栏：New / Open / Save / Save As / Undo / Redo / Find / Replace，
-  以及 Wysiwyg/Source 切换与 B/I/S/行内代码/链接
-- `Primary` 快捷键：`N` 新建、`O` 打开、`S` 保存、`Shift+S` 另存为、
-  `W` 关闭、`Q` 退出、`E` 切换 `Wysiwyg`/`Source`
-- Wysiwyg 默认视图：光标附近显示 Markdown 标记，其余隐藏；
+  Wysiwyg/Source 切换，B/I/S/行内代码/链接，以及 M7 的大纲和块级格式
+  （H1–H6、无序/有序/任务列表、引用、代码围栏）
+- `Primary` 快捷键：`N` 新建、`O` 打开、`Shift+O` 显示/隐藏大纲、
+  `S` 保存、`Shift+S` 另存为、`W` 关闭、`Q` 退出、
+  `Shift+E` 切换 `Wysiwyg`/`Source`
+- Wysiwyg 默认视图：光标附近显示 Markdown 标记，其余隐藏；Setext 标题的 `=`/`-` 下划线在标题行选中/光标所在时显示；
   表格/图片/原始 HTML 只读占位，切到 Source 可编辑
-- 格式化：`Primary+B/I`、`Primary+Shift+X`、`` Primary+` ``；
+- 行内格式：`Primary+B/I`、`Primary+Shift+X`、`Primary+E`（兼容 ``Primary+` ``）；
   插入/编辑链接：`Primary+K`；`Primary+Click` 链接需确认后打开
+- 块级快捷键：`Primary+1…6` 标题、`Primary+Shift+8` 无序列表、
+  `Primary+Shift+7` 有序列表、`Primary+Shift+T` 任务列表、
+  `Primary+Shift+9` 引用、``Primary+Shift+` `` 代码围栏；
+  `Tab`/`Shift+Tab` 缩进/反缩进
+- 右侧大纲可折叠、可拖动宽度，并支持按标题层级折叠；左侧为后续项目结构预留；
+  点击标题跳转，光标移动时高亮当前章节
 - Source 模式为窗口化原生编辑器；大文档会显示“窗口化编辑”提示，并提供
   “上一窗/下一窗”按钮
-- 状态栏：路径、`Ln/Col`、选区字符数、文档字符数、UTF-8、LF/CRLF、脏状态
+- 状态栏：路径、`Ln/Col`、选区字符数、文档字符数、词数、预计阅读时间、
+  UTF-8、LF/CRLF、脏状态
 - 未保存修改在新开/打开/关闭/退出前提示 Save / Discard / Cancel
 - 文件对话框使用 `rfd` 原生实现
 - M5 的左右分栏预览已由 W1 的单页模式取代（隐藏的旧代码将在后续清理）
