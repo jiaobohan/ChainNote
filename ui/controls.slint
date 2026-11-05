@@ -1,0 +1,141 @@
+// ChainNote shared controls (M8.5).
+//
+// A token-driven button keeps hover/pressed/focus/disabled/checked states and
+// tooltips consistent across toolbars, banners and dialogs. It deliberately
+// uses the desktop button cursor (arrow), not a pointer.
+
+import { Theme } from "theme.slint";
+
+export component AppButton {
+    in property <string> text;
+    in property <string> tooltip: self.text;
+    in property <bool> enabled: true;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <bool> checkable: false;
+    in-out property <bool> checked: false;
+    in property <length> button-height: Theme.metrics.control-height;
+
+    callback clicked();
+
+    out property <bool> has-focus: i-focus.has-focus;
+    out property <bool> pressed: self.enabled && i-touch.pressed;
+    out property <bool> has-hover: i-touch.has-hover;
+
+    min-width: max(32px, i-layout.preferred-width);
+    min-height: self.button-height;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    forward-focus: i-focus;
+
+    accessible-role: button;
+    accessible-enabled: root.enabled;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checked;
+    accessible-label: root.text;
+    accessible-action-default => { i-touch.clicked(); }
+
+    private property <color> fill:
+        !root.enabled ? Theme.color.surface :
+        root.primary ? Theme.color.accent :
+        root.danger ? Theme.color.danger-background :
+        Theme.color.surface-raised;
+    private property <color> stroke:
+        !root.enabled ? Theme.color.border :
+        root.primary ? Theme.color.accent :
+        root.danger ? Theme.color.danger-border :
+        Theme.color.border;
+    private property <color> label-color:
+        !root.enabled ? Theme.color.text-disabled :
+        root.primary ? Theme.color.on-accent :
+        root.danger ? Theme.color.danger :
+        Theme.color.text;
+
+    states [
+        disabled when !root.enabled : {
+            fill: Theme.color.surface;
+            stroke: Theme.color.border;
+            label-color: Theme.color.text-disabled;
+        }
+        pressed when root.pressed : {
+            fill: root.primary ? Theme.color.accent-pressed : root.danger ? Theme.color.danger-border : Theme.color.surface-muted;
+            stroke: root.primary ? Theme.color.accent-pressed : root.danger ? Theme.color.danger : Theme.color.border-strong;
+            label-color: root.primary ? Theme.color.on-accent : root.danger ? Theme.color.danger : Theme.color.text;
+        }
+        hover when i-touch.has-hover : {
+            fill: root.primary ? Theme.color.accent-hover : root.danger ? Theme.color.danger-background : Theme.color.surface;
+            stroke: root.primary ? Theme.color.accent-hover : root.danger ? Theme.color.danger : Theme.color.border-strong;
+        }
+        checked when root.checked : {
+            fill: Theme.color.accent-subtle;
+            stroke: Theme.color.accent;
+            label-color: Theme.color.accent-hover;
+        }
+    ]
+
+    i-background := Rectangle {
+        border-radius: Theme.radius.md;
+        background: root.fill;
+        border-width: Theme.border.width;
+        border-color: root.stroke;
+
+        animate background, border-color { duration: Theme.motion.fast; }
+
+        i-layout := HorizontalLayout {
+            padding-left: Theme.space.sm;
+            padding-right: Theme.space.sm;
+            padding-top: Theme.space.xs;
+            padding-bottom: Theme.space.xs;
+            spacing: Theme.space.xs;
+            alignment: center;
+
+            Text {
+                text: root.text;
+                color: root.label-color;
+                font-size: Theme.font.ui-size;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+                wrap: TextWrap.no-wrap;
+                animate color { duration: Theme.motion.normal; }
+                accessible-role: none;
+            }
+        }
+    }
+
+    i-focus := FocusScope {
+        x: 0;
+        width: 0;
+        enabled: root.enabled;
+
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                i-touch.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if root.has-focus && root.enabled : Rectangle {
+        z: 2;
+        border-radius: Theme.radius.md;
+        border-width: Theme.border.focus-width;
+        border-color: Theme.color.focus-ring;
+    }
+
+    i-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.default;
+        clicked => {
+            if (root.checkable) {
+                root.checked = !root.checked;
+            }
+            root.clicked();
+        }
+    }
+
+    if root.tooltip != "" : Tooltip {
+        text: @markdown("\{root.tooltip}");
+    }
+}

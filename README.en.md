@@ -25,8 +25,12 @@ Current implementation status:
   per-tab document/history/cursor/mode/scroll, tab strip and shortcuts, recent
   files, atomic session restore, dirty-tab recovery snapshots with restore/discard
   and 7-day cleanup, and multi-file CLI opening. Windows smoke includes forced-kill
-  recovery without overwriting the original file; see `doc/evidence/M8/`. The next
-  milestone is M8.5.
+  recovery without overwriting the original file; see `doc/evidence/M8/`.
+- **M8.5** UI polish and mouse cursors are complete: `ui/theme.slint` and
+  `ui/controls.slint` centralize colors, typography, spacing, control states, tooltips
+  and cursors; tab drag reordering was added for the cursor matrix; 800×600,
+  150%/200% screenshots, cursor probes and 1 MB performance records are in
+  `doc/evidence/M8.5/`. The next milestone is M9.
 - **M6** source highlighting is cancelled.
 - Cross-platform CI gating is temporarily deferred (scope change 2026-11-02). Run the
   quality gates locally during development; three-platform build/test verification must

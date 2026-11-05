@@ -386,3 +386,37 @@ fn paths_are_compared_through_the_platform_key() {
     }
     let _ = Path::new("unused");
 }
+
+#[test]
+fn move_tab_reorders_tabs_and_preserves_active_document() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = temp_file(&directory, "a.md", "a\n");
+    let b = temp_file(&directory, "b.md", "b\n");
+    let c = temp_file(&directory, "c.md", "c\n");
+    let mut manager = TabManager::new();
+    let a_id = manager.open_in_new_tab(&a).unwrap();
+    let b_id = manager.open_in_new_tab(&b).unwrap();
+    let c_id = manager.open_in_new_tab(&c).unwrap();
+    assert_eq!(manager.active_id(), c_id);
+
+    assert!(manager.move_tab(0, 2));
+    assert_eq!(
+        manager
+            .tabs()
+            .iter()
+            .map(|tab| tab.id())
+            .collect::<Vec<_>>(),
+        [b_id, c_id, a_id]
+    );
+    assert_eq!(manager.active_id(), c_id);
+    assert_eq!(manager.active().document().text(), "c\n");
+
+    assert!(manager.activate_id(a_id));
+    assert!(manager.move_tab(2, 0));
+    assert_eq!(manager.active_id(), a_id);
+    assert_eq!(manager.active().document().text(), "a\n");
+    assert_eq!(manager.active_index(), 0);
+
+    assert!(!manager.move_tab(1, 1));
+    assert!(!manager.move_tab(0, 3));
+}

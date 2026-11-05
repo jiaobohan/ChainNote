@@ -319,6 +319,19 @@ impl TabManager {
         self.activate(index)
     }
 
+    /// Move a tab to a new index while keeping the active document identity.
+    /// Returns `false` for out-of-range indices, a no-op move, or during close.
+    pub fn move_tab(&mut self, from: usize, to: usize) -> bool {
+        if self.is_closing() || from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+            return false;
+        }
+        let active = self.active_id();
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = self.tab_index(active).unwrap_or(0);
+        true
+    }
+
     pub fn next_tab(&mut self) -> bool {
         if self.is_closing() || self.tabs.len() < 2 {
             return false;

@@ -1,0 +1,21 @@
+   Compiling chainnote v0.1.0 (D:\Code\语链\ChainNote)
+    Finished `release` profile [optimized] target(s) in 30.80s
+     Running tests\wysiwyg_performance.rs (target\release\deps\wysiwyg_performance-79a66c4d27090284.exe)
+
+running 1 test
+wysiwyg_initial_1mb: bytes=1048646 rows=55291 parse_layout_ms=42.683
+wysiwyg_edit_1mb: samples=16 median_ms=36.285 p95_ms=40.491
+test edit_1mb_supported_subset ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+
+    Finished `release` profile [optimized] target(s) in 0.31s
+     Running tests\wysiwyg_performance.rs (target\release\deps\wysiwyg_performance-79a66c4d27090284.exe)
+
+running 1 test
+wysiwyg_initial_1mb: bytes=1048646 rows=55291 parse_layout_ms=42.250
+wysiwyg_edit_1mb: samples=16 median_ms=36.195 p95_ms=40.634
+test edit_1mb_supported_subset ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+

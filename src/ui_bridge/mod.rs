@@ -233,6 +233,23 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
+    ui.on_tab_reorder({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |from, to| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) else {
+                return;
+            };
+            if shared.tabs.borrow_mut().move_tab(from, to) {
+                refresh_tabs(&ui, &shared);
+                ui.invoke_focus_editor();
+            }
+        }
+    });
+
     ui.on_tab_close_requested({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -812,6 +829,25 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         move |row, x, y| {
             if let Some(ui) = weak.upgrade() {
                 wysiwyg::handle_row_drag(&ui, &shared, row, x, y);
+            }
+        }
+    });
+
+    ui.on_row_hover({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |row, x| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::handle_row_hover(&ui, &shared, row, x);
+            }
+        }
+    });
+
+    ui.on_row_hover_exit({
+        let weak = ui.as_weak();
+        move |row| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::handle_row_hover_exit(&ui, row);
             }
         }
     });
@@ -2092,11 +2128,11 @@ fn refresh_tabs(ui: &AppWindow, shared: &Shared) {
 }
 
 fn keep_active_tab_visible(ui: &AppWindow, active: usize) {
-    const TAB_WIDTH: f32 = 154.0;
-    const TAB_PITCH: f32 = 156.0;
+    let tab_width = ui.get_tab_width().max(1.0);
+    let tab_pitch = ui.get_tab_pitch().max(tab_width);
     let viewport = ui.get_tabs_visible_width().max(1.0);
-    let left = active as f32 * TAB_PITCH;
-    let right = left + TAB_WIDTH;
+    let left = active as f32 * tab_pitch;
+    let right = left + tab_width;
     let mut offset = (-ui.get_tabs_scroll_x()).max(0.0);
     if left < offset {
         offset = left;

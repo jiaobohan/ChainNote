@@ -1,0 +1,116 @@
+//! M8.5 static UI checks: tokens stay centralized and the cursor matrix is
+//! represented in the Slint sources. Visual/manual checks live in the evidence
+//! document; these tests prevent the most common regressions cheaply.
+
+const WINDOW: &str = include_str!("../ui/app-window.slint");
+const CONTROLS: &str = include_str!("../ui/controls.slint");
+const THEME: &str = include_str!("../ui/theme.slint");
+
+fn hex_color_count(source: &str) -> usize {
+    source
+        .split(|ch: char| !ch.is_ascii_hexdigit() && ch != '#')
+        .filter(|token| {
+            token.starts_with('#')
+                && matches!(token.len(), 4 | 5 | 7 | 9)
+                && token[1..].chars().all(|ch| ch.is_ascii_hexdigit())
+        })
+        .count()
+}
+
+#[test]
+fn theme_is_the_only_place_with_literal_colors() {
+    assert!(
+        hex_color_count(THEME) > 0,
+        "theme must define literal colors"
+    );
+    assert_eq!(
+        hex_color_count(WINDOW),
+        0,
+        "app-window.slint must use Theme.color.* tokens"
+    );
+    assert_eq!(
+        hex_color_count(CONTROLS),
+        0,
+        "controls.slint must use Theme.color.* tokens"
+    );
+}
+
+#[test]
+fn theme_exposes_the_m8_5_semantic_tokens() {
+    for token in [
+        "background",
+        "surface",
+        "surface-raised",
+        "border",
+        "text",
+        "text-muted",
+        "text-disabled",
+        "accent",
+        "accent-hover",
+        "accent-pressed",
+        "danger",
+        "warning",
+        "notice",
+        "editor-background",
+        "selection",
+        "focus-ring",
+    ] {
+        assert!(
+            THEME.contains(&format!("{token}: color")),
+            "missing Theme.color.{token}"
+        );
+    }
+    for token in [
+        "ui-family",
+        "editor-family",
+        "mono-family",
+        "editor-size",
+        "status-size",
+        "line-height-editor",
+    ] {
+        assert!(
+            THEME.contains(&format!("{token}:")),
+            "missing Theme.font.{token}"
+        );
+    }
+}
+
+#[test]
+fn components_do_not_hardcode_font_sizes_or_families() {
+    for source in [WINDOW, CONTROLS] {
+        for line in source.lines().filter(|line| {
+            (line.contains("font-size:") || line.contains("default-font-size:"))
+                && line.contains("px")
+        }) {
+            assert!(
+                line.contains("Theme.font."),
+                "font size must use Theme.font.*: {line}"
+            );
+        }
+        assert!(
+            !source.contains("font-family: \""),
+            "font families should use Theme.font.*"
+        );
+    }
+}
+
+#[test]
+fn cursor_matrix_is_present() {
+    for cursor in [
+        "MouseCursor.text",
+        "MouseCursor.pointer",
+        "MouseCursor.grab",
+        "MouseCursor.grabbing",
+        "MouseCursor.col-resize",
+        "MouseCursor.default",
+    ] {
+        assert!(
+            WINDOW.contains(cursor) || CONTROLS.contains(cursor),
+            "missing {cursor} in the UI sources"
+        );
+    }
+    assert!(
+        !WINDOW.contains("MouseCursor.not-allowed"),
+        "disabled controls use the default cursor in M8.5"
+    );
+}

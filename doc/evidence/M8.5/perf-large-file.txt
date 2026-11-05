@@ -1,0 +1,9 @@
+   Compiling chainnote v0.1.0 (D:\Code\语链\ChainNote)
+    Finished `release` profile [optimized] target(s) in 0.51s
+     Running tests\large_file.rs (target\release\deps\large_file-b06dd1d517e6b146.exe)
+
+running 1 test
+test large_file_roundtrip ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

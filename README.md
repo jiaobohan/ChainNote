@@ -36,8 +36,10 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   命令行多文件打开；Windows 冒烟含强杀恢复且原文件未被自动覆盖。证据见
   `doc/evidence/M8/`。
 - **M6 源码语法高亮**：已取消，保留 G5 验证记录。
-- **M8.5 UI 打磨与鼠标光标**：已新增发布前路标（未开始），用于统一视觉 token、
-  组件状态和光标语义；详见 `doc/milestones/M8.5-ui-polish.md`。
+- **M8.5 UI 打磨与鼠标光标（已完成）**：新增 `ui/theme.slint`/`ui/controls.slint`，
+  统一颜色/字体/间距/控件高度与 hover/pressed/focus/disabled 状态；落实鼠标光标矩阵
+  （I-beam、Pointer、Grab/Grabbing、ColResize、默认箭头），补充标签拖拽重排；
+  800×600/150%/200% 截图、光标探针与 1 MB 性能记录见 `doc/evidence/M8.5/`。
 - 三平台 CI 门禁已暂缓（2026-11-02 范围变更）。开发期只在本机运行质量门禁；
   三平台构建/测试在 M9 前重新评估并补齐，可复用 `scripts/check.sh`。
 

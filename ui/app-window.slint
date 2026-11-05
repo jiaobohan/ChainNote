@@ -5,7 +5,9 @@
 // `app::editor_controller`; the Slint bridge in `src/ui_bridge` owns the
 // controller and file dialogs.
 
-import { Button, ComboBox, LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { ComboBox, LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { AppButton } from "controls.slint";
+import { Theme } from "theme.slint";
 
 export struct PreviewCell {
     text: string,
@@ -101,7 +103,7 @@ export component AppWindow inherits Window {
     preferred-height: 800px;
     min-width: 800px;
     min-height: 600px;
-    background: #f2f2f2;
+    background: Theme.color.background;
 
     in-out property <string> window-title: "Untitled — ChainNote";
     in-out property <string> editor-text;
@@ -138,6 +140,7 @@ export component AppWindow inherits Window {
     // W1: one page is either rich text (Wysiwyg) or Markdown source. The M5
     // split preview is retained as hidden state until the evidence cleanup.
     in-out property <bool> source-mode: false;
+    in-out property <int> link-hover-row: -1;
     in-out property <bool> compact-toolbar: false;
     in-out property <bool> roomy-toolbar: false;
     in-out property <[RichRow]> wysiwyg-rows;
@@ -149,7 +152,7 @@ export component AppWindow inherits Window {
     in-out property <length> hidden-offset: 0px;
     in-out property <length> hidden-width: 600px;
     in-out property <length> hidden-height: 20px;
-    in-out property <length> hidden-font-size: 14px;
+    in-out property <length> hidden-font-size: Theme.font.body-size;
     in-out property <bool> hidden-readonly: false;
     in-out property <bool> suppress-input: false;
     in-out property <string> hidden-text;
@@ -166,14 +169,21 @@ export component AppWindow inherits Window {
 
     // M8 tabs, recent files and crash recovery.
     in-out property <[TabEntry]> tab-items;
+    in-out property <int> tab-drag-index: -1;
+    in-out property <int> tab-drag-target: -1;
+    in-out property <length> tab-drag-start-x: 0px;
+    in-out property <bool> tab-dragging: false;
     in-out property <[string]> recent-files;
     in-out property <int> recent-index: -1;
     in-out property <[RecoveryEntry]> recovery-items;
+    in-out property <int> recovery-selected: 0;
     in-out property <bool> recovery-visible: false;
     in-out property <length> source-scroll-y <=> scroll.content-y;
     in-out property <length> wysiwyg-scroll-y <=> editor-view.content-y;
     in-out property <length> tabs-scroll-x <=> tabs-view.content-x;
     out property <length> tabs-visible-width: tabs-view.visible-width;
+    out property <length> tab-width: Theme.metrics.tab-width;
+    out property <length> tab-pitch: Theme.metrics.tab-pitch;
 
     in-out property <[PreviewRow]> preview-rows;
     in-out property <bool> preview-visible: false;
@@ -197,6 +207,7 @@ export component AppWindow inherits Window {
     callback close-requested();
     callback tab-selected(int);
     callback tab-close-requested(int);
+    callback tab-reorder(int, int);
     callback recent-selected(int);
     callback recent-clear-requested();
     callback recovery-restore(int);
@@ -238,6 +249,8 @@ export component AppWindow inherits Window {
     callback link-edit-cancel();
     callback row-pointer(int, length, length, bool, bool);
     callback row-drag(int, length, length);
+    callback row-hover(int, length);
+    callback row-hover-exit(int);
     callback row-release();
     callback row-double-clicked(int, length);
     callback editor-key(string, bool, bool, bool) -> bool;
@@ -269,107 +282,123 @@ export component AppWindow inherits Window {
     VerticalLayout {
         // Toolbar.
         Rectangle {
-            height: 42px;
-            background: #ebebeb;
+            height: Theme.metrics.toolbar-height;
+            background: Theme.color.toolbar;
 
             HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                spacing: 6px;
+                padding-left: Theme.space.md;
+                padding-right: Theme.space.md;
+                spacing: Theme.space.sm;
                 alignment: start;
 
-                Button {
+                AppButton {
                     text: "New";
                     width: 60px;
-                    height: 28px;
+                    tooltip: "新建文档 (Ctrl+N)";
                     clicked => { root.new-requested(); }
                 }
-                Button {
+                AppButton {
                     text: "Open";
                     width: 60px;
-                    height: 28px;
+                    tooltip: "打开文档 (Ctrl+O)";
                     clicked => { root.open-requested(); }
                 }
-                Button {
+                AppButton {
                     text: "Save";
                     width: 60px;
-                    height: 28px;
+                    primary: true;
+                    tooltip: "保存文档 (Ctrl+S)";
                     clicked => { root.save-requested(); }
                 }
-                if !root.compact-toolbar : Button {
+                Rectangle {
+                    width: Theme.border.width;
+                    height: Theme.space.xxxl;
+                    background: Theme.color.border;
+                }
+                if !root.compact-toolbar : AppButton {
                     text: "Save As";
                     width: 76px;
-                    height: 28px;
+                    tooltip: "另存为 (Ctrl+Shift+S)";
                     clicked => { root.save-as-requested(); }
                 }
-                if !root.compact-toolbar : Button {
+                if !root.compact-toolbar : AppButton {
                     text: "Undo";
                     width: 60px;
-                    height: 28px;
                     enabled: root.can-undo;
+                    tooltip: "撤销 (Ctrl+Z)";
                     clicked => { root.undo-requested(); }
                 }
-                if !root.compact-toolbar : Button {
+                if !root.compact-toolbar : AppButton {
                     text: "Redo";
                     width: 60px;
-                    height: 28px;
                     enabled: root.can-redo;
+                    tooltip: "重做 (Ctrl+Y)";
                     clicked => { root.redo-requested(); }
                 }
-                Button {
+                if !root.compact-toolbar : Rectangle {
+                    width: Theme.border.width;
+                    height: Theme.space.xxxl;
+                    background: Theme.color.border;
+                }
+                AppButton {
                     text: "Find";
                     width: 56px;
-                    height: 28px;
+                    tooltip: "查找 (Ctrl+F)";
                     clicked => { root.find-requested(false); }
                 }
-                if !root.compact-toolbar : Button {
+                if !root.compact-toolbar : AppButton {
                     text: "Replace";
                     width: 72px;
-                    height: 28px;
+                    tooltip: "查找与替换 (Ctrl+H)";
                     clicked => { root.find-requested(true); }
                 }
+                Rectangle {
+                    width: Theme.border.width;
+                    height: Theme.space.xxxl;
+                    background: Theme.color.border;
+                }
 
-                Button {
+                AppButton {
                     text: root.source-mode ? "Wysiwyg" : "Source";
                     width: 86px;
-                    height: 28px;
+                    tooltip: root.source-mode ? "切换到 Wysiwyg 编辑" : "切换到 Markdown 源码";
                     clicked => { root.mode-toggled(); }
                 }
 
                 if !root.source-mode : Rectangle {
-                    width: 1px;
-                    height: 24px;
-                    background: #d0d7de;
+                    width: Theme.border.width;
+                    height: Theme.space.xxxl;
+                    background: Theme.color.border;
                 }
 
-                if !root.source-mode : Button {
+                if !root.source-mode : AppButton {
                     text: "B";
-                    width: 30px;
-                    height: 28px;
+                    width: 32px;
+                    tooltip: "加粗 (Ctrl+B)";
                     clicked => { root.format-requested("bold"); }
                 }
-                if !root.source-mode : Button {
+                if !root.source-mode : AppButton {
                     text: "I";
-                    width: 30px;
-                    height: 28px;
+                    width: 32px;
+                    tooltip: "斜体 (Ctrl+I)";
                     clicked => { root.format-requested("italic"); }
                 }
-                if !root.source-mode : Button {
+                if !root.source-mode : AppButton {
                     text: "S";
-                    width: 30px;
-                    height: 28px;
+                    width: 32px;
+                    tooltip: "删除线 (Ctrl+Shift+X)";
                     clicked => { root.format-requested("strike"); }
                 }
-                if !root.source-mode : Button {
+                if !root.source-mode : AppButton {
                     text: "`";
-                    width: 30px;
-                    height: 28px;
+                    width: 32px;
+                    tooltip: "行内代码 (Ctrl+E)";
                     clicked => { root.format-requested("code"); }
                 }
-                if !root.source-mode : Button {
+                if !root.source-mode : AppButton {
                     text: "Link";
                     width: 50px;
-                    height: 28px;
+                    tooltip: "插入或编辑链接";
                     clicked => { root.link-edit-requested(); }
                 }
 
@@ -380,8 +409,8 @@ export component AppWindow inherits Window {
 
                 if root.roomy-toolbar : Text {
                     text: root.source-mode ? "Markdown Source" : "Wysiwyg · 活动行显示标记";
-                    color: #57606a;
-                    font-size: 11px;
+                    color: Theme.color.text-muted;
+                    font-size: Theme.font.status-size;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -391,59 +420,92 @@ export component AppWindow inherits Window {
         // M8 tab strip. The ListView-free horizontal ScrollView keeps the
         // active tab reachable when many documents are open.
         Rectangle {
-            height: 38px;
-            background: #f6f8fa;
-            border-color: #d0d7de;
-            border-width: 1px;
+            height: Theme.metrics.tab-strip-height;
+            background: Theme.color.surface;
+            border-color: Theme.color.border;
+            border-width: Theme.border.width;
 
             HorizontalLayout {
-                padding-left: 6px;
-                padding-right: 6px;
-                spacing: 6px;
+                padding-left: Theme.space.sm;
+                padding-right: Theme.space.sm;
+                spacing: Theme.space.sm;
 
                 tabs-view := ScrollView {
                     horizontal-stretch: 1;
-                    height: 30px;
+                    height: Theme.metrics.tab-height;
                     content-width: max(self.visible-width, tab-strip.width);
                     content-height: self.visible-height;
 
                     tab-strip := Rectangle {
-                        width: max(tabs-view.visible-width, root.tab-items.length * 158px);
+                        width: max(tabs-view.visible-width, root.tab-items.length * Theme.metrics.tab-pitch);
                         height: tabs-view.visible-height;
 
                         HorizontalLayout {
-                            spacing: 2px;
+                            spacing: Theme.space.xxs;
 
                             for tab[index] in root.tab-items : Rectangle {
-                                width: 154px;
-                                height: 28px;
-                                background: tab.active ? #ffffff : #eaeef2;
-                                border-width: 1px;
-                                border-color: tab.active ? #8c959f : #d0d7de;
-                                border-radius: 4px;
+                                width: Theme.metrics.tab-width;
+                                height: Theme.metrics.tab-height;
+                                opacity: root.tab-dragging && root.tab-drag-index == index ? 0.65 : 1;
+                                background: root.tab-dragging && root.tab-drag-index == index ? Theme.color.accent-subtle : (tab.active ? Theme.color.surface-raised : (tab-touch.has-hover ? Theme.color.surface : Theme.color.surface-muted));
+                                border-width: Theme.border.width;
+                                border-color: root.tab-dragging && root.tab-drag-target == index ? Theme.color.accent : (tab.active ? Theme.color.text-subtle : Theme.color.border);
+                                border-radius: Theme.radius.md;
 
                                 Text {
                                     x: 8px;
                                     width: parent.width - 34px;
                                     height: parent.height;
                                     text: tab.title;
-                                    color: tab.active ? #24292f : #57606a;
-                                    font-size: 12px;
+                                    color: tab.active ? Theme.color.text : Theme.color.text-muted;
+                                    font-size: Theme.font.caption-size;
                                     vertical-alignment: center;
                                     overflow: elide;
                                     wrap: TextWrap.no-wrap;
                                 }
 
-                                TouchArea {
+                                tab-touch := TouchArea {
                                     width: parent.width - 28px;
                                     height: parent.height;
-                                    clicked => { root.tab-selected(index); }
+                                    mouse-cursor: tab-touch.pressed ? (root.tab-dragging ? MouseCursor.grabbing : MouseCursor.grab) : MouseCursor.pointer;
+                                    pointer-event(event) => {
+                                        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                                            root.tab-drag-index = index;
+                                            root.tab-drag-target = index;
+                                            root.tab-drag-start-x = self.absolute-position.x + self.mouse-x;
+                                            root.tab-dragging = false;
+                                        } else if (event.kind == PointerEventKind.move && self.pressed) {
+                                            let pointer-x = self.absolute-position.x + self.mouse-x;
+                                            if (!root.tab-dragging && abs(pointer-x - root.tab-drag-start-x) > 6px) {
+                                                root.tab-dragging = true;
+                                            }
+                                            if (root.tab-dragging) {
+                                                let strip-x = pointer-x - tab-strip.absolute-position.x;
+                                                root.tab-drag-target = clamp(round(strip-x / Theme.metrics.tab-pitch), 0, root.tab-items.length - 1);
+                                            }
+                                        } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                                            if (root.tab-dragging && root.tab-drag-index >= 0) {
+                                                root.tab-reorder(root.tab-drag-index, root.tab-drag-target);
+                                                root.tab-selected(root.tab-drag-target);
+                                            } else {
+                                                root.tab-selected(index);
+                                            }
+                                            root.tab-dragging = false;
+                                            root.tab-drag-index = -1;
+                                            root.tab-drag-target = -1;
+                                        }
+                                    }
+                                }
+
+                                if !root.tab-dragging : Tooltip {
+                                    text: @markdown("\{tab.title}");
                                 }
 
                                 close-tab := TouchArea {
                                     x: parent.width - 25px;
                                     width: 24px;
                                     height: parent.height;
+                                    mouse-cursor: MouseCursor.pointer;
                                     clicked => { root.tab-close-requested(tab.index); }
                                 }
 
@@ -452,8 +514,8 @@ export component AppWindow inherits Window {
                                     width: 18px;
                                     height: parent.height;
                                     text: "×";
-                                    color: close-tab.has-hover ? #a8071a : #57606a;
-                                    font-size: 14px;
+                                    color: close-tab.has-hover ? Theme.color.danger : Theme.color.text-muted;
+                                    font-size: Theme.font.body-size;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
                                 }
@@ -462,34 +524,44 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                Button {
+                AppButton {
                     text: "+";
-                    width: 28px;
-                    height: 28px;
+                    width: 32px;
+                    tooltip: "新建标签 (Ctrl+T)";
                     clicked => { root.new-requested(); }
                 }
 
                 Text {
                     text: "Recent";
                     width: 44px;
-                    height: 28px;
-                    color: #57606a;
-                    font-size: 11px;
+                    height: Theme.metrics.control-height;
+                    color: Theme.color.text-muted;
+                    font-size: Theme.font.status-size;
                     vertical-alignment: center;
                 }
 
-                ComboBox {
+                Rectangle {
                     width: 156px;
-                    height: 28px;
-                    model: root.recent-files;
-                    current-index <=> root.recent-index;
-                    selected => { root.recent-selected(root.recent-index); }
+                    height: Theme.metrics.control-height;
+                    background: transparent;
+
+                    ComboBox {
+                        width: parent.width;
+                        height: parent.height;
+                        model: root.recent-files;
+                        current-index <=> root.recent-index;
+                        selected => { root.recent-selected(root.recent-index); }
+                    }
+
+                    if root.recent-index >= 0 && root.recent-index < root.recent-files.length : Tooltip {
+                        text: @markdown("\{root.recent-files[root.recent-index]}");
+                    }
                 }
 
-                if root.recent-files.length > 0 : Button {
+                if root.recent-files.length > 0 : AppButton {
                     text: "×";
-                    width: 26px;
-                    height: 28px;
+                    width: 32px;
+                    tooltip: "清除最近文件";
                     clicked => { root.recent-clear-requested(); }
                 }
             }
@@ -498,101 +570,101 @@ export component AppWindow inherits Window {
         // M7 block formatting row. It stays available in both Wysiwyg and
         // Source mode; the bridge applies one undoable transaction.
         Rectangle {
-            height: 34px;
-            background: #f6f8fa;
-            border-color: #d0d7de;
-            border-width: 1px;
+            height: Theme.metrics.block-toolbar-height;
+            background: Theme.color.surface;
+            border-color: Theme.color.border;
+            border-width: Theme.border.width;
 
             HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                spacing: 4px;
+                padding-left: Theme.space.md;
+                padding-right: Theme.space.md;
+                spacing: Theme.space.xs;
                 alignment: start;
 
-                Button {
+                AppButton {
                     text: root.outline-visible ? "Hide outline" : "Outline";
-                    width: 86px;
-                    height: 24px;
+                    width: 96px;
+                    tooltip: root.outline-visible ? "隐藏大纲" : "显示大纲";
                     clicked => { root.outline-visible = !root.outline-visible; }
                 }
 
                 Rectangle {
-                    width: 1px;
-                    height: 20px;
-                    background: #d0d7de;
+                    width: Theme.border.width;
+                    height: Theme.space.xxl;
+                    background: Theme.color.border;
                 }
 
-                Button {
+                AppButton {
                     text: "H1";
-                    width: 30px;
-                    height: 24px;
+                    width: 40px;
+                    tooltip: "一级标题";
                     clicked => { root.block-format-requested("h1"); }
                 }
-                Button {
+                AppButton {
                     text: "H2";
-                    width: 30px;
-                    height: 24px;
+                    width: 40px;
+                    tooltip: "二级标题";
                     clicked => { root.block-format-requested("h2"); }
                 }
-                Button {
+                AppButton {
                     text: "H3";
-                    width: 30px;
-                    height: 24px;
+                    width: 40px;
+                    tooltip: "三级标题";
                     clicked => { root.block-format-requested("h3"); }
                 }
-                Button {
+                AppButton {
                     text: "H4";
-                    width: 30px;
-                    height: 24px;
+                    width: 40px;
+                    tooltip: "四级标题";
                     clicked => { root.block-format-requested("h4"); }
                 }
-                Button {
+                AppButton {
                     text: "H5";
-                    width: 30px;
-                    height: 24px;
+                    width: 40px;
+                    tooltip: "五级标题";
                     clicked => { root.block-format-requested("h5"); }
                 }
-                Button {
+                AppButton {
                     text: "H6";
-                    width: 30px;
-                    height: 24px;
+                    width: 40px;
+                    tooltip: "六级标题";
                     clicked => { root.block-format-requested("h6"); }
                 }
 
                 Rectangle {
-                    width: 1px;
-                    height: 20px;
-                    background: #d0d7de;
+                    width: Theme.border.width;
+                    height: Theme.space.xxl;
+                    background: Theme.color.border;
                 }
 
-                Button {
+                AppButton {
                     text: "•";
-                    width: 30px;
-                    height: 24px;
+                    width: 32px;
+                    tooltip: "无序列表";
                     clicked => { root.block-format-requested("ul"); }
                 }
-                Button {
+                AppButton {
                     text: "1.";
-                    width: 34px;
-                    height: 24px;
+                    width: 36px;
+                    tooltip: "有序列表";
                     clicked => { root.block-format-requested("ol"); }
                 }
-                Button {
+                AppButton {
                     text: "☑";
-                    width: 30px;
-                    height: 24px;
+                    width: 40px;
+                    tooltip: "任务列表";
                     clicked => { root.block-format-requested("task"); }
                 }
-                Button {
+                AppButton {
                     text: ">";
-                    width: 30px;
-                    height: 24px;
+                    width: 32px;
+                    tooltip: "引用";
                     clicked => { root.block-format-requested("quote"); }
                 }
-                Button {
+                AppButton {
                     text: "Fence";
-                    width: 54px;
-                    height: 24px;
+                    width: 60px;
+                    tooltip: "代码块";
                     clicked => { root.block-format-requested("fence"); }
                 }
 
@@ -605,45 +677,43 @@ export component AppWindow inherits Window {
 
         // Windowed-editing notice (large documents).
         if root.notice-visible : Rectangle {
-            height: 30px;
-            background: #eef6ff;
-            border-color: #b6d7ff;
-            border-width: 1px;
+            height: Theme.metrics.banner-height;
+            background: Theme.color.notice-background;
+            border-color: Theme.color.notice-border;
+            border-width: Theme.border.width;
 
             HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 6px;
-                spacing: 8px;
+                padding-left: Theme.space.ms;
+                padding-right: Theme.space.sm;
+                spacing: Theme.space.md;
 
                 Text {
                     text: root.notice-message;
-                    color: #0958a8;
-                    font-size: 12px;
+                    color: Theme.color.notice;
+                    font-size: Theme.font.caption-size;
                     vertical-alignment: center;
                     overflow: elide;
                     wrap: TextWrap.no-wrap;
                     horizontal-stretch: 1;
                 }
 
-                Button {
+                AppButton {
                     text: "上一窗";
                     width: 62px;
-                    height: 22px;
                     enabled: root.can-previous-window;
                     clicked => { root.previous-window-requested(); }
                 }
-                Button {
+                AppButton {
                     text: "下一窗";
                     width: 62px;
-                    height: 22px;
                     enabled: root.can-next-window;
                     clicked => { root.next-window-requested(); }
                 }
 
-                Button {
+                AppButton {
                     text: "×";
-                    width: 26px;
-                    height: 22px;
+                    width: 32px;
+                    tooltip: "关闭提示";
                     clicked => { root.notice-dismissed(); }
                 }
             }
@@ -651,30 +721,30 @@ export component AppWindow inherits Window {
 
         // Non-blocking error strip.
         if root.error-visible : Rectangle {
-            height: 32px;
-            background: #fff1f0;
-            border-color: #ffccc7;
-            border-width: 1px;
+            height: Theme.metrics.banner-height;
+            background: Theme.color.danger-background;
+            border-color: Theme.color.danger-border;
+            border-width: Theme.border.width;
 
             HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 6px;
-                spacing: 8px;
+                padding-left: Theme.space.ms;
+                padding-right: Theme.space.sm;
+                spacing: Theme.space.md;
 
                 Text {
                     text: root.error-message;
-                    color: #a8071a;
-                    font-size: 12px;
+                    color: Theme.color.danger;
+                    font-size: Theme.font.caption-size;
                     vertical-alignment: center;
                     overflow: elide;
                     wrap: TextWrap.no-wrap;
                     horizontal-stretch: 1;
                 }
 
-                Button {
+                AppButton {
                     text: "×";
-                    width: 26px;
-                    height: 22px;
+                    width: 32px;
+                    tooltip: "关闭错误提示";
                     clicked => { root.error-dismissed(); }
                 }
             }
@@ -684,25 +754,25 @@ export component AppWindow inherits Window {
         // blocks editing; Escape or the close button returns focus to the editor.
         Rectangle {
             visible: root.search-visible;
-            height: root.search-visible ? (root.search-replace-mode ? 78px : 40px) : 0px;
-            background: #f6f8fa;
-            border-color: #d0d7de;
-            border-width: 1px;
+            height: root.search-visible ? (root.search-replace-mode ? 76px : 40px) : 0px;
+            background: Theme.color.surface;
+            border-color: Theme.color.border;
+            border-width: Theme.border.width;
 
             VerticalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                padding-top: 4px;
-                padding-bottom: 4px;
-                spacing: 4px;
+                padding-left: Theme.space.md;
+                padding-right: Theme.space.md;
+                padding-top: Theme.space.xs;
+                padding-bottom: Theme.space.xs;
+                spacing: Theme.space.xs;
 
                 HorizontalLayout {
-                    spacing: 6px;
+                    spacing: Theme.space.sm;
                     alignment: start;
 
                     search-input := LineEdit {
                         width: 260px;
-                        height: 32px;
+                        height: Theme.metrics.input-height;
                         placeholder-text: "查找";
                         text <=> root.search-query;
                         edited(text) => { root.search-query-changed(text); }
@@ -720,39 +790,39 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
-                    Button {
+                    AppButton {
                         text: "Aa";
                         width: 42px;
-                        height: 26px;
                         checkable: true;
                         checked <=> root.search-case-sensitive;
+                        tooltip: "区分大小写";
                         clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
                     }
-                    Button {
+                    AppButton {
                         text: "W";
-                        width: 34px;
-                        height: 26px;
+                        width: 38px;
                         checkable: true;
                         checked <=> root.search-whole-word;
+                        tooltip: "全词匹配";
                         clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
                     }
                     Text {
                         text: root.search-count;
-                        color: #555555;
-                        font-size: 12px;
+                        color: Theme.color.status-text;
+                        font-size: Theme.font.caption-size;
                         vertical-alignment: center;
                         min-width: 56px;
                     }
-                    Button {
+                    AppButton {
                         text: "上一个";
                         width: 62px;
-                        height: 26px;
+                        tooltip: "上一个匹配 (Shift+Enter)";
                         clicked => { root.search-next-requested(true); }
                     }
-                    Button {
+                    AppButton {
                         text: "下一个";
                         width: 62px;
-                        height: 26px;
+                        tooltip: "下一个匹配 (Enter)";
                         clicked => { root.search-next-requested(false); }
                     }
 
@@ -761,21 +831,21 @@ export component AppWindow inherits Window {
                         background: transparent;
                     }
 
-                    Button {
+                    AppButton {
                         text: "×";
-                        width: 26px;
-                        height: 26px;
+                        width: 32px;
+                        tooltip: "关闭查找";
                         clicked => { root.search-close-requested(); }
                     }
                 }
 
                 if root.search-replace-mode : HorizontalLayout {
-                    spacing: 6px;
+                    spacing: Theme.space.sm;
                     alignment: start;
 
                     replace-input := LineEdit {
                         width: 260px;
-                        height: 32px;
+                        height: Theme.metrics.input-height;
                         placeholder-text: "替换为";
                         text <=> root.search-replacement;
                         key-pressed(event) => {
@@ -792,16 +862,16 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
-                    Button {
+                    AppButton {
                         text: "替换";
                         width: 58px;
-                        height: 26px;
+                        tooltip: "替换当前匹配";
                         clicked => { root.replace-current-requested(); }
                     }
-                    Button {
+                    AppButton {
                         text: "全部替换";
-                        width: 76px;
-                        height: 26px;
+                        width: 80px;
+                        tooltip: "替换全部匹配";
                         clicked => { root.replace-all-requested(); }
                     }
                 }
@@ -812,7 +882,7 @@ export component AppWindow inherits Window {
         // document; the text control only contains the current line window.
         Rectangle {
             vertical-stretch: 1;
-            background: #f2f2f2;
+            background: Theme.color.background;
 
             // M7 collapsible outline. Clicking an entry only moves the
             // caret; it never edits the document or creates history.
@@ -824,21 +894,21 @@ export component AppWindow inherits Window {
                 width: root.outline-visible ? root.outline-width : 0px;
                 height: parent.height;
                 visible: root.outline-visible;
-                background: #fbfcfd;
-                border-color: #d0d7de;
-                border-width: 1px;
+                background: Theme.color.surface-alt;
+                border-color: Theme.color.border;
+                border-width: Theme.border.width;
                 clip: true;
 
                 VerticalLayout {
                     Rectangle {
-                        height: 30px;
-                        background: #f6f8fa;
+                        height: Theme.metrics.panel-header-height;
+                        background: Theme.color.surface;
 
                         Text {
                             x: 10px;
                             text: "大纲";
-                            color: #57606a;
-                            font-size: 12px;
+                            color: Theme.color.text-muted;
+                            font-size: Theme.font.caption-size;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
@@ -853,8 +923,8 @@ export component AppWindow inherits Window {
                             y: 12px;
                             width: max(20px, parent.width - 24px);
                             text: "当前文档没有标题";
-                            color: #8c959f;
-                            font-size: 12px;
+                            color: Theme.color.text-subtle;
+                            font-size: Theme.font.caption-size;
                             horizontal-alignment: left;
                             vertical-alignment: top;
                             wrap: TextWrap.word-wrap;
@@ -864,16 +934,16 @@ export component AppWindow inherits Window {
                     outline-view := ListView {
                         vertical-stretch: 1;
                         for entry in root.outline-items : Rectangle {
-                            height: 28px;
-                            background: entry.source-index == root.outline-active-index ? #dbeafe : transparent;
+                            height: Theme.metrics.control-height;
+                            background: entry.source-index == root.outline-active-index ? Theme.color.accent-subtle : (outline-row-touch.has-hover ? Theme.color.surface : transparent);
 
                             if entry.has-children : Text {
                                 x: 8px + (entry.level - 1) * 12px;
                                 width: 16px;
                                 height: parent.height;
                                 text: entry.collapsed ? "+" : "−";
-                                color: #57606a;
-                                font-size: 13px;
+                                color: Theme.color.text-muted;
+                                font-size: Theme.font.ui-size;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
@@ -882,8 +952,8 @@ export component AppWindow inherits Window {
                                 x: 26px + (entry.level - 1) * 12px;
                                 width: max(20px, outline-view.visible-width - self.x - 8px);
                                 text: entry.text;
-                                color: entry.source-index == root.outline-active-index ? #0958a8 : #24292f;
-                                font-size: 12px;
+                                color: entry.source-index == root.outline-active-index ? Theme.color.accent-hover : Theme.color.text;
+                                font-size: Theme.font.caption-size;
                                 font-weight: entry.level <= 2 ? 600 : 400;
                                 vertical-alignment: center;
                                 overflow: elide;
@@ -894,13 +964,15 @@ export component AppWindow inherits Window {
                                 x: 8px + (entry.level - 1) * 12px;
                                 width: 16px;
                                 height: parent.height;
+                                mouse-cursor: MouseCursor.pointer;
                                 clicked => { root.outline-toggle-child(entry.source-index); }
                             }
 
-                            TouchArea {
+                            outline-row-touch := TouchArea {
                                 x: 26px + (entry.level - 1) * 12px;
                                 width: max(20px, parent.width - self.x);
                                 height: parent.height;
+                                mouse-cursor: MouseCursor.pointer;
                                 clicked => { root.outline-item-clicked(entry.source-index); }
                             }
                         }
@@ -914,11 +986,15 @@ export component AppWindow inherits Window {
                 width: 5px;
                 height: parent.height;
                 visible: root.outline-visible;
-                background: outline-drag-area.has-hover ? #b6d7ff : #eaeef2;
+                background: outline-drag-area.has-hover ? Theme.color.accent-muted : Theme.color.surface-muted;
 
                 outline-drag-area := TouchArea {
                     width: parent.width;
                     height: parent.height;
+                    mouse-cursor: MouseCursor.col-resize;
+                    Tooltip {
+                        text: @markdown("拖动调整大纲宽度，双击恢复默认");
+                    }
                     moved => {
                         root.outline-width = clamp(
                             root.width - (self.absolute-position.x + self.mouse-x),
@@ -938,11 +1014,11 @@ export component AppWindow inherits Window {
                 width: max(0px, root.editor-pane-width() - (root.outline-visible ? root.outline-width + 5px : 0px));
                 height: parent.height;
                 visible: root.source-mode;
-                background: #ffffff;
+                background: Theme.color.surface-raised;
                 clip: true;
 
                 VerticalLayout {
-                    padding: 8px;
+                    padding: Theme.space.md;
                     spacing: 0;
 
                     Rectangle {
@@ -966,9 +1042,9 @@ export component AppWindow inherits Window {
                             text <=> root.editor-text;
                             single-line: false;
                             wrap: TextWrap.word-wrap;
-                            font-family: "Noto Sans SC";
-                            font-size: 14px;
-                            line-height-factor: 1.25;
+                            font-family: Theme.font.editor-family;
+                            font-size: Theme.font.editor-size;
+                            line-height-factor: Theme.font.line-height-editor;
                             edited => { root.edited(editor.text); }
                             key-pressed(event) => {
                                 if (event.text == Key.Insert && event.modifiers.control && !event.modifiers.shift) {
@@ -1009,11 +1085,15 @@ export component AppWindow inherits Window {
                 width: 6px;
                 height: parent.height;
                 visible: root.preview-visible;
-                background: split-drag.has-hover ? #b6d7ff : #eaeef2;
+                background: split-drag.has-hover ? Theme.color.accent-muted : Theme.color.surface-muted;
 
                 split-drag := TouchArea {
                     width: parent.width;
                     height: parent.height;
+                    mouse-cursor: MouseCursor.col-resize;
+                    Tooltip {
+                        text: @markdown("拖动调整预览宽度，双击恢复默认");
+                    }
                     moved => {
                         root.split-position = clamp(
                             self.absolute-position.x + self.mouse-x,
@@ -1033,34 +1113,34 @@ export component AppWindow inherits Window {
                 width: root.preview-visible ? root.width - self.x : 0px;
                 height: parent.height;
                 visible: root.preview-visible;
-                background: #ffffff;
-                border-width: 1px;
-                border-color: #d0d7de;
+                background: Theme.color.surface-raised;
+                border-width: Theme.border.width;
+                border-color: Theme.color.border;
                 clip: true;
 
                 VerticalLayout {
                     Rectangle {
-                        height: 30px;
-                        background: #f6f8fa;
-                        border-color: #d0d7de;
-                        border-width: 1px;
+                        height: Theme.metrics.panel-header-height;
+                        background: Theme.color.surface;
+                        border-color: Theme.color.border;
+                        border-width: Theme.border.width;
 
                         HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 6px;
-                            spacing: 6px;
+                            padding-left: Theme.space.ms;
+                            padding-right: Theme.space.sm;
+                            spacing: Theme.space.sm;
 
                             Text {
                                 text: root.preview-status;
-                                color: #57606a;
-                                font-size: 12px;
+                                color: Theme.color.text-muted;
+                                font-size: Theme.font.caption-size;
                                 vertical-alignment: center;
                                 horizontal-stretch: 1;
                             }
-                            Button {
+                            AppButton {
                                 text: "隐藏";
-                                width: 54px;
-                                height: 22px;
+                                width: 60px;
+                                tooltip: "隐藏 Markdown 预览";
                                 clicked => { root.preview-toggled(); }
                             }
                         }
@@ -1068,7 +1148,7 @@ export component AppWindow inherits Window {
 
                     Rectangle {
                         vertical-stretch: 1;
-                        background: #ffffff;
+                        background: Theme.color.surface-raised;
 
                         preview-view := ListView {
                             x: 0;
@@ -1087,20 +1167,20 @@ export component AppWindow inherits Window {
                                     x: 16px;
                                     y: 6px;
                                     width: preview-view.visible-width - 32px;
-                                    spacing: 2px;
+                                    spacing: Theme.space.xxs;
 
                                     if row.kind == "rule" : Rectangle {
-                                        height: 1px;
-                                        background: #d0d7de;
+                                        height: Theme.border.width;
+                                        background: Theme.color.rule;
                                     }
 
                                     if row.kind == "table" : HorizontalLayout {
-                                        spacing: 6px;
+                                        spacing: Theme.space.sm;
                                         if row.marker != "" : Text {
                                             text: row.marker;
                                             width: 24px;
-                                            font-size: 14px;
-                                            color: #57606a;
+                                            font-size: Theme.font.body-size;
+                                            color: Theme.color.text-muted;
                                             vertical-alignment: top;
                                         }
                                         table-scroll := ScrollView {
@@ -1116,26 +1196,26 @@ export component AppWindow inherits Window {
                                                     spacing: 0;
                                                     for cell in table-row.cells : Rectangle {
                                                         width: 140px;
-                                                        min-height: 26px;
-                                                        border-width: 1px;
-                                                        border-color: #d0d7de;
-                                                        background: table-row.header ? #f6f8fa : #ffffff;
+                                                        min-height: Theme.metrics.control-height;
+                                                        border-width: Theme.border.width;
+                                                        border-color: Theme.color.border;
+                                                        background: table-row.header ? Theme.color.surface : Theme.color.surface-raised;
 
                                                         VerticalLayout {
-                                                            padding: 5px;
+                                                            padding: Theme.space.sm;
                                                             if cell.header : Text {
                                                                 text: cell.text;
-                                                                font-size: 14px;
+                                                                font-size: Theme.font.body-size;
                                                                 font-weight: 700;
-                                                                color: #24292f;
+                                                                color: Theme.color.text;
                                                                 wrap: TextWrap.word-wrap;
                                                                 horizontal-alignment: cell.align == "center" ? center : (cell.align == "right" ? right : left);
                                                             }
                                                             if !cell.header : StyledText {
                                                                 text: cell.styled;
-                                                                default-font-size: 14px;
-                                                                default-color: #24292f;
-                                                                link-color: #0969da;
+                                                                default-font-size: Theme.font.body-size;
+                                                                default-color: Theme.color.text;
+                                                                link-color: Theme.color.accent;
                                                                 horizontal-alignment: cell.align == "center" ? center : (cell.align == "right" ? right : left);
                                                                 link-clicked(link) => { root.preview-link-clicked(link); }
                                                             }
@@ -1147,48 +1227,48 @@ export component AppWindow inherits Window {
                                     }
 
                                     if row.kind != "rule" && row.kind != "table" : HorizontalLayout {
-                                        padding-left: row.indent + (row.quote * 12px);
-                                        spacing: 6px;
+                                        padding-left: row.indent + (row.quote * Theme.space.lg);
+                                        spacing: Theme.space.sm;
                                         if row.quote > 0 : Rectangle {
                                             width: 3px;
                                             vertical-stretch: 1;
-                                            background: #d0d7de;
+                                            background: Theme.color.border;
                                         }
                                         if row.marker != "" : Text {
                                             text: row.marker;
                                             min-width: 24px;
-                                            font-size: 14px;
-                                            color: #57606a;
+                                            font-size: Theme.font.body-size;
+                                            color: Theme.color.text-muted;
                                             vertical-alignment: top;
                                         }
                                         if row.kind == "heading" : StyledText {
                                             text: row.styled;
                                             horizontal-stretch: 1;
                                             default-font-size: root.heading-size(row.level);
-                                            default-color: #24292f;
-                                            link-color: #0969da;
+                                            default-color: Theme.color.text;
+                                            link-color: Theme.color.accent;
                                             link-clicked(link) => { root.preview-link-clicked(link); }
                                         }
                                         if row.kind == "paragraph" : StyledText {
                                             text: row.styled;
                                             horizontal-stretch: 1;
-                                            default-font-size: 14px;
-                                            default-color: row.quote > 0 ? #57606a : #24292f;
-                                            link-color: #0969da;
+                                            default-font-size: Theme.font.body-size;
+                                            default-color: row.quote > 0 ? Theme.color.quote-text : Theme.color.text;
+                                            link-color: Theme.color.accent;
                                             link-clicked(link) => { root.preview-link-clicked(link); }
                                         }
                                         if row.kind == "code" : Rectangle {
                                             horizontal-stretch: 1;
-                                            background: #f6f8fa;
-                                            border-radius: 3px;
+                                            background: Theme.color.code-background;
+                                            border-radius: Theme.radius.sm;
 
                                             VerticalLayout {
-                                                padding: 8px;
-                                                spacing: 2px;
+                                                padding: Theme.space.md;
+                                                spacing: Theme.space.xxs;
                                                 if row.language != "" : Text {
                                                     text: row.language;
-                                                    font-size: 11px;
-                                                    color: #57606a;
+                                                    font-size: Theme.font.status-size;
+                                                    color: Theme.color.text-muted;
                                                 }
                                                 code-scroll := ScrollView {
                                                     height: code-text.preferred-height + 2px;
@@ -1198,9 +1278,9 @@ export component AppWindow inherits Window {
                                                         x: 0;
                                                         y: 0;
                                                         text: row.text;
-                                                        font-family: "Cascadia Mono";
-                                                        font-size: 13px;
-                                                        color: #24292f;
+                                                        font-family: Theme.font.mono-family;
+                                                        font-size: Theme.font.ui-size;
+                                                        color: Theme.color.text;
                                                         wrap: TextWrap.no-wrap;
                                                     }
                                                 }
@@ -1208,16 +1288,16 @@ export component AppWindow inherits Window {
                                         }
                                         if row.kind == "raw-html" : Rectangle {
                                             horizontal-stretch: 1;
-                                            background: #fff8c5;
-                                            border-radius: 3px;
+                                            background: Theme.color.warning-background;
+                                            border-radius: Theme.radius.sm;
 
                                             VerticalLayout {
-                                                padding: 8px;
+                                                padding: Theme.space.md;
                                                 Text {
                                                     text: "原始 HTML（仅文本）：" + row.text;
-                                                    font-family: "Cascadia Mono";
-                                                    font-size: 12px;
-                                                    color: #24292f;
+                                                    font-family: Theme.font.mono-family;
+                                                    font-size: Theme.font.caption-size;
+                                                    color: Theme.color.text;
                                                     wrap: TextWrap.word-wrap;
                                                 }
                                             }
@@ -1225,12 +1305,12 @@ export component AppWindow inherits Window {
                                         if row.kind == "image" : Rectangle {
                                             horizontal-stretch: 1;
                                             height: 44px;
-                                            background: #f6f8fa;
-                                            border-radius: 3px;
+                                            background: Theme.color.surface;
+                                            border-radius: Theme.radius.sm;
                                             Text {
                                                 text: "图片：" + row.text + "（不加载远程资源）";
-                                                font-size: 12px;
-                                                color: #57606a;
+                                                font-size: Theme.font.caption-size;
+                                                color: Theme.color.text-muted;
                                                 horizontal-alignment: center;
                                                 vertical-alignment: center;
                                             }
@@ -1242,8 +1322,8 @@ export component AppWindow inherits Window {
 
                         if root.preview-rows.length == 0 : Text {
                             text: "空文档";
-                            color: #8c959f;
-                            font-size: 13px;
+                            color: Theme.color.text-subtle;
+                            font-size: Theme.font.ui-size;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                             x: 0;
@@ -1264,7 +1344,7 @@ export component AppWindow inherits Window {
                 width: max(0px, parent.width - (root.outline-visible ? root.outline-width + 5px : 0px));
                 height: parent.height;
                 visible: !root.source-mode;
-                background: #ffffff;
+                background: Theme.color.surface-raised;
                 clip: true;
 
                 hidden := TextInput {
@@ -1280,9 +1360,9 @@ export component AppWindow inherits Window {
                     opacity: 0;
                     single-line: false;
                     wrap: TextWrap.no-wrap;
-                    font-family: "Cascadia Mono";
+                    font-family: Theme.font.mono-family;
                     font-size: root.hidden-font-size;
-                    line-height-factor: 1.3;
+                    line-height-factor: Theme.font.line-height-ime;
                     read-only: root.hidden-readonly;
                     text <=> root.hidden-text;
                     edited => {
@@ -1309,7 +1389,7 @@ export component AppWindow inherits Window {
                     for row[index] in root.wysiwyg-rows : Rectangle {
                         width: max(editor-view.visible-width, root.wysiwyg-content-width);
                         height: row.height;
-                        background: row.readonly ? #fffdf5 : (row.code-block ? #f6f8fa : (row.quote > 0 ? #fbfcfd : transparent));
+                        background: row.readonly ? Theme.color.readonly-background : (row.code-block ? Theme.color.code-background : (row.quote > 0 ? Theme.color.surface-alt : transparent));
 
                         if row.sel-visible
                             && hidden.preedit-text == ""
@@ -1318,7 +1398,7 @@ export component AppWindow inherits Window {
                             y: 2px;
                             width: max(0px, row.sel-x2 - row.sel-x1);
                             height: parent.height - 4px;
-                            background: #cfe3ff;
+                            background: Theme.color.selection;
                         }
 
                         if row.quote > 0 : Rectangle {
@@ -1326,7 +1406,7 @@ export component AppWindow inherits Window {
                             y: 0px;
                             width: 3px;
                             height: parent.height;
-                            background: #d0d7de;
+                            background: Theme.color.border;
                         }
 
                         if row.quote > 1 : Rectangle {
@@ -1334,7 +1414,7 @@ export component AppWindow inherits Window {
                             y: 0px;
                             width: 3px;
                             height: parent.height;
-                            background: #d0d7de;
+                            background: Theme.color.border;
                         }
 
                         if row.readonly : Rectangle {
@@ -1342,7 +1422,7 @@ export component AppWindow inherits Window {
                             y: 0px;
                             width: 3px;
                             height: parent.height;
-                            background: #d4a72c;
+                            background: Theme.color.warning;
                         }
 
                         if row.bullet != "" : Text {
@@ -1351,8 +1431,8 @@ export component AppWindow inherits Window {
                             y: 0px;
                             height: parent.height;
                             text: row.bullet;
-                            color: #57606a;
-                            font-size: 13px;
+                            color: Theme.color.text-muted;
+                            font-size: Theme.font.ui-size;
                             horizontal-alignment: right;
                             vertical-alignment: center;
                         }
@@ -1362,15 +1442,15 @@ export component AppWindow inherits Window {
                             y: (parent.height - 12px) / 2;
                             width: 12px;
                             height: 12px;
-                            border-width: 1px;
-                            border-color: #8c959f;
-                            border-radius: 2px;
-                            background: row.task-checked ? #0969da : #ffffff;
+                            border-width: Theme.border.width;
+                            border-color: Theme.color.border-strong;
+                            border-radius: Theme.radius.xs;
+                            background: row.task-checked ? Theme.color.accent : Theme.color.editor-background;
 
                             if row.task-checked : Text {
                                 text: "✓";
-                                color: #ffffff;
-                                font-size: 9px;
+                                color: Theme.color.on-accent;
+                                font-size: Theme.font.small-size;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
@@ -1380,8 +1460,8 @@ export component AppWindow inherits Window {
                             x: row.indent;
                             y: parent.height / 2;
                             width: max(0px, parent.width - row.indent - 18px);
-                            height: 1px;
-                            background: #d0d7de;
+                            height: Theme.border.width;
+                            background: Theme.color.rule;
                         }
 
                         if index == root.caret-row
@@ -1395,11 +1475,11 @@ export component AppWindow inherits Window {
 
                             for span in row.prefix-spans : Text {
                                 text: span.text;
-                                font-family: "Cascadia Mono";
+                                font-family: Theme.font.mono-family;
                                 font-size: row.font-size;
                                 font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
                                 font-italic: span.italic;
-                                color: span.marker ? #9aa4b2 : (span.link ? #0969da : (span.code ? #953800 : (span.strike ? #6e7781 : #24292f)));
+                                color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
                                 wrap: TextWrap.no-wrap;
                                 vertical-alignment: center;
                                 horizontal-stretch: 0;
@@ -1410,16 +1490,16 @@ export component AppWindow inherits Window {
                                 y: 0px;
                                 width: max(2px, preedit-text.preferred-width);
                                 height: parent.height;
-                                background: #fff3b0;
-                                border-radius: 2px;
+                                background: Theme.color.preedit-background;
+                                border-radius: Theme.radius.xs;
                                 clip: true;
 
                                 preedit-text := Text {
                                     x: 0px;
                                     text: root.preedit-preview != "" ? root.preedit-preview : hidden.preedit-text;
-                                    font-family: "Cascadia Mono";
+                                    font-family: Theme.font.mono-family;
                                     font-size: row.font-size;
-                                    color: #24292f;
+                                    color: Theme.color.text;
                                     vertical-alignment: center;
                                     wrap: TextWrap.no-wrap;
                                     horizontal-stretch: 0;
@@ -1429,11 +1509,11 @@ export component AppWindow inherits Window {
 
                             for span in row.suffix-spans : Text {
                                 text: span.text;
-                                font-family: "Cascadia Mono";
+                                font-family: Theme.font.mono-family;
                                 font-size: row.font-size;
                                 font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
                                 font-italic: span.italic;
-                                color: span.marker ? #9aa4b2 : (span.link ? #0969da : (span.code ? #953800 : (span.strike ? #6e7781 : #24292f)));
+                                color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
                                 wrap: TextWrap.no-wrap;
                                 vertical-alignment: center;
                                 horizontal-stretch: 0;
@@ -1453,11 +1533,11 @@ export component AppWindow inherits Window {
 
                             for span in row.spans : Text {
                                 text: span.text;
-                                font-family: "Cascadia Mono";
+                                font-family: Theme.font.mono-family;
                                 font-size: row.font-size;
                                 font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
                                 font-italic: span.italic;
-                                color: span.marker ? #9aa4b2 : (span.link ? #0969da : (span.code ? #953800 : (span.strike ? #6e7781 : #24292f)));
+                                color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
                                 wrap: TextWrap.no-wrap;
                                 vertical-alignment: center;
                                 horizontal-stretch: 0;
@@ -1475,11 +1555,11 @@ export component AppWindow inherits Window {
 
                             for span in row.spans : Text {
                                 text: span.text;
-                                font-family: "Cascadia Mono";
+                                font-family: Theme.font.mono-family;
                                 font-size: row.font-size;
                                 font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
                                 font-italic: span.italic;
-                                color: span.marker ? #9aa4b2 : (span.link ? #0969da : (span.code ? #953800 : (span.strike ? #6e7781 : #24292f)));
+                                color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
                                 wrap: TextWrap.no-wrap;
                                 vertical-alignment: center;
                                 horizontal-stretch: 0;
@@ -1493,8 +1573,8 @@ export component AppWindow inherits Window {
                             width: 182px;
                             height: parent.height;
                             text: "只读占位 · 切到 Source 编辑";
-                            color: #8c959f;
-                            font-size: 10px;
+                            color: Theme.color.text-subtle;
+                            font-size: Theme.font.small-size;
                             horizontal-alignment: right;
                             vertical-alignment: center;
                         }
@@ -1507,17 +1587,27 @@ export component AppWindow inherits Window {
                             y: (parent.height - root.caret-height) / 2;
                             width: 1.5px;
                             height: root.caret-height;
-                            background: #24292f;
+                            background: Theme.color.text;
                         }
 
-                        TouchArea {
+                        row-touch := TouchArea {
+                            mouse-cursor: root.link-hover-row == index ? MouseCursor.pointer : MouseCursor.text;
                             pointer-event(event) => {
                                 if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
                                     root.row-pointer(index, self.mouse-x, self.mouse-y, event.modifiers.shift, event.modifiers.control);
-                                } else if (event.kind == PointerEventKind.move && self.pressed) {
-                                    root.row-drag(index, self.mouse-x, self.mouse-y);
+                                } else if (event.kind == PointerEventKind.move) {
+                                    if (self.pressed) {
+                                        root.row-drag(index, self.mouse-x, self.mouse-y);
+                                    } else {
+                                        root.row-hover(index, self.mouse-x);
+                                    }
                                 } else if (event.kind == PointerEventKind.up) {
                                     root.row-release();
+                                }
+                            }
+                            changed has-hover => {
+                                if (!self.has-hover) {
+                                    root.row-hover-exit(index);
                                 }
                             }
                             double-clicked => {
@@ -1532,13 +1622,13 @@ export component AppWindow inherits Window {
 
         // Status bar.
         Rectangle {
-            height: 26px;
-            background: #ebebeb;
+            height: Theme.metrics.status-height;
+            background: Theme.color.status;
 
             HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                spacing: 14px;
+                padding-left: Theme.space.md;
+                padding-right: Theme.space.md;
+                spacing: Theme.space.ml;
 
                 Rectangle {
                     horizontal-stretch: 1;
@@ -1546,8 +1636,8 @@ export component AppWindow inherits Window {
 
                     Text {
                         text: root.status-path;
-                        color: #555555;
-                        font-size: 11px;
+                        color: Theme.color.status-text;
+                        font-size: Theme.font.status-size;
                         vertical-alignment: center;
                         overflow: elide;
                         wrap: TextWrap.no-wrap;
@@ -1560,44 +1650,44 @@ export component AppWindow inherits Window {
 
                 Text {
                     text: root.status-position;
-                    color: #555555;
-                    font-size: 11px;
+                    color: Theme.color.status-text;
+                    font-size: Theme.font.status-size;
                     vertical-alignment: center;
                 }
                 Text {
                     text: root.status-selection;
-                    color: #555555;
-                    font-size: 11px;
-                    vertical-alignment: center;
-                }
-                Text {
-                    text: root.status-chars;
-                    color: #555555;
-                    font-size: 11px;
+                    color: Theme.color.status-text;
+                    font-size: Theme.font.status-size;
                     vertical-alignment: center;
                 }
                 Text {
                     text: root.status-words;
-                    color: #555555;
-                    font-size: 11px;
+                    color: Theme.color.status-text;
+                    font-size: Theme.font.status-size;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.status-chars;
+                    color: Theme.color.status-text;
+                    font-size: Theme.font.status-size;
                     vertical-alignment: center;
                 }
                 Text {
                     text: root.status-encoding;
-                    color: #555555;
-                    font-size: 11px;
+                    color: Theme.color.status-text;
+                    font-size: Theme.font.status-size;
                     vertical-alignment: center;
                 }
                 Text {
                     text: root.status-line-ending;
-                    color: #555555;
-                    font-size: 11px;
+                    color: Theme.color.status-text;
+                    font-size: Theme.font.status-size;
                     vertical-alignment: center;
                 }
                 Text {
                     text: root.status-dirty;
-                    color: root.status-dirty == "已修改" ? #a8071a : #555555;
-                    font-size: 11px;
+                    color: root.status-dirty == "已修改" ? Theme.color.danger : Theme.color.status-text;
+                    font-size: Theme.font.status-size;
                     vertical-alignment: center;
                 }
             }
@@ -1612,68 +1702,80 @@ export component AppWindow inherits Window {
         y: 0;
         width: parent.width;
         height: parent.height;
-        background: #00000055;
+        background: Theme.color.overlay;
         z: 100;
 
         TouchArea {
             width: parent.width;
             height: parent.height;
+            mouse-cursor: MouseCursor.default;
             clicked => {}
         }
 
-        dialog := Rectangle {
-            width: 440px;
-            height: 176px;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            background: #ffffff;
-            border-radius: 6px;
-            border-width: 1px;
-            border-color: #d0d7de;
-
-            VerticalLayout {
-                padding: 20px;
-                spacing: 14px;
-
-                Text {
-                    text: "未保存的修改";
-                    font-size: 16px;
-                    font-weight: 600;
-                    color: #24292f;
+        unsaved-focus := FocusScope {
+            focus-on-tab-navigation: false;
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.unsaved-cancel();
+                    accept
+                } else {
+                    reject
                 }
-                Text {
-                    text: "执行“" + root.unsaved-action + "”前是否保存当前文档？";
-                    font-size: 13px;
-                    color: #57606a;
-                    wrap: word-wrap;
-                }
+            }
 
-                Rectangle {
-                    horizontal-stretch: 1;
-                    background: transparent;
-                }
+            dialog := Rectangle {
+                width: Theme.metrics.dialog-width-sm;
+                height: 184px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                background: Theme.color.surface-raised;
+                border-radius: Theme.radius.lg;
+                border-width: Theme.border.width;
+                border-color: Theme.color.border;
 
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: end;
+                VerticalLayout {
+                    padding: Theme.space.xxl;
+                    spacing: Theme.space.ml;
 
-                    cancel-button := Button {
-                        text: "取消";
-                        width: 84px;
-                        height: 28px;
-                        clicked => { root.unsaved-cancel(); }
+                    Text {
+                        text: "未保存的修改";
+                        font-size: Theme.font.dialog-title-size;
+                        font-weight: 600;
+                        color: Theme.color.text;
                     }
-                    Button {
-                        text: "放弃修改";
-                        width: 96px;
-                        height: 28px;
-                        clicked => { root.unsaved-discard(); }
+                    Text {
+                        text: "执行“" + root.unsaved-action + "”前是否保存当前文档？";
+                        font-size: Theme.font.ui-size;
+                        color: Theme.color.text-muted;
+                        wrap: word-wrap;
                     }
-                    Button {
-                        text: "保存";
-                        width: 84px;
-                        height: 28px;
-                        clicked => { root.unsaved-save(); }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: transparent;
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space.md;
+                        alignment: end;
+
+                        cancel-button := AppButton {
+                            text: "取消";
+                            width: 84px;
+                            clicked => { root.unsaved-cancel(); }
+                        }
+                        AppButton {
+                            text: "放弃修改";
+                            width: 96px;
+                            danger: true;
+                            clicked => { root.unsaved-discard(); }
+                        }
+                        AppButton {
+                            text: "保存";
+                            width: 84px;
+                            primary: true;
+                            clicked => { root.unsaved-save(); }
+                        }
                     }
                 }
             }
@@ -1687,68 +1789,80 @@ export component AppWindow inherits Window {
         y: 0;
         width: parent.width;
         height: parent.height;
-        background: #00000055;
+        background: Theme.color.overlay;
         z: 110;
 
         TouchArea {
             width: parent.width;
             height: parent.height;
+            mouse-cursor: MouseCursor.default;
             clicked => {}
         }
 
-        link-dialog := Rectangle {
-            width: 520px;
-            height: 190px;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            background: #ffffff;
-            border-radius: 6px;
-            border-width: 1px;
-            border-color: #d0d7de;
-
-            VerticalLayout {
-                padding: 20px;
-                spacing: 14px;
-
-                Text {
-                    text: "打开外部链接？";
-                    font-size: 16px;
-                    font-weight: 600;
-                    color: #24292f;
+        link-focus := FocusScope {
+            focus-on-tab-navigation: false;
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.link-cancel();
+                    accept
+                } else {
+                    reject
                 }
-                Text {
-                    text: root.link-url;
-                    font-size: 13px;
-                    color: #0969da;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: "仅支持 http、https 和 mailto 链接；确认后将使用系统默认程序打开。";
-                    font-size: 12px;
-                    color: #57606a;
-                    wrap: word-wrap;
-                }
+            }
 
-                Rectangle {
-                    horizontal-stretch: 1;
-                    background: transparent;
-                }
+            link-dialog := Rectangle {
+                width: Theme.metrics.dialog-width-md;
+                height: 196px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                background: Theme.color.surface-raised;
+                border-radius: Theme.radius.lg;
+                border-width: Theme.border.width;
+                border-color: Theme.color.border;
 
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: end;
+                VerticalLayout {
+                    padding: Theme.space.xxl;
+                    spacing: Theme.space.ml;
 
-                    link-cancel-button := Button {
-                        text: "取消";
-                        width: 84px;
-                        height: 28px;
-                        clicked => { root.link-cancel(); }
+                    Text {
+                        text: "打开外部链接？";
+                        font-size: Theme.font.dialog-title-size;
+                        font-weight: 600;
+                        color: Theme.color.text;
                     }
-                    Button {
-                        text: "打开";
-                        width: 84px;
-                        height: 28px;
-                        clicked => { root.link-open-confirmed(); }
+                    Text {
+                        text: root.link-url;
+                        font-size: Theme.font.ui-size;
+                        color: Theme.color.accent;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "仅支持 http、https 和 mailto 链接；确认后将使用系统默认程序打开。";
+                        font-size: Theme.font.caption-size;
+                        color: Theme.color.text-muted;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: transparent;
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space.md;
+                        alignment: end;
+
+                        link-cancel-button := AppButton {
+                            text: "取消";
+                            width: 84px;
+                            clicked => { root.link-cancel(); }
+                        }
+                        AppButton {
+                            text: "打开";
+                            width: 84px;
+                            primary: true;
+                            clicked => { root.link-open-confirmed(); }
+                        }
                     }
                 }
             }
@@ -1763,75 +1877,87 @@ export component AppWindow inherits Window {
         y: 0;
         width: parent.width;
         height: parent.height;
-        background: #00000055;
+        background: Theme.color.overlay;
         z: 120;
 
         TouchArea {
             width: parent.width;
             height: parent.height;
+            mouse-cursor: MouseCursor.default;
             clicked => {}
         }
 
-        link-edit-dialog := Rectangle {
-            width: 520px;
-            height: 230px;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            background: #ffffff;
-            border-radius: 6px;
-            border-width: 1px;
-            border-color: #d0d7de;
+        link-edit-focus := FocusScope {
+            focus-on-tab-navigation: false;
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.link-edit-cancel();
+                    accept
+                } else {
+                    reject
+                }
+            }
 
-            VerticalLayout {
-                padding: 20px;
-                spacing: 12px;
+            link-edit-dialog := Rectangle {
+                width: Theme.metrics.dialog-width-md;
+                height: 232px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                background: Theme.color.surface-raised;
+                border-radius: Theme.radius.lg;
+                border-width: Theme.border.width;
+                border-color: Theme.color.border;
 
-                Text {
-                    text: "插入 / 编辑链接";
-                    font-size: 16px;
-                    font-weight: 600;
-                    color: #24292f;
-                }
-                Text {
-                    text: "链接文字";
-                    font-size: 12px;
-                    color: #57606a;
-                }
-                link-text-input := LineEdit {
-                    height: 30px;
-                    text <=> root.link-edit-text;
-                }
-                Text {
-                    text: "链接地址（仅 http/https/mailto）";
-                    font-size: 12px;
-                    color: #57606a;
-                }
-                link-url-input := LineEdit {
-                    height: 30px;
-                    text <=> root.link-edit-url;
-                    accepted => { root.link-edit-confirm(); }
-                }
+                VerticalLayout {
+                    padding: Theme.space.xxl;
+                    spacing: Theme.space.lg;
 
-                Rectangle {
-                    horizontal-stretch: 1;
-                    background: transparent;
-                }
-
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: end;
-
-                    link-edit-cancel-button := Button {
-                        text: "取消";
-                        width: 84px;
-                        height: 28px;
-                        clicked => { root.link-edit-cancel(); }
+                    Text {
+                        text: "插入 / 编辑链接";
+                        font-size: Theme.font.dialog-title-size;
+                        font-weight: 600;
+                        color: Theme.color.text;
                     }
-                    Button {
-                        text: "确定";
-                        width: 84px;
-                        height: 28px;
-                        clicked => { root.link-edit-confirm(); }
+                    Text {
+                        text: "链接文字";
+                        font-size: Theme.font.caption-size;
+                        color: Theme.color.text-muted;
+                    }
+                    link-text-input := LineEdit {
+                        height: Theme.metrics.input-height;
+                        text <=> root.link-edit-text;
+                    }
+                    Text {
+                        text: "链接地址（仅 http/https/mailto）";
+                        font-size: Theme.font.caption-size;
+                        color: Theme.color.text-muted;
+                    }
+                    link-url-input := LineEdit {
+                        height: Theme.metrics.input-height;
+                        text <=> root.link-edit-url;
+                        accepted => { root.link-edit-confirm(); }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: transparent;
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space.md;
+                        alignment: end;
+
+                        link-edit-cancel-button := AppButton {
+                            text: "取消";
+                            width: 84px;
+                            clicked => { root.link-edit-cancel(); }
+                        }
+                        AppButton {
+                            text: "确定";
+                            width: 84px;
+                            primary: true;
+                            clicked => { root.link-edit-confirm(); }
+                        }
                     }
                 }
             }
@@ -1846,105 +1972,150 @@ export component AppWindow inherits Window {
         y: 0;
         width: parent.width;
         height: parent.height;
-        background: #00000055;
+        background: Theme.color.overlay;
         z: 130;
 
         TouchArea {
             width: parent.width;
             height: parent.height;
+            mouse-cursor: MouseCursor.default;
             clicked => {}
         }
 
-        recovery-dialog := Rectangle {
-            width: 660px;
-            height: 460px;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            background: #ffffff;
-            border-radius: 6px;
-            border-width: 1px;
-            border-color: #d0d7de;
+        recovery-focus := FocusScope {
+            focus-on-tab-navigation: false;
 
-            VerticalLayout {
-                padding: 20px;
-                spacing: 10px;
-
-                Text {
-                    text: "恢复未保存的草稿";
-                    font-size: 16px;
-                    font-weight: 600;
-                    color: #24292f;
+            key-pressed(event) => {
+                if (!recovery-focus.has-focus) {
+                    reject
+                } else if (event.text == Key.DownArrow || (event.text == Key.Tab && !event.modifiers.shift)) {
+                    root.recovery-selected = min(root.recovery-selected + 1, root.recovery-items.length - 1);
+                    accept
+                } else if (event.text == Key.UpArrow || (event.text == Key.Tab && event.modifiers.shift)) {
+                    root.recovery-selected = max(0, root.recovery-selected - 1);
+                    accept
+                } else if (event.text == Key.Return || event.text == Key.Space) {
+                    root.recovery-restore(root.recovery-selected);
+                    accept
+                } else if (event.text == Key.Delete) {
+                    root.recovery-discard(root.recovery-selected);
+                    accept
+                } else {
+                    reject
                 }
-                Text {
-                    text: "检测到上次运行留下的草稿。恢复后只会打开为未保存标签，不会自动覆盖原文件。";
-                    font-size: 12px;
-                    color: #57606a;
-                    wrap: word-wrap;
-                }
+            }
 
-                recovery-list := ListView {
-                    vertical-stretch: 1;
+            recovery-dialog := Rectangle {
+                width: Theme.metrics.dialog-width-lg;
+                height: max(230px, min(460px, 150px + root.recovery-items.length * 84px));
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                background: Theme.color.surface-raised;
+                border-radius: Theme.radius.lg;
+                border-width: Theme.border.width;
+                border-color: Theme.color.border;
 
-                    for entry[index] in root.recovery-items : Rectangle {
-                        height: 82px;
-                        background: transparent;
-                        border-color: #d0d7de;
-                        border-width: 1px;
+                VerticalLayout {
+                    padding: Theme.space.xxl;
+                    spacing: Theme.space.ms;
 
-                        Text {
-                            x: 10px;
-                            y: 6px;
-                            width: parent.width - 190px;
-                            height: 20px;
-                            text: entry.title;
-                            color: #24292f;
-                            font-size: 13px;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                            overflow: elide;
-                            wrap: TextWrap.no-wrap;
-                        }
-                        Text {
-                            x: 10px;
-                            y: 26px;
-                            width: parent.width - 190px;
-                            height: 18px;
-                            text: entry.saved-at + (entry.conflict ? " · 磁盘文件已变化" : "");
-                            color: entry.conflict ? #a8071a : #57606a;
-                            font-size: 11px;
-                            vertical-alignment: center;
-                        }
-                        Text {
-                            x: 10px;
-                            y: 46px;
-                            width: parent.width - 190px;
-                            height: 28px;
-                            text: entry.preview;
-                            color: #57606a;
-                            font-size: 11px;
-                            vertical-alignment: top;
-                            overflow: elide;
-                            wrap: TextWrap.no-wrap;
-                        }
+                    Text {
+                        text: "恢复未保存的草稿";
+                        font-size: Theme.font.dialog-title-size;
+                        font-weight: 600;
+                        color: Theme.color.text;
+                    }
+                    Text {
+                        text: "检测到上次运行留下的草稿。恢复后只会打开为未保存标签，不会自动覆盖原文件。";
+                        font-size: Theme.font.caption-size;
+                        color: Theme.color.text-muted;
+                        wrap: word-wrap;
+                    }
 
-                        Button {
-                            x: parent.width - 170px;
-                            y: 8px;
-                            width: 74px;
-                            height: 28px;
-                            text: "恢复";
-                            clicked => { root.recovery-restore(index); }
-                        }
-                        Button {
-                            x: parent.width - 170px;
-                            y: 44px;
-                            width: 74px;
-                            height: 28px;
-                            text: "丢弃";
-                            clicked => { root.recovery-discard(index); }
+                    Text {
+                        text: "↑/↓ 或 Tab 选择，Enter 恢复，Delete 丢弃";
+                        font-size: Theme.font.status-size;
+                        color: Theme.color.text-subtle;
+                    }
+
+                    recovery-list := ListView {
+                        vertical-stretch: 1;
+
+                        for entry[index] in root.recovery-items : Rectangle {
+                            height: 84px;
+                            background: index == root.recovery-selected ? Theme.color.accent-subtle : transparent;
+                            border-color: index == root.recovery-selected ? Theme.color.accent : Theme.color.border;
+                            border-width: Theme.border.width;
+                            border-radius: Theme.radius.sm;
+
+                            Tooltip {
+                                text: @markdown("\{entry.title}");
+                            }
+
+                            Text {
+                                x: 10px;
+                                y: 6px;
+                                width: parent.width - 190px;
+                                height: 20px;
+                                text: entry.title;
+                                color: Theme.color.text;
+                                font-size: Theme.font.ui-size;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                wrap: TextWrap.no-wrap;
+                            }
+                            Text {
+                                x: 10px;
+                                y: 26px;
+                                width: parent.width - 190px;
+                                height: 18px;
+                                text: entry.saved-at + (entry.conflict ? " · 磁盘文件已变化" : "");
+                                color: entry.conflict ? Theme.color.danger : Theme.color.text-muted;
+                                font-size: Theme.font.status-size;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                x: 10px;
+                                y: 46px;
+                                width: parent.width - 190px;
+                                height: 28px;
+                                text: entry.preview;
+                                color: Theme.color.text-muted;
+                                font-size: Theme.font.status-size;
+                                vertical-alignment: top;
+                                overflow: elide;
+                                wrap: TextWrap.no-wrap;
+                            }
+
+                            AppButton {
+                                x: parent.width - 170px;
+                                y: 8px;
+                                width: 74px;
+                                text: "恢复";
+                                primary: true;
+                                clicked => { root.recovery-restore(index); }
+                            }
+                            AppButton {
+                                x: parent.width - 170px;
+                                y: 44px;
+                                width: 74px;
+                                text: "丢弃";
+                                danger: true;
+                                clicked => { root.recovery-discard(index); }
+                            }
                         }
                     }
                 }
+            }
+            if recovery-focus.has-focus : Rectangle {
+                x: recovery-dialog.x - Theme.border.focus-width;
+                y: recovery-dialog.y - Theme.border.focus-width;
+                width: recovery-dialog.width + 2 * Theme.border.focus-width;
+                height: recovery-dialog.height + 2 * Theme.border.focus-width;
+                border-radius: Theme.radius.lg;
+                border-width: Theme.border.focus-width;
+                border-color: Theme.color.focus-ring;
             }
         }
     }
@@ -2058,15 +2229,26 @@ export component AppWindow inherits Window {
 
     pure function heading-size(level: int) -> length {
         if (level <= 1) {
-            return 26px;
+            return Theme.font.heading-1;
         } else if (level == 2) {
-            return 21px;
+            return Theme.font.heading-2;
         } else if (level == 3) {
-            return 18px;
+            return Theme.font.heading-3;
         } else if (level == 4) {
-            return 16px;
+            return Theme.font.heading-4;
         }
-        return 14px;
+        return Theme.font.heading-5;
+    }
+
+    changed recovery-visible => {
+        if (root.recovery-visible) {
+            root.recovery-selected = 0;
+            recovery-focus.focus();
+        }
+    }
+
+    changed recovery-items => {
+        root.recovery-selected = clamp(root.recovery-selected, 0, max(0, root.recovery-items.length - 1));
     }
 
     changed width => {

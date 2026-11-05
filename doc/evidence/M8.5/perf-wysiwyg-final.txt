@@ -1,0 +1,6 @@
+wysiwyg_initial_1mb: bytes=1048646 rows=55291 parse_layout_ms=47.181
+wysiwyg_edit_1mb: samples=16 median_ms=38.873 p95_ms=55.181
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.85s
+wysiwyg_initial_1mb: bytes=1048646 rows=55291 parse_layout_ms=42.668
+wysiwyg_edit_1mb: samples=16 median_ms=38.711 p95_ms=48.614
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s

@@ -58,6 +58,7 @@ pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
         )
     };
     let doc = markdown::parse(&source);
+    ui.set_link_hover_row(-1);
     let layout = WysiwygLayout::build(&source, &doc);
     let caret_row = layout.row_for_offset(cursor);
     let caret_local = cursor.clamp(
@@ -591,25 +592,8 @@ pub(crate) fn handle_row_pointer(
     control: bool,
 ) {
     let row = row.max(0) as usize;
-    let (offset, readonly) = {
-        let state = shared.wysiwyg.borrow();
-        let Some(layout) = state.layout.as_ref() else {
-            return;
-        };
-        let Some(info) = layout.rows.get(row) else {
-            return;
-        };
-        let cursor = shared.tabs.borrow().cursor();
-        let caret_row = layout.row_for_offset(cursor);
-        let caret = &layout.rows[caret_row];
-        let caret_local = cursor.clamp(caret.source_start, caret.source_end) - caret.source_start;
-        let selection = shared.tabs.borrow().selection();
-        let visible =
-            visible_markers_for_row(layout, info, row, caret_row, caret_local, &selection);
-        (
-            info.source_start + info.local_at_visible_x(x, &visible),
-            info.readonly,
-        )
+    let Some((offset, readonly)) = row_offset_at(shared, row, x) else {
+        return;
     };
 
     if control
@@ -655,22 +639,8 @@ pub(crate) fn handle_row_pointer(
 /// Dragging extends the selection from the existing anchor.
 pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32, _y: f32) {
     let row = row.max(0) as usize;
-    let offset = {
-        let state = shared.wysiwyg.borrow();
-        let Some(layout) = state.layout.as_ref() else {
-            return;
-        };
-        let Some(info) = layout.rows.get(row) else {
-            return;
-        };
-        let cursor = shared.tabs.borrow().cursor();
-        let caret_row = layout.row_for_offset(cursor);
-        let caret = &layout.rows[caret_row];
-        let caret_local = cursor.clamp(caret.source_start, caret.source_end) - caret.source_start;
-        let selection = shared.tabs.borrow().selection();
-        let visible =
-            visible_markers_for_row(layout, info, row, caret_row, caret_local, &selection);
-        info.source_start + info.local_at_visible_x(x, &visible)
+    let Some((offset, _)) = row_offset_at(shared, row, x) else {
+        return;
     };
     let anchor = shared.tabs.borrow().anchor();
     shared.tabs.borrow_mut().update_cursor(offset, anchor);
@@ -681,35 +651,64 @@ pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32,
     finish_selection(ui, shared);
 }
 
+/// Hovering a link switches the row cursor to a pointer without changing text
+/// selection. The hit test uses the same visible-marker geometry as clicking.
+pub(crate) fn handle_row_hover(ui: &AppWindow, shared: &Shared, row: i32, x: f32) {
+    let row = row.max(0) as usize;
+    let Some((offset, _)) = row_offset_at(shared, row, x) else {
+        ui.set_link_hover_row(-1);
+        return;
+    };
+    let is_link = shared
+        .wysiwyg
+        .borrow()
+        .layout
+        .as_ref()
+        .and_then(|layout| layout.link_at(offset))
+        .is_some();
+    ui.set_link_hover_row(if is_link { row as i32 } else { -1 });
+}
+
+pub(crate) fn handle_row_hover_exit(ui: &AppWindow, row: i32) {
+    if ui.get_link_hover_row() == row {
+        ui.set_link_hover_row(-1);
+    }
+}
+
 pub(crate) fn handle_row_release(shared: &Shared) {
     shared.wysiwyg.borrow_mut().dragging = false;
 }
 
 /// Double-click selects one word (grapheme-safe, whitespace-delimited).
 pub(crate) fn handle_row_double_click(ui: &AppWindow, shared: &Shared, row: i32, x: f32) {
-    let offset = {
-        let state = shared.wysiwyg.borrow();
-        let Some(layout) = state.layout.as_ref() else {
-            return;
-        };
-        let Some(info) = layout.rows.get(row.max(0) as usize) else {
-            return;
-        };
-        let index = row.max(0) as usize;
-        let cursor = shared.tabs.borrow().cursor();
-        let caret_row = layout.row_for_offset(cursor);
-        let caret = &layout.rows[caret_row];
-        let caret_local = cursor.clamp(caret.source_start, caret.source_end) - caret.source_start;
-        let selection = shared.tabs.borrow().selection();
-        let visible =
-            visible_markers_for_row(layout, info, index, caret_row, caret_local, &selection);
-        info.source_start + info.local_at_visible_x(x, &visible)
+    let row = row.max(0) as usize;
+    let Some((offset, _)) = row_offset_at(shared, row, x) else {
+        return;
     };
     let text = shared.tabs.borrow().document().text().to_owned();
     let (start, end) = word_range(&text, offset);
     shared.tabs.borrow_mut().update_cursor(end, start);
     finish_selection(ui, shared);
     ui.invoke_focus_hidden();
+}
+
+/// Map a pointer x position on a row to a source offset and read-only flag.
+/// Clicking, dragging, double-clicking and link hover all share this geometry.
+fn row_offset_at(shared: &Shared, row: usize, x: f32) -> Option<(usize, bool)> {
+    let state = shared.wysiwyg.borrow();
+    let layout = state.layout.as_ref()?;
+    let info = layout.rows.get(row)?;
+    let tabs = shared.tabs.borrow();
+    let cursor = tabs.cursor();
+    let caret_row = layout.row_for_offset(cursor);
+    let caret = &layout.rows[caret_row];
+    let caret_local = cursor.clamp(caret.source_start, caret.source_end) - caret.source_start;
+    let selection = tabs.selection();
+    let visible = visible_markers_for_row(layout, info, row, caret_row, caret_local, &selection);
+    Some((
+        info.source_start + info.local_at_visible_x(x, &visible),
+        info.readonly,
+    ))
 }
 
 /// Toolbar/shortcut inline formatting.

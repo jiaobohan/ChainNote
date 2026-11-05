@@ -1,0 +1,239 @@
+// ChainNote design tokens (M8.5).
+//
+// This is the only UI file allowed to contain literal colors. Components use
+// semantic names so M9 can add light/dark/system themes and font settings
+// without rewriting layouts.
+
+export struct ThemeColors {
+    // Window and surfaces.
+    background: color,
+    surface: color,
+    surface-raised: color,
+    surface-alt: color,
+    surface-muted: color,
+    toolbar: color,
+    status: color,
+
+    // Lines and text.
+    border: color,
+    border-strong: color,
+    text: color,
+    text-muted: color,
+    text-subtle: color,
+    text-disabled: color,
+    status-text: color,
+    marker: color,
+
+    // Accent and selection.
+    accent: color,
+    accent-hover: color,
+    accent-pressed: color,
+    accent-subtle: color,
+    accent-muted: color,
+    selection: color,
+    focus-ring: color,
+
+    // Semantic feedback.
+    danger: color,
+    danger-background: color,
+    danger-border: color,
+    warning: color,
+    warning-background: color,
+    notice: color,
+    notice-background: color,
+    notice-border: color,
+
+    // Editor-specific surfaces.
+    editor-background: color,
+    code-background: color,
+    code-text: color,
+    readonly-background: color,
+    preedit-background: color,
+    quote-text: color,
+    rule: color,
+    overlay: color,
+    on-accent: color,
+}
+
+export struct ThemeSpace {
+    xxs: length,
+    xs: length,
+    sm: length,
+    ms: length,
+    md: length,
+    lg: length,
+    ml: length,
+    xl: length,
+    xxl: length,
+    xxxl: length,
+}
+
+export struct ThemeRadius {
+    xs: length,
+    sm: length,
+    md: length,
+    lg: length,
+}
+
+export struct ThemeFont {
+    // Empty means the platform UI font. M9 will expose the family choice.
+    ui-family: string,
+    editor-family: string,
+    mono-family: string,
+    ui-size: length,
+    body-size: length,
+    editor-size: length,
+    status-size: length,
+    caption-size: length,
+    small-size: length,
+    dialog-title-size: length,
+    heading-1: length,
+    heading-2: length,
+    heading-3: length,
+    heading-4: length,
+    heading-5: length,
+    line-height-editor: float,
+    line-height-ime: float,
+}
+
+export struct ThemeMetrics {
+    control-height: length,
+    toolbar-height: length,
+    block-toolbar-height: length,
+    tab-height: length,
+    tab-strip-height: length,
+    tab-width: length,
+    tab-pitch: length,
+    panel-header-height: length,
+    status-height: length,
+    banner-height: length,
+    input-height: length,
+    dialog-width-sm: length,
+    dialog-width-md: length,
+    dialog-width-lg: length,
+}
+
+export struct ThemeBorder {
+    width: length,
+    focus-width: length,
+}
+
+export struct ThemeMotion {
+    fast: duration,
+    normal: duration,
+}
+
+export global Theme {
+    out property <ThemeColors> color: {
+        background: #f2f2f2,
+        surface: #f6f8fa,
+        surface-raised: #ffffff,
+        surface-alt: #fbfcfd,
+        surface-muted: #eaeef2,
+        toolbar: #ebebeb,
+        status: #ebebeb,
+
+        border: #d0d7de,
+        border-strong: #8c959f,
+        text: #24292f,
+        text-muted: #57606a,
+        text-subtle: #8c959f,
+        text-disabled: #6e7781,
+        status-text: #555555,
+        marker: #9aa4b2,
+
+        accent: #0969da,
+        accent-hover: #0958a8,
+        accent-pressed: #084a8c,
+        accent-subtle: #dbeafe,
+        accent-muted: #b6d7ff,
+        selection: #cfe3ff,
+        focus-ring: #0969da,
+
+        danger: #a8071a,
+        danger-background: #fff1f0,
+        danger-border: #ffccc7,
+        warning: #d4a72c,
+        warning-background: #fff8c5,
+        notice: #0958a8,
+        notice-background: #eef6ff,
+        notice-border: #b6d7ff,
+
+        editor-background: #ffffff,
+        code-background: #f6f8fa,
+        code-text: #953800,
+        readonly-background: #fffdf5,
+        preedit-background: #fff3b0,
+        quote-text: #57606a,
+        rule: #d0d7de,
+        overlay: #00000055,
+        on-accent: #ffffff,
+    };
+
+    out property <ThemeSpace> space: {
+        xxs: 2px,
+        xs: 4px,
+        sm: 6px,
+        ms: 10px,
+        md: 8px,
+        lg: 12px,
+        ml: 14px,
+        xl: 16px,
+        xxl: 20px,
+        xxxl: 24px,
+    };
+
+    out property <ThemeRadius> radius: {
+        xs: 2px,
+        sm: 3px,
+        md: 4px,
+        lg: 6px,
+    };
+
+    out property <ThemeFont> font: {
+        ui-family: "",
+        editor-family: "Noto Sans SC",
+        mono-family: "Cascadia Mono",
+        ui-size: 13px,
+        body-size: 14px,
+        editor-size: 14px,
+        status-size: 11px,
+        caption-size: 12px,
+        small-size: 10px,
+        dialog-title-size: 16px,
+        heading-1: 26px,
+        heading-2: 21px,
+        heading-3: 18px,
+        heading-4: 16px,
+        heading-5: 14px,
+        line-height-editor: 1.25,
+        line-height-ime: 1.3,
+    };
+
+    out property <ThemeMetrics> metrics: {
+        control-height: 32px,
+        toolbar-height: 44px,
+        block-toolbar-height: 40px,
+        tab-height: 32px,
+        tab-strip-height: 40px,
+        tab-width: 154px,
+        tab-pitch: 156px,
+        panel-header-height: 36px,
+        status-height: 28px,
+        banner-height: 38px,
+        input-height: 32px,
+        dialog-width-sm: 480px,
+        dialog-width-md: 520px,
+        dialog-width-lg: 660px,
+    };
+
+    out property <ThemeBorder> border: {
+        width: 1px,
+        focus-width: 2px,
+    };
+
+    out property <ThemeMotion> motion: {
+        fast: 100ms,
+        normal: 150ms,
+    };
+}
