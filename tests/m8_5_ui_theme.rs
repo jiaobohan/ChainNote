@@ -114,3 +114,19 @@ fn cursor_matrix_is_present() {
         "disabled controls use the default cursor in M8.5"
     );
 }
+
+#[test]
+fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
+    // Slint's centered text line box follows the fallback font's ascent, which
+    // moved a pure-English line down when Chinese was inserted. WYSIWYG rows
+    // top-align their text and offset the layout instead.
+    assert_eq!(
+        WINDOW.matches("y: row.font-size * 0.15").count(),
+        3,
+        "all WYSIWYG row text layouts must keep the fixed top offset"
+    );
+    assert!(
+        WINDOW.matches("vertical-alignment: top").count() >= 5,
+        "WYSIWYG span/preedit text must be top-aligned"
+    );
+}

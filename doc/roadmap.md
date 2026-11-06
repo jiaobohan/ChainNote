@@ -184,7 +184,9 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   会话 `preview_*` 字段、预览定时器/搜索自动隐藏逻辑和旧 `tests/markdown_preview.rs`
   （链接确认测试迁移到 `tests/link_confirmation.rs`）；Markdown 解析模型保留给
   WYSIWYG/统计。新增非等宽字体检测与可关闭警告（探针增加 `i`，与 space/cell 比较）；
-  完整比例字体排序列入后续候选 P5。
+  完整比例字体排序列入后续候选 P5。修复纯英文行插入/删除中文时的行位移：span/
+  预编辑 Text 改为顶部对齐 + 固定行内 offset，避免 Slint 居中行盒跟随 fallback
+  ascent；默认 Cascadia Mono 14/20/28 px 稳定，Consolas 等仍有少量残余位移。
 - 2026-11-07：**W2 字体度量实测修复（Windows GUI 复核）**。WYSIWYG 不再使用单一
   `char_advance` + 固定 `12/7` cell：新增 `FontMetrics`（ASCII/space/CJK/emoji/ZWJ/
   flag/VS16 em 比例）与 7 个隐藏 Slint `Text` 探针；span 宽度改为 `ceil` 对齐 Slint，
@@ -346,7 +348,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 | P2 | 文档内锚点链接 `#标题` | v1.1 | 复用 M7 标题/源范围；定义标题 ID 与重复标题规则 | 未排期 |
 | P3 | ~~WYSIWYG 编辑器~~ | 已提升为主线 | 由 M5.5 决策；不再是候选需求 | 已提升 |
 | P4 | 源码语法高亮（实验） | 待定 | 仅在 WYSIWYG 架构允许或 Slint 提供可编辑富文本后评估 | 未排期 |
-| P5 | 非等宽/比例字体的完整 WYSIWYG 排版 | v1.1 | Slint 提供逐字形/簇几何，或引入与渲染一致的 shaping/度量层；定义光标、命中、换行、IME 锚点与粗斜体验收 | 未排期 |
+| P5 | 非等宽/比例字体与 fallback 基线的完整 WYSIWYG 排版 | v1.1 | Slint 提供逐字形/簇几何，或引入与渲染一致的 shaping/度量层（含 ascent/descent 基线）；定义光标、命中、换行、IME 锚点与粗斜体验收 | 未排期 |
 
 规则：
 

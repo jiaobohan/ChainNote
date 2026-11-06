@@ -53,6 +53,12 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
   Slint `Text` probes, span widths use Slint's ceiling rule, and the `/28` space
   fudge is removed. This fixes multi-pixel caret/selection drift on emoji/ZWJ
   and CJK lines; Windows screenshots at 14/20 px are in `doc/evidence/W2/`.
+- Wysiwyg row text is top-aligned with a fixed `font-size * 0.15` offset
+  instead of vertical centering. Slint's centered line box followed the CJK
+  fallback ascent, so adding Chinese to a pure-English line moved it down 1 px
+  and deleting the Chinese moved it back. Default Cascadia Mono is stable at
+  14/20/28 px; fonts with larger fallback metric differences (for example
+  Consolas mixed CJK) may still shift and remain part of roadmap P5.
 - Wysiwyg edits no longer reset the viewport top: every edit rebuild captures the
   top pixel, restores it after the lazy row model reset, and runs the caret
   visibility pass again after Slint recomputes `content-height`. This removes the

@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 待验收（实现、Windows 自动化/截图、2026-11-07 字体度量修复、非等宽警告与预览面板移除完成；真实微软拼音续行复核待项目所有者；三平台随 M9 发布收尾） |
+| 状态 | 待验收（实现、Windows 自动化/截图、2026-11-07 字体度量修复、英文行 CJK 行抖动修复、非等宽警告与预览面板移除完成；真实微软拼音续行复核待项目所有者；三平台随 M9 发布收尾） |
 | 阶段 | v1.0（M9 发布收尾前置） |
 | 依赖 | W1、M9 设置/字体/宽度 |
 | 验收方式 | headless 测试 + Windows GUI 冒烟 + 性能记录 |
@@ -65,6 +65,8 @@ Wysiwyg 编辑区按编辑区宽度自动软换行，光标/选区/IME/大纲与
    `APPDATA`/`LOCALAPPDATA` 隔离设置。
 2. 默认设置启动（自动换行开启），打开文档，确认无横向滚动、长篇段落换行。
 3. 在换行处点击、拖选、双击，确认光标/选区落在预期字符；用微软拼音在续行输入。
+   另用 `fixtures/markdown/ime-line-jitter.md`：在纯英文段落/标题中插入中文再删除，
+   确认整行不上下抖动；默认 Cascadia Mono 必须稳定，Consolas 记录残余位移。
 4. 用方向键上下跨换行行移动，确认列位置保持；Home/End 到逻辑行首尾。
 5. 光标移入/移出标题、加粗、链接标记，确认换行点不变、无整行抖动。
 6. `Ctrl+,` 关闭自动换行并应用，确认恢复单行 + 横向滚动；重启后保持关闭。
@@ -129,6 +131,28 @@ Windows GUI 证据：`font-metrics-emoji-end-14.png`、`font-metrics-consolas20-
 旧模型分别偏右约 37 px / 38 px）。详见 `doc/evidence/W2/README.md` 第 7 节。
 
 > 真实微软拼音续行复核仍未完成；W2 继续保持“待验收”。
+
+## 4.3 2026-11-07 英文行插入/删除中文的行抖动修复
+
+项目所有者反馈：当前行全部为英文时输入中文会抖动，删除新增中文后再抖动一次。
+
+根因：Slint `Text` 的 `vertical-alignment: center` 按 fallback 字体的 ascent/descent
+居中行盒。纯英文行使用 Cascadia Mono；加入中文后 CJK fallback（Microsoft YaHei 等）
+的 ascent 更大，整行基线向下移动约 1 px，删除后移回。
+
+修复：
+
+- WYSIWYG span、IME 预编辑、prefix/suffix `Text` 改为 `vertical-alignment: top`；
+- 三个行内 `HorizontalLayout` 使用 `y: row.font-size * 0.15` 近似原居中位置；
+- 行文字顶部不再跟随 fallback ascent，插入/删除中文时行位置稳定。
+
+复测（默认 Cascadia Mono）：14 px 前缀 ink 行修复前 223–235 → 224–236（1 px），
+修复后前后均为 223–235；20 px、标题 28 px、emoji 插入均稳定。Consolas 20 px
+仍有约 2 px 行位移（fallback 度量差异更大），记录为已知限制并归入 P5。
+证据见 `doc/evidence/W2/README.md` 7.3，夹具 `fixtures/markdown/ime-line-jitter.md`。
+
+> 真实微软拼音组合输入仍需项目所有者复核；本轮用剪贴板/直接文本插入复现同一
+> `line_diff` 布局重建路径。
 
 ## 5. 完成定义
 

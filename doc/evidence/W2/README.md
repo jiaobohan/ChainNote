@@ -243,6 +243,49 @@ p95 12.3 ms，10 MB 打开 553.8 ms / 峰值 271.3 MB，20k 行 15.1 ms；与修
 - M5 分栏预览面板已移除；`core::markdown` 模型保留给 WYSIWYG/统计。
 - 真实微软拼音复核仍待项目所有者；W2 保持“待验收”。
 
+### 7.3 2026-11-07 英文行插入/删除中文的行抖动修复
+
+项目所有者反馈：当前行全部为英文时输入中文，当前行会抖动；删除新增中文后再抖动一次。
+
+根因是 Slint 的 `Text` 在 `vertical-alignment: center` 下按 **fallback 字体的 ascent/descent**
+居中行盒。纯英文行只使用 Cascadia Mono；加入中文后回退字体（Microsoft YaHei 等）
+的 ascent 更大，整行基线向下移动约 1 px（字体/字号更大时更多），删除后移回。
+
+复现与像素测量（`fixtures/markdown/ime-line-jitter.md`，点击英文行后粘贴
+“中文测试”，再删除）：
+
+| 状态 | 英文前缀 ink 行（14 px） |
+| --- | --- |
+| 修复前：纯英文 | 223–235 |
+| 修复前：加入中文后 | 224–236（整行下移 1 px） |
+| 修复后：纯英文 | 223–235 |
+| 修复后：加入中文后 | 223–235 |
+
+修复：
+
+- WYSIWYG 的 span、预编辑和前缀/后缀 `Text` 改为 `vertical-alignment: top`；
+- 三个行内 `HorizontalLayout` 使用 `y: row.font-size * 0.15`，近似原来的居中视觉位置；
+- 行的文字顶部不再跟随 fallback ascent，插入/删除中文时基线保持不变。
+
+复测：
+
+- Cascadia Mono 14 px / 20 px：英文前缀行范围分别保持 223–235 / 252–271；
+- 标题 28 px：159–192 保持；emoji 插入：223–235 保持；
+- 预编辑框仍位于光标处，提交后行不移动；
+- 静态回归：`tests/m8_5_ui_theme.rs::wysiwyg_rows_top_align_text_for_fallback_baseline_stability`；
+- Consolas 20 px 仍观察到约 2 px 行位移（其 fallback descent/ascent 差异更大），
+  已记录为已知限制并归入 roadmap P5；默认 Cascadia Mono 已修复。
+
+证据：
+
+- [`ime-jitter-center-before.png`](ime-jitter-center-before.png)、
+  [`ime-jitter-center-after.png`](ime-jitter-center-after.png)：修复前纯英文/插入中文；
+- [`ime-jitter-fixed-before.png`](ime-jitter-fixed-before.png)、
+  [`ime-jitter-fixed-after.png`](ime-jitter-fixed-after.png)：修复后同一位置。
+
+> 真实微软拼音组合输入仍需项目所有者复核；本轮用剪贴板/直接文本插入复现同一
+> 布局重建路径（IME 提交也走 `line_diff` 事务）。
+
 ## 8. 已知限制
 
 - 换行按实测 glyph class（ASCII/space/CJK/emoji/ZWJ/flag/VS16）的 advance 计算；
@@ -255,5 +298,7 @@ p95 12.3 ms，10 MB 打开 553.8 ms / 峰值 271.3 MB，20k 行 15.1 ms；与修
 - 表格/图片/分隔线占位保持单行；代码块按字素换行。
 - 非等宽字体显示警告但 WYSIWYG 仍按单一 cell 近似，不保证比例字体的光标/选区；
   Source 模式不受影响。
+- 英文行插入/删除中文的行位移已按默认 Cascadia Mono 修复；Consolas 等 fallback
+  ascent/descent 差异更大的字体仍可能有 1–2 px 行位移，归入 roadmap P5。
 - macOS/Linux 的字体度量、IME 与 150%/200% 缩放仍未在本轮验证；三平台验收仍属
   M9 发布收尾项。

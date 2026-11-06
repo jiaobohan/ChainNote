@@ -1386,10 +1386,18 @@ export component AppWindow inherits Window {
                             background: Theme.color.rule;
                         }
 
+                        // WYSIWYG rows top-align their text and offset the
+                        // layout instead of using vertical centering. Slint's
+                        // centered line box follows the fallback font's ascent,
+                        // so adding CJK to an English line moved the whole line
+                        // by 1-2 px; top alignment keeps the line top fixed and
+                        // this offset approximates the previous centered look.
+                        // Fonts with much larger fallback metric differences can
+                        // still shift; see roadmap P5.
                         if index == root.caret-row
                             && (hidden.preedit-text != "" || root.preedit-preview != "") : HorizontalLayout {
                             x: row.indent;
-                            y: 0px;
+                            y: row.font-size * 0.15;
                             width: parent.width - row.indent;
                             height: parent.height;
                             spacing: 0px;
@@ -1403,7 +1411,7 @@ export component AppWindow inherits Window {
                                 font-italic: span.italic;
                                 color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
                                 wrap: TextWrap.no-wrap;
-                                vertical-alignment: center;
+                                vertical-alignment: top;
                                 horizontal-stretch: 0;
                                 vertical-stretch: 0;
                                 height: parent.height;
@@ -1423,7 +1431,7 @@ export component AppWindow inherits Window {
                                     font-family: Theme.font.editor-family;
                                     font-size: row.font-size;
                                     color: Theme.color.text;
-                                    vertical-alignment: center;
+                                    vertical-alignment: top;
                                     wrap: TextWrap.no-wrap;
                                     horizontal-stretch: 0;
                                     vertical-stretch: 0;
@@ -1439,7 +1447,7 @@ export component AppWindow inherits Window {
                                 font-italic: span.italic;
                                 color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
                                 wrap: TextWrap.no-wrap;
-                                vertical-alignment: center;
+                                vertical-alignment: top;
                                 horizontal-stretch: 0;
                                 vertical-stretch: 0;
                                 height: parent.height;
@@ -1450,7 +1458,7 @@ export component AppWindow inherits Window {
                             && hidden.preedit-text == ""
                             && root.preedit-preview == "" : HorizontalLayout {
                             x: row.indent;
-                            y: 0px;
+                            y: row.font-size * 0.15;
                             width: parent.width - row.indent;
                             height: parent.height;
                             spacing: 0px;
@@ -1464,7 +1472,7 @@ export component AppWindow inherits Window {
                                 font-italic: span.italic;
                                 color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
                                 wrap: TextWrap.no-wrap;
-                                vertical-alignment: center;
+                                vertical-alignment: top;
                                 horizontal-stretch: 0;
                                 vertical-stretch: 0;
                                 height: parent.height;
@@ -1473,7 +1481,7 @@ export component AppWindow inherits Window {
 
                         if index != root.caret-row && row.kind != "rule" : HorizontalLayout {
                             x: row.indent;
-                            y: 0px;
+                            y: row.font-size * 0.15;
                             width: parent.width - row.indent;
                             height: parent.height;
                             spacing: 0px;
@@ -1487,7 +1495,7 @@ export component AppWindow inherits Window {
                                 font-italic: span.italic;
                                 color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
                                 wrap: TextWrap.no-wrap;
-                                vertical-alignment: center;
+                                vertical-alignment: top;
                                 horizontal-stretch: 0;
                                 vertical-stretch: 0;
                                 height: parent.height;
