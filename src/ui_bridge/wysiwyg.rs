@@ -8,9 +8,9 @@
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use slint::{Model, ModelNotify, ModelRc, ModelTracker, VecModel};
+use slint::{ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker, Timer, VecModel};
 use unicode_segmentation::UnicodeSegmentation;
 
 use chainnote::app::editor_controller::ViewMode;
@@ -61,6 +61,13 @@ impl WysiwygRowsModel {
         self.notify.reset();
     }
 
+    /// Drop the model's layout reference so the shared `Rc` can be mutated in
+    /// place for a resize rewrap. The caller must reset the model synchronously
+    /// before the next UI pass.
+    fn detach_layout(&self) {
+        self.data.borrow_mut().layout = None;
+    }
+
     /// Update selection/caret and notify the rows whose geometry changed.
     fn update(&self, selection: Range<usize>, caret: (usize, usize), extra_rows: &[usize]) {
         let (old_selection, old_caret, row_count) = {
@@ -68,21 +75,29 @@ impl WysiwygRowsModel {
             let old = (data.selection.clone(), data.caret);
             data.selection = selection.clone();
             data.caret = caret;
-            let row_count = data.layout.as_ref().map_or(0, |layout| layout.rows.len());
+            let row_count = data
+                .layout
+                .as_ref()
+                .map_or(0, |layout| layout.visual_line_count());
             (old.0, old.1, row_count)
         };
 
         let mut changed = Vec::new();
-        changed.push(old_caret.0);
-        changed.push(caret.0);
-        if old_selection != selection {
+        {
             let data = self.data.borrow();
             if let Some(layout) = data.layout.as_ref() {
-                if let Some(rows) = layout.selection_row_range(&old_selection) {
-                    changed.extend(rows);
+                for (row, local) in [old_caret, caret] {
+                    if let Some(info) = layout.rows.get(row) {
+                        changed.push(info.visual_start + info.line_for_local(local));
+                    }
                 }
-                if let Some(rows) = layout.selection_row_range(&selection) {
-                    changed.extend(rows);
+                if old_selection != selection {
+                    if let Some(lines) = layout.selection_visual_range(&old_selection) {
+                        changed.extend(lines);
+                    }
+                    if let Some(lines) = layout.selection_visual_range(&selection) {
+                        changed.extend(lines);
+                    }
                 }
             }
         }
@@ -105,18 +120,20 @@ impl Model for WysiwygRowsModel {
             .borrow()
             .layout
             .as_ref()
-            .map_or(0, |layout| layout.rows.len())
+            .map_or(0, |layout| layout.visual_line_count())
     }
 
-    fn row_data(&self, row: usize) -> Option<Self::Data> {
+    fn row_data(&self, visual: usize) -> Option<Self::Data> {
         let data = self.data.borrow();
         let layout = data.layout.as_ref()?;
-        if row >= layout.rows.len() {
+        if visual >= layout.visual_line_count() {
             return None;
         }
+        let (row, line) = layout.row_for_visual(visual)?;
         Some(build_row(
             layout,
             row,
+            line,
             &data.selection,
             data.caret.0,
             data.caret.1,
@@ -126,6 +143,18 @@ impl Model for WysiwygRowsModel {
     fn model_tracker(&self) -> &dyn ModelTracker {
         &self.notify
     }
+}
+
+/// Top-of-viewport anchor captured before a rewrap.
+///
+/// Rewrap resets the Slint row model and `sync_caret` may scroll the caret
+/// back into view; restoring the source line at the old viewport top keeps a
+/// mouse-wheel/session scroll position stable across width changes.
+#[derive(Clone, Copy)]
+struct ScrollAnchor {
+    row: usize,
+    local: usize,
+    within: f32,
 }
 
 /// Slint-side state for the rich editor.
@@ -149,6 +178,9 @@ impl WysiwygState {
 /// Rebuild the layout and all row DTOs from the controller document.
 pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
     let started = Instant::now();
+    shared
+        .wysiwyg_scroll_generation
+        .set(shared.wysiwyg_scroll_generation.get().wrapping_add(1));
     let (source, selection, cursor, mode) = {
         let controller = shared.tabs.borrow();
         (
@@ -161,17 +193,17 @@ pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
     let doc = markdown::parse(&source);
     ui.set_link_hover_row(-1);
     let (font_scale, char_width_ratio) = layout_metrics(shared);
-    let layout = Rc::new(WysiwygLayout::build_owned_with_font(
+    let wrap_width = current_wrap_width(ui, shared);
+    let layout = Rc::new(WysiwygLayout::build_owned_with_font_wrap(
         &source,
         doc,
         font_scale,
         char_width_ratio,
+        wrap_width,
     ));
-    let caret_row = layout.row_for_offset(cursor);
-    let caret_local = cursor.clamp(
-        layout.rows[caret_row].source_start,
-        layout.rows[caret_row].source_end,
-    ) - layout.rows[caret_row].source_start;
+    let (caret_row, caret_local) = layout
+        .caret_position(cursor)
+        .map_or((0, 0), |position| (position.row, position.local));
     {
         let mut state = shared.wysiwyg.borrow_mut();
         state
@@ -185,7 +217,13 @@ pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
         .borrow()
         .layout
         .as_ref()
-        .map_or(0.0, |layout| layout.content_width);
+        .map_or(0.0, |layout| {
+            if layout.wrap_width().is_some() {
+                0.0
+            } else {
+                layout.content_width
+            }
+        });
     ui.set_wysiwyg_content_width(content_width);
     ui.set_source_mode(mode == ViewMode::Source);
     sync_caret(ui, shared);
@@ -225,6 +263,135 @@ pub(crate) fn after_document_change(ui: &AppWindow, shared: &Shared) {
     ui.invoke_focus_hidden();
 }
 
+/// Current soft-wrap width in pixels, or `None` when the setting is off.
+///
+/// The UI reports the real editor viewport width after its first layout pass;
+/// before that the layout stays single-line and is rewrapped as soon as the
+/// width arrives.
+fn current_wrap_width(ui: &AppWindow, shared: &Shared) -> Option<f32> {
+    if !shared.settings.borrow().editor.word_wrap {
+        return None;
+    }
+    let stored = shared.wysiwyg_viewport_width.get();
+    if stored.is_finite() && stored > 1.0 {
+        return Some(stored);
+    }
+    let measured = ui.get_wysiwyg_viewport_width();
+    (measured.is_finite() && measured > 1.0).then_some(measured)
+}
+
+fn capture_scroll_anchor(ui: &AppWindow, layout: &WysiwygLayout) -> Option<ScrollAnchor> {
+    let scroll = ui.get_editor_scroll_y();
+    if !scroll.is_finite() || scroll > -0.5 {
+        return None;
+    }
+    let top = -scroll;
+    let (row, line) = layout.visual_at_content_y(top)?;
+    let info = &layout.rows[row];
+    let visual_line = info.visual_line(line);
+    let line_top = layout.visual_top(row, line);
+    Some(ScrollAnchor {
+        row,
+        local: visual_line.start,
+        within: (top - line_top).clamp(0.0, info.line_height),
+    })
+}
+
+fn restore_scroll_anchor(ui: &AppWindow, shared: &Shared, anchor: ScrollAnchor) {
+    let state = shared.wysiwyg.borrow();
+    let Some(layout) = state.layout.as_ref() else {
+        return;
+    };
+    let Some(info) = layout.rows.get(anchor.row) else {
+        return;
+    };
+    let line = info.line_for_local(anchor.local.min(info.text.len()));
+    let target = (layout.visual_top(anchor.row, line) + anchor.within).max(0.0);
+    if target <= 0.5 {
+        ui.invoke_reset_wysiwyg_scroll();
+    } else {
+        ui.invoke_scroll_wysiwyg_to(target);
+    }
+}
+
+/// Apply the anchor immediately (before the next paint when possible), then
+/// again on the next event-loop turn after Slint has recomputed
+/// `content-height`. The generation guards against a newer rewrite/load.
+fn schedule_scroll_restore(ui: &AppWindow, shared: &Shared, anchor: ScrollAnchor, generation: u64) {
+    restore_scroll_anchor(ui, shared, anchor);
+    let weak = ui.as_weak();
+    let shared = shared.clone();
+    Timer::single_shot(Duration::from_millis(0), move || {
+        if shared.wysiwyg_scroll_generation.get() != generation {
+            return;
+        }
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
+            return;
+        }
+        restore_scroll_anchor(&ui, &shared, anchor);
+    });
+}
+
+/// Rewrap the existing layout for a new viewport width without re-parsing
+/// Markdown. Used by the debounced resize path and by the word-wrap setting.
+pub(crate) fn rewrap(ui: &AppWindow, shared: &Shared, wrap_width: Option<f32>) {
+    let (selection, cursor) = {
+        let controller = shared.tabs.borrow();
+        (controller.selection(), controller.cursor())
+    };
+    let mut state = shared.wysiwyg.borrow_mut();
+    let Some(current) = state.layout.as_ref() else {
+        return;
+    };
+    let normalized = wrap_width.filter(|width| width.is_finite() && *width > 1.0);
+    let same = match (current.wrap_width(), normalized) {
+        (None, None) => true,
+        (Some(a), Some(b)) => (a - b).abs() <= 0.5,
+        _ => false,
+    };
+    if same {
+        return;
+    }
+    let anchor = capture_scroll_anchor(ui, current);
+    let scroll_generation = shared.wysiwyg_scroll_generation.get().wrapping_add(1);
+    shared.wysiwyg_scroll_generation.set(scroll_generation);
+    let Some(mut layout) = state.layout.take() else {
+        return;
+    };
+    state.rows_model.detach_layout();
+    let changed = Rc::make_mut(&mut layout).rewrap(normalized);
+    let (caret_row, caret_local) = layout
+        .caret_position(cursor)
+        .map_or((0, 0), |position| (position.row, position.local));
+    state
+        .rows_model
+        .reset(layout.clone(), selection, (caret_row, caret_local));
+    let content_width = if layout.wrap_width().is_some() {
+        0.0
+    } else {
+        layout.content_width
+    };
+    state.layout = Some(layout);
+    drop(state);
+    ui.set_wysiwyg_content_width(content_width);
+    if changed {
+        sync_caret(ui, shared);
+        super::refresh_outline_active(ui, shared);
+    }
+    if let Some(anchor) = anchor {
+        schedule_scroll_restore(ui, shared, anchor, scroll_generation);
+    }
+}
+
+/// Re-apply the current wrap setting/width (settings toggle or mode entry).
+pub(crate) fn rewrap_current(ui: &AppWindow, shared: &Shared) {
+    let width = current_wrap_width(ui, shared);
+    rewrap(ui, shared, width);
+}
+
 /// Font scale and measured monospace advance for Wysiwyg geometry.
 ///
 /// The settings font size is relative to the 14 px design baseline. The
@@ -259,7 +426,7 @@ fn layout_metrics(shared: &Shared) -> (f32, f32) {
 /// describe different scroll positions and the hidden IME input can end up
 /// outside the clipped pane (which makes Slint drop keyboard focus).
 fn listview_row_height(ui: &AppWindow, layout: &WysiwygLayout) -> f32 {
-    let row_count = layout.rows.len();
+    let row_count = layout.visual_line_count();
     if row_count == 0 {
         return 0.0;
     }
@@ -284,11 +451,11 @@ pub(crate) fn scroll_top_for_row(
     row: usize,
     context: f32,
 ) -> f32 {
-    let row_count = layout.rows.len();
-    if row_count == 0 {
+    if layout.rows.is_empty() {
         return 0.0;
     }
-    let anchor = layout.anchor_row_for_context(row, context);
+    let visual = layout.visual_for_row(row.min(layout.rows.len() - 1));
+    let anchor = layout.anchor_visual_for_context(visual, context);
     (listview_row_height(ui, layout) * anchor as f32).max(0.0)
 }
 
@@ -308,19 +475,21 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
     }
 
     let (
-        caret_row,
+        visual,
         caret_x,
         caret_y,
         caret_row_top,
         caret_height,
-        row_text,
+        line_text,
+        line_cursor,
+        line_anchor,
         local_cursor,
-        local_anchor,
         readonly,
         offset,
         width,
         height,
         font_size,
+        caret_row,
     ) = {
         let state = shared.wysiwyg.borrow();
         let Some(layout) = state.layout.as_ref() else {
@@ -329,32 +498,49 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         if layout.rows.is_empty() {
             return;
         }
-        let caret_row = layout.row_for_offset(cursor);
+        let Some(position) = layout.caret_position(cursor) else {
+            return;
+        };
+        let caret_row = position.row;
         let row = &layout.rows[caret_row];
-        let local_cursor = cursor.clamp(row.source_start, row.source_end) - row.source_start;
+        let line = position.line;
+        let visual_line = row.visual_line(line);
+        let local_cursor = position.local;
         let local_anchor = anchor.clamp(row.source_start, row.source_end) - row.source_start;
+        let line_text = row
+            .text
+            .get(visual_line.start..visual_line.end)
+            .unwrap_or_default()
+            .to_owned();
+        let line_cursor = local_cursor.saturating_sub(visual_line.start);
+        let line_anchor = local_anchor
+            .clamp(visual_line.start, visual_line.end)
+            .saturating_sub(visual_line.start);
         let visible = wysiwyg::visible_markers_for_caret(row, local_cursor);
         let caret_height = row.font_size * 1.2;
-        let caret_x = row.x_at_local_visible(local_cursor, &visible);
+        let caret_x = row.x_at_local_in_line_visible(local_cursor, line, &visible);
         // Keep `caret-y` in the same virtual space as `ListView.content-y`.
-        // The row itself paints the visible caret, so this value is only used
-        // for the hidden IME input and for scroll-into-view calculations.
-        let caret_row_top = listview_row_height(ui, layout) * caret_row as f32;
-        let caret_y = caret_row_top + (row.height - caret_height) * 0.5;
+        // Each visual line is its own ListView row, so the visual index is the
+        // row anchor and the line offset is zero.
+        let visual = row.visual_start + line;
+        let caret_row_top = listview_row_height(ui, layout) * visual as f32;
+        let caret_y = caret_row_top + (row.line_height - caret_height) * 0.5;
         (
-            caret_row,
+            visual,
             caret_x,
             caret_y,
             caret_row_top,
             caret_height,
-            row.text.clone(),
+            line_text,
+            line_cursor,
+            line_anchor,
             local_cursor,
-            local_anchor,
             row.readonly,
-            row.column_at_local(local_cursor) * row.char_width(),
-            row.text_width() + 240.0,
-            row.height,
+            row.column_in_line(local_cursor) * row.char_width(),
+            row.column_in_line(visual_line.end) * row.char_width() + 240.0,
+            row.line_height,
             row.font_size,
+            caret_row,
         )
     };
 
@@ -364,7 +550,7 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         .rows_model
         .update(selection, (caret_row, local_cursor), &[]);
 
-    ui.set_caret_row(caret_row as i32);
+    ui.set_caret_row(visual as i32);
     ui.set_caret_x(caret_x);
     ui.set_caret_y(caret_y);
     ui.set_caret_row_top(caret_row_top);
@@ -372,9 +558,9 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
     ui.set_caret_visible(true);
     ui.invoke_ensure_caret_visible(caret_y, caret_height);
     ui.invoke_sync_hidden(
-        row_text.as_str().into(),
-        local_cursor as i32,
-        local_anchor as i32,
+        line_text.as_str().into(),
+        line_cursor as i32,
+        line_anchor as i32,
         readonly,
         offset,
         width,
@@ -394,11 +580,9 @@ pub(crate) fn update_selection(shared: &Shared) {
     let Some(layout) = state.layout.as_ref() else {
         return;
     };
-    let caret_row = layout.row_for_offset(cursor);
-    let caret_local = cursor.clamp(
-        layout.rows[caret_row].source_start,
-        layout.rows[caret_row].source_end,
-    ) - layout.rows[caret_row].source_start;
+    let (caret_row, caret_local) = layout
+        .caret_position(cursor)
+        .map_or((0, 0), |position| (position.row, position.local));
     state
         .rows_model
         .update(selection, (caret_row, caret_local), &[]);
@@ -631,25 +815,36 @@ pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) 
         return;
     }
 
-    let (row_start, row_text, readonly) = {
+    let (line_start, line_text, readonly) = {
         let state = shared.wysiwyg.borrow();
         let Some(layout) = state.layout.as_ref() else {
             return;
         };
-        let row = &layout.rows[layout.row_for_offset(cursor)];
-        (row.source_start, row.text.clone(), row.readonly)
+        let Some(position) = layout.caret_position(cursor) else {
+            return;
+        };
+        let row = &layout.rows[position.row];
+        let visual = row.visual_line(position.line);
+        (
+            row.source_start + visual.start,
+            row.text
+                .get(visual.start..visual.end)
+                .unwrap_or_default()
+                .to_owned(),
+            row.readonly,
+        )
     };
     if readonly {
         sync_caret(ui, shared);
         return;
     }
-    if row_text == text {
+    if line_text == text {
         sync_caret(ui, shared);
         return;
     }
 
     if !selection.is_empty() {
-        let inserted = wysiwyg::line_diff(&row_text, text)
+        let inserted = wysiwyg::line_diff(&line_text, text)
             .map(|(_, replacement)| replacement)
             .unwrap_or_default();
         let cursor_after = selection.start + inserted.len();
@@ -659,13 +854,13 @@ pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) 
 
     let hidden_cursor = ui.get_hidden_cursor().max(0) as usize;
     let hidden_anchor = ui.get_hidden_anchor().max(0) as usize;
-    let cursor_after = row_start + clamp_to_char_boundary(text, hidden_cursor);
-    let anchor_after = row_start + clamp_to_char_boundary(text, hidden_anchor);
-    let Some((local_range, replacement)) = wysiwyg::line_diff(&row_text, text) else {
+    let cursor_after = line_start + clamp_to_char_boundary(text, hidden_cursor);
+    let anchor_after = line_start + clamp_to_char_boundary(text, hidden_anchor);
+    let Some((local_range, replacement)) = wysiwyg::line_diff(&line_text, text) else {
         sync_caret(ui, shared);
         return;
     };
-    let range = row_start + local_range.start..row_start + local_range.end;
+    let range = line_start + local_range.start..line_start + local_range.end;
     apply_range(ui, shared, range, &replacement, cursor_after, anchor_after);
 }
 
@@ -725,9 +920,19 @@ pub(crate) fn handle_row_pointer(
 }
 
 /// Dragging extends the selection from the existing anchor.
-pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32, _y: f32) {
+pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32, y: f32) {
     let row = row.max(0) as usize;
-    let Some((offset, _)) = row_offset_at(shared, row, x) else {
+    // The pressed visual row keeps receiving drag events even when the pointer
+    // moves over later visual lines, so map the pointer's y offset to the
+    // visual line currently under it.
+    let target = {
+        let state = shared.wysiwyg.borrow();
+        state
+            .layout
+            .as_ref()
+            .map_or(row, |layout| layout.visual_for_drag(row, y))
+    };
+    let Some((offset, _)) = row_offset_at(shared, target, x) else {
         return;
     };
     let anchor = shared.tabs.borrow().anchor();
@@ -780,21 +985,22 @@ pub(crate) fn handle_row_double_click(ui: &AppWindow, shared: &Shared, row: i32,
     ui.invoke_focus_hidden();
 }
 
-/// Map a pointer x position on a row to a source offset and read-only flag.
-/// Clicking, dragging, double-clicking and link hover all share this geometry.
-fn row_offset_at(shared: &Shared, row: usize, x: f32) -> Option<(usize, bool)> {
+/// Map a pointer x position on a visual row to a source offset and read-only
+/// flag. Clicking, dragging, double-clicking and link hover all share this
+/// geometry.
+fn row_offset_at(shared: &Shared, visual: usize, x: f32) -> Option<(usize, bool)> {
     let state = shared.wysiwyg.borrow();
     let layout = state.layout.as_ref()?;
-    let info = layout.rows.get(row)?;
+    let (row, line) = layout.row_for_visual(visual)?;
+    let info = &layout.rows[row];
     let tabs = shared.tabs.borrow();
     let cursor = tabs.cursor();
-    let caret_row = layout.row_for_offset(cursor);
-    let caret = &layout.rows[caret_row];
-    let caret_local = cursor.clamp(caret.source_start, caret.source_end) - caret.source_start;
+    let position = layout.caret_position(cursor)?;
     let selection = tabs.selection();
-    let visible = visible_markers_for_row(layout, info, row, caret_row, caret_local, &selection);
+    let visible =
+        visible_markers_for_row(layout, info, row, position.row, position.local, &selection);
     Some((
-        info.source_start + info.local_at_visible_x(x, &visible),
+        layout.offset_for_line_visible_x(row, line, x, &visible),
         info.readonly,
     ))
 }
@@ -1157,6 +1363,7 @@ fn paste(ui: &AppWindow, shared: &Shared) {
 fn build_row(
     layout: &WysiwygLayout,
     index: usize,
+    line_index: usize,
     selection: &Range<usize>,
     caret_row: usize,
     caret_local: usize,
@@ -1164,25 +1371,31 @@ fn build_row(
     let row = &layout.rows[index];
     let visible_markers =
         visible_markers_for_row(layout, row, index, caret_row, caret_local, selection);
-    let spans = ui_spans_for_range(row, 0..row.text.len(), &visible_markers);
-    let (prefix_spans, suffix_spans) = if index == caret_row {
-        // `caret_local` is already relative to this row (not the document).
-        let local = caret_local.min(row.text.len());
+    let visual = row.visual_line(line_index);
+    let spans = ui_spans_for_range(row, visual.start..visual.end, &visible_markers);
+    let caret_local = caret_local.min(row.text.len());
+    let caret_on_line = index == caret_row && line_index == row.line_for_local(caret_local);
+    let (prefix_spans, suffix_spans) = if caret_on_line {
         (
-            ui_spans_for_range(row, 0..local, &visible_markers),
-            ui_spans_for_range(row, local..row.text.len(), &visible_markers),
+            ui_spans_for_range(row, visual.start..caret_local, &visible_markers),
+            ui_spans_for_range(row, caret_local..visual.end, &visible_markers),
         )
     } else {
         (Vec::new(), Vec::new())
     };
-    let geometry = layout.selection_for_row_visible(index, selection, &visible_markers);
+    let geometry = layout
+        .selection_segments_for_row_visible(index, selection, &visible_markers)
+        .into_iter()
+        .find(|segment| segment.line == line_index);
+    let first_line = line_index == 0;
     let task = task_state(&row.text);
-    let raw_prefix_visible = matches!(row.kind, RowKind::List | RowKind::ListItem)
+    let raw_prefix_visible = first_line
+        && matches!(row.kind, RowKind::List | RowKind::ListItem)
         && leading_block_marker_visible(row, &visible_markers);
-    let bullet = if raw_prefix_visible {
-        String::new()
-    } else {
+    let bullet = if first_line && !raw_prefix_visible {
         list_bullet(&row.text, row.kind, task)
+    } else {
+        String::new()
     };
     RichRow {
         text: row.text.as_str().into(),
@@ -1192,18 +1405,18 @@ fn build_row(
         kind: row.kind.label().into(),
         level: row.level as i32,
         font_size: row.font_size,
-        height: row.height,
+        height: row.line_height,
         indent: row.content_x,
         quote: row.quote_depth as i32,
         readonly: row.readonly,
-        show_badge: row.readonly && (index == 0 || !layout.rows[index - 1].readonly),
+        show_badge: first_line && row.readonly && (index == 0 || !layout.rows[index - 1].readonly),
         code_block: row.kind == RowKind::CodeBlock,
         bullet: bullet.into(),
-        task: task.is_some(),
+        task: task.is_some() && first_line,
         task_checked: task == Some(true),
-        show_task: task.is_some() && !raw_prefix_visible,
-        sel_x1: geometry.map_or(0.0, |value| value.0),
-        sel_x2: geometry.map_or(0.0, |value| value.1),
+        show_task: first_line && task.is_some() && !raw_prefix_visible,
+        sel_x1: geometry.map_or(0.0, |value| value.x1),
+        sel_x2: geometry.map_or(0.0, |value| value.x2),
         sel_visible: geometry.is_some(),
         source_start: row.source_start as i32,
     }
@@ -1430,5 +1643,44 @@ mod tests {
         model.update(0..0, (2, 0), &[]);
         let body = model.row_data(2).expect("body row");
         assert!(body.text.contains("粗体"));
+    }
+
+    #[test]
+    fn visual_row_model_splits_wrapped_rows_and_keeps_markers_per_line() {
+        let source = "- one two three four five six seven eight nine ten eleven twelve
+";
+        let doc = markdown::parse(source);
+        let layout = Rc::new(WysiwygLayout::build_with_font_wrap(
+            source,
+            &doc,
+            1.0,
+            CHAR_WIDTH_RATIO,
+            Some(120.0),
+        ));
+        let line_count = layout.rows[0].line_count();
+        assert!(line_count > 1);
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.reset(layout.clone(), 0..0, (0, 5));
+        assert_eq!(model.row_count(), layout.visual_line_count());
+
+        let first = model.row_data(0).expect("first visual line");
+        let second = model.row_data(1).expect("second visual line");
+        assert_eq!(first.height, layout.rows[0].line_height);
+        assert_eq!(second.height, layout.rows[0].line_height);
+        assert!(!first.bullet.is_empty(), "first line keeps the bullet");
+        assert!(second.bullet.is_empty(), "continuation has no bullet");
+        assert!(!first.spans.iter().next().is_none());
+        assert!(!second.spans.iter().next().is_none());
+        assert_eq!(model.row_data(model.row_count()), None);
+
+        // The caret line owns the IME prefix/suffix split; other visual lines
+        // of the same source row do not.
+        let caret_local = layout.rows[0].visual_line(1).start + 2;
+        model.update(0..0, (0, caret_local), &[]);
+        let first = model.row_data(0).expect("first visual line");
+        let second = model.row_data(1).expect("second visual line");
+        assert!(first.prefix_spans.iter().next().is_none());
+        assert!(!second.prefix_spans.iter().next().is_none());
     }
 }

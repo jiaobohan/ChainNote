@@ -209,6 +209,7 @@ export component AppWindow inherits Window {
     out property <length> editor-width: root.editor-pane-width();
     out property <length> editor-content-height: editor-view.content-height;
     out property <length> editor-scroll-y: editor-view.content-y;
+    out property <length> wysiwyg-viewport-width: editor-view.visible-width;
 
     out property <int> editor-cursor: editor.cursor-position-byte-offset;
     out property <int> editor-anchor: editor.anchor-position-byte-offset;
@@ -279,6 +280,7 @@ export component AppWindow inherits Window {
     callback focus-link-text();
     callback ensure-caret-visible(length, length);
     callback reset-wysiwyg-scroll();
+    callback wysiwyg-resized(length);
 
     // Bridge -> UI helpers. Keeping these as callbacks avoids exposing the
     // internal TextInput element to Rust.
@@ -1446,6 +1448,8 @@ export component AppWindow inherits Window {
                     height: parent.height;
                     content-width: max(self.visible-width, root.wysiwyg-content-width);
 
+                    changed width => { root.wysiwyg-resized(self.width); }
+
                     for row[index] in root.wysiwyg-rows : Rectangle {
                         width: max(editor-view.visible-width, root.wysiwyg-content-width);
                         height: row.height;
@@ -2316,7 +2320,7 @@ export component AppWindow inherits Window {
                                 width: 92px;
                                 checkable: true;
                                 checked <=> root.settings-word-wrap;
-                                tooltip: "影响 Source 模式；Wysiwyg 使用单行布局";
+                                tooltip: "影响 Source 与 Wysiwyg；关闭后长行横向滚动";
                             }
                         }
                     }
@@ -2423,7 +2427,7 @@ export component AppWindow inherits Window {
     ensure-caret-visible(y, h) => {
         if (!root.source-mode && !root.suppress-caret-scroll && editor-view.height > 1px) {
             if (y + editor-view.content-y < 0px) {
-                editor-view.content-y = min(0px, 0px - root.caret-row-top);
+                editor-view.content-y = min(0px, 0px - y);
             } else if (y + h + editor-view.content-y > editor-view.height) {
                 editor-view.content-y = editor-view.height - y - h;
             }

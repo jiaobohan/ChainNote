@@ -102,6 +102,36 @@ impl StyleSpan {
     }
 }
 
+/// One visual line produced by soft wrapping inside a source row.
+///
+/// `start`/`end` are row-local byte offsets on grapheme boundaries. A source
+/// row always has at least one visual line (an empty row has `0..0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VisualLine {
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Selection geometry on one visual line, relative to the row's content x.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SelectionSegment {
+    pub line: usize,
+    pub x1: f32,
+    pub x2: f32,
+}
+
+/// Caret position inside a source row after soft wrapping.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CaretPosition {
+    pub row: usize,
+    /// Visual line index inside the row.
+    pub line: usize,
+    /// Row-local byte offset.
+    pub local: usize,
+    /// Raw character-cell column inside the visual line (markers included).
+    pub column: f32,
+}
+
 /// A source line ready for rich rendering.
 #[derive(Debug, Clone)]
 pub struct Row {
@@ -121,8 +151,14 @@ pub struct Row {
     pub line_height: f32,
     /// Visual top of the row in the full content coordinate space.
     pub top: f32,
-    /// Visual height of the row.
+    /// Visual height of the row (sum of its visual lines).
     pub height: f32,
+    /// Raw character-cell columns of `text` (Markdown markers included).
+    pub raw_columns: f32,
+    /// Soft-wrapped visual lines. Always non-empty.
+    pub visual_lines: Box<[VisualLine]>,
+    /// Index of the first visual line in the flat `ListView` model.
+    pub visual_start: usize,
     /// Left content offset (padding + quote/list indentation).
     pub content_x: f32,
     /// Whether this row is the underline of a Setext heading.
@@ -138,12 +174,46 @@ impl Row {
 
     /// Visual columns occupied by the row's source text.
     pub fn columns(&self) -> f32 {
-        columns_of(&self.text)
+        self.raw_columns
     }
 
     /// Visual width of the row's source text in pixels.
     pub fn text_width(&self) -> f32 {
         self.columns() * self.char_width()
+    }
+
+    /// Recompute visual lines for a wrap width (`None` disables wrapping).
+    fn apply_wrap(&mut self, wrap_width: Option<f32>, right_padding: f32) {
+        let full_line = || {
+            vec![Range {
+                start: 0,
+                end: self.text.len(),
+            }]
+        };
+        let ranges = match wrap_width {
+            None => full_line(),
+            Some(_)
+                if matches!(self.kind, RowKind::Table | RowKind::Image | RowKind::Rule)
+                    || self.setext_underline =>
+            {
+                full_line()
+            }
+            Some(width) => {
+                let available = width - self.content_x - right_padding;
+                let columns = (available / self.char_width()).max(1.0);
+                let break_words = self.kind != RowKind::CodeBlock;
+                wrap_ranges(&self.text, self.raw_columns, columns, break_words)
+            }
+        };
+        self.visual_lines = ranges
+            .into_iter()
+            .map(|range| VisualLine {
+                start: range.start,
+                end: range.end,
+            })
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        self.height = self.line_height * self.line_count() as f32;
     }
 
     /// Byte offset in the full document for a row-local byte offset.
@@ -169,6 +239,153 @@ impl Row {
     /// Horizontal caret position for a global source offset.
     pub fn x_at_source(&self, offset: usize) -> f32 {
         self.x_at_local(offset.saturating_sub(self.source_start))
+    }
+
+    /// Number of visual lines after soft wrapping.
+    pub fn line_count(&self) -> usize {
+        self.visual_lines.len().max(1)
+    }
+
+    /// Visual line at `index` (clamped to the last line).
+    pub fn visual_line(&self, index: usize) -> VisualLine {
+        let index = index.min(self.line_count().saturating_sub(1));
+        self.visual_lines.get(index).copied().unwrap_or(VisualLine {
+            start: 0,
+            end: self.text.len(),
+        })
+    }
+
+    /// Visual line containing a row-local byte offset.
+    pub fn line_for_local(&self, local: usize) -> usize {
+        let local = local.min(self.text.len());
+        self.visual_lines
+            .partition_point(|line| line.start <= local)
+            .saturating_sub(1)
+            .min(self.line_count().saturating_sub(1))
+    }
+
+    /// Visual top of a line relative to the row top.
+    pub fn line_top(&self, line: usize) -> f32 {
+        line.min(self.line_count().saturating_sub(1)) as f32 * self.line_height
+    }
+
+    /// Raw character-cell column of a row-local offset inside its visual line.
+    pub fn column_in_line(&self, local: usize) -> f32 {
+        let local = local.min(self.text.len());
+        let line = self.visual_line(self.line_for_local(local));
+        columns_up_to(&self.text, local) - columns_up_to(&self.text, line.start)
+    }
+
+    /// Row-local byte offset for a raw column inside one visual line.
+    pub fn local_at_column_in_line(&self, line: usize, column: f32) -> usize {
+        let visual = self.visual_line(line);
+        let text = self.text.get(visual.start..visual.end).unwrap_or_default();
+        visual.start + local_at_column(text, column)
+    }
+
+    /// Horizontal display position inside a visual line for a row-local offset.
+    ///
+    /// Mirrors the Slint span slicing used by the UI: only the spans that
+    /// intersect the visual line are painted, and each painted span is rounded
+    /// to a whole pixel. Hidden Markdown markers are skipped exactly like
+    /// [`Self::x_at_local_visible`].
+    pub fn x_at_local_in_line_visible(
+        &self,
+        local: usize,
+        line: usize,
+        visible_markers: &[Range<usize>],
+    ) -> f32 {
+        let visual = self.visual_line(line);
+        let local = local.clamp(visual.start, visual.end);
+        let mut x = self.content_x;
+        for span in &self.spans {
+            if span.range.end <= visual.start {
+                continue;
+            }
+            if span.range.start >= visual.end {
+                break;
+            }
+            let start = span.range.start.max(visual.start);
+            let end = span.range.end.min(visual.end);
+            if start >= end {
+                continue;
+            }
+            if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
+                continue;
+            }
+            if start >= local {
+                break;
+            }
+            let upto = end.min(local);
+            if upto == end {
+                x += self.span_display_width_range(span, start, end);
+            } else if let Some(text) = self.text.get(start..upto) {
+                x += columns_of(text) * self.char_width();
+            }
+        }
+        x
+    }
+
+    /// Row-local byte offset nearest an x position inside a visual line.
+    pub fn local_at_x_in_line_visible(
+        &self,
+        target_x: f32,
+        line: usize,
+        visible_markers: &[Range<usize>],
+    ) -> usize {
+        let visual = self.visual_line(line);
+        let mut x = self.content_x;
+        for span in &self.spans {
+            if span.range.end <= visual.start {
+                continue;
+            }
+            if span.range.start >= visual.end {
+                break;
+            }
+            let start = span.range.start.max(visual.start);
+            let end = span.range.end.min(visual.end);
+            if start >= end {
+                continue;
+            }
+            if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
+                continue;
+            }
+            let width = self.span_display_width_range(span, start, end);
+            if target_x < x + width {
+                let column = ((target_x - x).max(0.0) / self.char_width()).max(0.0);
+                let text = self.text.get(start..end).unwrap_or_default();
+                return start + local_at_column(text, column);
+            }
+            x += width;
+        }
+        visual.end
+    }
+
+    /// Display position for a row-local offset, ignoring soft wrapping.
+    ///
+    /// Kept for the W1 unwrapped layout and its tests; wrapped callers must use
+    /// [`Self::x_at_local_in_line_visible`].
+    pub fn x_at_local_visible(&self, local: usize, visible_markers: &[Range<usize>]) -> f32 {
+        let local = local.min(self.text.len());
+        let mut x = self.content_x;
+        for span in &self.spans {
+            if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
+                continue;
+            }
+            if span.range.start >= local {
+                break;
+            }
+            let end = span.range.end.min(local);
+            if end <= span.range.start {
+                continue;
+            }
+            if end == span.range.end {
+                x += self.span_display_width(span);
+            } else if let Some(text) = self.text.get(span.range.start..end) {
+                x += columns_of(text) * self.char_width();
+            }
+        }
+        x
     }
 
     /// Whether a row-local byte offset is inside a hidden syntax marker.
@@ -226,36 +443,6 @@ impl Row {
         offset
     }
 
-    /// Horizontal display position for a row-local byte offset.
-    ///
-    /// The UI renders one Slint `Text` per visible style span. Slint's
-    /// preferred width rounds each span to whole pixels, so summing character
-    /// cells directly drifts by a few pixels on mixed CJK/style rows. Sum the
-    /// same rounded span widths here to keep selection/caret geometry attached
-    /// to the painted glyphs.
-    pub fn x_at_local_visible(&self, local: usize, visible_markers: &[Range<usize>]) -> f32 {
-        let local = local.min(self.text.len());
-        let mut x = self.content_x;
-        for span in &self.spans {
-            if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
-                continue;
-            }
-            if span.range.start >= local {
-                break;
-            }
-            let end = span.range.end.min(local);
-            if end <= span.range.start {
-                continue;
-            }
-            if end == span.range.end {
-                x += self.span_display_width(span);
-            } else if let Some(text) = self.text.get(span.range.start..end) {
-                x += columns_of(text) * self.char_width();
-            }
-        }
-        x
-    }
-
     /// Horizontal display position for a global source offset.
     pub fn x_at_source_visible(&self, offset: usize, visible_markers: &[Range<usize>]) -> f32 {
         self.x_at_local_visible(offset.saturating_sub(self.source_start), visible_markers)
@@ -287,7 +474,12 @@ impl Row {
     /// which is slightly wider than the calibrated monospace cell. The result
     /// is rounded to a whole pixel like `Text.preferred-width`.
     fn span_display_width(&self, span: &StyleSpan) -> f32 {
-        let text = self.text.get(span.range.clone()).unwrap_or_default();
+        self.span_display_width_range(span, span.range.start, span.range.end)
+    }
+
+    /// Width of one visible Slint `Text` span slice, rounded to a whole pixel.
+    fn span_display_width_range(&self, _span: &StyleSpan, start: usize, end: usize) -> f32 {
+        let text = self.text.get(start..end).unwrap_or_default();
         let spaces = text.chars().filter(|character| *character == ' ').count();
         let columns = columns_of(text) + spaces as f32 / 28.0;
         (columns * self.char_width()).round()
@@ -319,20 +511,25 @@ impl Row {
 pub struct WysiwygLayout {
     pub rows: Vec<Row>,
     pub total_height: f32,
+    /// Natural content width when wrapping is disabled (W1 behaviour).
     pub content_width: f32,
+    /// Active wrap width; `None` means one visual line per source row.
+    wrap_width: Option<f32>,
+    /// Right padding in pixels (scaled from `PADDING_X`).
+    right_padding: f32,
     source_len: usize,
 }
 
 impl WysiwygLayout {
     /// Build the layout from the Markdown source and its parsed preview model.
     pub fn build(source: &str, doc: &MarkdownDoc) -> Self {
-        Self::build_with_font(source, doc, 1.0, CHAR_WIDTH_RATIO)
+        Self::build_with_font_wrap(source, doc, 1.0, CHAR_WIDTH_RATIO, None)
     }
 
     /// Owned-document variant of [`Self::build`] that releases the parsed
     /// document before materializing rows.
     pub fn build_owned(source: &str, doc: MarkdownDoc) -> Self {
-        Self::build_owned_with_font(source, doc, 1.0, CHAR_WIDTH_RATIO)
+        Self::build_owned_with_font_wrap(source, doc, 1.0, CHAR_WIDTH_RATIO, None)
     }
 
     /// Build with a font scale and measured monospace advance ratio.
@@ -347,6 +544,21 @@ impl WysiwygLayout {
         font_scale: f32,
         char_width_ratio: f32,
     ) -> Self {
+        Self::build_with_font_wrap(source, doc, font_scale, char_width_ratio, None)
+    }
+
+    /// Build with soft wrapping at `wrap_width` (editor viewport width).
+    ///
+    /// `None` preserves the W1 single-line layout. Visual line ranges are
+    /// computed from the raw source columns (Markdown markers included) so
+    /// caret-driven marker visibility never reflows the text.
+    pub fn build_with_font_wrap(
+        source: &str,
+        doc: &MarkdownDoc,
+        font_scale: f32,
+        char_width_ratio: f32,
+        wrap_width: Option<f32>,
+    ) -> Self {
         let (block_spans, inline_runs) = layout_parts(doc);
         Self::from_parts(
             source,
@@ -354,6 +566,7 @@ impl WysiwygLayout {
             inline_runs,
             font_scale,
             char_width_ratio,
+            wrap_width,
         )
     }
 
@@ -370,6 +583,17 @@ impl WysiwygLayout {
         font_scale: f32,
         char_width_ratio: f32,
     ) -> Self {
+        Self::build_owned_with_font_wrap(source, doc, font_scale, char_width_ratio, None)
+    }
+
+    /// Owned-document variant of [`Self::build_with_font_wrap`].
+    pub fn build_owned_with_font_wrap(
+        source: &str,
+        doc: MarkdownDoc,
+        font_scale: f32,
+        char_width_ratio: f32,
+        wrap_width: Option<f32>,
+    ) -> Self {
         let (block_spans, inline_runs) = layout_parts(&doc);
         drop(doc);
         Self::from_parts(
@@ -378,6 +602,7 @@ impl WysiwygLayout {
             inline_runs,
             font_scale,
             char_width_ratio,
+            wrap_width,
         )
     }
 
@@ -387,6 +612,7 @@ impl WysiwygLayout {
         inline_runs: Vec<LayoutInline>,
         font_scale: f32,
         char_width_ratio: f32,
+        wrap_width: Option<f32>,
     ) -> Self {
         let font_scale = if font_scale.is_finite() && font_scale > 0.0 {
             font_scale
@@ -405,8 +631,11 @@ impl WysiwygLayout {
         let mut active: Vec<usize> = Vec::new();
         let mut span_cursor = 0usize;
         let mut top = 0.0f32;
+        let mut visual_start = 0usize;
         let mut content_width = PADDING_X * 2.0 * font_scale;
         let mut previous: Option<BlockSpan> = None;
+        let wrap_width = wrap_width.filter(|width| width.is_finite() && *width > 1.0);
+        let right_padding = PADDING_X * font_scale;
 
         for line in 1..=line_starts.len() {
             let start = line_starts[line - 1];
@@ -463,8 +692,8 @@ impl WysiwygLayout {
             let setext_underline =
                 matches!(kind, RowKind::Heading(_)) && is_setext_underline(&text);
             let spans = style_line(&text, kind, context.readonly, start, &inline_runs);
-            let height = line_height;
-            let row = Row {
+            let raw_columns = columns_of(&text);
+            let mut row = Row {
                 source_start: start,
                 source_end: end,
                 text,
@@ -480,14 +709,18 @@ impl WysiwygLayout {
                 char_width: font_size * char_width_ratio,
                 line_height,
                 top,
-                height,
+                height: line_height,
+                raw_columns,
+                visual_lines: Box::new([VisualLine { start: 0, end: 0 }]),
+                visual_start,
                 content_x,
                 setext_underline,
                 spans,
             };
-            content_width =
-                content_width.max(row.content_x + row.text_width() + PADDING_X * font_scale);
-            top += height;
+            row.apply_wrap(wrap_width, right_padding);
+            content_width = content_width.max(row.content_x + row.text_width() + right_padding);
+            top += row.height;
+            visual_start += row.line_count();
             rows.push(row);
         }
 
@@ -495,8 +728,75 @@ impl WysiwygLayout {
             rows,
             total_height: top,
             content_width,
+            wrap_width,
+            right_padding,
             source_len: source.len(),
         }
+    }
+
+    /// Active wrap width, if soft wrapping is enabled.
+    pub fn wrap_width(&self) -> Option<f32> {
+        self.wrap_width
+    }
+
+    /// Recompute soft wrapping for a new viewport width without re-parsing the
+    /// Markdown document. Returns `true` when geometry changed.
+    pub fn rewrap(&mut self, wrap_width: Option<f32>) -> bool {
+        let wrap_width = wrap_width.filter(|width| width.is_finite() && *width > 1.0);
+        let changed = match (self.wrap_width, wrap_width) {
+            (None, None) => false,
+            (Some(a), Some(b)) => (a - b).abs() > 0.5,
+            _ => true,
+        };
+        if !changed {
+            return false;
+        }
+        self.wrap_width = wrap_width;
+        let mut top = 0.0f32;
+        let mut visual_start = 0usize;
+        for row in &mut self.rows {
+            row.apply_wrap(wrap_width, self.right_padding);
+            row.top = top;
+            row.visual_start = visual_start;
+            top += row.height;
+            visual_start += row.line_count();
+        }
+        self.total_height = top;
+        true
+    }
+
+    /// Total number of visual lines (the flat `ListView` model length).
+    pub fn visual_line_count(&self) -> usize {
+        self.rows
+            .last()
+            .map_or(0, |row| row.visual_start + row.line_count())
+    }
+
+    /// First flat visual index for a source row.
+    pub fn visual_for_row(&self, row: usize) -> usize {
+        self.rows.get(row).map_or(0, |row| row.visual_start)
+    }
+
+    /// Source row and line index for a flat visual index.
+    pub fn row_for_visual(&self, visual: usize) -> Option<(usize, usize)> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        let visual = visual.min(self.visual_line_count().saturating_sub(1));
+        let row = self
+            .rows
+            .partition_point(|row| row.visual_start <= visual)
+            .saturating_sub(1)
+            .min(self.rows.len() - 1);
+        Some((row, visual - self.rows[row].visual_start))
+    }
+
+    /// Flat visual index for a source byte offset.
+    pub fn visual_for_offset(&self, offset: usize) -> usize {
+        let row = self.row_for_offset(offset);
+        let info = &self.rows[row];
+        let local = offset.clamp(info.source_start, info.source_end) - info.source_start;
+        info.visual_start + info.line_for_local(local)
     }
 
     /// Number of rendered source lines.
@@ -524,14 +824,38 @@ impl WysiwygLayout {
         (row, self.rows[row].column_at_local(local))
     }
 
-    /// Source byte offset for a row and visual column.
+    /// Source byte offset for a row and raw column (first visual line).
     pub fn offset_for_row_col(&self, row: usize, column: f32) -> usize {
         let row = row.min(self.rows.len().saturating_sub(1));
         let local = self.rows[row].local_at_column(column);
         self.rows[row].source_offset(local)
     }
 
-    /// Source byte offset for a row-local x coordinate.
+    /// Source byte offset for a column inside one visual line.
+    pub fn offset_for_line_col(&self, row: usize, line: usize, column: f32) -> usize {
+        let Some(info) = self.rows.get(row) else {
+            return 0;
+        };
+        let local = info.local_at_column_in_line(line, column);
+        info.source_offset(local)
+    }
+
+    /// Source byte offset for an x coordinate inside one visual line.
+    pub fn offset_for_line_visible_x(
+        &self,
+        row: usize,
+        line: usize,
+        x: f32,
+        visible_markers: &[Range<usize>],
+    ) -> usize {
+        let Some(info) = self.rows.get(row) else {
+            return 0;
+        };
+        let local = info.local_at_x_in_line_visible(x, line, visible_markers);
+        info.source_offset(local)
+    }
+
+    /// Source byte offset for a row-local x coordinate (first visual line).
     pub fn offset_for_row_x(&self, row: usize, x: f32) -> usize {
         let row = row.min(self.rows.len().saturating_sub(1));
         let info = &self.rows[row];
@@ -543,17 +867,43 @@ impl WysiwygLayout {
         info.source_offset(info.local_at_column(column))
     }
 
+    /// Caret row, visual line, local offset and in-line column for an offset.
+    pub fn caret_position(&self, offset: usize) -> Option<CaretPosition> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        let row = self.row_for_offset(offset);
+        let info = &self.rows[row];
+        let local = offset.clamp(info.source_start, info.source_end) - info.source_start;
+        let line = info.line_for_local(local);
+        Some(CaretPosition {
+            row,
+            line,
+            local,
+            column: info.column_in_line(local),
+        })
+    }
+
     /// Caret geometry for a source byte offset.
     pub fn caret(&self, offset: usize) -> Caret {
-        let (row, column) = self.row_col_for_offset(offset);
-        let info = &self.rows[row];
+        let position = self.caret_position(offset).unwrap_or(CaretPosition {
+            row: 0,
+            line: 0,
+            local: 0,
+            column: 0.0,
+        });
+        let info = &self.rows[position.row];
         let caret_height = info.font_size * 1.2;
         Caret {
-            row,
-            x: info.content_x + column * info.char_width(),
-            y: info.top + (info.height - caret_height) * 0.5,
+            row: position.row,
+            line: position.line,
+            visual: info.visual_start + position.line,
+            x: info.content_x + position.column * info.char_width(),
+            y: info.top
+                + position.line as f32 * info.line_height
+                + (info.line_height - caret_height) * 0.5,
             height: caret_height,
-            column,
+            column: position.column,
         }
     }
 
@@ -566,7 +916,15 @@ impl WysiwygLayout {
             .rows
             .partition_point(|info| info.top + info.height <= y)
             .min(self.rows.len() - 1);
-        self.offset_for_row_x(row, x)
+        let info = &self.rows[row];
+        let line = if info.line_height <= f32::EPSILON {
+            0
+        } else {
+            (((y - info.top).max(0.0) / info.line_height).floor() as usize)
+                .min(info.line_count().saturating_sub(1))
+        };
+        let local = info.local_at_column_in_line(line, (x - info.content_x) / info.char_width());
+        info.source_offset(local)
     }
 
     /// Selection highlight geometry for one row, relative to the content area.
@@ -618,6 +976,53 @@ impl WysiwygLayout {
         let x1 = info.x_at_source_visible(start, visible_markers);
         let x2 = info.x_at_source_visible(end, visible_markers);
         (x2 > x1).then_some((x1, x2))
+    }
+
+    /// Selection segments on each visual line of a source row.
+    pub fn selection_segments_for_row_visible(
+        &self,
+        row: usize,
+        selection: &Range<usize>,
+        visible_markers: &[Range<usize>],
+    ) -> Vec<SelectionSegment> {
+        let Some(info) = self.rows.get(row) else {
+            return Vec::new();
+        };
+        if selection.is_empty() {
+            return Vec::new();
+        }
+        let start = selection.start.max(info.source_start);
+        let end = selection.end.min(info.source_end);
+        if start >= end {
+            return Vec::new();
+        }
+        let mut segments = Vec::new();
+        for (line, visual) in info.visual_lines.iter().enumerate() {
+            let line_start = start.max(visual.start);
+            let line_end = end.min(visual.end);
+            if line_start >= line_end {
+                continue;
+            }
+            let x1 = info.x_at_local_in_line_visible(line_start, line, visible_markers);
+            let x2 = info.x_at_local_in_line_visible(line_end, line, visible_markers);
+            if x2 > x1 {
+                segments.push(SelectionSegment { line, x1, x2 });
+            }
+        }
+        segments
+    }
+
+    /// Inclusive visual-line range touched by a selection.
+    pub fn selection_visual_range(
+        &self,
+        selection: &Range<usize>,
+    ) -> Option<RangeInclusive<usize>> {
+        if selection.is_empty() || self.rows.is_empty() {
+            return None;
+        }
+        let first = self.visual_for_offset(selection.start);
+        let last = self.visual_for_offset(selection.end.saturating_sub(1));
+        Some(first..=last.max(first))
     }
 
     /// Inclusive row range touched by a selection (used to update only those
@@ -672,12 +1077,30 @@ impl WysiwygLayout {
             CaretMotion::WordLeft => word_left(source, offset),
             CaretMotion::WordRight => word_right(source, offset),
             CaretMotion::Up => {
-                let (row, column) = self.row_col_for_offset(offset);
-                self.offset_for_row_col(row.saturating_sub(1), column)
+                let Some(position) = self.caret_position(offset) else {
+                    return offset;
+                };
+                if position.line > 0 {
+                    self.offset_for_line_col(position.row, position.line - 1, position.column)
+                } else if position.row > 0 {
+                    let previous = position.row - 1;
+                    let line = self.rows[previous].line_count().saturating_sub(1);
+                    self.offset_for_line_col(previous, line, position.column)
+                } else {
+                    offset
+                }
             }
             CaretMotion::Down => {
-                let (row, column) = self.row_col_for_offset(offset);
-                self.offset_for_row_col((row + 1).min(self.rows.len().saturating_sub(1)), column)
+                let Some(position) = self.caret_position(offset) else {
+                    return offset;
+                };
+                if position.line + 1 < self.rows[position.row].line_count() {
+                    self.offset_for_line_col(position.row, position.line + 1, position.column)
+                } else if position.row + 1 < self.rows.len() {
+                    self.offset_for_line_col(position.row + 1, 0, position.column)
+                } else {
+                    offset
+                }
             }
             CaretMotion::LineStart => {
                 let (row, _) = self.row_col_for_offset(offset);
@@ -735,12 +1158,108 @@ impl WysiwygLayout {
         }
         anchor
     }
+
+    /// Visual line at a content-space y coordinate.
+    ///
+    /// `content-y` uses the real row heights (headings/code/wrapped lines), so
+    /// scroll anchoring can map a viewport top to an exact source line without
+    /// the `ListView` average-height approximation.
+    pub fn visual_at_content_y(&self, y: f32) -> Option<(usize, usize)> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        let y = if y.is_finite() { y.max(0.0) } else { 0.0 };
+        let row = self
+            .rows
+            .partition_point(|row| row.top + row.height <= y)
+            .min(self.rows.len() - 1);
+        let info = &self.rows[row];
+        let line = if info.line_height > f32::EPSILON {
+            (((y - info.top).max(0.0) / info.line_height).floor() as usize)
+                .min(info.line_count().saturating_sub(1))
+        } else {
+            0
+        };
+        Some((row, line))
+    }
+
+    /// Content-space top of one visual line.
+    pub fn visual_top(&self, row: usize, line: usize) -> f32 {
+        self.rows.get(row).map_or(0.0, |info| {
+            info.top + info.line_height * line.min(info.line_count().saturating_sub(1)) as f32
+        })
+    }
+
+    /// Visual line under a drag offset measured from `visual`'s top.
+    ///
+    /// Mouse drag events are delivered to the row where the press started, so
+    /// the bridge converts the pointer's y offset in content space to the
+    /// visual line currently under the pointer. Heights are the per-visual-line
+    /// `line_height` of each source row.
+    pub fn visual_for_drag(&self, visual: usize, y: f32) -> usize {
+        let count = self.visual_line_count();
+        if count == 0 {
+            return 0;
+        }
+        let height = |visual: usize| {
+            self.row_for_visual(visual)
+                .map_or(1.0, |(row, _)| self.rows[row].line_height.max(1.0))
+        };
+        let mut visual = visual.min(count - 1);
+        if y >= 0.0 {
+            let mut remaining = y;
+            loop {
+                let line_height = height(visual);
+                if remaining < line_height || visual + 1 >= count {
+                    break;
+                }
+                remaining -= line_height;
+                visual += 1;
+            }
+        } else {
+            let mut remaining = -y;
+            while remaining > 0.0 && visual > 0 {
+                visual -= 1;
+                if remaining <= height(visual) {
+                    break;
+                }
+                remaining -= height(visual);
+            }
+        }
+        visual
+    }
+
+    /// First flat visual line that should sit at the viewport top when
+    /// `visual` is requested with at most `context` pixels of preceding lines.
+    pub fn anchor_visual_for_context(&self, visual: usize, context: f32) -> usize {
+        if self.rows.is_empty() {
+            return 0;
+        }
+        let visual = visual.min(self.visual_line_count().saturating_sub(1));
+        let mut anchor = visual;
+        let mut above = 0.0;
+        while anchor > 0 {
+            let height = self
+                .row_for_visual(anchor - 1)
+                .map_or(0.0, |(row, _)| self.rows[row].line_height);
+            if above + height > context {
+                break;
+            }
+            above += height;
+            anchor -= 1;
+        }
+        anchor
+    }
 }
 
 /// Caret geometry in content coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Caret {
     pub row: usize,
+    /// Visual line index inside the source row.
+    pub line: usize,
+    /// Flat visual line index (the Slint `ListView` row).
+    pub visual: usize,
     pub x: f32,
     pub y: f32,
     pub height: f32,
@@ -2341,6 +2860,71 @@ fn marker_span(range: Range<usize>) -> StyleSpan {
     }
 }
 
+/// Split a source line into visual line byte ranges.
+///
+/// The width is measured in raw character cells with Markdown markers
+/// included. Wrapping therefore stays stable when the caret reveals markers on
+/// the active line; the only visible cost is trailing space on lines that
+/// contain hidden markers.
+fn wrap_ranges(text: &str, columns: f32, max_columns: f32, break_words: bool) -> Vec<Range<usize>> {
+    let max_columns = max_columns.max(1.0);
+    if text.is_empty() {
+        return vec![Range { start: 0, end: 0 }];
+    }
+    if columns <= max_columns + 0.01 {
+        return vec![Range {
+            start: 0,
+            end: text.len(),
+        }];
+    }
+
+    let mut ranges = Vec::new();
+    let mut line_start = 0usize;
+    let mut line_columns = 0.0f32;
+    // (byte position, columns from line start to that position)
+    let mut last_break: Option<(usize, f32)> = None;
+
+    for (start, grapheme) in text.grapheme_indices(true) {
+        let width = grapheme_columns(grapheme);
+        if start > line_start && line_columns + width > max_columns + 0.01 {
+            let (break_at, break_columns) =
+                match last_break.filter(|(position, _)| *position > line_start) {
+                    Some((position, columns)) if break_words => (position, columns),
+                    _ => (start, line_columns),
+                };
+            ranges.push(line_start..break_at);
+            line_start = break_at;
+            line_columns = (line_columns - break_columns).max(0.0);
+            last_break = None;
+        }
+
+        if break_words && start > line_start {
+            let wide = grapheme
+                .chars()
+                .any(|character| character_cells(character) > 1.0);
+            let previous_is_space = text[line_start..start]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace);
+            if wide || previous_is_space {
+                last_break = Some((start, line_columns));
+            }
+        }
+
+        line_columns += width;
+        if break_words && grapheme.chars().all(char::is_whitespace) {
+            last_break = Some((start + grapheme.len(), line_columns));
+        }
+    }
+
+    ranges.push(line_start..text.len());
+    ranges
+}
+
+fn grapheme_columns(grapheme: &str) -> f32 {
+    grapheme.chars().map(character_cells).sum()
+}
+
 fn columns_of(text: &str) -> f32 {
     text.chars().map(character_cells).sum()
 }
@@ -3075,5 +3659,246 @@ Sub
         let inserted = indent_selection("abc", 1..1, false).unwrap();
         assert_eq!(inserted.replacement, "    ");
         assert_eq!(inserted.cursor_after, 5);
+    }
+
+    fn wrapped(source: &str, width: f32) -> WysiwygLayout {
+        WysiwygLayout::build_with_font_wrap(
+            source,
+            &markdown::parse(source),
+            1.0,
+            CHAR_WIDTH_RATIO,
+            Some(width),
+        )
+    }
+
+    /// Width in pixels that fits `columns` raw character cells after padding.
+    fn width_for_columns(columns: f32) -> f32 {
+        PADDING_X * 2.0 + columns * 14.0 * CHAR_WIDTH_RATIO
+    }
+
+    #[test]
+    fn soft_wrap_covers_every_byte_without_empty_lines() {
+        let source = "one two three four five six seven eight nine";
+        let layout = wrapped(source, width_for_columns(10.0));
+        let row = &layout.rows[0];
+        assert!(
+            row.line_count() > 1,
+            "expected wrapping: {:?}",
+            row.visual_lines
+        );
+        assert_eq!(row.visual_lines[0].start, 0);
+        assert_eq!(row.visual_lines.last().unwrap().end, source.len());
+        for pair in row.visual_lines.windows(2) {
+            assert_eq!(pair[0].end, pair[1].start);
+            assert!(pair[0].start < pair[0].end);
+        }
+        assert!(row.visual_lines.iter().all(|line| line.start < line.end));
+        assert!((row.height - row.line_height * row.line_count() as f32).abs() < 0.01);
+    }
+
+    #[test]
+    fn soft_wrap_prefers_word_boundaries_and_breaks_long_words() {
+        let source = "alpha beta gamma delta";
+        let layout = wrapped(source, width_for_columns(12.0));
+        let row = &layout.rows[0];
+        assert!(row.line_count() > 1);
+        for line in row.visual_lines.iter().skip(1) {
+            assert!(
+                !row.text[line.start..].starts_with(' '),
+                "line starts with space"
+            );
+        }
+
+        let long = "abcdefghijklmnopqrstuvwxyz";
+        let layout = wrapped(long, width_for_columns(5.0));
+        let row = &layout.rows[0];
+        assert!(row.line_count() >= 5);
+        assert_eq!(row.visual_lines.last().unwrap().end, long.len());
+    }
+
+    #[test]
+    fn soft_wrap_breaks_cjk_without_splitting_graphemes() {
+        let source = "中文换行测试内容继续延伸";
+        let layout = wrapped(source, width_for_columns(6.0));
+        let row = &layout.rows[0];
+        assert!(row.line_count() > 1);
+        for line in row.visual_lines.iter() {
+            assert!(source.is_char_boundary(line.start));
+            assert!(source.is_char_boundary(line.end));
+        }
+    }
+
+    #[test]
+    fn soft_wrap_code_breaks_anywhere_but_tables_do_not_wrap() {
+        let code = "```\nlet value = some_really_long_identifier_name;\n```";
+        let layout = wrapped(code, width_for_columns(8.0));
+        let code_row = layout
+            .rows
+            .iter()
+            .find(|row| row.text.contains("some_really"))
+            .expect("code row");
+        assert!(code_row.line_count() > 1);
+
+        let table = "| a | b |\n| - | - |\n| 1 | 2 |";
+        let layout = wrapped(table, width_for_columns(4.0));
+        assert!(
+            layout
+                .rows
+                .iter()
+                .filter(|row| row.kind == RowKind::Table)
+                .all(|row| row.line_count() == 1)
+        );
+    }
+
+    #[test]
+    fn wrapped_caret_and_hit_test_round_trip() {
+        let source = "one two three four five six";
+        let layout = wrapped(source, width_for_columns(10.0));
+        for (offset, _) in source.char_indices() {
+            let position = layout.caret_position(offset).unwrap();
+            let info = &layout.rows[position.row];
+            let visual = info.visual_line(position.line);
+            let local = offset - info.source_start;
+            assert!(local >= visual.start && local <= visual.end);
+            let visible: Vec<Range<usize>> = Vec::new();
+            let x = info.x_at_local_in_line_visible(local, position.line, &visible);
+            let hit = layout.offset_for_line_visible_x(position.row, position.line, x, &visible);
+            assert_eq!(hit, offset, "offset {offset}");
+        }
+    }
+
+    #[test]
+    fn up_and_down_cross_visual_lines_and_home_end_stay_logical() {
+        let source = "one two three four five six seven eight";
+        let layout = wrapped(source, width_for_columns(10.0));
+        let row = &layout.rows[0];
+        assert!(row.line_count() > 2);
+        let first = 0;
+        let second = row.visual_lines[1].start;
+        let third = row.visual_lines[2].start;
+        assert_eq!(layout.move_caret(source, first, CaretMotion::Down), second);
+        assert_eq!(layout.move_caret(source, second, CaretMotion::Down), third);
+        assert_eq!(layout.move_caret(source, third, CaretMotion::Up), second);
+        assert_eq!(layout.move_caret(source, third, CaretMotion::LineStart), 0);
+        assert_eq!(
+            layout.move_caret(source, first, CaretMotion::LineEnd),
+            source.len()
+        );
+    }
+
+    #[test]
+    fn selection_geometry_is_split_per_visual_line() {
+        let source = "one two three four five six seven";
+        let layout = wrapped(source, width_for_columns(10.0));
+        let row = &layout.rows[0];
+        assert!(row.line_count() > 2);
+        let segments = layout.selection_segments_for_row_visible(0, &(0..source.len()), &[]);
+        assert_eq!(segments.len(), row.line_count());
+        for segment in &segments {
+            assert!(segment.x2 > segment.x1);
+            assert!(segment.line < row.line_count());
+        }
+        assert_eq!(
+            layout.selection_visual_range(&(0..source.len())),
+            Some(0..=row.line_count() - 1)
+        );
+    }
+
+    #[test]
+    fn content_y_anchor_maps_to_visual_lines_and_survives_rewrap() {
+        let source = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen";
+        let mut layout = wrapped(source, width_for_columns(10.0));
+        let count = layout.visual_line_count();
+        assert!(count >= 3);
+        for (row, info) in layout.rows.iter().enumerate() {
+            for line in 0..info.line_count() {
+                let visual = info.visual_start + line;
+                let top = layout.visual_top(row, line);
+                let y = top + info.line_height * 0.5;
+                assert_eq!(
+                    layout.visual_at_content_y(y),
+                    Some((row, line)),
+                    "visual {visual}"
+                );
+            }
+        }
+
+        // Capture the source line at a mid-document viewport top, rewrap, and
+        // map the same source offset back to a new visual line.
+        let top = layout.total_height * 0.5;
+        let (row, line) = layout.visual_at_content_y(top).unwrap();
+        let info = &layout.rows[row];
+        let visual_line = info.visual_line(line);
+        let within = top - layout.visual_top(row, line);
+        assert!(within >= 0.0 && within <= info.line_height);
+
+        assert!(layout.rewrap(Some(width_for_columns(7.0))));
+        let info = &layout.rows[row];
+        let new_line = info.line_for_local(visual_line.start.min(info.text.len()));
+        let target = layout.visual_top(row, new_line) + within.min(info.line_height);
+        assert!(target.is_finite() && target >= 0.0);
+        let (hit_row, _) = layout.visual_at_content_y(target + 0.1).unwrap();
+        assert_eq!(hit_row, row);
+    }
+
+    #[test]
+    fn drag_offsets_cross_visual_lines_in_both_directions() {
+        let source = "one two three four five six seven eight nine ten eleven twelve";
+        let layout = wrapped(source, width_for_columns(10.0));
+        let row = &layout.rows[0];
+        assert!(row.line_count() >= 3);
+        assert_eq!(layout.visual_for_drag(0, 0.0), 0);
+        assert_eq!(layout.visual_for_drag(0, row.line_height * 1.5), 1);
+        assert_eq!(layout.visual_for_drag(0, row.line_height * 2.5), 2);
+        assert_eq!(layout.visual_for_drag(2, -1.0), 1);
+        assert_eq!(
+            layout.visual_for_drag(0, layout.total_height + 100.0),
+            layout.visual_line_count() - 1
+        );
+    }
+
+    #[test]
+    fn wrap_boundaries_are_stable_when_markers_are_revealed() {
+        let source = "# 标题 **粗体** 后续文本继续延伸";
+        let layout = wrapped(source, width_for_columns(12.0));
+        let row = &layout.rows[0];
+        let before = row.visual_lines.to_vec();
+        let caret = source.find('后').unwrap() - row.source_start;
+        let visible = visible_markers_for_caret(row, caret);
+        assert!(!visible.is_empty());
+        for line in 0..row.line_count() {
+            let _ = row.x_at_local_in_line_visible(caret, line, &visible);
+        }
+        assert_eq!(row.visual_lines.to_vec(), before);
+    }
+
+    #[test]
+    fn rewrap_updates_geometry_without_reparsing_and_is_reversible() {
+        let source = "one two three four five six seven eight nine ten";
+        let mut layout = layout(source);
+        let unwrapped_height = layout.total_height;
+        assert_eq!(layout.rows[0].line_count(), 1);
+        assert!(layout.rewrap(Some(width_for_columns(10.0))));
+        assert!(layout.rows[0].line_count() > 1);
+        assert!(layout.total_height > unwrapped_height);
+        assert_eq!(layout.visual_line_count(), layout.rows[0].line_count());
+        assert!(!layout.rewrap(Some(width_for_columns(10.0))));
+        assert!(layout.rewrap(None));
+        assert_eq!(layout.rows[0].line_count(), 1);
+        assert!((layout.total_height - unwrapped_height).abs() < 0.01);
+        assert_eq!(layout.visual_line_count(), layout.row_count());
+    }
+
+    #[test]
+    fn visual_index_maps_back_to_source_rows() {
+        let source = "one two three four five\n\nshort\n";
+        let layout = wrapped(source, width_for_columns(9.0));
+        for (row, info) in layout.rows.iter().enumerate() {
+            for line in 0..info.line_count() {
+                let visual = info.visual_start + line;
+                assert_eq!(layout.row_for_visual(visual), Some((row, line)));
+                assert_eq!(layout.visual_for_row(row), info.visual_start);
+            }
+        }
     }
 }

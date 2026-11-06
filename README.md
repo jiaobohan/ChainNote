@@ -36,6 +36,9 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   命令行多文件打开；Windows 冒烟含强杀恢复且原文件未被自动覆盖。证据见
   `doc/evidence/M8/`。
 - **M6 源码语法高亮**：已取消，保留 G5 验证记录。
+- **W2 Wysiwyg 软换行（实现完成，待真实 IME 复核）**：按编辑区宽度软换行，
+  光标/选区/IME/大纲仍按源字节定位；关闭自动换行恢复单行横向滚动；证据见
+  `doc/evidence/W2/`。
 - **M8.5 UI 打磨与鼠标光标（已完成）**：新增 `ui/theme.slint`/`ui/controls.slint`，
   统一颜色/字体/间距/控件高度与 hover/pressed/focus/disabled 状态；落实鼠标光标矩阵
   （I-beam、Pointer、Grab/Grabbing、ColResize、默认箭头），补充标签拖拽重排；
@@ -145,7 +148,7 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 
 - 主题：浅色 / 深色 / 跟随系统（使用 Slint 平台调色板；无法检测时退化为浅色）；
 - 编辑器字体与字号（10–32，默认 Cascadia Mono 14）；字体族建议使用等宽字体；
-- 自动换行：影响 Source 模式；Wysiwyg 使用单行富文本布局，不参与软换行；
+- 自动换行：影响 Source 与 Wysiwyg；Wysiwyg 按编辑区宽度软换行，关闭后长行横向滚动；
 - 恢复上次会话：关闭后启动只打开一个新文档，不删除已有会话文件；
 - 崩溃草稿恢复：关闭后不再写入或提示恢复快照；
 - 最近文件上限（1–50）通过配置文件 `recent.max` 调整。
@@ -154,7 +157,8 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 编辑。恢复/会话/设置文件均为本地文件，应用不发送遥测或自动网络请求；崩溃时会在
 数据目录写入 `panic.log`（只包含 panic 位置和消息，不记录正文）。
 
-**已知限制**：Wysiwyg 的软换行尚未实现；非等宽字体的光标/选择对齐不保证；
+**已知限制**：软换行按等宽字符格计算，非等宽字体和 CJK 回退字形仍是近似；窗口宽度
+变化后会按视口顶部的源行/像素锚点恢复滚动位置，极端情况下可能有一行以内的偏差；
 10 MB WYSIWYG 目标以进程工作集为准，测量口径见 `doc/verification.md` 7.1。
 
 ## 测试与质量门禁
@@ -235,7 +239,8 @@ doc/                      路标、验收规范、ADR 与证据
 - 非 UTF-8 路径以 `PathBuf`/`OsStr` 传递，UI 展示可能 lossy（M3）。
 - v0.1 不保证符号链接的特殊保存语义。
 - 外部文件修改监视、编码选择器和撤销历史不在 M1 范围内（M4/M9）。
-- Wysiwyg 暂不支持软换行；自动换行设置只影响 Source 模式。
+- 自动换行同时影响 Source 与 Wysiwyg；Wysiwyg 关闭时恢复单行横向滚动。
+- 窗口宽度变化后的 Wysiwyg 重新换行会按视口顶部锚点恢复位置；极端情况下可能有一行以内的偏差。
 - 字体族按等宽字体设计；非等宽字体、CJK 回退字形的光标对齐不保证。
 - M9 的 Windows/macOS/Linux 打包、签名与三平台干净环境验收按 2026-11-06 范围变更暂缓。
 

@@ -7,7 +7,7 @@ use chainnote::app::editor_controller::{EditorController, ViewMode};
 use chainnote::app::settings::{self, MAX_FONT_SIZE, MAX_RECENT_MAX, MIN_FONT_SIZE};
 use chainnote::core::document::Document;
 use chainnote::core::markdown;
-use chainnote::core::wysiwyg::WysiwygLayout;
+use chainnote::core::wysiwyg::{CHAR_WIDTH_RATIO, WysiwygLayout};
 use proptest::prelude::*;
 
 fn plain_controller(text: &str) -> EditorController {
@@ -120,6 +120,60 @@ proptest! {
             let hit = layout.hit_test(caret.x, caret.y);
             prop_assert!(hit <= source.len());
             prop_assert!(source.is_char_boundary(hit));
+        }
+    }
+
+    #[test]
+    fn wrapped_layout_keeps_visual_lines_and_carets_valid(
+        source in ".{0,240}",
+        width in 60u16..1400,
+    ) {
+        let doc = markdown::parse(&source);
+        let layout = WysiwygLayout::build_with_font_wrap(
+            &source,
+            &doc,
+            1.0,
+            CHAR_WIDTH_RATIO,
+            Some(width as f32),
+        );
+        prop_assert_eq!(layout.row_count(), source.split('\n').count());
+        prop_assert_eq!(
+            layout.visual_line_count(),
+            layout.rows.iter().map(|row| row.line_count()).sum::<usize>()
+        );
+        for row in &layout.rows {
+            prop_assert!(!row.visual_lines.is_empty());
+            prop_assert_eq!(row.visual_lines[0].start, 0);
+            prop_assert_eq!(row.visual_lines.last().unwrap().end, row.text.len());
+            prop_assert!((row.height - row.line_height * row.line_count() as f32).abs() < 0.01);
+            for line in row.visual_lines.iter() {
+                prop_assert!(line.start <= line.end);
+                prop_assert!(source.is_char_boundary(row.source_start + line.start));
+                prop_assert!(source.is_char_boundary(row.source_start + line.end));
+                if !row.text.is_empty() {
+                    prop_assert!(line.start < line.end);
+                }
+            }
+            for pair in row.visual_lines.windows(2) {
+                prop_assert_eq!(pair[0].end, pair[1].start);
+            }
+        }
+        for (offset, _) in source.char_indices().chain(std::iter::once((source.len(), ' '))) {
+            let position = layout.caret_position(offset).unwrap();
+            let row = &layout.rows[position.row];
+            let line = row.visual_line(position.line);
+            let local = offset - row.source_start;
+            prop_assert!(local >= line.start && local <= line.end);
+            prop_assert!(position.column.is_finite() && position.column >= 0.0);
+            let x = row.x_at_local_in_line_visible(local, position.line, &[]);
+            prop_assert!(x.is_finite() && x >= 0.0);
+            let hit = layout.offset_for_line_visible_x(position.row, position.line, x, &[]);
+            // Zero-width graphemes (variation selectors, ZWJ) make the exact
+            // offset ambiguous at the same x; require a valid boundary inside
+            // the same visual line instead of byte equality.
+            prop_assert!(source.is_char_boundary(hit));
+            prop_assert!(hit >= row.source_start + line.start);
+            prop_assert!(hit <= row.source_start + line.end);
         }
     }
 

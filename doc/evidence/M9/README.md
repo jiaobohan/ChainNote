@@ -13,7 +13,7 @@
 | 设置文件 | `config.json` 版本化、原子写、损坏/未来版本回退、非法值回退并提示 |
 | 设置界面 | 工具栏“设置”与 `Primary+,`；主题、字体/字号、自动换行、会话/恢复开关 |
 | 主题 | 浅色/深色；跟随系统使用 Slint `Palette.color-scheme`（无法检测时浅色） |
-| 字体/字号 | 10–32；Source 与 Wysiwyg 同步缩放；Source 自动换行 |
+| 字体/字号 | 10–32；Source 与 Wysiwyg 同步缩放；M9 时只有 Source 自动换行（W2 起 Wysiwyg 也支持） |
 | 性能 | 10 MB 打开约 480–490 ms，工作集峰值约 261–272 MB；延迟行模型 |
 | 可靠性 | 设置故障演练 + proptest 编辑/撤销/替换/Markdown/设置不变量 |
 | 可访问性 | 键盘快捷键、Tab 焦点、浅/深色 WCAG AA 对比度静态检查 |
@@ -120,7 +120,8 @@ cargo test --release --test m9_performance -- --ignored --nocapture --test-threa
 
 ## 6. 已知限制与未完成项
 
-- Wysiwyg 软换行未实现；自动换行设置只影响 Source 模式（预览始终按块软换行）。
+- M9 当时 Wysiwyg 软换行未实现；该限制已由 W2（ADR-0007）消除，自动换行现在同时
+  影响 Source 与 Wysiwyg。M9 记录保留为当时状态。
 - M9 §6.1 建议的 `tracing` 日志框架未引入；本轮只有 panic 位置/消息日志，避免在
   M9 收尾阶段新增日志依赖。
 - 字体族按等宽字体校准；非等宽字体和 CJK 回退字形的光标/选择不保证。

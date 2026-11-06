@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::time::Instant;
 
 use chainnote::core::markdown;
-use chainnote::core::wysiwyg::WysiwygLayout;
+use chainnote::core::wysiwyg::{CHAR_WIDTH_RATIO, WysiwygLayout};
 
 const TARGET_BYTES: usize = 1_048_576;
 
@@ -72,4 +72,73 @@ fn edit_1mb_supported_subset() {
         p95 < 100.0,
         "1 MB WYSIWYG rebuild p95 exceeded 100 ms: {p95:.3} ms"
     );
+}
+
+#[test]
+#[ignore = "manual release benchmark; not part of the default gate"]
+fn edit_1mb_wrapped() {
+    const WRAP_WIDTH: f32 = 600.0;
+    let mut source = sample_markdown();
+    let doc = markdown::parse(&source);
+    let layout =
+        WysiwygLayout::build_with_font_wrap(&source, &doc, 1.0, CHAR_WIDTH_RATIO, Some(WRAP_WIDTH));
+    assert!(layout.visual_line_count() > layout.row_count());
+
+    let mut samples = Vec::with_capacity(16);
+    for index in 0..16 {
+        let mut position = source.len() / 2 + index;
+        while !source.is_char_boundary(position) {
+            position += 1;
+        }
+        source.insert(position, 'x');
+        let started = Instant::now();
+        let doc = markdown::parse(&source);
+        let layout = WysiwygLayout::build_with_font_wrap(
+            &source,
+            &doc,
+            1.0,
+            CHAR_WIDTH_RATIO,
+            Some(WRAP_WIDTH),
+        );
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        assert!(layout.visual_line_count() >= layout.row_count());
+    }
+    samples.sort_by(f64::total_cmp);
+    let median = samples[samples.len() / 2];
+    let p95 = samples[(samples.len() * 95 / 100).min(samples.len() - 1)];
+    println!(
+        "wysiwyg_edit_1mb_wrapped: samples={} median_ms={median:.3} p95_ms={p95:.3}",
+        samples.len()
+    );
+    assert!(
+        p95 < 50.0,
+        "wrapped 1 MB WYSIWYG rebuild p95 exceeded 50 ms: {p95:.3} ms"
+    );
+}
+
+#[test]
+#[ignore = "manual release benchmark; not part of the default gate"]
+fn rewrap_1mb() {
+    const WRAP_A: f32 = 420.0;
+    const WRAP_B: f32 = 380.0;
+    let source = sample_markdown();
+    let doc = markdown::parse(&source);
+    let mut layout =
+        WysiwygLayout::build_with_font_wrap(&source, &doc, 1.0, CHAR_WIDTH_RATIO, Some(WRAP_A));
+    let mut samples = Vec::with_capacity(16);
+    for index in 0..16 {
+        let width = if index % 2 == 0 { WRAP_B } else { WRAP_A };
+        let started = Instant::now();
+        assert!(layout.rewrap(Some(width)));
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let median = samples[samples.len() / 2];
+    let p95 = samples[(samples.len() * 95 / 100).min(samples.len() - 1)];
+    println!(
+        "wysiwyg_rewrap_1mb: samples={} median_ms={median:.3} p95_ms={p95:.3} visual_lines={}",
+        samples.len(),
+        layout.visual_line_count()
+    );
+    assert!(p95 < 50.0, "1 MB rewrap p95 exceeded 50 ms: {p95:.3} ms");
 }

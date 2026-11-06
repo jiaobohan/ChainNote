@@ -35,6 +35,8 @@ mod wysiwyg;
 const PREVIEW_DEBOUNCE_MS: u64 = 150;
 /// Rebuild estimated row heights after the split/resize settles.
 const PREVIEW_RESIZE_DEBOUNCE_MS: u64 = 120;
+/// Rewrap the Wysiwyg layout after the editor width settles.
+const WYSIWYG_RESIZE_DEBOUNCE_MS: u64 = 100;
 /// M7: outline and word statistics refresh after typing settles.
 const DOCUMENT_META_DEBOUNCE_MS: u64 = 200;
 
@@ -66,6 +68,11 @@ pub(crate) struct Shared {
     settings: Rc<RefCell<Settings>>,
     /// Measured advance of the configured editor font, or 0 when unknown.
     char_advance: Rc<Cell<f32>>,
+    /// Last reported Wysiwyg editor viewport width.
+    wysiwyg_viewport_width: Rc<Cell<f32>>,
+    wysiwyg_resize_generation: Rc<Cell<u64>>,
+    /// Cancels deferred scroll-anchor restores after rewrap.
+    wysiwyg_scroll_generation: Rc<Cell<u64>>,
 }
 
 impl Shared {
@@ -96,6 +103,9 @@ impl Shared {
             recovery_refresh_scheduled: Rc::new(Cell::new(false)),
             settings: Rc::new(RefCell::new(settings)),
             char_advance: Rc::new(Cell::new(0.0)),
+            wysiwyg_viewport_width: Rc::new(Cell::new(0.0)),
+            wysiwyg_resize_generation: Rc::new(Cell::new(0)),
+            wysiwyg_scroll_generation: Rc::new(Cell::new(0)),
         }
     }
 }
@@ -187,13 +197,24 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
                 return;
             };
             let advance = ui.get_measured_editor_advance();
+            let mut rebuilt = false;
             if advance.is_finite() && advance > 1.0 {
                 let previous = shared.char_advance.replace(advance);
                 if (previous - advance).abs() > 0.01
                     && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg
                 {
                     wysiwyg::rebuild(&ui, &shared);
+                    rebuilt = true;
                 }
+            }
+            // The first layout pass reports the real editor width; rewrap the
+            // initial single-line layout without re-parsing the document.
+            let width = ui.get_wysiwyg_viewport_width();
+            if width.is_finite() && width > 1.0 {
+                shared.wysiwyg_viewport_width.set(width);
+            }
+            if !rebuilt && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
+                wysiwyg::rewrap_current(&ui, &shared);
             }
         });
     }
@@ -592,6 +613,50 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                     } else {
                         refresh_preview_now(&ui, &shared);
                     }
+                },
+            );
+        }
+    });
+
+    ui.on_wysiwyg_resized({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |width| {
+            let Some(_ui) = weak.upgrade() else {
+                return;
+            };
+            let width = width.max(0.0);
+            if !width.is_finite() || width <= 1.0 {
+                return;
+            }
+            let previous = shared.wysiwyg_viewport_width.replace(width);
+            if shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
+                return;
+            }
+            if !shared.settings.borrow().editor.word_wrap {
+                return;
+            }
+            if (previous - width).abs() < 0.5 {
+                return;
+            }
+            let generation = shared.wysiwyg_resize_generation.get().wrapping_add(1);
+            shared.wysiwyg_resize_generation.set(generation);
+            let weak = weak.clone();
+            let shared = shared.clone();
+            Timer::single_shot(
+                Duration::from_millis(WYSIWYG_RESIZE_DEBOUNCE_MS),
+                move || {
+                    if shared.wysiwyg_resize_generation.get() != generation {
+                        return;
+                    }
+                    let Some(ui) = weak.upgrade() else {
+                        return;
+                    };
+                    if shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
+                        return;
+                    }
+                    let width = shared.wysiwyg_viewport_width.get();
+                    wysiwyg::rewrap(&ui, &shared, Some(width));
                 },
             );
         }
@@ -1368,6 +1433,7 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
     let (settings, warnings) = settings.sanitized();
     let font_changed = previous.editor.font_family != settings.editor.font_family
         || (previous.editor.font_size - settings.editor.font_size).abs() > 0.001;
+    let wrap_changed = previous.editor.word_wrap != settings.editor.word_wrap;
     let recent_changed = previous.recent.max != settings.recent.max;
 
     let recovery_changed = previous.recovery != settings.recovery;
@@ -1404,6 +1470,9 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
         if !ui.get_source_mode() {
             wysiwyg::rebuild(ui, shared);
         }
+    } else if wrap_changed && !ui.get_source_mode() {
+        // Width is unchanged; only the visual-line model needs recomputing.
+        wysiwyg::rewrap_current(ui, shared);
     }
     if recent_changed {
         refresh_recent(ui, shared);

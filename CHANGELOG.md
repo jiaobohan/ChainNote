@@ -1,18 +1,27 @@
 # Changelog
 
 All notable changes to ChainNote are recorded here. The project is pre-1.0; the
-version below describes the M9 code-hardening scope. Packaging and three-platform
-release acceptance are deferred (2026-11-06 scope change).
+version below describes the M9 code-hardening and W2 soft-wrap scope. Packaging and
+three-platform release acceptance are deferred (2026-11-06 scope change).
 
-## [Unreleased] — M9 code hardening (2026-11-06)
+## [Unreleased] — M9 code hardening + W2 soft wrap (2026-11-06)
 
 ### Added
 
+- Wysiwyg soft wrapping driven by the editor viewport width and the
+  `editor.word_wrap` setting. Each source row becomes one or more visual lines;
+  caret/selection/hit-test/IME geometry stays byte-exact and Up/Down move across
+  visual lines while Home/End stay on the logical source line.
+- Resize rewrap without re-parsing Markdown (100 ms debounce); the parsed
+  document is not rebuilt when the window or outline width changes. The
+  viewport top is re-anchored to its source line after the model reset, so a
+  mouse-wheel or session scroll position does not jump back to the caret/top
+  (extreme cases may drift by up to one visual line).
 - Versioned `config.json` settings with atomic writes, corrupt/future-version
   fallback, invalid-value clamping and user-visible warnings.
 - Minimal settings dialog (`Primary+,` or the toolbar **设置** button):
-  light/dark/system theme, editor font family/size (10–32), word wrap for Source,
-  session restore and crash-recovery toggles.
+  light/dark/system theme, editor font family/size (10–32), word wrap for Source
+  and Wysiwyg, session restore and crash-recovery toggles.
 - Light and dark semantic palettes; `system` follows the Slint platform colour
   scheme. Theme switching never edits the document or marks it dirty.
 - `tests/m9_settings.rs`, `tests/m9_theme.rs`, `tests/m9_reliability.rs` and
@@ -41,8 +50,8 @@ release acceptance are deferred (2026-11-06 scope change).
 
 ### Known limitations
 
-- Wysiwyg soft wrapping is not implemented; the word-wrap setting applies to
-  Source mode.
+- Soft wrap boundaries use the calibrated monospace cell width; non-monospace
+  fonts and CJK fallback glyph widths remain approximate.
 - Font-family alignment is calibrated for monospace fonts; CJK fallback glyph
   widths and non-monospace fonts are not guaranteed.
 - Packaging, signing, three-platform clean-environment acceptance and the Slint
