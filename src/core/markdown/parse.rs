@@ -1,6 +1,7 @@
 //! Markdown parser: `pulldown-cmark` events into the stable preview model.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Parser, Tag, TagEnd};
 
@@ -78,7 +79,7 @@ struct Inline {
     bold: usize,
     italic: usize,
     strikethrough: usize,
-    links: Vec<Option<String>>,
+    links: Vec<Option<Arc<str>>>,
     image_alt: Option<String>,
     image_start: usize,
     image_range: Option<Range<usize>>,
@@ -104,7 +105,7 @@ impl Inline {
         }
     }
 
-    fn current_link(&self) -> Option<String> {
+    fn current_link(&self) -> Option<Arc<str>> {
         self.links.last().and_then(Clone::clone)
     }
 
@@ -316,7 +317,9 @@ impl<'a> Builder<'a> {
                 self.ensure_inline(range.start);
                 if let Some(inline) = self.inline.as_mut() {
                     let url = dest_url.to_string();
-                    inline.links.push(is_allowed_link(&url).then_some(url));
+                    inline
+                        .links
+                        .push(is_allowed_link(&url).then(|| Arc::from(url.as_str())));
                 }
             }
             Tag::Image { .. } => {

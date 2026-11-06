@@ -30,11 +30,17 @@ Current implementation status:
   `ui/controls.slint` centralize colors, typography, spacing, control states, tooltips
   and cursors; tab drag reordering was added for the cursor matrix; 800×600,
   150%/200% screenshots, cursor probes and 1 MB performance records are in
-  `doc/evidence/M8.5/`. The next milestone is M9.
+  `doc/evidence/M8.5/`.
+- **M9** settings/theme/performance/reliability/docs are complete (non-release scope):
+  versioned `config.json`, light/dark/system themes, configurable font/size/wrap,
+  session/recovery toggles, lazy Wysiwyg row model, 10 MB memory optimization,
+  proptest invariants and settings fault drills. Evidence: `doc/evidence/M9/`.
+  Packaging, CI and three-platform release acceptance are deferred per the
+  2026-11-06 scope change.
 - **M6** source highlighting is cancelled.
 - Cross-platform CI gating is temporarily deferred (scope change 2026-11-02). Run the
-  quality gates locally during development; three-platform build/test verification must
-  be restored before M9, reusing `scripts/check.*`.
+  quality gates locally during development; packaging/CI and three-platform build/test
+  verification are deferred (scope change 2026-11-06), reusing `scripts/check.*` when restored.
 
 ## Requirements
 
@@ -79,6 +85,21 @@ cargo run
 
 The M0 shell opens a static 1200x800 window (minimum 800x600) with toolbar, source/preview
 placeholders and a status bar. All controls are intentionally inactive until M3.
+
+## Settings and themes
+
+Settings live in the platform config directory and never contain document text or
+full document paths:
+
+- Windows: `%APPDATA%\ChainNote\config.json`
+- macOS: `~/Library/Application Support/ChainNote/config.json`
+- Linux: `$XDG_CONFIG_HOME/chainnote/config.json` (or `~/.config/chainnote/config.json`)
+
+Open settings from the toolbar or `Primary+,`. Available: light/dark/system theme,
+editor font family and size (10–32), word wrap for Source mode, session restore and
+crash-recovery toggles; `recent.max` (1–50) is config-file only. Invalid values and
+corrupt/unsupported files fall back to defaults with a warning. Wysiwyg soft wrap is
+not implemented yet; non-monospace font caret alignment is not guaranteed.
 
 ## Tests and quality gates
 

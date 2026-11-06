@@ -1,8 +1,11 @@
-// ChainNote design tokens (M8.5).
+// ChainNote design tokens (M8.5, extended in M9).
 //
 // This is the only UI file allowed to contain literal colors. Components use
-// semantic names so M9 can add light/dark/system themes and font settings
-// without rewriting layouts.
+// semantic names. `Theme.mode` selects the light/dark palette; `system` follows
+// the Slint palette's platform color scheme. Editor typography is configurable
+// at runtime without rewriting layouts.
+
+import { Palette } from "std-widgets.slint";
 
 export struct ThemeColors {
     // Window and surfaces.
@@ -76,7 +79,7 @@ export struct ThemeRadius {
 }
 
 export struct ThemeFont {
-    // Empty means the platform UI font. M9 will expose the family choice.
+    // Empty means the platform UI font. M9 exposes the editor family/size.
     ui-family: string,
     editor-family: string,
     mono-family: string,
@@ -123,8 +126,8 @@ export struct ThemeMotion {
     normal: duration,
 }
 
-export global Theme {
-    out property <ThemeColors> color: {
+global ThemeLight {
+    out property <ThemeColors> colors: {
         background: #f2f2f2,
         surface: #f6f8fa,
         surface-raised: #ffffff,
@@ -137,10 +140,10 @@ export global Theme {
         border-strong: #8c959f,
         text: #24292f,
         text-muted: #57606a,
-        text-subtle: #8c959f,
+        text-subtle: #6e7781,
         text-disabled: #6e7781,
-        status-text: #555555,
-        marker: #9aa4b2,
+        status-text: #4f5b66,
+        marker: #8c959f,
 
         accent: #0969da,
         accent-hover: #0958a8,
@@ -169,6 +172,68 @@ export global Theme {
         overlay: #00000055,
         on-accent: #ffffff,
     };
+}
+
+global ThemeDark {
+    out property <ThemeColors> colors: {
+        background: #0d1117,
+        surface: #161b22,
+        surface-raised: #1c2128,
+        surface-alt: #12171d,
+        surface-muted: #21262d,
+        toolbar: #161b22,
+        status: #161b22,
+
+        border: #30363d,
+        border-strong: #6e7681,
+        text: #e6edf3,
+        text-muted: #9da7b3,
+        text-subtle: #8b949e,
+        text-disabled: #7d8590,
+        status-text: #b1bac4,
+        marker: #8b949e,
+
+        accent: #58a6ff,
+        accent-hover: #79c0ff,
+        accent-pressed: #388bfd,
+        accent-subtle: #173a5e,
+        accent-muted: #1f6feb,
+        selection: #264f78,
+        focus-ring: #58a6ff,
+
+        danger: #ff7b72,
+        danger-background: #2d1114,
+        danger-border: #6e2c2f,
+        warning: #d29922,
+        warning-background: #2e2413,
+        notice: #79c0ff,
+        notice-background: #122d42,
+        notice-border: #1f6feb,
+
+        editor-background: #0d1117,
+        code-background: #161b22,
+        code-text: #ffa657,
+        readonly-background: #2d2412,
+        preedit-background: #4a3f00,
+        quote-text: #9da7b3,
+        rule: #30363d,
+        overlay: #000000aa,
+        on-accent: #0d1117,
+    };
+}
+
+export global Theme {
+    // 0 = light, 1 = dark, 2 = follow the system palette.
+    in-out property <int> mode: 2;
+    out property <bool> dark:
+        mode == 1 || (mode == 2 && Palette.color-scheme == ColorScheme.dark);
+    out property <ThemeColors> color: dark ? ThemeDark.colors : ThemeLight.colors;
+
+    // M9 runtime typography. The settings UI updates these values; the bridge
+    // persists them and rebuilds Wysiwyg geometry with the measured advance.
+    in-out property <string> configured-font-family: "Cascadia Mono";
+    in-out property <length> configured-font-size: 14px;
+    in-out property <bool> word-wrap: true;
 
     out property <ThemeSpace> space: {
         xxs: 2px,
@@ -192,11 +257,11 @@ export global Theme {
 
     out property <ThemeFont> font: {
         ui-family: "",
-        editor-family: "Noto Sans SC",
+        editor-family: configured-font-family,
         mono-family: "Cascadia Mono",
         ui-size: 13px,
         body-size: 14px,
-        editor-size: 14px,
+        editor-size: configured-font-size,
         status-size: 11px,
         caption-size: 12px,
         small-size: 10px,

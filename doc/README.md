@@ -1,8 +1,8 @@
 # ChainNote 路标文档
 
-> 状态：M0–M5 已完成；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；M6 已取消；CI 门禁暂缓
+> 状态：M0–M5 已完成；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；M9 非发布部分完成（M9 整体进行中；打包与 CI 暂缓）；M6 已取消；CI 门禁暂缓
 >
-> 更新日期：2026-11-05
+> 更新日期：2026-11-06
 >
 > 目标平台：Windows 10/11 x64、macOS 13+（Intel/Apple Silicon）、Linux x86_64（Tier 1，见 3.5）
 >
@@ -45,7 +45,11 @@ M8 多标签/最近文件/会话与崩溃恢复已完成，证据见
 [`evidence/M8/`](evidence/M8/README.md)。
 M8.5 UI 打磨与鼠标光标已完成并验收通过：设计 token、统一组件状态、光标矩阵、
 标签拖拽重排与 800×600/150%/200% 视觉基线；证据见
-[`evidence/M8.5/`](evidence/M8.5/README.md)。三平台 CI 门禁已按 2026-11-02 的范围变更暂缓，
+[`evidence/M8.5/`](evidence/M8.5/README.md)。
+M9 设置/主题/性能/可靠性/文档已完成：版本化 `config.json`、浅色/深色/跟随系统、
+字体/字号/自动换行、WYSIWYG 延迟行模型与 10 MB 内存优化、proptest 与设置故障演练；
+证据见 [`evidence/M9/`](evidence/M9/README.md)。打包、CI、三平台安装验收与 LICENSE
+决策按 2026-11-06 范围变更暂缓。三平台 CI 门禁已按 2026-11-02 的范围变更暂缓，
 详见 [roadmap.md](roadmap.md) 第 6 节。
 
 ## 2. 产品定义

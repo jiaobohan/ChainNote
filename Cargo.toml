@@ -20,11 +20,16 @@ unicode-segmentation = "1.12"
 unicode-width = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Storage_FileSystem",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
 
 [build-dependencies]
 slint-build = "1.18.1"
 
 [dev-dependencies]
 insta = "1.49.0"
+proptest = "1.9"
 tempfile = "3.27.0"

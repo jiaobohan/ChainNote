@@ -500,6 +500,11 @@ impl TabManager {
         self.recent_files.clear();
     }
 
+    /// Apply the configured recent-file limit (M9 settings).
+    pub fn set_recent_limit(&mut self, max: usize) {
+        self.recent_files.set_max(max);
+    }
+
     // -- close flow -----------------------------------------------------
 
     pub fn is_closing(&self) -> bool {

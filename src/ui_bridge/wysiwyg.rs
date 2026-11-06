@@ -5,41 +5,142 @@
 //! and funnels every edit through `EditorController::replace_source_range` so
 //! Wysiwyg and Source share one history and one save path.
 
-use std::ops::{Range, RangeInclusive};
+use std::cell::RefCell;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::Instant;
 
-use slint::{Model, ModelRc, VecModel};
+use slint::{Model, ModelNotify, ModelRc, ModelTracker, VecModel};
 use unicode_segmentation::UnicodeSegmentation;
 
 use chainnote::app::editor_controller::ViewMode;
+use chainnote::app::settings as app_settings;
 use chainnote::core::markdown;
 use chainnote::core::wysiwyg::{
-    self, CaretMotion, InlineStyle, Row as LayoutRow, RowKind, WysiwygLayout,
+    self, CHAR_WIDTH_RATIO, CaretMotion, InlineStyle, Row as LayoutRow, RowKind, WysiwygLayout,
 };
 
 use crate::{AppWindow, RichRow, RichSpan};
 
 use super::Shared;
 
+/// Layout/selection/caret shared with the lazy Slint row model.
+#[derive(Default)]
+struct RowModelData {
+    layout: Option<Rc<WysiwygLayout>>,
+    selection: Range<usize>,
+    caret: (usize, usize),
+}
+
+/// Lazy `Model` for Wysiwyg rows.
+///
+/// A 10 MB document can contain 500k+ rows. Materializing every `RichRow`
+/// (with three nested span models) would dominate the memory budget, so the
+/// model builds a row only when Slint's `ListView` asks for it. Changes notify
+/// just the affected rows.
+pub(crate) struct WysiwygRowsModel {
+    data: Rc<RefCell<RowModelData>>,
+    notify: ModelNotify,
+}
+
+impl WysiwygRowsModel {
+    fn new(data: Rc<RefCell<RowModelData>>) -> Self {
+        Self {
+            data,
+            notify: ModelNotify::default(),
+        }
+    }
+
+    fn reset(&self, layout: Rc<WysiwygLayout>, selection: Range<usize>, caret: (usize, usize)) {
+        {
+            let mut data = self.data.borrow_mut();
+            data.layout = Some(layout);
+            data.selection = selection;
+            data.caret = caret;
+        }
+        self.notify.reset();
+    }
+
+    /// Update selection/caret and notify the rows whose geometry changed.
+    fn update(&self, selection: Range<usize>, caret: (usize, usize), extra_rows: &[usize]) {
+        let (old_selection, old_caret, row_count) = {
+            let mut data = self.data.borrow_mut();
+            let old = (data.selection.clone(), data.caret);
+            data.selection = selection.clone();
+            data.caret = caret;
+            let row_count = data.layout.as_ref().map_or(0, |layout| layout.rows.len());
+            (old.0, old.1, row_count)
+        };
+
+        let mut changed = Vec::new();
+        changed.push(old_caret.0);
+        changed.push(caret.0);
+        if old_selection != selection {
+            let data = self.data.borrow();
+            if let Some(layout) = data.layout.as_ref() {
+                if let Some(rows) = layout.selection_row_range(&old_selection) {
+                    changed.extend(rows);
+                }
+                if let Some(rows) = layout.selection_row_range(&selection) {
+                    changed.extend(rows);
+                }
+            }
+        }
+        changed.extend_from_slice(extra_rows);
+        changed.sort_unstable();
+        changed.dedup();
+        for row in changed {
+            if row < row_count {
+                self.notify.row_changed(row);
+            }
+        }
+    }
+}
+
+impl Model for WysiwygRowsModel {
+    type Data = RichRow;
+
+    fn row_count(&self) -> usize {
+        self.data
+            .borrow()
+            .layout
+            .as_ref()
+            .map_or(0, |layout| layout.rows.len())
+    }
+
+    fn row_data(&self, row: usize) -> Option<Self::Data> {
+        let data = self.data.borrow();
+        let layout = data.layout.as_ref()?;
+        if row >= layout.rows.len() {
+            return None;
+        }
+        Some(build_row(
+            layout,
+            row,
+            &data.selection,
+            data.caret.0,
+            data.caret.1,
+        ))
+    }
+
+    fn model_tracker(&self) -> &dyn ModelTracker {
+        &self.notify
+    }
+}
+
 /// Slint-side state for the rich editor.
 pub(crate) struct WysiwygState {
-    pub(crate) layout: Option<WysiwygLayout>,
-    pub(crate) rows: Vec<RichRow>,
-    pub(crate) rows_model: Rc<VecModel<RichRow>>,
-    pub(crate) selected_rows: Option<RangeInclusive<usize>>,
-    pub(crate) last_caret_row: Option<usize>,
+    pub(crate) layout: Option<Rc<WysiwygLayout>>,
+    pub(crate) rows_model: Rc<WysiwygRowsModel>,
     pub(crate) dragging: bool,
 }
 
 impl WysiwygState {
     pub(crate) fn new() -> Self {
+        let data = Rc::new(RefCell::new(RowModelData::default()));
         Self {
             layout: None,
-            rows: Vec::new(),
-            rows_model: Rc::new(VecModel::<RichRow>::default()),
-            selected_rows: None,
-            last_caret_row: None,
+            rows_model: Rc::new(WysiwygRowsModel::new(data)),
             dragging: false,
         }
     }
@@ -59,20 +160,23 @@ pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
     };
     let doc = markdown::parse(&source);
     ui.set_link_hover_row(-1);
-    let layout = WysiwygLayout::build(&source, &doc);
+    let (font_scale, char_width_ratio) = layout_metrics(shared);
+    let layout = Rc::new(WysiwygLayout::build_owned_with_font(
+        &source,
+        doc,
+        font_scale,
+        char_width_ratio,
+    ));
     let caret_row = layout.row_for_offset(cursor);
     let caret_local = cursor.clamp(
         layout.rows[caret_row].source_start,
         layout.rows[caret_row].source_end,
     ) - layout.rows[caret_row].source_start;
-    let rows = build_rows(&layout, &selection, (caret_row, caret_local));
-
     {
         let mut state = shared.wysiwyg.borrow_mut();
-        state.rows_model.set_vec(rows.clone());
-        state.rows = rows;
-        state.selected_rows = layout.selection_row_range(&selection);
-        state.last_caret_row = Some(caret_row);
+        state
+            .rows_model
+            .reset(layout.clone(), selection.clone(), (caret_row, caret_local));
         state.layout = Some(layout);
     }
 
@@ -98,7 +202,7 @@ pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
                 .borrow()
                 .layout
                 .as_ref()
-                .map_or(0, WysiwygLayout::row_count);
+                .map_or(0, |layout| layout.row_count());
             let _ = writeln!(
                 log,
                 "rebuild_ms={:.3} bytes={} rows={} caret_row={} caret_local={}",
@@ -119,6 +223,30 @@ pub(crate) fn after_document_change(ui: &AppWindow, shared: &Shared) {
     super::schedule_document_meta(ui, shared);
     super::schedule_recovery(ui, shared);
     ui.invoke_focus_hidden();
+}
+
+/// Font scale and measured monospace advance for Wysiwyg geometry.
+///
+/// The settings font size is relative to the 14 px design baseline. The
+/// measured advance is supplied by the hidden Slint measurement text; before
+/// the first layout pass (or for a non-monospace font) the calibrated Cascadia
+/// Mono ratio is used.
+fn layout_metrics(shared: &Shared) -> (f32, f32) {
+    let settings = shared.settings.borrow();
+    let size = settings.editor.font_size.max(1.0);
+    let scale = size / app_settings::DEFAULT_FONT_SIZE;
+    let advance = shared.char_advance.get();
+    let ratio = if advance.is_finite() && advance > 1.0 {
+        advance / size
+    } else {
+        CHAR_WIDTH_RATIO
+    };
+    let ratio = if (0.3..=1.5).contains(&ratio) {
+        ratio
+    } else {
+        CHAR_WIDTH_RATIO
+    };
+    (scale, ratio)
 }
 
 /// Average row height used by the Slint `ListView` anchor.
@@ -193,7 +321,6 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         width,
         height,
         font_size,
-        updates,
     ) = {
         let state = shared.wysiwyg.borrow();
         let Some(layout) = state.layout.as_ref() else {
@@ -214,20 +341,6 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         // for the hidden IME input and for scroll-into-view calculations.
         let caret_row_top = listview_row_height(ui, layout) * caret_row as f32;
         let caret_y = caret_row_top + (row.height - caret_height) * 0.5;
-        let mut updates = Vec::new();
-        if let Some(previous) = state.last_caret_row
-            && previous != caret_row
-            && previous < layout.rows.len()
-        {
-            updates.push((
-                previous,
-                build_row(layout, previous, &selection, caret_row, local_cursor),
-            ));
-        }
-        updates.push((
-            caret_row,
-            build_row(layout, caret_row, &selection, caret_row, local_cursor),
-        ));
         (
             caret_row,
             caret_x,
@@ -242,20 +355,14 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
             row.text_width() + 240.0,
             row.height,
             row.font_size,
-            updates,
         )
     };
 
-    {
-        let mut state = shared.wysiwyg.borrow_mut();
-        for (index, row) in updates {
-            if let Some(slot) = state.rows.get_mut(index) {
-                *slot = row.clone();
-                state.rows_model.set_row_data(index, row);
-            }
-        }
-        state.last_caret_row = Some(caret_row);
-    }
+    shared
+        .wysiwyg
+        .borrow()
+        .rows_model
+        .update(selection, (caret_row, local_cursor), &[]);
 
     ui.set_caret_row(caret_row as i32);
     ui.set_caret_x(caret_x);
@@ -283,7 +390,7 @@ pub(crate) fn update_selection(shared: &Shared) {
         let controller = shared.tabs.borrow();
         (controller.selection(), controller.cursor())
     };
-    let mut state = shared.wysiwyg.borrow_mut();
+    let state = shared.wysiwyg.borrow();
     let Some(layout) = state.layout.as_ref() else {
         return;
     };
@@ -292,32 +399,9 @@ pub(crate) fn update_selection(shared: &Shared) {
         layout.rows[caret_row].source_start,
         layout.rows[caret_row].source_end,
     ) - layout.rows[caret_row].source_start;
-    let new_rows = layout.selection_row_range(&selection);
-    let mut changed = Vec::new();
-    if let Some(old) = state.selected_rows.clone() {
-        changed.extend(old);
-    }
-    if let Some(new) = new_rows.clone() {
-        changed.extend(new);
-    }
-    changed.sort_unstable();
-    changed.dedup();
-
-    let mut updates = Vec::new();
-    for index in changed {
-        if index >= state.rows.len() {
-            continue;
-        }
-        let row = build_row(layout, index, &selection, caret_row, caret_local);
-        updates.push((index, row));
-    }
-    for (index, row) in updates {
-        if let Some(slot) = state.rows.get_mut(index) {
-            *slot = row.clone();
-            state.rows_model.set_row_data(index, row);
-        }
-    }
-    state.selected_rows = new_rows;
+    state
+        .rows_model
+        .update(selection, (caret_row, caret_local), &[]);
 }
 
 /// Keyboard commands from the hidden input.
@@ -343,6 +427,10 @@ pub(crate) fn handle_key(
             return true;
         }
         match lowered.as_str() {
+            "," if !shift => {
+                super::open_settings(ui, shared);
+                return true;
+            }
             "z" if shift => {
                 redo(ui, shared);
                 return true;
@@ -1066,16 +1154,6 @@ fn paste(ui: &AppWindow, shared: &Shared) {
     insert_text(ui, shared, &text);
 }
 
-fn build_rows(
-    layout: &WysiwygLayout,
-    selection: &Range<usize>,
-    caret: (usize, usize),
-) -> Vec<RichRow> {
-    (0..layout.rows.len())
-        .map(|index| build_row(layout, index, selection, caret.0, caret.1))
-        .collect()
-}
-
 fn build_row(
     layout: &WysiwygLayout,
     index: usize,
@@ -1325,4 +1403,32 @@ fn clamp_to_char_boundary(text: &str, offset: usize) -> usize {
         offset -= 1;
     }
     offset
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chainnote::core::document::LineIndex;
+
+    #[test]
+    fn lazy_row_model_builds_rows_on_demand_and_updates_caret() {
+        let source = "# 标题\n\n正文 **粗体**\n";
+        let doc = markdown::parse(source);
+        let layout = Rc::new(WysiwygLayout::build(source, &doc));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.reset(layout, 0..0, (0, 0));
+
+        assert_eq!(model.row_count(), LineIndex::new(source).line_count());
+        assert!(model.row_data(0).is_some());
+        assert!(model.row_data(model.row_count()).is_none());
+        let body = model.row_data(2).expect("body row");
+        assert!(body.text.contains("粗体"));
+
+        // Moving the caret changes which markers are visible without
+        // materializing the whole document.
+        model.update(0..0, (2, 0), &[]);
+        let body = model.row_data(2).expect("body row");
+        assert!(body.text.contains("粗体"));
+    }
 }

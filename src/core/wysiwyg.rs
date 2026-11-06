@@ -11,6 +11,7 @@
 //! the active/inactive marker visibility.
 
 use std::ops::{Range, RangeInclusive};
+use std::sync::Arc;
 
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthChar;
@@ -82,8 +83,9 @@ pub struct StyleSpan {
     pub strikethrough: bool,
     pub code: bool,
     pub link: bool,
-    /// Destination of a link run, if any.
-    pub url: Option<String>,
+    /// Destination of a link run, if any. Shared so per-character span
+    /// construction never clones the URL string.
+    pub url: Option<Arc<str>>,
     /// Syntax marker (`#`, `**`, list prefix, quote prefix, ...).
     pub marker: bool,
 }
@@ -114,6 +116,8 @@ pub struct Row {
     pub list_depth: usize,
     pub readonly: bool,
     pub font_size: f32,
+    /// Advance width of one monospace cell at this row's font size.
+    pub char_width: f32,
     pub line_height: f32,
     /// Visual top of the row in the full content coordinate space.
     pub top: f32,
@@ -123,13 +127,13 @@ pub struct Row {
     pub content_x: f32,
     /// Whether this row is the underline of a Setext heading.
     pub setext_underline: bool,
-    pub spans: Vec<StyleSpan>,
+    pub spans: Box<[StyleSpan]>,
 }
 
 impl Row {
     /// Monospace advance width used by this row.
     pub fn char_width(&self) -> f32 {
-        self.font_size * CHAR_WIDTH_RATIO
+        self.char_width
     }
 
     /// Visual columns occupied by the row's source text.
@@ -322,25 +326,86 @@ pub struct WysiwygLayout {
 impl WysiwygLayout {
     /// Build the layout from the Markdown source and its parsed preview model.
     pub fn build(source: &str, doc: &MarkdownDoc) -> Self {
+        Self::build_with_font(source, doc, 1.0, CHAR_WIDTH_RATIO)
+    }
+
+    /// Owned-document variant of [`Self::build`] that releases the parsed
+    /// document before materializing rows.
+    pub fn build_owned(source: &str, doc: MarkdownDoc) -> Self {
+        Self::build_owned_with_font(source, doc, 1.0, CHAR_WIDTH_RATIO)
+    }
+
+    /// Build with a font scale and measured monospace advance ratio.
+    ///
+    /// `font_scale` is relative to the 14 px design baseline; `char_width_ratio`
+    /// is the advance width per em measured from the configured editor font.
+    /// Invalid values fall back to the design defaults so layout can never
+    /// produce NaN geometry.
+    pub fn build_with_font(
+        source: &str,
+        doc: &MarkdownDoc,
+        font_scale: f32,
+        char_width_ratio: f32,
+    ) -> Self {
+        let (block_spans, inline_runs) = layout_parts(doc);
+        Self::from_parts(
+            source,
+            block_spans,
+            inline_runs,
+            font_scale,
+            char_width_ratio,
+        )
+    }
+
+    /// Build from an owned Markdown document and release it before rows are
+    /// materialized.
+    ///
+    /// A 10 MB document's parsed `MarkdownDoc` can take ~190 MB. The Wysiwyg
+    /// layout only needs the block spans and inline styles, so the UI path
+    /// collects those, drops the document, and then builds rows. This keeps the
+    /// peak below the M9 300 MB budget instead of holding both models at once.
+    pub fn build_owned_with_font(
+        source: &str,
+        doc: MarkdownDoc,
+        font_scale: f32,
+        char_width_ratio: f32,
+    ) -> Self {
+        let (block_spans, inline_runs) = layout_parts(&doc);
+        drop(doc);
+        Self::from_parts(
+            source,
+            block_spans,
+            inline_runs,
+            font_scale,
+            char_width_ratio,
+        )
+    }
+
+    fn from_parts(
+        source: &str,
+        block_spans: Vec<BlockSpan>,
+        inline_runs: Vec<LayoutInline>,
+        font_scale: f32,
+        char_width_ratio: f32,
+    ) -> Self {
+        let font_scale = if font_scale.is_finite() && font_scale > 0.0 {
+            font_scale
+        } else {
+            1.0
+        };
+        let char_width_ratio = if char_width_ratio.is_finite() && char_width_ratio > 0.0 {
+            char_width_ratio
+        } else {
+            CHAR_WIDTH_RATIO
+        };
         let line_index = LineIndex::new(source);
         let line_starts = line_index.line_starts().to_vec();
-        let mut block_spans = Vec::new();
-        for block in &doc.blocks {
-            collect_block_spans(block, 0, 0, &mut block_spans);
-        }
-        block_spans.sort_by_key(|span| (span.range.start, std::cmp::Reverse(span.range.end)));
-
-        let mut inline_runs = Vec::new();
-        for block in &doc.blocks {
-            collect_inline_runs(block, &mut inline_runs);
-        }
-        inline_runs.sort_by_key(|run| run.range.start);
 
         let mut rows = Vec::with_capacity(line_starts.len());
         let mut active: Vec<usize> = Vec::new();
         let mut span_cursor = 0usize;
         let mut top = 0.0f32;
-        let mut content_width = PADDING_X * 2.0;
+        let mut content_width = PADDING_X * 2.0 * font_scale;
         let mut previous: Option<BlockSpan> = None;
 
         for line in 1..=line_starts.len() {
@@ -382,6 +447,8 @@ impl WysiwygLayout {
                 context.kind
             };
             let (font_size, line_height) = row_metrics(kind);
+            let font_size = font_size * font_scale;
+            let line_height = line_height * font_scale;
             // A blank separator line is not rendered with list/quote
             // indentation. This lets Backspace remove an empty list marker and
             // leave a true left-margin blank line instead of an indented ghost.
@@ -391,7 +458,8 @@ impl WysiwygLayout {
                 (context.quote, context.list)
             };
             let content_x =
-                PADDING_X + quote_depth as f32 * QUOTE_INDENT + list_depth as f32 * LIST_INDENT;
+                (PADDING_X + quote_depth as f32 * QUOTE_INDENT + list_depth as f32 * LIST_INDENT)
+                    * font_scale;
             let setext_underline =
                 matches!(kind, RowKind::Heading(_)) && is_setext_underline(&text);
             let spans = style_line(&text, kind, context.readonly, start, &inline_runs);
@@ -409,6 +477,7 @@ impl WysiwygLayout {
                 list_depth,
                 readonly: context.readonly || kind.is_readonly(),
                 font_size,
+                char_width: font_size * char_width_ratio,
                 line_height,
                 top,
                 height,
@@ -416,7 +485,8 @@ impl WysiwygLayout {
                 setext_underline,
                 spans,
             };
-            content_width = content_width.max(row.content_x + row.text_width() + PADDING_X);
+            content_width =
+                content_width.max(row.content_x + row.text_width() + PADDING_X * font_scale);
             top += height;
             rows.push(row);
         }
@@ -1412,13 +1482,17 @@ fn toggle_list_lines(lines: &[&str], style: BlockStyle) -> Vec<String> {
             let prefix = &line[..layout.content_start];
             let marker = markers[index].as_ref();
             if style == BlockStyle::TaskList && all_target {
-                let marker = marker.expect("all_target requires a marker");
+                let Some(marker) = marker else {
+                    return (*line).to_owned();
+                };
                 let checked = !all_checked;
                 let rest = &layout.content[marker.marker_len..];
                 return format!("{prefix}- [{}] {rest}", if checked { "x" } else { " " });
             }
             if all_target {
-                let marker = marker.expect("all_target requires a marker");
+                let Some(marker) = marker else {
+                    return (*line).to_owned();
+                };
                 return format!("{prefix}{}", &layout.content[marker.marker_len..]);
             }
             let rest = marker.map_or(layout.content, |marker| {
@@ -1826,10 +1900,35 @@ pub fn link_source_range(source: &str, offset: usize) -> Option<Range<usize>> {
 fn styled_runs(doc: &MarkdownDoc) -> Vec<StyledRun> {
     let mut runs = Vec::new();
     for block in &doc.blocks {
-        collect_inline_runs(block, &mut runs);
+        collect_styled_runs(block, &mut runs);
     }
     runs.sort_by_key(|run| run.range.start);
     runs
+}
+
+fn collect_styled_runs(block: &Block, out: &mut Vec<StyledRun>) {
+    match block {
+        Block::Heading { runs, .. } | Block::Paragraph { runs, .. } => {
+            out.extend(runs.iter().cloned());
+        }
+        Block::BlockQuote { blocks, .. } => {
+            for child in blocks {
+                collect_styled_runs(child, out);
+            }
+        }
+        Block::List { items, .. } => {
+            for item in items {
+                for child in &item.blocks {
+                    collect_styled_runs(child, out);
+                }
+            }
+        }
+        Block::CodeBlock { .. }
+        | Block::Table { .. }
+        | Block::Rule { .. }
+        | Block::RawHtml { .. }
+        | Block::Image { .. } => {}
+    }
 }
 
 fn marker_run_before(source: &str, offset: usize, marker: char) -> usize {
@@ -1845,6 +1944,48 @@ fn marker_run_after(source: &str, offset: usize, marker: char) -> usize {
         .chars()
         .take_while(|character| *character == marker)
         .count()
+}
+
+#[derive(Debug, Clone)]
+/// Lightweight inline style retained for layout construction. Unlike
+/// `StyledRun`, it does not copy the run text; URLs are shared.
+struct LayoutInline {
+    range: Range<usize>,
+    bold: bool,
+    italic: bool,
+    strikethrough: bool,
+    code: bool,
+    link: Option<Arc<str>>,
+}
+
+impl From<&StyledRun> for LayoutInline {
+    fn from(run: &StyledRun) -> Self {
+        Self {
+            range: run.range.clone(),
+            bold: run.bold,
+            italic: run.italic,
+            strikethrough: run.strikethrough,
+            code: run.code,
+            link: run.link.clone(),
+        }
+    }
+}
+
+fn layout_parts(doc: &MarkdownDoc) -> (Vec<BlockSpan>, Vec<LayoutInline>) {
+    let mut block_spans = Vec::new();
+    for block in &doc.blocks {
+        collect_block_spans(block, 0, 0, &mut block_spans);
+    }
+    block_spans.sort_by_key(|span| (span.range.start, std::cmp::Reverse(span.range.end)));
+
+    // Keep only ranges/flags/URLs. The parsed run text is already present in
+    // the source string and must not be copied into the layout input.
+    let mut inline_runs = Vec::new();
+    for block in &doc.blocks {
+        collect_inline_runs(block, &mut inline_runs);
+    }
+    inline_runs.sort_by_key(|run| run.range.start);
+    (block_spans, inline_runs)
 }
 
 #[derive(Debug, Clone)]
@@ -1943,10 +2084,10 @@ fn collect_block_spans(block: &Block, quote: usize, list: usize, out: &mut Vec<B
     }
 }
 
-fn collect_inline_runs(block: &Block, out: &mut Vec<StyledRun>) {
+fn collect_inline_runs(block: &Block, out: &mut Vec<LayoutInline>) {
     match block {
         Block::Heading { runs, .. } | Block::Paragraph { runs, .. } => {
-            out.extend(runs.iter().cloned());
+            out.extend(runs.iter().map(LayoutInline::from));
         }
         Block::BlockQuote { blocks, .. } => {
             for child in blocks {
@@ -2005,10 +2146,10 @@ fn style_line(
     kind: RowKind,
     readonly: bool,
     line_start: usize,
-    runs: &[StyledRun],
-) -> Vec<StyleSpan> {
+    runs: &[LayoutInline],
+) -> Box<[StyleSpan]> {
     if text.is_empty() {
-        return Vec::new();
+        return Box::new([]);
     }
     if readonly {
         return vec![StyleSpan {
@@ -2020,7 +2161,8 @@ fn style_line(
             link: false,
             url: None,
             marker: false,
-        }];
+        }]
+        .into_boxed_slice();
     }
     if kind == RowKind::CodeBlock {
         let marker = text.trim_start().starts_with("```") || text.trim_start().starts_with("~~~");
@@ -2033,7 +2175,8 @@ fn style_line(
             link: false,
             url: None,
             marker,
-        }];
+        }]
+        .into_boxed_slice();
     }
     if kind == RowKind::Rule {
         return vec![StyleSpan {
@@ -2045,7 +2188,8 @@ fn style_line(
             link: false,
             url: None,
             marker: true,
-        }];
+        }]
+        .into_boxed_slice();
     }
 
     let mut run_index = runs.partition_point(|run| run.range.end <= line_start);
@@ -2104,7 +2248,7 @@ fn style_line(
     }
     let mut spans = split_inline_code_markers(spans, text, kind);
     unmark_trailing_whitespace_markers(&mut spans, text);
-    spans
+    spans.into_boxed_slice()
 }
 
 /// Trailing spaces are content, not hidden syntax.
@@ -2462,6 +2606,25 @@ mod tests {
         let cjk = 12.0 / 7.0;
         assert!((row.x_at_source(4) - (row.content_x + (1.0 + cjk) * cell)).abs() < 0.01);
         assert!((row.x_at_source(8) - (row.content_x + (1.0 + 2.0 * cjk) * cell)).abs() < 0.01);
+    }
+
+    #[test]
+    fn font_scale_and_measured_advance_drive_geometry() {
+        let source = "# 标题\n\n段落\n";
+        let doc = markdown::parse(source);
+        let baseline = WysiwygLayout::build(source, &doc);
+        let scaled = WysiwygLayout::build_with_font(source, &doc, 2.0, 0.5);
+
+        assert!((scaled.rows[0].font_size - baseline.rows[0].font_size * 2.0).abs() < 0.01);
+        assert!((scaled.rows[0].height - baseline.rows[0].height * 2.0).abs() < 0.01);
+        assert!((scaled.rows[2].char_width() - scaled.rows[2].font_size * 0.5).abs() < 0.01);
+        assert!((scaled.total_height - baseline.total_height * 2.0).abs() < 0.01);
+        assert!(scaled.content_width > baseline.content_width);
+
+        // Invalid metrics fall back to the calibrated design values.
+        let fallback = WysiwygLayout::build_with_font(source, &doc, f32::NAN, 0.0);
+        assert_eq!(fallback.rows[0].font_size, baseline.rows[0].font_size);
+        assert_eq!(fallback.rows[0].char_width(), baseline.rows[0].char_width());
     }
 
     #[test]

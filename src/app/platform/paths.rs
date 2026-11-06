@@ -23,6 +23,11 @@ pub fn session_file() -> PathBuf {
     config_dir().join("session.json")
 }
 
+/// Full path of the versioned application settings file.
+pub fn settings_file() -> PathBuf {
+    config_dir().join("config.json")
+}
+
 /// Directory holding crash-recovery snapshots.
 pub fn recovery_dir() -> PathBuf {
     data_dir().join("recovery")

@@ -13,6 +13,7 @@
 | `lone-cr.md` | 孤立 CR → LF，`mixed=true` |
 | `no-newline.md` | 单行无末尾换行，不补换行 |
 | `unicode.md` | 中文、emoji、组合字符；行列按 Unicode 标量值计数 |
+| `long-line.md` | M9：超长行 + 短行，验证 Source 自动换行开关与横向滚动 |
 | `invalid-utf8.bin` | 非法 UTF-8；读取返回 `InvalidUtf8` 和字节偏移 12 |
 
 `large_file` 测试在临时目录内生成约 1 MB 文本，不提交大文件。

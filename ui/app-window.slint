@@ -9,6 +9,8 @@ import { ComboBox, LineEdit, ListView, ScrollView } from "std-widgets.slint";
 import { AppButton } from "controls.slint";
 import { Theme } from "theme.slint";
 
+export { Theme } from "theme.slint";
+
 export struct PreviewCell {
     text: string,
     styled: styled-text,
@@ -178,6 +180,17 @@ export component AppWindow inherits Window {
     in-out property <[RecoveryEntry]> recovery-items;
     in-out property <int> recovery-selected: 0;
     in-out property <bool> recovery-visible: false;
+
+    // M9 settings dialog and runtime metrics.
+    in-out property <bool> settings-visible: false;
+    in-out property <int> settings-theme-mode: 2;
+    in-out property <string> settings-editor-font: "Cascadia Mono";
+    in-out property <string> settings-editor-size: "14";
+    in-out property <bool> settings-word-wrap: true;
+    in-out property <bool> settings-session-restore: true;
+    in-out property <bool> settings-recovery-enabled: true;
+    in-out property <string> settings-error: "";
+    out property <length> measured-editor-advance: max(0px, measure-text.preferred-width / 40);
     in-out property <length> source-scroll-y <=> scroll.content-y;
     in-out property <length> wysiwyg-scroll-y <=> editor-view.content-y;
     in-out property <length> tabs-scroll-x <=> tabs-view.content-x;
@@ -212,6 +225,11 @@ export component AppWindow inherits Window {
     callback recent-clear-requested();
     callback recovery-restore(int);
     callback recovery-discard(int);
+    callback settings-open-requested();
+    callback settings-apply-requested();
+    callback settings-cancel-requested();
+    callback settings-reset-requested();
+    callback editor-metrics-changed(length);
     callback undo-requested();
     callback redo-requested();
     callback find-requested(bool);
@@ -278,6 +296,28 @@ export component AppWindow inherits Window {
     callback scroll-wysiwyg-to(length);
     callback previous-window-requested();
     callback next-window-requested();
+    callback focus-settings();
+
+    // Offscreen measurement of the configured editor font. The bridge uses the
+    // advance to keep Wysiwyg caret/selection geometry aligned when the user
+    // changes font size or family. Fallback ratio is applied before layout.
+    measure-text := Text {
+        x: -10000px;
+        y: -10000px;
+        width: 1000px;
+        height: 20px;
+        text: "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM";
+        font-family: Theme.font.editor-family;
+        font-size: Theme.font.editor-size;
+        wrap: TextWrap.no-wrap;
+        opacity: 0;
+    }
+
+    changed measured-editor-advance => {
+        if (root.measured-editor-advance > 0px) {
+            root.editor-metrics-changed(root.measured-editor-advance);
+        }
+    }
 
     VerticalLayout {
         // Toolbar.
@@ -403,6 +443,19 @@ export component AppWindow inherits Window {
                 }
 
                 Rectangle {
+                    width: Theme.border.width;
+                    height: Theme.space.xxxl;
+                    background: Theme.color.border;
+                }
+
+                AppButton {
+                    text: "设置";
+                    width: 60px;
+                    tooltip: "设置 (Ctrl+,)";
+                    clicked => { root.settings-open-requested(); }
+                }
+
+                Rectangle {
                     horizontal-stretch: 1;
                     background: transparent;
                 }
@@ -467,6 +520,10 @@ export component AppWindow inherits Window {
                                 tab-touch := TouchArea {
                                     width: parent.width - 28px;
                                     height: parent.height;
+                                    accessible-role: button;
+                                    accessible-label: tab.title;
+                                    accessible-checkable: true;
+                                    accessible-checked: tab.active;
                                     mouse-cursor: tab-touch.pressed ? (root.tab-dragging ? MouseCursor.grabbing : MouseCursor.grab) : MouseCursor.pointer;
                                     pointer-event(event) => {
                                         if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
@@ -774,6 +831,7 @@ export component AppWindow inherits Window {
                         width: 260px;
                         height: Theme.metrics.input-height;
                         placeholder-text: "查找";
+                        accessible-label: "查找";
                         text <=> root.search-query;
                         edited(text) => { root.search-query-changed(text); }
                         key-pressed(event) => {
@@ -847,6 +905,7 @@ export component AppWindow inherits Window {
                         width: 260px;
                         height: Theme.metrics.input-height;
                         placeholder-text: "替换为";
+                        accessible-label: "替换为";
                         text <=> root.search-replacement;
                         key-pressed(event) => {
                             if (event.text == Key.Insert && event.modifiers.control && !event.modifiers.shift) {
@@ -1030,18 +1089,19 @@ export component AppWindow inherits Window {
                             y: 0;
                             width: parent.width;
                             height: parent.height;
-                            content-width: scroll.visible-width;
+                            content-width: Theme.word-wrap ? scroll.visible-width : max(scroll.visible-width, editor.preferred-width);
                             content-height: editor.preferred-height;
 
                         editor := TextInput {
-                            width: scroll.visible-width;
+                            accessible-label: "Markdown 源码编辑区";
+                            width: Theme.word-wrap ? scroll.visible-width : max(scroll.visible-width, editor.preferred-width);
                             // Native PageUp/PageDown use page-height; TextInput's
                             // default is 0, which makes those keys no-ops.
                             page-height: scroll.visible-height;
                             enabled: !root.unsaved-visible;
                             text <=> root.editor-text;
                             single-line: false;
-                            wrap: TextWrap.word-wrap;
+                            wrap: Theme.word-wrap ? TextWrap.word-wrap : TextWrap.no-wrap;
                             font-family: Theme.font.editor-family;
                             font-size: Theme.font.editor-size;
                             line-height-factor: Theme.font.line-height-editor;
@@ -1360,7 +1420,7 @@ export component AppWindow inherits Window {
                     opacity: 0;
                     single-line: false;
                     wrap: TextWrap.no-wrap;
-                    font-family: Theme.font.mono-family;
+                    font-family: Theme.font.editor-family;
                     font-size: root.hidden-font-size;
                     line-height-factor: Theme.font.line-height-ime;
                     read-only: root.hidden-readonly;
@@ -1475,7 +1535,7 @@ export component AppWindow inherits Window {
 
                             for span in row.prefix-spans : Text {
                                 text: span.text;
-                                font-family: Theme.font.mono-family;
+                                font-family: Theme.font.editor-family;
                                 font-size: row.font-size;
                                 font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
                                 font-italic: span.italic;
@@ -1497,7 +1557,7 @@ export component AppWindow inherits Window {
                                 preedit-text := Text {
                                     x: 0px;
                                     text: root.preedit-preview != "" ? root.preedit-preview : hidden.preedit-text;
-                                    font-family: Theme.font.mono-family;
+                                    font-family: Theme.font.editor-family;
                                     font-size: row.font-size;
                                     color: Theme.color.text;
                                     vertical-alignment: center;
@@ -1509,7 +1569,7 @@ export component AppWindow inherits Window {
 
                             for span in row.suffix-spans : Text {
                                 text: span.text;
-                                font-family: Theme.font.mono-family;
+                                font-family: Theme.font.editor-family;
                                 font-size: row.font-size;
                                 font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
                                 font-italic: span.italic;
@@ -1533,7 +1593,7 @@ export component AppWindow inherits Window {
 
                             for span in row.spans : Text {
                                 text: span.text;
-                                font-family: Theme.font.mono-family;
+                                font-family: Theme.font.editor-family;
                                 font-size: row.font-size;
                                 font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
                                 font-italic: span.italic;
@@ -1555,7 +1615,7 @@ export component AppWindow inherits Window {
 
                             for span in row.spans : Text {
                                 text: span.text;
-                                font-family: Theme.font.mono-family;
+                                font-family: Theme.font.editor-family;
                                 font-size: row.font-size;
                                 font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
                                 font-italic: span.italic;
@@ -1926,6 +1986,7 @@ export component AppWindow inherits Window {
                     link-text-input := LineEdit {
                         height: Theme.metrics.input-height;
                         text <=> root.link-edit-text;
+                        accessible-label: "链接文字";
                     }
                     Text {
                         text: "链接地址（仅 http/https/mailto）";
@@ -1935,6 +1996,7 @@ export component AppWindow inherits Window {
                     link-url-input := LineEdit {
                         height: Theme.metrics.input-height;
                         text <=> root.link-edit-url;
+                        accessible-label: "链接地址";
                         accepted => { root.link-edit-confirm(); }
                     }
 
@@ -2120,7 +2182,218 @@ export component AppWindow inherits Window {
         }
     }
 
+    // M9 settings dialog. Values are edited locally; Apply validates and
+    // persists them through the bridge. Theme changes apply immediately.
+    Rectangle {
+        visible: root.settings-visible;
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: Theme.color.overlay;
+        z: 140;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            mouse-cursor: MouseCursor.default;
+            clicked => {}
+        }
+
+        settings-focus := FocusScope {
+            focus-on-tab-navigation: false;
+
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.settings-cancel-requested();
+                    accept
+                } else {
+                    reject
+                }
+            }
+
+            settings-dialog := Rectangle {
+                width: 560px;
+                height: 520px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                background: Theme.color.surface-raised;
+                border-radius: Theme.radius.lg;
+                border-width: Theme.border.width;
+                border-color: Theme.color.border;
+
+                VerticalLayout {
+                    padding: Theme.space.xxl;
+                    spacing: Theme.space.ms;
+
+                    Text {
+                        text: "设置";
+                        font-size: Theme.font.dialog-title-size;
+                        font-weight: 600;
+                        color: Theme.color.text;
+                    }
+                    Text {
+                        text: "设置保存在本地配置文件中；不会上传文档或遥测数据。";
+                        font-size: Theme.font.caption-size;
+                        color: Theme.color.text-muted;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: "主题";
+                        font-size: Theme.font.caption-size;
+                        color: Theme.color.text-muted;
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.space.sm;
+                        light-theme-button := AppButton {
+                            text: "浅色";
+                            width: 88px;
+                            checkable: true;
+                            checked: root.settings-theme-mode == 0;
+                            clicked => { root.settings-theme-mode = 0; }
+                        }
+                        AppButton {
+                            text: "深色";
+                            width: 88px;
+                            checkable: true;
+                            checked: root.settings-theme-mode == 1;
+                            clicked => { root.settings-theme-mode = 1; }
+                        }
+                        AppButton {
+                            text: "跟随系统";
+                            width: 96px;
+                            checkable: true;
+                            checked: root.settings-theme-mode == 2;
+                            clicked => { root.settings-theme-mode = 2; }
+                        }
+                    }
+
+                    Text {
+                        text: "编辑器字体（建议使用等宽字体）";
+                        font-size: Theme.font.caption-size;
+                        color: Theme.color.text-muted;
+                    }
+                    font-family-input := LineEdit {
+                        height: Theme.metrics.input-height;
+                        text <=> root.settings-editor-font;
+                        placeholder-text: Theme.font.editor-family;
+                        accessible-label: "编辑器字体";
+                        accepted => { root.settings-apply-requested(); }
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space.md;
+                        alignment: start;
+
+                        VerticalLayout {
+                            spacing: Theme.space.xs;
+                            horizontal-stretch: 0;
+                            Text {
+                                text: "字号（10–32）";
+                                font-size: Theme.font.caption-size;
+                                color: Theme.color.text-muted;
+                            }
+                            font-size-input := LineEdit {
+                                width: 92px;
+                                height: Theme.metrics.input-height;
+                                text <=> root.settings-editor-size;
+                                accessible-label: "编辑器字号";
+                                accepted => { root.settings-apply-requested(); }
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: Theme.space.xs;
+                            horizontal-stretch: 0;
+                            Text {
+                                text: "自动换行";
+                                font-size: Theme.font.caption-size;
+                                color: Theme.color.text-muted;
+                            }
+                            AppButton {
+                                text: root.settings-word-wrap ? "已开启" : "已关闭";
+                                width: 92px;
+                                checkable: true;
+                                checked <=> root.settings-word-wrap;
+                                tooltip: "影响 Source 模式；Wysiwyg 使用单行布局";
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: Theme.border.width;
+                        background: Theme.color.border;
+                    }
+
+                    AppButton {
+                        text: root.settings-session-restore ? "恢复上次会话：开启" : "恢复上次会话：关闭";
+                        horizontal-stretch: 1;
+                        checkable: true;
+                        checked <=> root.settings-session-restore;
+                        tooltip: "关闭后启动时只打开一个新文档";
+                    }
+                    AppButton {
+                        text: root.settings-recovery-enabled ? "崩溃草稿恢复：开启" : "崩溃草稿恢复：关闭";
+                        horizontal-stretch: 1;
+                        checkable: true;
+                        checked <=> root.settings-recovery-enabled;
+                        tooltip: "关闭后不再写入未保存草稿快照";
+                    }
+
+                    if root.settings-error != "" : Text {
+                        text: root.settings-error;
+                        font-size: Theme.font.caption-size;
+                        color: Theme.color.danger;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: transparent;
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space.md;
+                        alignment: end;
+
+                        AppButton {
+                            text: "恢复默认";
+                            width: 96px;
+                            clicked => { root.settings-reset-requested(); }
+                        }
+                        AppButton {
+                            text: "取消";
+                            width: 84px;
+                            clicked => { root.settings-cancel-requested(); }
+                        }
+                        AppButton {
+                            text: "应用";
+                            width: 84px;
+                            primary: true;
+                            clicked => { root.settings-apply-requested(); }
+                        }
+                    }
+                }
+            }
+
+            if settings-focus.has-focus : Rectangle {
+                x: settings-dialog.x - Theme.border.focus-width;
+                y: settings-dialog.y - Theme.border.focus-width;
+                width: settings-dialog.width + 2 * Theme.border.focus-width;
+                height: settings-dialog.height + 2 * Theme.border.focus-width;
+                border-radius: Theme.radius.lg;
+                border-width: Theme.border.focus-width;
+                border-color: Theme.color.focus-ring;
+            }
+        }
+    }
+
     // Bridge helpers.
+    focus-settings => {
+        settings-focus.focus();
+        font-family-input.focus();
+    }
     apply-selection(anchor, focus) => {
         editor.set-selection-offsets(anchor, focus);
     }

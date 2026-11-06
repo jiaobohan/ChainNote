@@ -4,24 +4,52 @@ use std::path::{Path, PathBuf};
 
 use crate::app::platform::paths;
 
-/// M8: keep the most recent ten files.
+/// M8 default: keep the most recent ten files (M9 makes this configurable).
 pub const MAX_RECENT_FILES: usize = 10;
 
 /// Most-recently-used path list. Only paths are stored, never document text.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecentFiles {
     paths: Vec<PathBuf>,
+    max: usize,
+}
+
+impl Default for RecentFiles {
+    fn default() -> Self {
+        Self {
+            paths: Vec::new(),
+            max: MAX_RECENT_FILES,
+        }
+    }
 }
 
 impl RecentFiles {
     /// Build a de-duplicated list, keeping the order of `input`.
     pub fn new(input: impl IntoIterator<Item = PathBuf>) -> Self {
-        let mut recent = Self::default();
+        Self::with_max(input, MAX_RECENT_FILES)
+    }
+
+    /// Build a list with an explicit limit. `max` is clamped to at least 1.
+    pub fn with_max(input: impl IntoIterator<Item = PathBuf>, max: usize) -> Self {
+        let mut recent = Self {
+            paths: Vec::new(),
+            max: max.max(1),
+        };
         for path in input {
             recent.push_unique(path, false);
         }
-        recent.paths.truncate(MAX_RECENT_FILES);
+        recent.paths.truncate(recent.max);
         recent
+    }
+
+    /// Change the limit and drop entries beyond it.
+    pub fn set_max(&mut self, max: usize) {
+        self.max = max.max(1);
+        self.paths.truncate(self.max);
+    }
+
+    pub fn max(&self) -> usize {
+        self.max
     }
 
     pub fn paths(&self) -> &[PathBuf] {
@@ -39,7 +67,7 @@ impl RecentFiles {
     /// Record a successful open/save. The newest entry moves to the front.
     pub fn record(&mut self, path: &Path) {
         self.push_unique(path.to_path_buf(), true);
-        self.paths.truncate(MAX_RECENT_FILES);
+        self.paths.truncate(self.max);
     }
 
     /// Remove one path by platform identity.
@@ -127,6 +155,24 @@ mod tests {
         );
         assert_eq!(recent.len(), MAX_RECENT_FILES);
         assert_eq!(recent.paths()[0], PathBuf::from("note-0.md"));
+    }
+
+    #[test]
+    fn custom_limit_truncates_and_applies_to_new_entries() {
+        let mut recent = RecentFiles::with_max(
+            (0..5).map(|index| PathBuf::from(format!("note-{index}.md"))),
+            3,
+        );
+        assert_eq!(recent.len(), 3);
+        assert_eq!(recent.max(), 3);
+        recent.record(Path::new("new.md"));
+        assert_eq!(recent.len(), 3);
+        assert_eq!(recent.paths()[0], PathBuf::from("new.md"));
+
+        recent.set_max(1);
+        assert_eq!(recent.paths(), [PathBuf::from("new.md")]);
+        recent.set_max(0);
+        assert_eq!(recent.max(), 1);
     }
 
     #[test]

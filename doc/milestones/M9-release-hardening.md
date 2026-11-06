@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 未开始 |
+| 状态 | 进行中（设置/性能/可靠性/可访问性/文档完成；打包、CI、三平台发布验收暂缓） |
 | 阶段 | v1.0 |
 | 依赖 | M8.5（WYSIWYG 目标版本由 M5.5 决定） |
 | 验收方式 | 三平台基准 + 干净环境安装 + 发布检查表 |
@@ -11,6 +11,11 @@
 > **范围提示（2026-11-02）**：WYSIWYG 已提升为主要目标，但其目标版本和 v1.0 切片
 > 需在 M5.5 决策后重新基线化；本路标不假设发布时仍是“源码 + 预览”形态。
 > M6 源码高亮已取消，不再作为 M9 的前置。
+>
+> **范围变更（2026-11-06）**：项目所有者要求本轮实现 M9 时**不包含打包与 CI**。
+> 因此本轮完成设置/主题/字体、性能、可靠性、可访问性与用户文档；Windows/macOS/Linux
+> 打包、签名/公证、干净环境安装验收、三平台自动化与 LICENSE/第三方声明决策保留为
+> **发布收尾项**，在恢复打包/CI 工作时继续，不在本轮声明 v1.0 已发布。
 
 ## 1. 目标
 
@@ -343,14 +348,43 @@
 
 ## 13. 完成定义
 
+- [x] 设置/主题/字体/自动换行、性能优化、可靠性属性测试与 Windows 性能报告归档；
+- [x] 用户文档、设置说明与已知限制；
+- [x] 本轮新增自动化与 Windows 手工/截图证据（`doc/evidence/M9/`）；
 - [ ] 所有 M9-AC 验收项通过；
 - [ ] 发布检查表全部完成；
 - [ ] 许可证合规确认；
 - [ ] Windows/macOS/Linux 干净环境安装/运行/卸载证据；
 - [ ] 三平台发布包与校验和；
 - [ ] 性能/可靠性/可访问性报告按平台归档；
-- [ ] 用户文档与已知限制发布；
 - [ ] roadmap 状态更新为 v1.0 完成。
+
+## 15. 本轮完成情况（2026-11-06）
+
+| AC | 本轮结果 | 证据/说明 |
+| --- | --- | --- |
+| M9-AC1 | 部分通过（Windows） | `tests/m9_settings.rs`：原子保存、损坏 JSON、未来版本、非法值回退、只读/写失败；`config.json` 路径名；设置界面截图；macOS/Linux 路径待三平台环境 |
+| M9-AC2 | 部分通过（Windows） | 浅色/深色截图；跟随系统使用 Slint `Palette.color-scheme`；macOS/Linux 待三平台环境 |
+| M9-AC3 | 部分通过（Windows） | 字号 14→20 与字体 Cascadia Mono→Consolas 运行中生效，中文回退可读；Source 自动换行开关截图；Wysiwyg 软换行明确为已知限制 |
+| M9-AC4 | 通过（Windows 开发机） | 10 MB 打开约 480–490 ms、工作集峰值约 265 MB；20k 行 24.1 MB；10×1 MB 22.4 MB；1 MB 解析 21 ms |
+| M9-AC5 | 通过（本机） | `tests/m9_reliability.rs`：编辑/撤销/重做、replace-all、Markdown/layout 范围、随机设置 JSON |
+| M9-AC6 | 部分通过（Windows） | 设置只读/损坏/写失败演练；会话/恢复演练沿用 M8 证据；三平台待补 |
+| M9-AC7 | 部分通过（Windows） | 键盘快捷键、Tab 焦点、`SLINT_SCALE_FACTOR=2` 设置对话框截图、浅/深色 WCAG AA 静态检查；Narrator/VoiceOver/Orca 待三平台手工 |
+| M9-AC8 | 暂缓 | 打包不在本轮范围 |
+| M9-AC9 | 暂缓 | 打包不在本轮范围 |
+| M9-AC10 | 部分通过 | README/设置说明/已知限制/隐私说明已更新；LICENSE 决策与第三方声明待发布收尾 |
+| M9-AC11 | 暂缓 | CI 与三平台自动化不在本轮范围 |
+| M9-AC12 | 未完成 | 发布检查表依赖打包收尾 |
+| M9-AC13 | 暂缓 | SmartScreen/Gatekeeper/AppImage 仅在打包后实测 |
+
+## 16. 发布收尾项（本轮不做）
+
+- Windows 便携 ZIP/安装包、macOS Universal `.app`/`.dmg`、Linux AppImage/`.deb`；
+- 三平台干净环境安装/卸载、文件关联、系统拦截提示；
+- 恢复 Windows/macOS/Ubuntu 三平台 CI 或手工/VM 验证矩阵；
+- Slint GPLv3/商业许可决策、`LICENSE`、`THIRD_PARTY_NOTICES`、`cargo-deny` 审计；
+- macOS/Linux 的 IME、光标映射、200% 缩放与 Narrator/VoiceOver/Orca 冒烟；
+- 最终版本号、Git tag、SHA-256 与发布说明。
 
 ## 14. v1.0 之后（不在本路标）
 

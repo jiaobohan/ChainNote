@@ -1,0 +1,130 @@
+# M9 证据（设置、主题、性能、可靠性）
+
+> 日期：2026-11-06
+> 平台：Windows 11 专业版 10.0.26100 x64
+> 机器：AMD Ryzen 5 7500F（6C/12T），32 GB RAM
+> 工具链：rustc/cargo 1.99.1，release 构建
+> 范围：按项目所有者 2026-11-06 变更，**不包含打包、签名与 CI**。
+
+## 1. 本轮结果
+
+| 项目 | 结果 |
+| --- | --- |
+| 设置文件 | `config.json` 版本化、原子写、损坏/未来版本回退、非法值回退并提示 |
+| 设置界面 | 工具栏“设置”与 `Primary+,`；主题、字体/字号、自动换行、会话/恢复开关 |
+| 主题 | 浅色/深色；跟随系统使用 Slint `Palette.color-scheme`（无法检测时浅色） |
+| 字体/字号 | 10–32；Source 与 Wysiwyg 同步缩放；Source 自动换行 |
+| 性能 | 10 MB 打开约 480–490 ms，工作集峰值约 261–272 MB；延迟行模型 |
+| 可靠性 | 设置故障演练 + proptest 编辑/撤销/替换/Markdown/设置不变量 |
+| 可访问性 | 键盘快捷键、Tab 焦点、浅/深色 WCAG AA 对比度静态检查 |
+| 文档 | README/设置/隐私/已知限制/CHANGELOG 更新 |
+
+## 2. 自动化命令
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-targets
+cargo build --release
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1
+cargo test --release --test m9_performance -- --ignored --nocapture --test-threads=1
+```
+
+结果：
+
+- `scripts/check.ps1`：通过，末行 `All quality gates passed.`，见 `quality-gate.txt`；
+- `cargo test --all-targets`：全部通过（0 failed）；
+- 新增测试：
+  - `tests/m9_settings.rs`：10 项；
+  - `tests/m9_theme.rs`：3 项；
+  - `tests/m9_reliability.rs`：5 项（proptest，48 cases/项）；
+  - `tests/m9_performance.rs`：4 项（手动 release 基准）；
+  - `src/ui_bridge/wysiwyg.rs`：延迟行模型单元测试。
+
+## 3. 性能（release，Windows 11）
+
+完整输出见 `perf-m9.txt` 与 `perf-existing.txt`。
+
+| 场景 | 结果 | M9 目标 |
+| --- | --- | --- |
+| 10 MB 打开（读 + 解析 + WYSIWYG 布局） | 约 479–482 ms（读 15–16 / 解析 204–209 / 布局 257–264） | < 3 s |
+| 10 MB 工作集峰值 | 约 261–272 MB（多次采样） | ≤ 300 MB |
+| 10 MB 加载后工作集 | 140.9 MB | — |
+| 20k 行 WYSIWYG 布局 | 13.5–14.1 ms；工作集 24.1–24.4 MB | ≤ 200 MB |
+| 10 × 1 MB 标签 | 创建 7.5–8.0 ms；工作集 22.4 MB | 记录 |
+| 1 MB Markdown 解析 | 20.6–21.5 ms | < 300 ms |
+| 1 MB WYSIWYG 初始布局 | 38.0 ms | — |
+| 1 MB WYSIWYG 编辑重建 p95 | 34.2 ms | < 50 ms |
+| 1 MB 查找 | 0.84 ms | < 200 ms |
+| 空载进程工作集 | 82.1 MB | ≤ 100 MB |
+| 1.1 MB WYSIWYG 进程工作集 | 99.6 MB | ≤ 200 MB |
+
+> 进程工作集通过 `GetProcessMemoryInfo` 采样；10 MB 峰值由后台线程在布局期间
+> 每 1 ms 采样 `WorkingSetSize`。分配明细可用
+> `cargo run --release --example m9_memprobe` 复现：10 MB 解析后 live 191.6 MB，
+> WYSIWYG 布局后 live 123.6 MB，峰值来自解析阶段（pulldown-cmark + MarkdownDoc）。
+
+### 3.1 10 MB 内存优化
+
+- `WysiwygLayout` 不再为全部行创建 Slint `RichRow`/嵌套 span 模型；改为惰性
+  `WysiwygRowsModel`，`ListView` 请求哪一行才构建哪一行。
+- 布局输入改为轻量 `BlockSpan` + `LayoutInline`（仅范围/样式/共享 URL），在构建行
+  之前 `drop(MarkdownDoc)`；10 MB 文档的解析模型约 191.6 MB，若与行模型同时驻留
+  会超过 300 MB。
+- `Row.spans` 使用精确大小的 `Box<[StyleSpan]>`；`StyledRun.link` 使用 `Arc<str>`。
+- 优化前该基准工作集约 414 MB；优化后约 265 MB。
+
+## 4. 手工验收与截图
+
+| 文件 | 内容 |
+| --- | --- |
+| `dark-theme-settings.png` | 深色主题 + 设置对话框（会话恢复/草稿恢复关闭） |
+| `runtime-theme-switch-light.png` | 运行中从深色切到浅色并点击“应用”，配置持久化为 `light` |
+| `runtime-font-size-20.png` | 运行中把字号从 14 改为 20 并应用，Wysiwyg 行高/字宽同步更新 |
+| `runtime-font-family-consolas.png` | 运行中把字体从 Cascadia Mono 改为 Consolas 并应用；中文回退仍可读 |
+| `font-fallback-cjk-emoji.png` | Consolas 16px 打开 `cjk-emoji.md`；中文、emoji、组合字符回退可读 |
+| `scale-200-settings.png` | `SLINT_SCALE_FACTOR=2` 下设置对话框不裁切、焦点环与控件状态可见 |
+| `source-wrap-off.png` | `word_wrap: false`：`fixtures/files/long-line.md` 长行不换行，可横向滚动 |
+| `source-wrap-on.png` | `word_wrap: true`：同一夹具自动软换行，短行仍独立显示 |
+
+复现：
+
+1. 用临时 `APPDATA`/`LOCALAPPDATA` 隔离用户配置；
+2. 写入 `ChainNote/config.json`（主题 dark、字号 14）；
+3. 启动 `target/release/chainnote.exe fixtures/markdown/kitchen-sink.md`；
+4. `Ctrl+,` 或工具栏“设置”打开设置；选择“浅色”后点“应用”；
+5. 重新打开设置，把字号改为 20 后点“应用”；
+6. 关闭应用后检查 `config.json` 中 `theme` 与 `font_size` 已更新。
+
+> 自动换行截图使用临时会话把 `fixtures/files/long-line.md` 以 Source 模式恢复，
+> 分别以 `word_wrap: false/true` 启动。
+>
+> 截图使用 `spikes/capture-window.ps1` / `spikes/click-window.ps1`；运行中多步点击
+> 使用临时 PowerShell 脚本，方法与 `click-window.ps1` 相同（`SetCursorPos` +
+> `mouse_event`）。
+
+## 5. 故障与降级
+
+- `tests/m9_settings.rs`：
+  - 缺失文件 → 默认值，不创建文件；
+  - 损坏 JSON / 未来版本 → 类型化错误，文件保留；
+  - 非法主题/字号/间隔/最近上限 → 默认值 + 警告；
+  - 只读文件（Windows）→ 写入失败，原字节不变；
+  - 父路径是文件、目标是目录 → 写入失败，已有配置不变。
+- `tests/m9_reliability.rs`：
+  - 任意编辑序列后撤销/重做回到原文本/最终文本，光标/选区不越界；
+  - `replace_all` 为单一可撤销事务；
+  - 任意 Unicode Markdown 输入不 panic，行范围与几何有限；
+  - 任意设置 JSON 不 panic，成功加载时字号/最近上限/字体族在合法范围。
+- `app::diagnostics`：panic 写入数据目录 `panic.log`，只含位置与消息；不记录正文。
+
+## 6. 已知限制与未完成项
+
+- Wysiwyg 软换行未实现；自动换行设置只影响 Source 模式（预览始终按块软换行）。
+- M9 §6.1 建议的 `tracing` 日志框架未引入；本轮只有 panic 位置/消息日志，避免在
+  M9 收尾阶段新增日志依赖。
+- 字体族按等宽字体校准；非等宽字体和 CJK 回退字形的光标/选择不保证。
+- macOS/Linux 的主题检测、字体度量、200% 缩放、Narrator/VoiceOver/Orca、
+  IME 与光标映射未在本轮验证（无对应环境）。
+- 打包、签名/公证、干净环境安装/卸载、文件关联、SHA-256、三平台 CI 和
+  Slint GPLv3/商业许可决策**不属于本轮范围**；M9 保持“进行中”，不得宣称 v1.0 已发布。

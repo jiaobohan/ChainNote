@@ -1,0 +1,199 @@
+//! M9 settings persistence and fault drills.
+
+use std::fs;
+
+use chainnote::app::settings::{
+    self, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, DEFAULT_RECENT_MAX, EditorSettings,
+    RecentSettings, RecoverySettings, SessionSettings, Settings, ThemeChoice,
+};
+
+#[test]
+fn missing_file_uses_defaults_without_writing() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    assert!(settings::load_from(&path).unwrap().is_none());
+    assert!(!path.exists());
+}
+
+#[test]
+fn save_and_load_roundtrip() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ChainNote").join("config.json");
+    let settings = Settings {
+        theme: ThemeChoice::Dark,
+        editor: EditorSettings {
+            font_family: "Consolas".to_owned(),
+            font_size: 18.0,
+            word_wrap: false,
+        },
+        session: SessionSettings { restore: false },
+        recovery: RecoverySettings {
+            enabled: false,
+            interval_secs: 9,
+        },
+        recent: RecentSettings { max: 4 },
+    };
+    settings::save_to(&path, &settings).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("\"version\": 1"));
+    assert!(text.contains("\"theme\": \"dark\""));
+    assert!(text.contains("\"font_size\": 18.0"));
+    assert!(!text.to_lowercase().contains("document text"));
+
+    let loaded = settings::load_from(&path).unwrap().unwrap();
+    assert_eq!(loaded.settings, settings);
+    assert!(loaded.warnings.is_empty());
+}
+
+#[test]
+fn save_never_persists_out_of_range_values() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    let invalid = Settings {
+        editor: EditorSettings {
+            font_size: 999.0,
+            ..EditorSettings::default()
+        },
+        recent: RecentSettings { max: 0 },
+        ..Settings::default()
+    };
+    settings::save_to(&path, &invalid).unwrap();
+    let loaded = settings::load_from(&path).unwrap().unwrap();
+    assert_eq!(loaded.settings.editor.font_size, DEFAULT_FONT_SIZE);
+    assert_eq!(loaded.settings.recent.max, DEFAULT_RECENT_MAX);
+}
+
+#[test]
+fn corrupt_json_returns_a_typed_error_and_keeps_the_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    fs::write(&path, b"{not json").unwrap();
+    let error = settings::load_from(&path).unwrap_err();
+    assert!(matches!(error, settings::SettingsError::Json(_)));
+    assert!(error.user_message().contains("默认设置"));
+    assert_eq!(fs::read(&path).unwrap(), b"{not json");
+}
+
+#[test]
+fn unsupported_version_is_rejected() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    fs::write(&path, br#"{"version": 99, "theme": "dark"}"#).unwrap();
+    let error = settings::load_from(&path).unwrap_err();
+    assert!(matches!(
+        error,
+        settings::SettingsError::UnsupportedVersion(99)
+    ));
+}
+
+#[test]
+fn invalid_values_are_sanitized_with_warnings() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    fs::write(
+        &path,
+        br#"{
+            "version": 1,
+            "theme": "neon",
+            "editor": {"font_family": "  ", "font_size": -4, "word_wrap": false},
+            "recovery": {"enabled": true, "interval_secs": 0},
+            "recent": {"max": 0}
+        }"#,
+    )
+    .unwrap();
+    let loaded = settings::load_from(&path).unwrap().unwrap();
+    assert_eq!(loaded.settings.theme, ThemeChoice::System);
+    assert_eq!(loaded.settings.editor.font_family, DEFAULT_FONT_FAMILY);
+    assert_eq!(loaded.settings.editor.font_size, DEFAULT_FONT_SIZE);
+    assert!(!loaded.settings.editor.word_wrap);
+    assert_eq!(loaded.settings.recovery.interval_secs, 5);
+    assert_eq!(loaded.settings.recent.max, DEFAULT_RECENT_MAX);
+    assert!(loaded.warnings.len() >= 5);
+    assert!(
+        loaded
+            .warnings
+            .iter()
+            .all(|warning| !warning.contains('\n'))
+    );
+}
+
+#[test]
+fn missing_fields_use_defaults() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    fs::write(&path, br#"{"version": 1}"#).unwrap();
+    let loaded = settings::load_from(&path).unwrap().unwrap();
+    assert_eq!(loaded.settings, Settings::default());
+    assert!(loaded.warnings.is_empty());
+}
+
+#[test]
+fn settings_path_is_config_json() {
+    assert_eq!(
+        settings::settings_path()
+            .file_name()
+            .and_then(|name| name.to_str()),
+        Some("config.json")
+    );
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn read_only_settings_file_is_not_replaced() {
+    // The test restores the original Windows read-only bit; the Unix
+    // permissions lint does not apply here.
+    #![allow(clippy::permissions_set_readonly_false)]
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    let original = Settings::default();
+    settings::save_to(&path, &original).unwrap();
+    let bytes = fs::read(&path).unwrap();
+
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions).unwrap();
+
+    let changed = Settings {
+        theme: ThemeChoice::Dark,
+        ..Settings::default()
+    };
+    let error = settings::save_to(&path, &changed).unwrap_err();
+    assert!(matches!(
+        error,
+        settings::SettingsError::File(chainnote::app::file_service::FileError::ReadOnly(_))
+    ));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(false);
+    fs::set_permissions(&path, permissions).unwrap();
+}
+
+#[test]
+fn write_failure_leaves_existing_settings_intact() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    settings::save_to(&path, &Settings::default()).unwrap();
+    let before = fs::read(&path).unwrap();
+
+    // A parent path that is a file cannot be created, and a directory target
+    // cannot be atomically replaced; neither may corrupt the existing settings.
+    let parent_file = directory.path().join("parent-file");
+    fs::write(&parent_file, b"x").unwrap();
+    let blocked = parent_file.join("config.json");
+    let error = settings::save_to(&blocked, &Settings::default()).unwrap_err();
+    assert!(matches!(
+        error,
+        settings::SettingsError::File(chainnote::app::file_service::FileError::Io { .. })
+    ));
+
+    let directory_target = directory.path().join("config-dir");
+    fs::create_dir(&directory_target).unwrap();
+    let error = settings::save_to(&directory_target, &Settings::default()).unwrap_err();
+    assert!(matches!(
+        error,
+        settings::SettingsError::File(chainnote::app::file_service::FileError::IsDirectory(_))
+    ));
+
+    assert_eq!(fs::read(&path).unwrap(), before);
+}

@@ -1,0 +1,588 @@
+//! Versioned application settings (M9).
+//!
+//! `SettingsDto` is the external persistence schema; runtime code uses the
+//! typed [`Settings`] value. Settings never contain document text or full
+//! document paths, writes go through the atomic file service, and every field
+//! is clamped/validated so a hand-edited or partially corrupt file can never
+//! block startup.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::app::file_service::{self, FileError};
+use crate::app::platform::paths;
+
+/// Current settings schema version.
+pub const SETTINGS_VERSION: u32 = 1;
+
+/// Default editor font family. Cascadia Mono is available on Windows 10/11;
+/// other platforms fall back to the platform monospace font through Slint.
+pub const DEFAULT_FONT_FAMILY: &str = "Cascadia Mono";
+/// Default editor font size in logical pixels.
+pub const DEFAULT_FONT_SIZE: f32 = 14.0;
+/// Smallest accepted editor font size.
+pub const MIN_FONT_SIZE: f32 = 10.0;
+/// Largest accepted editor font size.
+pub const MAX_FONT_SIZE: f32 = 32.0;
+/// Default crash-recovery refresh interval.
+pub const DEFAULT_RECOVERY_INTERVAL_SECS: u64 = 5;
+/// Smallest accepted crash-recovery refresh interval.
+pub const MIN_RECOVERY_INTERVAL_SECS: u64 = 1;
+/// Largest accepted crash-recovery refresh interval.
+pub const MAX_RECOVERY_INTERVAL_SECS: u64 = 60;
+/// Default/maximum recent-file count.
+pub const DEFAULT_RECENT_MAX: usize = 10;
+/// Largest accepted recent-file count.
+pub const MAX_RECENT_MAX: usize = 50;
+
+/// Theme selection persisted in the settings file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeChoice {
+    Light,
+    Dark,
+    /// Follow the platform colour scheme; the Slint palette reports it.
+    #[default]
+    System,
+}
+
+impl ThemeChoice {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::System => "system",
+        }
+    }
+
+    /// Numeric value consumed by the Slint `Theme.mode` property.
+    pub const fn as_slint_mode(self) -> i32 {
+        match self {
+            Self::Light => 0,
+            Self::Dark => 1,
+            Self::System => 2,
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "light" => Some(Self::Light),
+            "dark" => Some(Self::Dark),
+            "system" => Some(Self::System),
+            _ => None,
+        }
+    }
+}
+
+/// Editor typography and wrapping.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EditorSettings {
+    pub font_family: String,
+    pub font_size: f32,
+    pub word_wrap: bool,
+}
+
+impl Default for EditorSettings {
+    fn default() -> Self {
+        Self {
+            font_family: DEFAULT_FONT_FAMILY.to_owned(),
+            font_size: DEFAULT_FONT_SIZE,
+            word_wrap: true,
+        }
+    }
+}
+
+/// Session restore behaviour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionSettings {
+    pub restore: bool,
+}
+
+impl Default for SessionSettings {
+    fn default() -> Self {
+        Self { restore: true }
+    }
+}
+
+/// Crash-recovery behaviour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecoverySettings {
+    pub enabled: bool,
+    pub interval_secs: u64,
+}
+
+impl Default for RecoverySettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            interval_secs: DEFAULT_RECOVERY_INTERVAL_SECS,
+        }
+    }
+}
+
+impl RecoverySettings {
+    /// Refresh interval in milliseconds, already validated.
+    pub fn interval_ms(self) -> u64 {
+        self.interval_secs
+            .clamp(MIN_RECOVERY_INTERVAL_SECS, MAX_RECOVERY_INTERVAL_SECS)
+            * 1_000
+    }
+}
+
+/// Recent-file list limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecentSettings {
+    pub max: usize,
+}
+
+impl Default for RecentSettings {
+    fn default() -> Self {
+        Self {
+            max: DEFAULT_RECENT_MAX,
+        }
+    }
+}
+
+/// Validated runtime settings.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Settings {
+    pub theme: ThemeChoice,
+    pub editor: EditorSettings,
+    pub session: SessionSettings,
+    pub recovery: RecoverySettings,
+    pub recent: RecentSettings,
+}
+
+impl Settings {
+    /// Validate every field, replacing invalid values with defaults.
+    ///
+    /// Returns the sanitized settings plus human-readable warnings. Warnings
+    /// never contain document text or paths.
+    pub fn sanitized(self) -> (Self, Vec<String>) {
+        let mut warnings = Vec::new();
+        let default = Self::default();
+
+        let font_family = sanitize_font_family(&self.editor.font_family);
+        if font_family.is_empty() {
+            warnings.push(format!(
+                "设置项 editor.font_family 无效，已恢复默认值 {DEFAULT_FONT_FAMILY}"
+            ));
+        }
+        let font_family = if font_family.is_empty() {
+            default.editor.font_family.clone()
+        } else {
+            font_family
+        };
+
+        let font_size = if self.editor.font_size.is_finite()
+            && (MIN_FONT_SIZE..=MAX_FONT_SIZE).contains(&self.editor.font_size)
+        {
+            self.editor.font_size
+        } else {
+            warnings.push(format!(
+                "设置项 editor.font_size 超出 {MIN_FONT_SIZE}–{MAX_FONT_SIZE}，已恢复默认值 {DEFAULT_FONT_SIZE}"
+            ));
+            DEFAULT_FONT_SIZE
+        };
+
+        let interval_secs = if (MIN_RECOVERY_INTERVAL_SECS..=MAX_RECOVERY_INTERVAL_SECS)
+            .contains(&self.recovery.interval_secs)
+        {
+            self.recovery.interval_secs
+        } else {
+            warnings.push(format!(
+                "设置项 recovery.interval_secs 超出 {MIN_RECOVERY_INTERVAL_SECS}–{MAX_RECOVERY_INTERVAL_SECS}，已恢复默认值 {DEFAULT_RECOVERY_INTERVAL_SECS}"
+            ));
+            DEFAULT_RECOVERY_INTERVAL_SECS
+        };
+
+        let recent_max = if self.recent.max == 0 || self.recent.max > MAX_RECENT_MAX {
+            warnings.push(format!(
+                "设置项 recent.max 超出 1–{MAX_RECENT_MAX}，已恢复默认值 {DEFAULT_RECENT_MAX}"
+            ));
+            DEFAULT_RECENT_MAX
+        } else {
+            self.recent.max
+        };
+
+        (
+            Self {
+                theme: self.theme,
+                editor: EditorSettings {
+                    font_family,
+                    font_size,
+                    word_wrap: self.editor.word_wrap,
+                },
+                session: self.session,
+                recovery: RecoverySettings {
+                    enabled: self.recovery.enabled,
+                    interval_secs,
+                },
+                recent: RecentSettings { max: recent_max },
+            },
+            warnings,
+        )
+    }
+}
+
+/// Loaded settings plus non-fatal warnings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoadedSettings {
+    pub settings: Settings,
+    pub warnings: Vec<String>,
+}
+
+/// Settings load/write failures. A corrupt file is never deleted.
+#[derive(Debug, Error)]
+pub enum SettingsError {
+    #[error(transparent)]
+    File(#[from] FileError),
+    #[error("settings JSON is invalid: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("unsupported settings version {0}")]
+    UnsupportedVersion(u32),
+}
+
+impl SettingsError {
+    /// Short user-facing warning without dumping the full file contents.
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::File(error) => format!("无法读取或写入设置：{error}"),
+            Self::Json(_) => "设置文件格式无效，已使用默认设置。".to_owned(),
+            Self::UnsupportedVersion(version) => {
+                format!("设置文件版本 {version} 高于当前应用版本，已使用默认设置。")
+            }
+        }
+    }
+}
+
+/// Full path of the platform settings file.
+pub fn settings_path() -> PathBuf {
+    paths::settings_file()
+}
+
+/// Load the platform settings file. A missing file yields `Ok(None)`.
+pub fn load() -> Result<Option<LoadedSettings>, SettingsError> {
+    load_from(&settings_path())
+}
+
+/// Testable loader with an explicit path.
+pub fn load_from(path: &Path) -> Result<Option<LoadedSettings>, SettingsError> {
+    let Some(text) = file_service::read_optional_text(path)? else {
+        return Ok(None);
+    };
+    let dto: SettingsDto = serde_json::from_str(&text)?;
+    if dto.version > SETTINGS_VERSION {
+        return Err(SettingsError::UnsupportedVersion(dto.version));
+    }
+    Ok(Some(dto.into_settings()))
+}
+
+/// Save to the platform settings file with an atomic replace.
+pub fn save(settings: &Settings) -> Result<(), SettingsError> {
+    save_to(&settings_path(), settings)
+}
+
+/// Testable writer with an explicit path.
+pub fn save_to(path: &Path, settings: &Settings) -> Result<(), SettingsError> {
+    // Never persist out-of-range values, even if a programmatic caller skipped
+    // `sanitized()`.
+    let (settings, _) = settings.clone().sanitized();
+    let dto = SettingsDto::from(&settings);
+    let json = serde_json::to_string_pretty(&dto)?;
+    file_service::write_text_atomic(path, &json)?;
+    Ok(())
+}
+
+/// External persistence schema. Fields are owned and versioned; unknown
+/// values degrade to defaults instead of failing the whole application.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct SettingsDto {
+    version: u32,
+    theme: String,
+    editor: EditorDto,
+    session: SessionDto,
+    recovery: RecoveryDto,
+    recent: RecentDto,
+}
+
+impl Default for SettingsDto {
+    fn default() -> Self {
+        let settings = Settings::default();
+        Self::from(&settings)
+    }
+}
+
+impl From<&Settings> for SettingsDto {
+    fn from(settings: &Settings) -> Self {
+        Self {
+            version: SETTINGS_VERSION,
+            theme: settings.theme.as_str().to_owned(),
+            editor: EditorDto {
+                font_family: settings.editor.font_family.clone(),
+                font_size: settings.editor.font_size,
+                word_wrap: settings.editor.word_wrap,
+            },
+            session: SessionDto {
+                restore: settings.session.restore,
+            },
+            recovery: RecoveryDto {
+                enabled: settings.recovery.enabled,
+                interval_secs: settings.recovery.interval_secs,
+            },
+            recent: RecentDto {
+                max: settings.recent.max,
+            },
+        }
+    }
+}
+
+impl SettingsDto {
+    fn into_settings(self) -> LoadedSettings {
+        let defaults = Settings::default();
+        let mut warnings = Vec::new();
+        let theme = ThemeChoice::parse(&self.theme).unwrap_or_else(|| {
+            warnings.push(format!(
+                "设置项 theme 无法识别（{}），已恢复默认值 system",
+                printable(&self.theme)
+            ));
+            defaults.theme
+        });
+        let settings = Settings {
+            theme,
+            editor: EditorSettings {
+                font_family: self.editor.font_family,
+                font_size: self.editor.font_size,
+                word_wrap: self.editor.word_wrap,
+            },
+            session: SessionSettings {
+                restore: self.session.restore,
+            },
+            recovery: RecoverySettings {
+                enabled: self.recovery.enabled,
+                interval_secs: self.recovery.interval_secs,
+            },
+            recent: RecentSettings {
+                max: self.recent.max,
+            },
+        };
+        let (settings, mut field_warnings) = settings.sanitized();
+        warnings.append(&mut field_warnings);
+        LoadedSettings { settings, warnings }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct EditorDto {
+    font_family: String,
+    font_size: f32,
+    word_wrap: bool,
+}
+
+impl Default for EditorDto {
+    fn default() -> Self {
+        let editor = EditorSettings::default();
+        Self {
+            font_family: editor.font_family,
+            font_size: editor.font_size,
+            word_wrap: editor.word_wrap,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct SessionDto {
+    restore: bool,
+}
+
+impl Default for SessionDto {
+    fn default() -> Self {
+        let session = SessionSettings::default();
+        Self {
+            restore: session.restore,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct RecoveryDto {
+    enabled: bool,
+    interval_secs: u64,
+}
+
+impl Default for RecoveryDto {
+    fn default() -> Self {
+        let recovery = RecoverySettings::default();
+        Self {
+            enabled: recovery.enabled,
+            interval_secs: recovery.interval_secs,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct RecentDto {
+    max: usize,
+}
+
+impl Default for RecentDto {
+    fn default() -> Self {
+        Self {
+            max: RecentSettings::default().max,
+        }
+    }
+}
+
+/// Trim a configured font family and reject control characters / oversized
+/// values. An empty result means "invalid".
+fn sanitize_font_family(value: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 128 || trimmed.chars().any(char::is_control)
+    {
+        return String::new();
+    }
+    trimmed.to_owned()
+}
+
+/// Render a persisted string for a warning without echoing arbitrary control
+/// characters or unbounded content.
+fn printable(value: &str) -> String {
+    let mut text: String = value
+        .chars()
+        .take(32)
+        .map(|character| {
+            if character.is_control() {
+                '?'
+            } else {
+                character
+            }
+        })
+        .collect();
+    if value.chars().count() > 32 {
+        text.push('…');
+    }
+    if text.is_empty() {
+        "(空)".to_owned()
+    } else {
+        text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_sane() {
+        let settings = Settings::default();
+        assert_eq!(settings.theme, ThemeChoice::System);
+        assert_eq!(settings.editor.font_family, DEFAULT_FONT_FAMILY);
+        assert_eq!(settings.editor.font_size, DEFAULT_FONT_SIZE);
+        assert!(settings.editor.word_wrap);
+        assert!(settings.session.restore);
+        assert!(settings.recovery.enabled);
+        assert_eq!(settings.recovery.interval_ms(), 5_000);
+        assert_eq!(settings.recent.max, DEFAULT_RECENT_MAX);
+    }
+
+    #[test]
+    fn invalid_values_fall_back_with_warnings() {
+        let settings = Settings {
+            theme: ThemeChoice::Dark,
+            editor: EditorSettings {
+                font_family: "   ".to_owned(),
+                font_size: 200.0,
+                word_wrap: false,
+            },
+            session: SessionSettings { restore: false },
+            recovery: RecoverySettings {
+                enabled: false,
+                interval_secs: 0,
+            },
+            recent: RecentSettings { max: 0 },
+        };
+        let (settings, warnings) = settings.sanitized();
+        assert_eq!(settings.theme, ThemeChoice::Dark);
+        assert_eq!(settings.editor.font_family, DEFAULT_FONT_FAMILY);
+        assert_eq!(settings.editor.font_size, DEFAULT_FONT_SIZE);
+        assert!(!settings.editor.word_wrap);
+        assert!(!settings.session.restore);
+        assert!(!settings.recovery.enabled);
+        assert_eq!(
+            settings.recovery.interval_secs,
+            DEFAULT_RECOVERY_INTERVAL_SECS
+        );
+        assert_eq!(settings.recent.max, DEFAULT_RECENT_MAX);
+        assert_eq!(warnings.len(), 4);
+    }
+
+    #[test]
+    fn non_finite_font_size_is_rejected() {
+        let (settings, warnings) = Settings {
+            editor: EditorSettings {
+                font_size: f32::NAN,
+                ..EditorSettings::default()
+            },
+            ..Settings::default()
+        }
+        .sanitized();
+        assert_eq!(settings.editor.font_size, DEFAULT_FONT_SIZE);
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn dto_roundtrip_preserves_values() {
+        let settings = Settings {
+            theme: ThemeChoice::Dark,
+            editor: EditorSettings {
+                font_family: "Consolas".to_owned(),
+                font_size: 18.0,
+                word_wrap: false,
+            },
+            session: SessionSettings { restore: false },
+            recovery: RecoverySettings {
+                enabled: false,
+                interval_secs: 8,
+            },
+            recent: RecentSettings { max: 5 },
+        };
+        let json = serde_json::to_string(&SettingsDto::from(&settings)).unwrap();
+        let dto: SettingsDto = serde_json::from_str(&json).unwrap();
+        assert_eq!(dto.into_settings().settings, settings);
+    }
+
+    #[test]
+    fn unknown_theme_and_version_are_handled() {
+        let dto: SettingsDto = serde_json::from_str(r#"{"version":1,"theme":"neon"}"#).unwrap();
+        let loaded = dto.into_settings();
+        assert_eq!(loaded.settings.theme, ThemeChoice::System);
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("theme"))
+        );
+
+        let dto: SettingsDto = serde_json::from_str(r#"{"version":99}"#).unwrap();
+        assert!(dto.version > SETTINGS_VERSION);
+    }
+
+    #[test]
+    fn missing_fields_use_defaults() {
+        let dto: SettingsDto = serde_json::from_str("{}").unwrap();
+        assert_eq!(dto.into_settings().settings, Settings::default());
+    }
+
+    #[test]
+    fn printable_does_not_echo_control_characters() {
+        assert_eq!(printable("a\nb"), "a?b");
+        assert_eq!(printable(""), "(空)");
+        assert_eq!(printable(&"x".repeat(40)).chars().count(), 33);
+    }
+}

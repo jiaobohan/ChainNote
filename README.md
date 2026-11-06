@@ -40,8 +40,13 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   统一颜色/字体/间距/控件高度与 hover/pressed/focus/disabled 状态；落实鼠标光标矩阵
   （I-beam、Pointer、Grab/Grabbing、ColResize、默认箭头），补充标签拖拽重排；
   800×600/150%/200% 截图、光标探针与 1 MB 性能记录见 `doc/evidence/M8.5/`。
+- **M9 设置、主题与发布加固（非发布部分已完成）**：版本化 `config.json`（主题/
+  字体/字号/自动换行/会话恢复/崩溃草稿）、浅色/深色/跟随系统、10 MB WYSIWYG
+  内存优化（延迟行模型 + 文档提前释放）、proptest 不变量与设置故障演练；
+  10 MB 打开的进程工作集峰值约 265 MB、20k 行 24.1 MB、10×1 MB 标签 22.4 MB。
+  证据见 `doc/evidence/M9/`。打包、三平台验收与 CI 按 2026-11-06 范围变更暂缓。
 - 三平台 CI 门禁已暂缓（2026-11-02 范围变更）。开发期只在本机运行质量门禁；
-  三平台构建/测试在 M9 前重新评估并补齐，可复用 `scripts/check.sh`。
+  三平台构建/测试按 2026-11-06 范围变更暂缓，随 M9 发布收尾项补齐，可复用 `scripts/check.sh`。
 
 ## 环境要求
 
@@ -101,11 +106,11 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 启动后显示 `Untitled — ChainNote` 和单文档编辑器：
 
 - 工具栏：New / Open / Save / Save As / Undo / Redo / Find / Replace，
-  Wysiwyg/Source 切换，B/I/S/行内代码/链接，以及 M7 的大纲和块级格式
+  Wysiwyg/Source 切换，B/I/S/行内代码/链接，设置，以及 M7 的大纲和块级格式
   （H1–H6、无序/有序/任务列表、引用、代码围栏）
 - `Primary` 快捷键：`N` 新建、`O` 打开、`Shift+O` 显示/隐藏大纲、
   `S` 保存、`Shift+S` 另存为、`W` 关闭、`Q` 退出、
-  `Shift+E` 切换 `Wysiwyg`/`Source`
+  `Shift+E` 切换 `Wysiwyg`/`Source`、`,` 打开设置
 - Wysiwyg 默认视图：光标附近显示 Markdown 标记，其余隐藏；Setext 标题的 `=`/`-` 下划线在标题行选中/光标所在时显示；
   表格/图片/原始 HTML 只读占位，切到 Source 可编辑
 - 行内格式：`Primary+B/I`、`Primary+Shift+X`、`Primary+E`（兼容 ``Primary+` ``）；
@@ -126,6 +131,31 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 
 完整人工验收脚本见 [M3 单文档编辑器外壳](doc/milestones/M3-editor-shell.md#8-手工验收脚本)，
 当前剩余验收项和证据见 [M3 evidence](doc/evidence/M3/README.md)。
+
+## 设置与主题
+
+设置保存在本机配置目录，不包含文档正文或完整文档路径：
+
+- Windows：`%APPDATA%\ChainNote\config.json`
+- macOS：`~/Library/Application Support/ChainNote/config.json`
+- Linux：`$XDG_CONFIG_HOME/chainnote/config.json`（未设置时为
+  `~/.config/chainnote/config.json`）
+
+设置工具栏的“设置”按钮或 `Primary+,` 打开设置界面。支持：
+
+- 主题：浅色 / 深色 / 跟随系统（使用 Slint 平台调色板；无法检测时退化为浅色）；
+- 编辑器字体与字号（10–32，默认 Cascadia Mono 14）；字体族建议使用等宽字体；
+- 自动换行：影响 Source 模式；Wysiwyg 使用单行富文本布局，不参与软换行；
+- 恢复上次会话：关闭后启动只打开一个新文档，不删除已有会话文件；
+- 崩溃草稿恢复：关闭后不再写入或提示恢复快照；
+- 最近文件上限（1–50）通过配置文件 `recent.max` 调整。
+
+非法值、损坏 JSON 或未来版本会回退默认值并在错误条提示；设置写入失败不会阻塞
+编辑。恢复/会话/设置文件均为本地文件，应用不发送遥测或自动网络请求；崩溃时会在
+数据目录写入 `panic.log`（只包含 panic 位置和消息，不记录正文）。
+
+**已知限制**：Wysiwyg 的软换行尚未实现；非等宽字体的光标/选择对齐不保证；
+10 MB WYSIWYG 目标以进程工作集为准，测量口径见 `doc/verification.md` 7.1。
 
 ## 测试与质量门禁
 
@@ -152,6 +182,9 @@ cargo test --release large_file
 ```powershell
 # Windows PowerShell
 .\scripts\check.ps1
+
+# M9 发布基准（release，手动；包含 10 MB/20k 行/10 标签）
+cargo test --release --test m9_performance -- --ignored --nocapture --test-threads=1
 ```
 
 ```bash
@@ -175,6 +208,8 @@ src/main.rs               Slint 窗口启动与命令行入口
 src/lib.rs                无 UI 库入口，供 headless 测试使用
 src/core/                 文档模型、行索引、窗口映射、类型化错误（不依赖文件系统/Slint）
 src/app/editor_controller.rs  单文档控制器与未保存状态机
+src/app/settings.rs       版本化设置、校验、原子保存
+src/app/diagnostics.rs    panic 日志（不含正文）
 src/app/file_service.rs   UTF-8 读取、换行/BOM 策略、原子保存
 src/app/platform/fs.rs    平台相关的原子替换
 src/app/platform/file_dialog.rs  rfd 原生文件对话框封装
@@ -200,6 +235,9 @@ doc/                      路标、验收规范、ADR 与证据
 - 非 UTF-8 路径以 `PathBuf`/`OsStr` 传递，UI 展示可能 lossy（M3）。
 - v0.1 不保证符号链接的特殊保存语义。
 - 外部文件修改监视、编码选择器和撤销历史不在 M1 范围内（M4/M9）。
+- Wysiwyg 暂不支持软换行；自动换行设置只影响 Source 模式。
+- 字体族按等宽字体设计；非等宽字体、CJK 回退字形的光标对齐不保证。
+- M9 的 Windows/macOS/Linux 打包、签名与三平台干净环境验收按 2026-11-06 范围变更暂缓。
 
 ## 相关文档
 

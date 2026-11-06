@@ -7,6 +7,7 @@
 
 use std::fmt::Write as _;
 use std::ops::Range;
+use std::sync::Arc;
 
 /// A parsed Markdown document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,7 +90,7 @@ pub struct StyledRun {
     pub strikethrough: bool,
     pub code: bool,
     /// URL that already passed the protocol whitelist.
-    pub link: Option<String>,
+    pub link: Option<Arc<str>>,
     pub range: Range<usize>,
 }
 
@@ -406,7 +407,7 @@ mod tests {
             italic: false,
             strikethrough: false,
             code: false,
-            link: link.map(str::to_owned),
+            link: link.map(Arc::from),
             range: 0..text.len(),
         }
     }

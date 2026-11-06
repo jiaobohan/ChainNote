@@ -107,6 +107,8 @@ export component AppButton {
         x: 0;
         width: 0;
         enabled: root.enabled;
+        // Allow Tab to reach toolbar/dialog buttons (M9 keyboard access).
+        focus-on-tab-navigation: true;
 
         key-pressed(event) => {
             if (event.text == Key.Space || event.text == Key.Return) {

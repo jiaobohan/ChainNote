@@ -1,0 +1,20 @@
+    Finished `release` profile [optimized] target(s) in 0.32s
+     Running tests\m9_performance.rs (target\release\deps\m9_performance-9bcaeeb802f93b9c.exe)
+
+running 4 tests
+test one_megabyte_parse_release ... one_megabyte: parse_ms=21.5 layout_ms=16.8 rows=57801
+ok
+test open_10mb_release ... open_10mb: bytes=10485770 rows=568601 read_ms=16.8 parse_ms=203.2 layout_ms=261.5 total_ms=481.6
+open_10mb: working_set_before_mb=5.8 after_mb=140.9 delta_mb=135.1
+open_10mb: working_set_after_parse_mb=211.4
+open_10mb: working_set_peak_mb=261.3
+ok
+test ten_tabs_1mb_release ... ten_tabs_1mb: tabs=10 each_bytes=1048630 create_ms=8.0
+ten_tabs_1mb: working_set_before_mb=8.0 after_mb=22.4 delta_mb=14.4
+ok
+test twenty_thousand_lines_release ... twenty_thousand_lines: bytes=948890 rows=20001 layout_ms=13.6
+twenty_thousand_lines: working_set_before_mb=15.3 after_mb=24.4 delta_mb=9.1
+ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+

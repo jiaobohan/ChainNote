@@ -21,11 +21,12 @@ use chainnote::app::editor_controller::{
 use chainnote::app::platform::{file_dialog, opener, shortcut};
 use chainnote::app::recovery;
 use chainnote::app::session::{self, WindowBounds};
+use chainnote::app::settings::{self, Settings, ThemeChoice};
 use chainnote::app::tab_manager::{CloseScope, CloseStep, TabId, TabManager, TabViewState};
 use chainnote::core::analysis::{self, OutlineItem};
 use chainnote::core::wysiwyg::{BlockStyle, InlineStyle};
 
-use crate::{AppWindow, OutlineEntry, RecoveryEntry, TabEntry};
+use crate::{AppWindow, OutlineEntry, RecoveryEntry, TabEntry, Theme};
 
 mod preview_model;
 mod wysiwyg;
@@ -62,10 +63,13 @@ pub(crate) struct Shared {
     recovery_entries: Rc<RefCell<Vec<recovery::StoredSnapshot>>>,
     recovery_generation: Rc<Cell<u64>>,
     recovery_refresh_scheduled: Rc<Cell<bool>>,
+    settings: Rc<RefCell<Settings>>,
+    /// Measured advance of the configured editor font, or 0 when unknown.
+    char_advance: Rc<Cell<f32>>,
 }
 
 impl Shared {
-    fn new(tabs: TabManager) -> Self {
+    fn new(tabs: TabManager, settings: Settings) -> Self {
         Self {
             tabs: Rc::new(RefCell::new(tabs)),
             wysiwyg: Rc::new(RefCell::new(wysiwyg::WysiwygState::new())),
@@ -90,6 +94,8 @@ impl Shared {
             recovery_entries: Rc::new(RefCell::new(Vec::new())),
             recovery_generation: Rc::new(Cell::new(0)),
             recovery_refresh_scheduled: Rc::new(Cell::new(false)),
+            settings: Rc::new(RefCell::new(settings)),
+            char_advance: Rc::new(Cell::new(0.0)),
         }
     }
 }
@@ -103,8 +109,21 @@ enum ScrollTarget {
 
 pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
-    let loaded_session = session::load();
-    let (mut manager, window, mut warnings) = if initial_paths.is_empty() {
+    let (profile, settings_warnings) = match settings::load() {
+        Ok(Some(loaded)) => (loaded.settings, loaded.warnings),
+        Ok(None) => (Settings::default(), Vec::new()),
+        Err(error) => (Settings::default(), vec![error.user_message()]),
+    };
+    apply_settings_to_ui(&ui, &profile);
+
+    // Session restore is user-controlled. Disabling it never deletes the
+    // session file; the next close simply overwrites it.
+    let loaded_session = if profile.session.restore {
+        session::load()
+    } else {
+        Ok(None)
+    };
+    let (mut manager, window, session_warnings) = if initial_paths.is_empty() {
         match loaded_session {
             Ok(Some(dto)) => {
                 let restored = session::restore(&dto);
@@ -133,6 +152,9 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
         }
         (manager, None, warnings)
     };
+    let mut warnings = settings_warnings;
+    warnings.extend(session_warnings);
+    manager.set_recent_limit(profile.recent.max);
     let missing_recent = manager.remove_missing_recent();
     if !missing_recent.is_empty() {
         warnings.push(format!(
@@ -140,7 +162,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
             missing_recent.len()
         ));
     }
-    let shared = Shared::new(manager);
+    let shared = Shared::new(manager, profile);
     if let Some(window) = window {
         apply_window_bounds(&ui, window);
     }
@@ -153,6 +175,28 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
 
     install_callbacks(&ui, &shared);
     install_close_handler(&ui, &shared);
+
+    // The font measurement is evaluated after the first layout pass. Apply it
+    // once so the initial Wysiwyg geometry uses the real advance (the fallback
+    // ratio keeps the UI usable until then).
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        Timer::single_shot(Duration::from_millis(0), move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let advance = ui.get_measured_editor_advance();
+            if advance.is_finite() && advance > 1.0 {
+                let previous = shared.char_advance.replace(advance);
+                if (previous - advance).abs() > 0.01
+                    && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg
+                {
+                    wysiwyg::rebuild(&ui, &shared);
+                }
+            }
+        });
+    }
     if let Ok(preview) = std::env::var("CHAINNOTE_WYSIWYG_PREEDIT") {
         ui.set_preedit_preview(preview.into());
     }
@@ -298,6 +342,66 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         move |index| {
             if let Some(ui) = weak.upgrade() {
                 discard_recovery(&ui, &shared, index);
+            }
+        }
+    });
+
+    ui.on_settings_open_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                open_settings(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_settings_apply_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                apply_settings_from_ui(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_settings_cancel_requested({
+        let weak = ui.as_weak();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_settings_visible(false);
+                ui.set_settings_error("".into());
+                ui.invoke_focus_editor();
+            }
+        }
+    });
+
+    ui.on_settings_reset_requested({
+        let weak = ui.as_weak();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                reset_settings_dialog(&ui);
+            }
+        }
+    });
+
+    ui.on_editor_metrics_changed({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |advance| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let advance = advance.max(0.0);
+            if !advance.is_finite() || advance <= 1.0 {
+                return;
+            }
+            let previous = shared.char_advance.replace(advance);
+            if (previous - advance).abs() > 0.01
+                && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg
+            {
+                wysiwyg::rebuild(&ui, &shared);
             }
         }
     });
@@ -608,6 +712,10 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                     return true;
                 }
                 match lowered.as_str() {
+                    "," if !shift => {
+                        open_settings(&ui, &shared);
+                        true
+                    }
                     "n" if !shift => {
                         new_tab(&ui, &shared);
                         true
@@ -1158,6 +1266,163 @@ fn cleanup_clean_tab_snapshots(shared: &Shared) {
         .collect();
     for id in clean_ids {
         let _ = recovery::delete_for_tab(id);
+    }
+}
+
+/// Push the persisted profile into the Slint theme global.
+fn apply_settings_to_ui(ui: &AppWindow, settings: &Settings) {
+    let theme = ui.global::<Theme>();
+    theme.set_mode(settings.theme.as_slint_mode());
+    theme.set_configured_font_family(settings.editor.font_family.as_str().into());
+    theme.set_configured_font_size(settings.editor.font_size);
+    theme.set_word_wrap(settings.editor.word_wrap);
+}
+
+pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let settings = shared.settings.borrow().clone();
+    ui.set_settings_theme_mode(settings.theme.as_slint_mode());
+    ui.set_settings_editor_font(settings.editor.font_family.as_str().into());
+    ui.set_settings_editor_size(format_font_size(settings.editor.font_size).into());
+    ui.set_settings_word_wrap(settings.editor.word_wrap);
+    ui.set_settings_session_restore(settings.session.restore);
+    ui.set_settings_recovery_enabled(settings.recovery.enabled);
+    ui.set_settings_error("".into());
+    ui.set_settings_visible(true);
+    ui.invoke_focus_settings();
+}
+
+fn reset_settings_dialog(ui: &AppWindow) {
+    let defaults = Settings::default();
+    ui.set_settings_theme_mode(defaults.theme.as_slint_mode());
+    ui.set_settings_editor_font(defaults.editor.font_family.as_str().into());
+    ui.set_settings_editor_size(format_font_size(defaults.editor.font_size).into());
+    ui.set_settings_word_wrap(defaults.editor.word_wrap);
+    ui.set_settings_session_restore(defaults.session.restore);
+    ui.set_settings_recovery_enabled(defaults.recovery.enabled);
+    ui.set_settings_error("".into());
+}
+
+fn apply_settings_from_ui(ui: &AppWindow, shared: &Shared) {
+    let raw_size = ui.get_settings_editor_size();
+    let Ok(font_size) = raw_size.as_str().trim().parse::<f32>() else {
+        ui.set_settings_error(
+            format!(
+                "字号必须是 {:.0}–{:.0} 的数字",
+                settings::MIN_FONT_SIZE,
+                settings::MAX_FONT_SIZE
+            )
+            .into(),
+        );
+        return;
+    };
+    if !font_size.is_finite()
+        || !(settings::MIN_FONT_SIZE..=settings::MAX_FONT_SIZE).contains(&font_size)
+    {
+        ui.set_settings_error(
+            format!(
+                "字号必须在 {:.0}–{:.0} 之间",
+                settings::MIN_FONT_SIZE,
+                settings::MAX_FONT_SIZE
+            )
+            .into(),
+        );
+        return;
+    }
+
+    let current = shared.settings.borrow().clone();
+    let settings = Settings {
+        theme: match ui.get_settings_theme_mode() {
+            0 => ThemeChoice::Light,
+            1 => ThemeChoice::Dark,
+            _ => ThemeChoice::System,
+        },
+        editor: chainnote::app::settings::EditorSettings {
+            font_family: ui.get_settings_editor_font().to_string(),
+            font_size,
+            word_wrap: ui.get_settings_word_wrap(),
+        },
+        session: chainnote::app::settings::SessionSettings {
+            restore: ui.get_settings_session_restore(),
+        },
+        recovery: chainnote::app::settings::RecoverySettings {
+            enabled: ui.get_settings_recovery_enabled(),
+            interval_secs: current.recovery.interval_secs,
+        },
+        recent: current.recent,
+    };
+    apply_settings(ui, shared, settings, true);
+    ui.set_settings_visible(false);
+    ui.set_settings_error("".into());
+    ui.invoke_focus_editor();
+}
+
+/// Apply a settings value at runtime and optionally persist it.
+///
+/// Invalid values are sanitized first. A failed write is shown in the error
+/// strip but never blocks editing or reverts the in-memory profile.
+fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: bool) {
+    let previous = shared.settings.borrow().clone();
+    let (settings, warnings) = settings.sanitized();
+    let font_changed = previous.editor.font_family != settings.editor.font_family
+        || (previous.editor.font_size - settings.editor.font_size).abs() > 0.001;
+    let recent_changed = previous.recent.max != settings.recent.max;
+
+    let recovery_changed = previous.recovery != settings.recovery;
+
+    apply_settings_to_ui(ui, &settings);
+    *shared.settings.borrow_mut() = settings.clone();
+    shared
+        .tabs
+        .borrow_mut()
+        .set_recent_limit(settings.recent.max);
+
+    if recovery_changed {
+        if !settings.recovery.enabled {
+            shared
+                .recovery_generation
+                .set(shared.recovery_generation.get().wrapping_add(1));
+            shared.recovery_refresh_scheduled.set(false);
+            shared.recovery_entries.borrow_mut().clear();
+            refresh_recovery(ui, shared);
+            ui.set_recovery_visible(false);
+        } else if shared.tabs.borrow().active().is_dirty() {
+            schedule_recovery(ui, shared);
+        }
+    }
+
+    let mut errors = warnings;
+    if persist && let Err(error) = settings::save(&settings) {
+        errors.push(error.user_message());
+    }
+    if font_changed {
+        // Force a rebuild after the font properties settle; the measured
+        // advance callback rebuilds again with the exact ratio.
+        shared.char_advance.set(0.0);
+        if !ui.get_source_mode() {
+            wysiwyg::rebuild(ui, shared);
+        }
+    }
+    if recent_changed {
+        refresh_recent(ui, shared);
+    }
+    if !errors.is_empty() {
+        shared
+            .tabs
+            .borrow_mut()
+            .active_mut()
+            .set_error(errors.join("；"));
+    }
+    refresh_ui_status(ui, shared);
+}
+
+fn format_font_size(value: f32) -> String {
+    if (value - value.round()).abs() < 0.01 {
+        format!("{:.0}", value)
+    } else {
+        format!("{value:.1}")
     }
 }
 
@@ -2165,6 +2430,9 @@ fn request_close_tab_index(ui: &AppWindow, shared: &Shared, index: i32) {
 }
 
 fn show_recovery_if_needed(ui: &AppWindow, shared: &Shared) {
+    if !shared.settings.borrow().recovery.enabled {
+        return;
+    }
     let entries = match recovery::scan() {
         Ok(entries) => entries,
         Err(error) => {
@@ -2286,6 +2554,9 @@ fn discard_recovery(ui: &AppWindow, shared: &Shared, index: i32) {
 }
 
 fn schedule_recovery(ui: &AppWindow, shared: &Shared) {
+    if !shared.settings.borrow().recovery.enabled {
+        return;
+    }
     if !shared.tabs.borrow().active().is_dirty() {
         return;
     }
@@ -2309,6 +2580,11 @@ fn repeat_recovery(weak: slint::Weak<AppWindow>, shared: Shared, generation: u64
     let Some(_ui) = weak.upgrade() else {
         return;
     };
+    if !shared.settings.borrow().recovery.enabled {
+        shared.recovery_refresh_scheduled.set(false);
+        return;
+    }
+    let interval = shared.settings.borrow().recovery.interval_ms();
     let _ = recovery::save_dirty_tabs(&shared.tabs.borrow());
     let dirty = shared
         .tabs
@@ -2320,12 +2596,9 @@ fn repeat_recovery(weak: slint::Weak<AppWindow>, shared: Shared, generation: u64
         shared.recovery_refresh_scheduled.set(false);
         return;
     }
-    Timer::single_shot(
-        Duration::from_millis(recovery::RECOVERY_REFRESH_MS),
-        move || {
-            repeat_recovery(weak, shared, generation);
-        },
-    );
+    Timer::single_shot(Duration::from_millis(interval), move || {
+        repeat_recovery(weak, shared, generation);
+    });
 }
 
 pub(crate) fn refresh_status(ui: &AppWindow, controller: &EditorController) {

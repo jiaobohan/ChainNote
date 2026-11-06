@@ -656,7 +656,7 @@ impl EditorController {
             return true;
         }
         let source = self.document.text();
-        let layout = wysiwyg::WysiwygLayout::build(source, &markdown::parse(source));
+        let layout = wysiwyg::WysiwygLayout::build_owned(source, markdown::parse(source));
         if ranges.iter().all(|range| layout.is_editable_range(range)) {
             self.error = None;
             true
