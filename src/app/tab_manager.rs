@@ -56,11 +56,6 @@ pub struct TabViewState {
     pub editor_scroll: f32,
     /// Wysiwyg ListView `content-y` (zero/negative).
     pub wysiwyg_scroll: f32,
-    /// Markdown preview `content-y` (zero/negative).
-    pub preview_scroll: f32,
-    pub preview_visible: bool,
-    /// Editor pane ratio (0.0 means the default half split).
-    pub preview_ratio: f32,
     pub outline_visible: bool,
 }
 
@@ -69,9 +64,6 @@ impl Default for TabViewState {
         Self {
             editor_scroll: 0.0,
             wysiwyg_scroll: 0.0,
-            preview_scroll: 0.0,
-            preview_visible: false,
-            preview_ratio: 0.0,
             outline_visible: false,
         }
     }
@@ -83,13 +75,6 @@ impl TabViewState {
         Self {
             editor_scroll: finite_or_zero(self.editor_scroll),
             wysiwyg_scroll: finite_or_zero(self.wysiwyg_scroll),
-            preview_scroll: finite_or_zero(self.preview_scroll),
-            preview_visible: self.preview_visible,
-            preview_ratio: if self.preview_ratio.is_finite() {
-                self.preview_ratio.clamp(0.0, 1.0)
-            } else {
-                0.0
-            },
             outline_visible: self.outline_visible,
         }
     }

@@ -119,6 +119,8 @@ W1 在主应用落地了 ADR-0006：
 - 查找/替换、撤销/重做、保存/未保存保护继续复用 M3–M5 控制器；
 - Wysiwyg 使用 `Cascadia Mono`（Windows 实测 ASCII 7/12 em、CJK/emoji 由系统字体回退，cell 12/7）；
   M5.5 的 `NSimSun` 在大字号标题上会出现拉丁字形异常，W1 已替换；
+  > 2026-11-07：W2 字体度量修复后改为隐藏 `Text` 实测 ASCII/space/CJK/emoji/ZWJ/
+  > flag/VS16 advance，不再使用固定 `12/7` cell；见 `doc/evidence/W2/README.md` 第 7 节。
 - 证据见 `doc/evidence/W1/`；W1 于 2026-11-04 完成并验收通过。
 
 ## 4. 后果

@@ -261,9 +261,6 @@ fn view_state_is_stored_per_tab() {
     manager.update_active_view(TabViewState {
         editor_scroll: -120.0,
         wysiwyg_scroll: -80.0,
-        preview_scroll: -40.0,
-        preview_visible: true,
-        preview_ratio: 0.3,
         outline_visible: true,
     });
     let a_id = manager.active_id();
@@ -274,18 +271,14 @@ fn view_state_is_stored_per_tab() {
     assert!(manager.activate_id(a_id));
     let a_view = manager.active_view();
     assert_eq!(a_view.editor_scroll, -120.0);
-    assert_eq!(a_view.preview_ratio, 0.3);
-    assert!(a_view.preview_visible);
     assert!(a_view.outline_visible);
 
     manager.update_active_view(TabViewState {
         editor_scroll: f32::NAN,
-        preview_ratio: f32::INFINITY,
         ..TabViewState::default()
     });
     let sanitized = manager.active_view();
     assert_eq!(sanitized.editor_scroll, 0.0);
-    assert_eq!(sanitized.preview_ratio, 0.0);
 }
 
 #[test]

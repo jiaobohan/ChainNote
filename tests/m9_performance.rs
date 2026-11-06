@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use chainnote::app::editor_controller::EditorController;
 use chainnote::core::document::Document;
 use chainnote::core::markdown;
-use chainnote::core::wysiwyg::{CHAR_WIDTH_RATIO, WysiwygLayout};
+use chainnote::core::wysiwyg::{FontMetrics, WysiwygLayout};
 
 /// Reference editor viewport used by the wrapped Wysiwyg path.
 const WRAP_WIDTH: f32 = 1100.0;
@@ -126,7 +126,7 @@ fn open_10mb_release() {
             &loaded.text,
             doc,
             1.0,
-            CHAR_WIDTH_RATIO,
+            FontMetrics::default(),
             Some(WRAP_WIDTH),
         )
     });
@@ -178,8 +178,13 @@ fn twenty_thousand_lines_release() {
     let doc = markdown::parse(&source);
     let before = working_set_bytes();
     let started = Instant::now();
-    let layout =
-        WysiwygLayout::build_with_font_wrap(&source, &doc, 1.0, CHAR_WIDTH_RATIO, Some(WRAP_WIDTH));
+    let layout = WysiwygLayout::build_with_font_wrap(
+        &source,
+        &doc,
+        1.0,
+        FontMetrics::default(),
+        Some(WRAP_WIDTH),
+    );
     let elapsed = started.elapsed();
     let after = working_set_bytes();
     println!(

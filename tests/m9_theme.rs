@@ -105,8 +105,11 @@ fn runtime_theme_and_font_hooks_exist() {
         "settings-editor-font",
         "settings-editor-size",
         "settings-theme-mode",
-        "measured-editor-advance",
+        "measured-editor-metrics",
+        "EditorFontMetrics",
         "editor-metrics-changed",
+        "font-warning-visible",
+        "font-warning-dismissed",
     ] {
         assert!(
             WINDOW.contains(needle),

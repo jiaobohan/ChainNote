@@ -15,8 +15,7 @@ use slint::{
 };
 
 use chainnote::app::editor_controller::{
-    ActionDecision, EditorController, LinkDecision, PendingAction, UnsavedChoice,
-    UnsavedResolution, ViewMode,
+    ActionDecision, EditorController, PendingAction, UnsavedChoice, UnsavedResolution, ViewMode,
 };
 use chainnote::app::platform::{file_dialog, opener, shortcut};
 use chainnote::app::recovery;
@@ -24,17 +23,12 @@ use chainnote::app::session::{self, WindowBounds};
 use chainnote::app::settings::{self, Settings, ThemeChoice};
 use chainnote::app::tab_manager::{CloseScope, CloseStep, TabId, TabManager, TabViewState};
 use chainnote::core::analysis::{self, OutlineItem};
-use chainnote::core::wysiwyg::{BlockStyle, InlineStyle};
+use chainnote::core::wysiwyg::{BlockStyle, FontMetrics, InlineStyle};
 
-use crate::{AppWindow, OutlineEntry, RecoveryEntry, TabEntry, Theme};
+use crate::{AppWindow, EditorFontMetrics, OutlineEntry, RecoveryEntry, TabEntry, Theme};
 
-mod preview_model;
 mod wysiwyg;
 
-/// M5: parse the document 150 ms after the last edit.
-const PREVIEW_DEBOUNCE_MS: u64 = 150;
-/// Rebuild estimated row heights after the split/resize settles.
-const PREVIEW_RESIZE_DEBOUNCE_MS: u64 = 120;
 /// Rewrap the Wysiwyg layout after the editor width settles.
 const WYSIWYG_RESIZE_DEBOUNCE_MS: u64 = 100;
 /// M7: outline and word statistics refresh after typing settles.
@@ -49,10 +43,6 @@ pub(crate) struct Shared {
     edge_swap_scheduled: Rc<Cell<bool>>,
     rebalance_scheduled: Rc<Cell<bool>>,
     last_scroll_y: Rc<Cell<f32>>,
-    preview_generation: Rc<Cell<u64>>,
-    preview_resize_generation: Rc<Cell<u64>>,
-    last_preview_width: Rc<Cell<f32>>,
-    preview_auto_hidden: Rc<Cell<bool>>,
     outline: Rc<RefCell<Vec<OutlineItem>>>,
     outline_collapsed: Rc<RefCell<HashSet<usize>>>,
     outline_model: Rc<VecModel<OutlineEntry>>,
@@ -66,8 +56,10 @@ pub(crate) struct Shared {
     recovery_generation: Rc<Cell<u64>>,
     recovery_refresh_scheduled: Rc<Cell<bool>>,
     settings: Rc<RefCell<Settings>>,
-    /// Measured advance of the configured editor font, or 0 when unknown.
-    char_advance: Rc<Cell<f32>>,
+    /// Measured advances (em ratios) of the configured editor font.
+    font_metrics: Rc<Cell<FontMetrics>>,
+    /// Whether the user dismissed the non-monospace font warning.
+    font_warning_dismissed: Rc<Cell<bool>>,
     /// Last reported Wysiwyg editor viewport width.
     wysiwyg_viewport_width: Rc<Cell<f32>>,
     wysiwyg_resize_generation: Rc<Cell<u64>>,
@@ -85,10 +77,6 @@ impl Shared {
             edge_swap_scheduled: Rc::new(Cell::new(false)),
             rebalance_scheduled: Rc::new(Cell::new(false)),
             last_scroll_y: Rc::new(Cell::new(0.0)),
-            preview_generation: Rc::new(Cell::new(0)),
-            preview_resize_generation: Rc::new(Cell::new(0)),
-            last_preview_width: Rc::new(Cell::new(0.0)),
-            preview_auto_hidden: Rc::new(Cell::new(false)),
             outline: Rc::new(RefCell::new(Vec::new())),
             outline_collapsed: Rc::new(RefCell::new(HashSet::new())),
             outline_model: Rc::new(VecModel::<OutlineEntry>::default()),
@@ -102,7 +90,8 @@ impl Shared {
             recovery_generation: Rc::new(Cell::new(0)),
             recovery_refresh_scheduled: Rc::new(Cell::new(false)),
             settings: Rc::new(RefCell::new(settings)),
-            char_advance: Rc::new(Cell::new(0.0)),
+            font_metrics: Rc::new(Cell::new(FontMetrics::default())),
+            font_warning_dismissed: Rc::new(Cell::new(false)),
             wysiwyg_viewport_width: Rc::new(Cell::new(0.0)),
             wysiwyg_resize_generation: Rc::new(Cell::new(0)),
             wysiwyg_scroll_generation: Rc::new(Cell::new(0)),
@@ -187,8 +176,8 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     install_close_handler(&ui, &shared);
 
     // The font measurement is evaluated after the first layout pass. Apply it
-    // once so the initial Wysiwyg geometry uses the real advance (the fallback
-    // ratio keeps the UI usable until then).
+    // once so the initial Wysiwyg geometry uses the measured advances (the
+    // design fallbacks keep the UI usable until then).
     {
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -196,24 +185,18 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            let advance = ui.get_measured_editor_advance();
-            let mut rebuilt = false;
-            if advance.is_finite() && advance > 1.0 {
-                let previous = shared.char_advance.replace(advance);
-                if (previous - advance).abs() > 0.01
-                    && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg
-                {
-                    wysiwyg::rebuild(&ui, &shared);
-                    rebuilt = true;
-                }
-            }
+            let measured = ui.get_measured_editor_metrics();
+            apply_measured_metrics(&ui, &shared, measured);
             // The first layout pass reports the real editor width; rewrap the
             // initial single-line layout without re-parsing the document.
+            // `rewrap` is a no-op when the metrics rebuild already used this
+            // width, but it repairs the initial layout when the measurement
+            // arrived before the width did.
             let width = ui.get_wysiwyg_viewport_width();
             if width.is_finite() && width > 1.0 {
                 shared.wysiwyg_viewport_width.set(width);
             }
-            if !rebuilt && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
+            if shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
                 wysiwyg::rewrap_current(&ui, &shared);
             }
         });
@@ -410,20 +393,24 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
     ui.on_editor_metrics_changed({
         let weak = ui.as_weak();
         let shared = shared.clone();
-        move |advance| {
+        move |measured| {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            let advance = advance.max(0.0);
-            if !advance.is_finite() || advance <= 1.0 {
+            apply_measured_metrics(&ui, &shared, measured);
+        }
+    });
+
+    ui.on_font_warning_dismissed({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else {
                 return;
-            }
-            let previous = shared.char_advance.replace(advance);
-            if (previous - advance).abs() > 0.01
-                && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg
-            {
-                wysiwyg::rebuild(&ui, &shared);
-            }
+            };
+            shared.font_warning_dismissed.set(true);
+            ui.set_font_warning_visible(false);
+            ui.invoke_focus_editor();
         }
     });
 
@@ -519,45 +506,6 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
-    ui.on_preview_toggled({
-        let weak = ui.as_weak();
-        let shared = shared.clone();
-        move || {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            let visible = !ui.get_preview_visible();
-            ui.set_preview_visible(visible);
-            shared.preview_auto_hidden.set(false);
-            if visible {
-                refresh_preview_now(&ui, &shared);
-            }
-            ui.invoke_focus_editor();
-        }
-    });
-
-    ui.on_preview_link_clicked({
-        let weak = ui.as_weak();
-        let shared = shared.clone();
-        move |url| {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            let decision = shared.tabs.borrow_mut().request_link(url.as_str());
-            match decision {
-                LinkDecision::Confirm => {
-                    ui.set_link_url(url);
-                    ui.set_link_visible(true);
-                    ui.invoke_focus_link();
-                }
-                LinkDecision::Rejected => {
-                    refresh_ui_status(&ui, &shared);
-                    ui.invoke_focus_editor();
-                }
-            }
-        }
-    });
-
     ui.on_link_open_confirmed({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -574,47 +522,6 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             }
             ui.invoke_focus_editor();
             refresh_ui_status(&ui, &shared);
-        }
-    });
-
-    ui.on_preview_resized({
-        let weak = ui.as_weak();
-        let shared = shared.clone();
-        move || {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            if !ui.get_preview_visible() {
-                return;
-            }
-            let width = ui.get_preview_content_width();
-            if (width - shared.last_preview_width.get()).abs() < 1.0 {
-                return;
-            }
-            shared.last_preview_width.set(width);
-            let generation = shared.preview_resize_generation.get().wrapping_add(1);
-            shared.preview_resize_generation.set(generation);
-            let weak = weak.clone();
-            let shared = shared.clone();
-            Timer::single_shot(
-                Duration::from_millis(PREVIEW_RESIZE_DEBOUNCE_MS),
-                move || {
-                    if shared.preview_resize_generation.get() != generation {
-                        return;
-                    }
-                    let Some(ui) = weak.upgrade() else {
-                        return;
-                    };
-                    if !ui.get_preview_visible() {
-                        return;
-                    }
-                    if shared.tabs.borrow().preview().is_some() {
-                        rebuild_preview(&ui, &shared, width);
-                    } else {
-                        refresh_preview_now(&ui, &shared);
-                    }
-                },
-            );
         }
     });
 
@@ -1116,7 +1023,6 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                 refresh_ui_status(&ui, &shared);
                 schedule_edge_swap(&ui, &shared);
             }
-            schedule_preview(&ui, &shared);
             schedule_document_meta(&ui, &shared);
             schedule_recovery(&ui, &shared);
         }
@@ -1334,6 +1240,75 @@ fn cleanup_clean_tab_snapshots(shared: &Shared) {
     }
 }
 
+/// Apply a measurement reported by the hidden Slint `Text` probes.
+///
+/// Returns true when the advances changed and the Wysiwyg layout was rebuilt.
+/// Measurements that are still zero/unsettled are ignored so the design
+/// fallbacks stay in place until Slint has laid out the probe texts.
+fn apply_measured_metrics(ui: &AppWindow, shared: &Shared, measured: EditorFontMetrics) -> bool {
+    if !measured.size.is_finite()
+        || measured.size <= 1.0
+        || !measured.advance.is_finite()
+        || measured.advance <= 1.0
+    {
+        return false;
+    }
+    let metrics = FontMetrics::from_advances(
+        measured.size,
+        [
+            measured.advance,
+            measured.space,
+            measured.narrow,
+            measured.wide,
+            measured.emoji,
+            measured.zwj,
+            measured.flag,
+            measured.vs16,
+        ],
+    );
+    // Opt-in probe used by the W2 GUI font-metric evidence script.
+    if std::env::var_os("CHAINNOTE_FONT_TRACE").is_some() {
+        eprintln!(
+            "font_metrics size={:.3} advance={:.3} space={:.3} narrow={:.3} wide={:.3} emoji={:.3} zwj={:.3} flag={:.3} vs16={:.3} -> {:?}",
+            measured.size,
+            measured.advance,
+            measured.space,
+            measured.narrow,
+            measured.wide,
+            measured.emoji,
+            measured.zwj,
+            measured.flag,
+            measured.vs16,
+            metrics
+        );
+    }
+    let previous = shared.font_metrics.replace(metrics);
+    refresh_font_warning(ui, shared, &metrics);
+    if metrics.differs(&previous) && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
+        wysiwyg::rebuild(ui, shared);
+        true
+    } else {
+        false
+    }
+}
+
+/// Show or hide the dismissible non-monospace font warning.
+fn refresh_font_warning(ui: &AppWindow, shared: &Shared, metrics: &FontMetrics) {
+    let monospace = metrics.looks_monospace();
+    if monospace || shared.font_warning_dismissed.get() {
+        ui.set_font_warning_visible(false);
+        if monospace {
+            ui.set_font_warning("".into());
+        }
+        return;
+    }
+    ui.set_font_warning(
+        "当前字体不是等宽字体，Wysiwyg 光标/选区可能错位；建议改用 Cascadia Mono 或 Consolas。"
+            .into(),
+    );
+    ui.set_font_warning_visible(true);
+}
+
 /// Push the persisted profile into the Slint theme global.
 fn apply_settings_to_ui(ui: &AppWindow, settings: &Settings) {
     let theme = ui.global::<Theme>();
@@ -1431,8 +1406,9 @@ fn apply_settings_from_ui(ui: &AppWindow, shared: &Shared) {
 fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: bool) {
     let previous = shared.settings.borrow().clone();
     let (settings, warnings) = settings.sanitized();
-    let font_changed = previous.editor.font_family != settings.editor.font_family
-        || (previous.editor.font_size - settings.editor.font_size).abs() > 0.001;
+    let family_changed = previous.editor.font_family != settings.editor.font_family;
+    let font_changed =
+        family_changed || (previous.editor.font_size - settings.editor.font_size).abs() > 0.001;
     let wrap_changed = previous.editor.word_wrap != settings.editor.word_wrap;
     let recent_changed = previous.recent.max != settings.recent.max;
 
@@ -1464,9 +1440,13 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
         errors.push(error.user_message());
     }
     if font_changed {
-        // Force a rebuild after the font properties settle; the measured
-        // advance callback rebuilds again with the exact ratio.
-        shared.char_advance.set(0.0);
+        if family_changed {
+            shared.font_warning_dismissed.set(false);
+            ui.set_font_warning_visible(false);
+        }
+        // Rebuild with the previous measured metrics so a size/theme change is
+        // immediate. The hidden probes then report the new font's advances and
+        // trigger one more rebuild (even when only the family changed).
         if !ui.get_source_mode() {
             wysiwyg::rebuild(ui, shared);
         }
@@ -1526,28 +1506,12 @@ fn apply_window_bounds(ui: &AppWindow, bounds: WindowBounds) {
 }
 
 fn capture_view(ui: &AppWindow, shared: &Shared) {
-    let previous = shared.tabs.borrow().active_view();
-    let width = logical_width(ui);
-    let preview_visible = ui.get_preview_visible();
-    let ratio = if preview_visible && width > 1.0 {
-        ui.get_split_position() / width
-    } else {
-        previous.preview_ratio
-    };
     let view = TabViewState {
         editor_scroll: normalize_scroll(ui.get_source_scroll_y()),
         wysiwyg_scroll: normalize_scroll(ui.get_wysiwyg_scroll_y()),
-        preview_scroll: normalize_scroll(ui.get_preview_scroll_y()),
-        preview_visible,
-        preview_ratio: ratio,
         outline_visible: ui.get_outline_visible(),
     };
     shared.tabs.borrow_mut().update_active_view(view);
-}
-
-fn logical_width(ui: &AppWindow) -> f32 {
-    let scale = ui.window().scale_factor().max(0.5);
-    ui.window().size().width as f32 / scale
 }
 
 fn normalize_scroll(value: f32) -> f32 {
@@ -1618,33 +1582,17 @@ fn load_active_tab(ui: &AppWindow, shared: &Shared) {
         (tabs.active().view_mode(), tabs.active_view())
     };
     ui.set_source_mode(mode == ViewMode::Source);
-    ui.set_preview_visible(view.preview_visible);
     ui.set_outline_visible(view.outline_visible);
-    let width = logical_width(ui);
-    let ratio = if view.preview_ratio > 0.0 {
-        view.preview_ratio
-    } else {
-        0.5
-    };
-    ui.set_split_position(width * ratio);
     load_window(ui, shared, ScrollTarget::Top);
-    if view.preview_visible {
-        refresh_preview_now(ui, shared);
-    }
     let weak = ui.as_weak();
     let source_scroll = view.editor_scroll;
     let wysiwyg_scroll = view.wysiwyg_scroll;
-    let preview_scroll = view.preview_scroll;
-    let preview_visible = view.preview_visible;
     Timer::single_shot(Duration::from_millis(0), move || {
         let Some(ui) = weak.upgrade() else {
             return;
         };
         ui.set_source_scroll_y(source_scroll);
         ui.set_wysiwyg_scroll_y(wysiwyg_scroll);
-        if preview_visible {
-            ui.set_preview_scroll_y(preview_scroll);
-        }
     });
     refresh_tabs(ui, shared);
     refresh_ui_status(ui, shared);
@@ -1907,7 +1855,6 @@ fn redo(ui: &AppWindow, shared: &Shared) {
 pub(crate) fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {
     let was_visible = ui.get_search_visible();
     if !was_visible {
-        ensure_search_fits(ui, shared);
         let selected = shared.tabs.borrow().selected_text().map(str::to_owned);
         if let Some(selected) = selected {
             ui.set_search_query(selected.into());
@@ -1985,7 +1932,6 @@ fn step_search(ui: &AppWindow, shared: &Shared, backwards: bool) {
 fn close_search(ui: &AppWindow, shared: &Shared) {
     ui.set_search_visible(false);
     shared.tabs.borrow_mut().clear_search();
-    restore_preview_after_search(ui, shared);
     ui.invoke_focus_editor();
     refresh_ui_status(ui, shared);
 }
@@ -1996,7 +1942,6 @@ fn reset_search_ui(ui: &AppWindow, shared: &Shared) {
     ui.set_search_query("".into());
     ui.set_search_replacement("".into());
     shared.tabs.borrow_mut().clear_search();
-    restore_preview_after_search(ui, shared);
 }
 
 fn replace_current(ui: &AppWindow, shared: &Shared) {
@@ -2079,20 +2024,6 @@ fn replace_key(ui: &AppWindow, shared: &Shared, text: &str, control: bool, shift
         }
     }
     false
-}
-
-fn ensure_search_fits(ui: &AppWindow, shared: &Shared) {
-    if ui.get_preview_visible() && ui.get_editor_width() < 600.0 {
-        ui.set_preview_visible(false);
-        shared.preview_auto_hidden.set(true);
-    }
-}
-
-fn restore_preview_after_search(ui: &AppWindow, shared: &Shared) {
-    if shared.preview_auto_hidden.replace(false) && !ui.get_preview_visible() {
-        ui.set_preview_visible(true);
-        refresh_preview_now(ui, shared);
-    }
 }
 
 /// Recompute the outline and word count for the current document revision.
@@ -2370,71 +2301,6 @@ pub(crate) fn after_edit(ui: &AppWindow, shared: &Shared) {
         load_window(ui, shared, ScrollTarget::Caret);
     }
     schedule_recovery(ui, shared);
-}
-
-fn schedule_preview(ui: &AppWindow, shared: &Shared) {
-    if !ui.get_preview_visible() {
-        return;
-    }
-    let generation = shared.preview_generation.get().wrapping_add(1);
-    shared.preview_generation.set(generation);
-    let weak = ui.as_weak();
-    let shared = shared.clone();
-    Timer::single_shot(Duration::from_millis(PREVIEW_DEBOUNCE_MS), move || {
-        if shared.preview_generation.get() != generation {
-            return;
-        }
-        let Some(ui) = weak.upgrade() else {
-            return;
-        };
-        refresh_preview_now(&ui, &shared);
-    });
-}
-
-fn refresh_preview_now(ui: &AppWindow, shared: &Shared) {
-    if !ui.get_preview_visible() {
-        return;
-    }
-    let width = ui.get_preview_content_width();
-    let width_changed = (width - shared.last_preview_width.get()).abs() >= 1.0;
-    let updated = shared.tabs.borrow_mut().refresh_preview();
-    if !updated && !width_changed {
-        return;
-    }
-    shared.last_preview_width.set(width);
-    let status = {
-        let controller = shared.tabs.borrow();
-        let Some(doc) = controller.preview() else {
-            return;
-        };
-        format!("Markdown 预览 · {} 块", doc.block_count())
-    };
-    rebuild_preview(ui, shared, width);
-    ui.set_preview_status(status.into());
-}
-
-fn rebuild_preview(ui: &AppWindow, shared: &Shared, width: f32) {
-    let scroll_y = ui.get_preview_scroll_y();
-    let rows = {
-        let controller = shared.tabs.borrow();
-        let Some(doc) = controller.preview() else {
-            return;
-        };
-        preview_model::rows(doc, width)
-    };
-    ui.set_preview_rows(ModelRc::new(VecModel::from(rows)));
-    let weak = ui.as_weak();
-    Timer::single_shot(Duration::from_millis(0), move || {
-        if let Some(ui) = weak.upgrade() {
-            ui.set_preview_scroll_y(scroll_y);
-            // The virtualized ListView can take focus when it first lays out.
-            // Keep keyboard input (typing, clipboard) in the editor unless a
-            // search bar or modal dialog owns focus.
-            if !ui.get_search_visible() && !ui.get_link_visible() && !ui.get_unsaved_visible() {
-                ui.invoke_focus_editor();
-            }
-        }
-    });
 }
 
 pub(crate) fn refresh_ui_status(ui: &AppWindow, shared: &Shared) {
@@ -2790,7 +2656,6 @@ fn load_window_with_focus(
     }
     refresh_ui_status(ui, shared);
     refresh_document_meta(ui, shared);
-    schedule_preview(ui, shared);
 
     let weak = ui.as_weak();
     let shared = shared.clone();

@@ -7,7 +7,7 @@ use chainnote::app::editor_controller::{EditorController, ViewMode};
 use chainnote::app::settings::{self, MAX_FONT_SIZE, MAX_RECENT_MAX, MIN_FONT_SIZE};
 use chainnote::core::document::Document;
 use chainnote::core::markdown;
-use chainnote::core::wysiwyg::{CHAR_WIDTH_RATIO, WysiwygLayout};
+use chainnote::core::wysiwyg::{FontMetrics, WysiwygLayout};
 use proptest::prelude::*;
 
 fn plain_controller(text: &str) -> EditorController {
@@ -133,7 +133,7 @@ proptest! {
             &source,
             &doc,
             1.0,
-            CHAR_WIDTH_RATIO,
+            FontMetrics::default(),
             Some(width as f32),
         );
         prop_assert_eq!(layout.row_count(), source.split('\n').count());

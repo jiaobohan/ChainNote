@@ -98,6 +98,9 @@ c.md = first line | second line
 示例见 `session.json`（路径已替换为 `<workspace>`）。字段包括：
 
 - `version`、`window`（宽/高/位置）、`active_tab`；
+> 2026-11-07：M5 分栏预览面板移除后，session 中的 `preview_*` 字段不再写入；
+> 旧 session 的未知字段由 serde 忽略。下方归档的 `session.json` 保留为历史样本。
+
 - 每个标签的 `path`、`cursor`/`anchor`、`editor_scroll`/`wysiwyg_scroll`/`preview_scroll`、
   `preview_visible`/`preview_ratio`/`outline_visible`、`view_mode`；
 - `recent_files`（只存路径，不存正文）。

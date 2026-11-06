@@ -2,11 +2,16 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 已完成（2026-11-02） |
+| 状态 | 已完成（2026-11-02；分栏预览面板 2026-11-07 移除，解析模型保留） |
 | 阶段 | v0.1 / MVP |
 | 依赖 | M2、M3 |
 | 验收方式 | 解析快照 + 当前平台视觉冒烟（三平台 CI 暂缓） |
 | 关联决策 | G4 Markdown 子集、ADR-0002 预览方案 |
+
+> **2026-11-07 范围变更**：M5 的左右分栏预览面板已移除（W1 单页
+> Wysiwyg/Source 取代）；`core::markdown` 解析模型保留给 WYSIWYG 与统计使用。
+> `tests/markdown_preview.rs` 的链接确认测试迁移到 `tests/link_confirmation.rs`，
+> 预览刷新测试随面板删除。下方 M5 验收记录保留为历史证据。
 
 > **实现记录（2026-11-02）**：`core::markdown` 已实现稳定块/行内模型、源范围、
 > CommonMark + GFM 子集解析、链接协议白名单和 `StyledText` 重建；控制器增加
@@ -297,13 +302,13 @@ fixtures/markdown/
 | 块/行内模型、range、调试文本 | `src/core/markdown/model.rs` |
 | pulldown-cmark 事件到模型 | `src/core/markdown/parse.rs` |
 | 解析选项、链接白名单、`StyledText` 重建 | `src/core/markdown/mod.rs`、`model.rs` |
-| 控制器预览缓存/链接确认状态 | `src/app/editor_controller.rs` |
+| 链接确认状态（预览缓存已随面板移除） | `src/app/editor_controller.rs` |
 | 跨平台外部链接 opener | `src/app/platform/opener.rs` |
-| Markdown 模型 → Slint 预览行/表格/行高 | `src/ui_bridge/preview_model.rs` |
-| 150 ms 防抖、resize 重建、链接确认回调 | `src/ui_bridge/mod.rs` |
-| 分栏、拖动分隔条、显示/隐藏、预览样式 | `ui/app-window.slint` |
+| Markdown 模型 → Slint 预览行/表格/行高 | 已移除（`src/ui_bridge/preview_model.rs`，历史） |
+| 链接确认回调（预览防抖/重建已移除） | `src/ui_bridge/mod.rs` |
+| 分栏、拖动分隔条、显示/隐藏、预览样式 | 已移除（`ui/app-window.slint`，历史） |
 | 夹具与快照 | `fixtures/markdown/`、`tests/markdown_model.rs`、`tests/snapshots/` |
-| 控制器/性能测试 | `tests/markdown_preview.rs`、`tests/markdown_performance.rs` |
+| 控制器/性能测试 | `tests/link_confirmation.rs`（链接）；`tests/markdown_performance.rs`；M5 预览测试为历史 |
 
 ## 13. 后续衔接
 

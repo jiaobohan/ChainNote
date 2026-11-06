@@ -1,6 +1,6 @@
 # W2 证据（Wysiwyg 软换行）
 
-> 日期：2026-11-06
+> 日期：2026-11-06（2026-11-07 增补字体度量修复）
 > 平台：Windows 11 专业版 10.0.26100 x64
 > 机器：AMD Ryzen 5 7500F（6C/12T），32 GB RAM
 > 工具链：rustc/cargo 1.99.1
@@ -143,15 +143,117 @@ focus 探针（临时 `CHAINNOTE_FOCUS_TRACE=1`）在逐字 CJK 提交与 Backsp
 **仍需项目所有者用真实微软拼音复核**：在换行处组合输入中文、提交、Backspace
 删除，确认光标行不再抖动；通过后 W2-AC2 才可标记完成。
 
-## 7. 已知限制
+## 7. 2026-11-07 字体度量实测修复（Windows GUI 复核）
 
-- 换行按等宽字体的字符格宽计算；CJK 回退字形和非等宽字体的实际宽度仍为近似
-  （沿用 W1/M9 的既有校准限制）。
+项目所有者要求检查 WYSIWYG 的字体度量近似。静态走查、`W1/cjk-emoji.png` 像素测量
+与字体表核对确认了四类系统误差：
+
+| 问题 | 旧行为 | 实测 |
+| --- | --- | --- |
+| emoji / ZWJ | 固定 `12/7` cell（≈1 em），ZWJ 按码点累加 | Segoe UI Emoji 单 emoji `2812/2048 = 1.373 em`；`👨‍👩‍👧‍👦` 由 fallback 字体合成一个 glyph，旧模型按 4 个 emoji 计约 56 px |
+| 采样量化 | 40 个 `M` 的 `preferred-width` 被 Slint `ceil` 后除以 40 | 14 px 下 8.225 px/char，比真实 8.203 大约 0.022 px/char；100 字符约 +2.2 px |
+| CJK 比例 | 固定 `12/7` cell，只在 ratio=7/12 时等于 1 em | 运行时 ratio≈0.5875 时每字约 +0.1 px；30 字约 +3 px |
+| span/空格 | 整 span 用 `round`，空格加 `1/28` cell 魔法修正；部分前缀不加 | Slint `text_layout_info` 用 `ceil`；Cascadia Mono 的 space 与 M advance 相同（`1200/2048`），`/28` 没有字体依据 |
+
+修复内容：
+
+- `core::wysiwyg::FontMetrics`：ASCII/space/CJK/emoji/ZWJ/flag/VS16 的 em 比例；
+  `FontMetrics::from_advances` 负责从逻辑像素换算并降级非法值。
+- `ui/app-window.slint`：7 个隐藏 `Text` 探针（`M`×200、空格×100、`中`×100、
+  emoji×20、ZWJ/flag/VS16 各×10），字体族/字号变化后重新测量。
+- `src/ui_bridge/mod.rs`：`editor-metrics-changed(EditorFontMetrics)` 应用测量值；
+  字体变化不再把 metrics 清零，新探针会触发一次重建。
+- `core::wysiwyg`：按 grapheme 分类 ZWJ、regional-indicator pair、VS16；
+  span 宽度改为 `ceil` 对齐 Slint；删除 `/28`，空格使用实测 advance；
+  IME 隐藏输入的 `column_in_line × char_width` 自动使用同一份 metrics。
+
+运行时探针 `CHAINNOTE_FONT_TRACE=1`（Windows 11，隔离 `APPDATA`）：
+
+```text
+Cascadia Mono 14px:
+  advance=8.205 space=8.206 narrow=8.210 wide=14.000 emoji=19.250 zwj=17.600 flag=14.700 vs16=19.300
+  -> cell=0.5861 space=0.5861 narrow=0.5864 wide=1.000 emoji=1.375 zwj=1.257 flag=1.050 vs16=1.379
+Consolas 20px:
+  advance=11.000 space=11.000 narrow=11.000 wide=20.000 emoji=27.500 zwj=25.100 flag=21.000 vs16=27.500
+  -> cell=0.5500 space=0.5500 narrow=0.5500 wide=1.000 emoji=1.375 zwj=1.255 flag=1.050 vs16=1.375
+```
+
+`space == advance` 证实旧模型的 `/28` 空格修正不成立。
+
+GUI 复核（`spikes/click-window.ps1`，点击 `fixtures/markdown/cjk-emoji.md` 的 Emoji
+行后按 `End`）：
+
+| 截图 | 内容 |
+| --- | --- |
+| [`font-metrics-emoji-end-14.png`](font-metrics-emoji-end-14.png) | Cascadia Mono 14 px；光标落在行尾 `。` 单元格末端（像素 x≈218）。旧模型会偏右约 37 px（约在 x≈255） |
+| [`font-metrics-consolas20-end.png`](font-metrics-consolas20-end.png) | Consolas 20 px；光标落在 `。` 单元格末端（x≈302）。旧模型会偏右约 38 px（约在 x≈340） |
+
+自动化：
+
+```text
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-targets
+```
+
+### 7.1 非等宽字体检测与警告
+
+- 新增 `i`×100 探针；`FontMetrics::looks_monospace()` 用 `space/cell` 与
+  `narrow/cell` 是否在 ±10% 内判断。
+- 实测 Segoe UI 14px：`advance=12.575 space=3.728 narrow=3.400`（`space/cell=0.296`、
+  `narrow/cell=0.270`），判定为非等宽；Cascadia Mono 14px：`advance=8.205
+  space=8.206 narrow=8.210`，判定为等宽。
+- 非等宽时编辑器顶部显示可关闭的黄色警告，不阻止 Source 模式编辑；字体族变化会
+  重置“已关闭”状态，字号变化不会重复打扰。
+- 完整比例字体排版不在本轮范围，已列入 `doc/roadmap.md` 后续候选 **P5**（未排期）；
+  P5 需要逐字形/簇几何或与渲染一致的 shaping 度量层。
+- GUI 证据：[`font-warning-segoe.png`](font-warning-segoe.png)（Segoe UI 显示警告）、
+  [`font-warning-cascadia.png`](font-warning-cascadia.png)（Cascadia Mono 无警告）、
+  [`font-warning-dismissed.png`](font-warning-dismissed.png)（点击 × 后隐藏）。
+
+### 7.2 移除 M5 分栏预览面板
+
+- 删除 `ui/app-window.slint` 的 `PreviewRow`/`PreviewCell`/`PreviewTableRow`、
+  分栏拖动/预览 ListView、预览相关属性和回调。
+- 删除 `src/ui_bridge/preview_model.rs`、预览定时器/重建函数、搜索自动隐藏逻辑、
+  会话 `preview_scroll`/`preview_visible`/`preview_ratio` 字段和控制器预览缓存。
+- `core::markdown` 解析模型保留给 WYSIWYG/统计；链接确认测试迁移到
+  `tests/link_confirmation.rs`，旧 `tests/markdown_preview.rs` 的预览刷新测试随面板删除。
+- 旧 session JSON 中的未知 `preview_*` 字段由 serde 忽略；新 session 不再写入。
+  回归测试 `legacy_session_preview_fields_are_ignored`；GUI 证据
+  [`legacy-session-no-preview.png`](legacy-session-no-preview.png)：带
+  `preview_visible/preview_ratio/preview_scroll` 的旧 session 正常恢复文档，不显示分栏。
+
+性能复测（release）：1 MB 编辑 p95 43.4 ms，1 MB wrapped p95 49.1 ms，rewrap
+p95 12.3 ms，10 MB 打开 553.8 ms / 峰值 271.3 MB，20k 行 15.1 ms；与修复前同一
+量级。原始输出见 [`performance-font-metrics.txt`](performance-font-metrics.txt)。
+
+新增 `core::wysiwyg` 测试：`measured_emoji_cluster_advances_drive_columns`、
+`text_presentation_symbols_keep_one_cell`、
+`measured_space_advance_is_used_in_partial_and_whole_spans`、
+`span_width_uses_slint_ceiling_instead_of_rounding`、
+`font_metrics_sanitize_invalid_advances`、
+`non_monospace_metrics_are_flagged`、
+`columns_agree_between_full_and_prefix_scans`。
+
+仍需注意：
+
+- 任意 ZWJ 变体共用家庭序列的实测 advance；不同 ZWJ 组合可能相差几 px。
+- flag/VS16 也使用代表序列的实测值；非等宽字体、粗体/斜体的独立 advance 仍不保证。
+- M5 分栏预览面板已移除；`core::markdown` 模型保留给 WYSIWYG/统计。
+- 真实微软拼音复核仍待项目所有者；W2 保持“待验收”。
+
+## 8. 已知限制
+
+- 换行按实测 glyph class（ASCII/space/CJK/emoji/ZWJ/flag/VS16）的 advance 计算；
+  任意 ZWJ 变体、非等宽字体以及粗体/斜体仍使用代表值近似（见第 7 节）。
 - 窗口/大纲宽度变化后的 rewrap 会重置 `ListView` 模型；当前通过视口顶部源偏移 + 行内像素偏移
   恢复位置。极端情况下（文档在 rewrap 前刚被编辑、或光标行高度变化很大）可能出现
   一行以内的像素级偏差，但不会跳回顶部。
 - 为保持光标显隐标记时不重排，换行按含标记的原始列宽计算；含隐藏标记的可视行
   可能在行尾少用标记占用的列宽（表现为留白），行内不会出现空洞。
 - 表格/图片/分隔线占位保持单行；代码块按字素换行。
+- 非等宽字体显示警告但 WYSIWYG 仍按单一 cell 近似，不保证比例字体的光标/选区；
+  Source 模式不受影响。
 - macOS/Linux 的字体度量、IME 与 150%/200% 缩放仍未在本轮验证；三平台验收仍属
   M9 发布收尾项。

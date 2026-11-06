@@ -65,9 +65,7 @@ Tab {
     history: History,
     cursor: CursorState,
     editor_scroll: ScrollState,
-    preview_scroll: ScrollState,
-    preview_visible: bool,
-    preview_ratio: f32,
+    wysiwyg_scroll: ScrollState,
     outline_visible: bool,
 }
 
@@ -77,6 +75,9 @@ TabManager {
     recent_files: Vec<PathBuf>,
 }
 ```
+
+> 2026-11-07：M5 分栏预览面板移除后，`preview_scroll`/`preview_visible`/
+> `preview_ratio` 已从 session DTO 删除；旧 session 字段由 serde 忽略。
 
 - 每个标签拥有独立 `Document`/`History`，切换标签不得串历史/脏状态；
 - 标签标题来自文件名或 `Untitled`，脏状态用 `*`/圆点；
@@ -135,12 +136,9 @@ Session {
     window: { width, height, x?, y? },
     active_tab: usize,
     tabs: [
-        { path?, cursor, editor_scroll, preview_scroll,
-          preview_visible, preview_ratio, outline_visible }
+        { path?, cursor, editor_scroll, wysiwyg_scroll, outline_visible }
     ],
     recent_files: [path],
-    preview_visible: bool,
-    preview_ratio: f32,
 }
 ```
 

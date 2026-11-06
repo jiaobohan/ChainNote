@@ -19,7 +19,8 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
 - **M4 编辑命令层**：撤销/重做、查找/替换、保存点语义与快捷键；证据见
   `doc/evidence/M4/`。
 - **M5 Markdown 解析与实时预览**：CommonMark/GFM 子集、块级虚拟化、分栏预览、
-  安全链接确认；证据见 `doc/evidence/M5/`。
+  安全链接确认；证据见 `doc/evidence/M5/`。解析模型保留给 WYSIWYG/统计使用，
+  分栏预览面板已于 2026-11-07 移除。
 - **M5.5 WYSIWYG 架构与可行性（已完成）**：自定义行级富文本原型
   `examples/spike_wysiwyg_editor.rs` 已完成，支持每页 `Wysiwyg`/`Source` 切换、
   标记弱化、选择/撤销/剪贴板/查找、只读占位与 Markdown 往返；项目所有者已完成
@@ -130,7 +131,8 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
   UTF-8、LF/CRLF、脏状态
 - 未保存修改在新开/打开/关闭/退出前提示 Save / Discard / Cancel
 - 文件对话框使用 `rfd` 原生实现
-- M5 的左右分栏预览已由 W1 的单页模式取代（隐藏的旧代码将在后续清理）
+- M5 的左右分栏预览已由 W1 的单页模式取代；分栏面板、预览模型和会话字段已于
+  2026-11-07 移除，Markdown 解析模型保留给 WYSIWYG/统计使用
 
 完整人工验收脚本见 [M3 单文档编辑器外壳](doc/milestones/M3-editor-shell.md#8-手工验收脚本)，
 当前剩余验收项和证据见 [M3 evidence](doc/evidence/M3/README.md)。
@@ -148,6 +150,7 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 
 - 主题：浅色 / 深色 / 跟随系统（使用 Slint 平台调色板；无法检测时退化为浅色）；
 - 编辑器字体与字号（10–32，默认 Cascadia Mono 14）；字体族建议使用等宽字体；
+  非等宽字体会显示可关闭警告（Source 仍可用，Wysiwyg 不保证比例字体对齐）；
 - 自动换行：影响 Source 与 Wysiwyg；Wysiwyg 按编辑区宽度软换行，关闭后长行横向滚动；
 - 恢复上次会话：关闭后启动只打开一个新文档，不删除已有会话文件；
 - 崩溃草稿恢复：关闭后不再写入或提示恢复快照；
@@ -157,7 +160,8 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 编辑。恢复/会话/设置文件均为本地文件，应用不发送遥测或自动网络请求；崩溃时会在
 数据目录写入 `panic.log`（只包含 panic 位置和消息，不记录正文）。
 
-**已知限制**：软换行按等宽字符格计算，非等宽字体和 CJK 回退字形仍是近似；窗口宽度
+**已知限制**：软换行按实测 glyph class（ASCII/space/CJK/emoji/ZWJ/flag/VS16）宽度计算；
+非等宽字体会显示可关闭警告，Wysiwyg 仍按等宽近似；粗体/斜体与任意 ZWJ 变体仍是近似；窗口宽度
 变化后会按视口顶部的源行/像素锚点恢复滚动位置，极端情况下可能有一行以内的偏差；
 10 MB WYSIWYG 目标以进程工作集为准，测量口径见 `doc/verification.md` 7.1。
 
@@ -241,7 +245,9 @@ doc/                      路标、验收规范、ADR 与证据
 - 外部文件修改监视、编码选择器和撤销历史不在 M1 范围内（M4/M9）。
 - 自动换行同时影响 Source 与 Wysiwyg；Wysiwyg 关闭时恢复单行横向滚动。
 - 窗口宽度变化后的 Wysiwyg 重新换行会按视口顶部锚点恢复位置；极端情况下可能有一行以内的偏差。
-- 字体族按等宽字体设计；非等宽字体、CJK 回退字形的光标对齐不保证。
+- 字体族按等宽字体设计；非等宽字体会显示可关闭警告，Source 模式可用但 Wysiwyg
+  不保证比例字体的光标/选区。CJK/emoji/空格宽度由隐藏 `Text` 实测
+  （2026-11-07 W2 字体度量修复）。
 - M9 的 Windows/macOS/Linux 打包、签名与三平台干净环境验收按 2026-11-06 范围变更暂缓。
 
 ## 相关文档

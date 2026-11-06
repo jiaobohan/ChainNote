@@ -28,7 +28,7 @@ M2 已完成：两个渲染原型与 `TextInput` 偏移探针，证据见
 [`evidence/M2/`](evidence/M2/README.md)；ADR-0001 接受“窗口化原生编辑器”，
 ADR-0002 接受“块级布局 + 内联 `StyledText`”。M3 已完成，证据见
 [`evidence/M3/`](evidence/M3/README.md)。M4 编辑命令层已完成（2026-11-02），证据见
-[`evidence/M4/`](evidence/M4/README.md)；M5 Markdown 解析与实时预览已完成，
+[`evidence/M4/`](evidence/M4/README.md)；M5 Markdown 解析与实时预览已完成（分栏预览面板于 2026-11-07 移除，解析模型保留），
 证据见 [`evidence/M5/`](evidence/M5/README.md)。产品所有者已将 WYSIWYG 提升为
 主要目标（ADR-0005）；架构选定自定义富文本、禁止 WebView、目标 v0.2、每页
 `Wysiwyg`/`Source` 切换（ADR-0006）；M6 源码高亮取消。M5.5 原型已完成并通过项目所有者
@@ -48,7 +48,7 @@ M8.5 UI 打磨与鼠标光标已完成并验收通过：设计 token、统一组
 [`evidence/M8.5/`](evidence/M8.5/README.md)。
 W2 Wysiwyg 软换行实现完成（待真实微软拼音续行复核）：按编辑区宽度换行、
 光标/选区/IME/大纲字节精确、关闭自动换行恢复单行横向滚动；2026-11-07 修复编辑后
-视口/行基线抖动，待真实 IME 复核；证据见
+视口/行基线抖动与字体度量近似（CJK/emoji/space 改为隐藏 Text 实测），待真实 IME 复核；证据见
 [`evidence/W2/`](evidence/W2/README.md)。
 M9 设置/主题/性能/可靠性/文档已完成：版本化 `config.json`、浅色/深色/跟随系统、
 字体/字号/自动换行、WYSIWYG 延迟行模型与 10 MB 内存优化、proptest 与设置故障演练；
@@ -98,7 +98,7 @@ M9 设置/主题/性能/可靠性/文档已完成：版本化 `config.json`、�
 - 当前平台（Windows）完成 UI/功能验证；三平台构建与验证在 M9 前补齐（CI 暂缓）；
 - 内存目标：空载/≤256 KB 预览 ≤100 MB，1 MB/10k–20k 行 ≤200 MB，10 MB ≤300 MB
   （测量口径见 [`verification.md` 7.1](verification.md)）；
-- Markdown 实时预览（CommonMark + 选定 GFM 子集）；
+- Markdown 解析模型（CommonMark + 选定 GFM 子集，用于 WYSIWYG/统计；M5 分栏预览面板已移除）；
 - 基础状态栏（行列、字数、编码、换行符、脏状态）；
 - 文件错误、非法 UTF-8、保存失败不丢数据。
 
@@ -117,7 +117,7 @@ MVP **不要求**：
 - M5.5 自定义富文本原型与 IME/选择/撤销/往返验证；
 - W1 WYSIWYG MVP（已完成）：标题/强调/列表/任务/引用/代码/链接可编辑；
   表格/图片/HTML 只读占位，Source 可编辑；
-- 每页模式切换，不并排显示源码和预览；
+- 每页模式切换，不并排显示源码和预览；M5 分栏预览面板已移除；
 - 大纲面板与跳转、格式化快捷键、字数统计（M7，按 WYSIWYG 模型）；
 - 源码语法高亮不再作为 v0.2 目标。
 
@@ -276,7 +276,7 @@ Slint 输入事件
 | [M2](milestones/M2-rendering-spike.md) | 渲染技术验证与架构决策 | 编辑器/预览方案 ADR 与原型 | MVP 决策门 |
 | [M3](milestones/M3-editor-shell.md) | 单文档编辑器外壳 | 打开/编辑/保存/未保存保护 | MVP |
 | [M4](milestones/M4-editing-commands.md) | 编辑命令层 | 撤销/重做、查找/替换 | MVP |
-| [M5](milestones/M5-markdown-preview.md) | Markdown 解析与实时预览 | 解析模型 + 分栏预览 | MVP |
+| [M5](milestones/M5-markdown-preview.md) | Markdown 解析与实时预览 | 解析模型保留；分栏预览面板 2026-11-07 移除 | MVP |
 | [M5.5](milestones/M5.5-wysiwyg-feasibility.md) | WYSIWYG 架构与可行性 | 自定义富文本原型 + ADR-0006 | v0.2 决策门 |
 | [W1](milestones/W1-wysiwyg-mvp.md) | WYSIWYG MVP | 自定义富文本、每页模式、Markdown 往返 | v0.2 |
 | [M6](milestones/M6-syntax-highlighting.md) | Markdown 源码语法高亮 | 已取消（保留 G5 记录） | 已取消 |

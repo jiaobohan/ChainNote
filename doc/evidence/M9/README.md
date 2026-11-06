@@ -124,7 +124,8 @@ cargo test --release --test m9_performance -- --ignored --nocapture --test-threa
   影响 Source 与 Wysiwyg。M9 记录保留为当时状态。
 - M9 §6.1 建议的 `tracing` 日志框架未引入；本轮只有 panic 位置/消息日志，避免在
   M9 收尾阶段新增日志依赖。
-- 字体族按等宽字体校准；非等宽字体和 CJK 回退字形的光标/选择不保证。
+- 字体族按等宽字体校准；非等宽字体不保证。CJK/emoji/space 已由隐藏 `Text` 实测
+  （2026-11-07 W2 字体度量修复，见 `doc/evidence/W2/README.md` 第 7 节）。
 - macOS/Linux 的主题检测、字体度量、200% 缩放、Narrator/VoiceOver/Orca、
   IME 与光标映射未在本轮验证（无对应环境）。
 - 打包、签名/公证、干净环境安装/卸载、文件关联、SHA-256、三平台 CI 和

@@ -32,9 +32,6 @@ fn session_roundtrip_preserves_tabs_cursor_mode_and_view() {
     manager.update_active_view(TabViewState {
         editor_scroll: -90.0,
         wysiwyg_scroll: -70.0,
-        preview_scroll: -50.0,
-        preview_visible: true,
-        preview_ratio: 0.42,
         outline_visible: true,
     });
     manager.open_in_new_tab(&b).unwrap();
@@ -42,9 +39,6 @@ fn session_roundtrip_preserves_tabs_cursor_mode_and_view() {
     manager.update_active_view(TabViewState {
         editor_scroll: -10.0,
         wysiwyg_scroll: -20.0,
-        preview_scroll: -30.0,
-        preview_visible: false,
-        preview_ratio: 0.0,
         outline_visible: false,
     });
     assert!(manager.activate_id(a_id));
@@ -78,8 +72,6 @@ fn session_roundtrip_preserves_tabs_cursor_mode_and_view() {
     assert_eq!(restored.active().view_mode(), ViewMode::Source);
     assert_eq!(restored.active().cursor(), 3);
     assert_eq!(restored.active().anchor(), 5);
-    assert_eq!(restored.active_view().preview_ratio, 0.42);
-    assert!(restored.active_view().preview_visible);
     assert!(restored.active_view().outline_visible);
 
     assert!(restored.activate_id(restored.tabs()[1].id()));
@@ -217,4 +209,30 @@ fn recent_files_survive_a_session_that_is_not_restored() {
     };
     let recent = session::recent_files_from(&dto);
     assert_eq!(recent.paths(), [a]);
+}
+
+#[test]
+fn legacy_session_preview_fields_are_ignored() {
+    // The M5 split preview panel was removed in 2026-11-07. Older session files
+    // still contain preview_* fields; serde must ignore them instead of
+    // rejecting the whole session.
+    let json = r#"{
+        "version": 1,
+        "window": {"width": 900.0, "height": 700.0},
+        "tabs": [{
+            "path": null,
+            "cursor": 0,
+            "preview_scroll": -30.0,
+            "preview_visible": true,
+            "preview_ratio": 0.4
+        }],
+        "recent_files": [],
+        "preview_visible": true,
+        "preview_ratio": 0.5
+    }"#;
+    let dto: SessionDto = serde_json::from_str(json).expect("legacy session");
+    assert_eq!(dto.tabs.len(), 1);
+    assert_eq!(dto.tabs[0].path, None);
+    assert_eq!(dto.tabs[0].editor_scroll, 0.0);
+    assert_eq!(dto.window.width, 900.0);
 }

@@ -11,30 +11,19 @@ import { Theme } from "theme.slint";
 
 export { Theme } from "theme.slint";
 
-export struct PreviewCell {
-    text: string,
-    styled: styled-text,
-    align: string,
-    header: bool,
-}
-
-export struct PreviewTableRow {
-    header: bool,
-    cells: [PreviewCell],
-}
-
-export struct PreviewRow {
-    kind: string,
-    level: int,
-    indent: length,
-    quote: int,
-    marker: string,
-    language: string,
-    text: string,
-    styled: styled-text,
-    height: length,
-    columns: int,
-    table-rows: [PreviewTableRow],
+// Measured advances of the configured editor font at the current size.
+// Every field is an absolute logical-pixel advance for a representative run;
+// the Rust bridge converts them to em ratios with `FontMetrics::from_advances`.
+export struct EditorFontMetrics {
+    size: length,
+    advance: length,
+    space: length,
+    narrow: length,
+    wide: length,
+    emoji: length,
+    zwj: length,
+    flag: length,
+    vs16: length,
 }
 
 // W1 rich-text row DTO. Every visible character still maps to a source byte;
@@ -119,6 +108,8 @@ export component AppWindow inherits Window {
     in-out property <string> status-dirty: "已保存";
     in-out property <string> error-message;
     in-out property <bool> error-visible: false;
+    in-out property <string> font-warning: "";
+    in-out property <bool> font-warning-visible: false;
     in-out property <string> notice-message;
     in-out property <bool> notice-visible: false;
     in-out property <bool> notice-suppressed: false;
@@ -139,8 +130,7 @@ export component AppWindow inherits Window {
     in-out property <bool> unsaved-visible: false;
     in-out property <string> unsaved-action: "";
 
-    // W1: one page is either rich text (Wysiwyg) or Markdown source. The M5
-    // split preview is retained as hidden state until the evidence cleanup.
+    // W1: one page is either rich text (Wysiwyg) or Markdown source.
     in-out property <bool> source-mode: false;
     in-out property <int> link-hover-row: -1;
     in-out property <bool> compact-toolbar: false;
@@ -191,7 +181,25 @@ export component AppWindow inherits Window {
     in-out property <bool> settings-session-restore: true;
     in-out property <bool> settings-recovery-enabled: true;
     in-out property <string> settings-error: "";
-    out property <length> measured-editor-advance: max(0px, measure-text.preferred-width / 40);
+    // Measured advances of the configured editor font. Each probe is a run of
+    // one glyph class at the current editor font size; the bridge converts the
+    // absolute advances to em ratios for CJK/emoji/space geometry. Emoji
+    // probes include the actual fallback sequences so ZWJ/flags are measured
+    // as one shaped cluster instead of summing code points.
+    property <length> measured-editor-advance: max(0px, measure-text.preferred-width / 200);
+    property <length> measured-editor-space: max(0px, (measure-space.preferred-width - 2 * measured-editor-advance) / 100);
+    out property <EditorFontMetrics> measured-editor-metrics: {
+        size: Theme.font.editor-size,
+        advance: measured-editor-advance,
+        space: measured-editor-space,
+        narrow: max(0px, measure-narrow.preferred-width / 100),
+        wide: max(0px, measure-wide.preferred-width / 100),
+        emoji: max(0px, measure-emoji.preferred-width / 20),
+        zwj: max(0px, measure-zwj.preferred-width / 10),
+        flag: max(0px, measure-flag.preferred-width / 10),
+        vs16: max(0px, measure-vs16.preferred-width / 10),
+    };
+
     in-out property <length> source-scroll-y <=> scroll.content-y;
     in-out property <length> wysiwyg-scroll-y <=> editor-view.content-y;
     in-out property <length> tabs-scroll-x <=> tabs-view.content-x;
@@ -199,15 +207,8 @@ export component AppWindow inherits Window {
     out property <length> tab-width: Theme.metrics.tab-width;
     out property <length> tab-pitch: Theme.metrics.tab-pitch;
 
-    in-out property <[PreviewRow]> preview-rows;
-    in-out property <bool> preview-visible: false;
-    in-out property <length> split-position: 0px;
-    in-out property <string> preview-status: "Markdown 预览";
     in-out property <bool> link-visible: false;
     in-out property <string> link-url: "";
-    in-out property <length> preview-scroll-y <=> preview-view.content-y;
-    out property <length> preview-content-width: preview-view.visible-width;
-    out property <length> editor-width: root.editor-pane-width();
     out property <length> editor-content-height: editor-view.content-height;
     out property <length> editor-scroll-y: editor-view.content-y;
     out property <length> wysiwyg-viewport-width: editor-view.visible-width;
@@ -231,7 +232,7 @@ export component AppWindow inherits Window {
     callback settings-apply-requested();
     callback settings-cancel-requested();
     callback settings-reset-requested();
-    callback editor-metrics-changed(length);
+    callback editor-metrics-changed(EditorFontMetrics);
     callback undo-requested();
     callback redo-requested();
     callback find-requested(bool);
@@ -244,15 +245,13 @@ export component AppWindow inherits Window {
     callback search-key-pressed(string, bool, bool) -> bool;
     callback replace-key-pressed(string, bool, bool) -> bool;
     callback error-dismissed();
+    callback font-warning-dismissed();
     callback notice-dismissed();
     callback unsaved-save();
     callback unsaved-discard();
     callback unsaved-cancel();
-    callback preview-toggled();
-    callback preview-link-clicked(string);
     callback link-open-confirmed();
     callback link-cancel();
-    callback preview-resized();
     callback shortcut(string, bool, bool) -> bool;
     callback edited(string);
     callback cursor-changed();
@@ -301,24 +300,105 @@ export component AppWindow inherits Window {
     callback next-window-requested();
     callback focus-settings();
 
-    // Offscreen measurement of the configured editor font. The bridge uses the
-    // advance to keep Wysiwyg caret/selection geometry aligned when the user
-    // changes font size or family. Fallback ratio is applied before layout.
     measure-text := Text {
         x: -10000px;
         y: -10000px;
         width: 1000px;
         height: 20px;
-        text: "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM";
+        text: "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM";
         font-family: Theme.font.editor-family;
         font-size: Theme.font.editor-size;
         wrap: TextWrap.no-wrap;
         opacity: 0;
     }
 
-    changed measured-editor-advance => {
-        if (root.measured-editor-advance > 0px) {
-            root.editor-metrics-changed(root.measured-editor-advance);
+    measure-space := Text {
+        x: -10000px;
+        y: -10000px;
+        width: 1000px;
+        height: 20px;
+        text: "a                                                                                                    a";
+        font-family: Theme.font.editor-family;
+        font-size: Theme.font.editor-size;
+        wrap: TextWrap.no-wrap;
+        opacity: 0;
+    }
+
+    measure-narrow := Text {
+        x: -10000px;
+        y: -10000px;
+        width: 1000px;
+        height: 20px;
+        text: "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii";
+        font-family: Theme.font.editor-family;
+        font-size: Theme.font.editor-size;
+        wrap: TextWrap.no-wrap;
+        opacity: 0;
+    }
+
+    measure-wide := Text {
+        x: -10000px;
+        y: -10000px;
+        width: 1000px;
+        height: 20px;
+        text: "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中";
+        font-family: Theme.font.editor-family;
+        font-size: Theme.font.editor-size;
+        wrap: TextWrap.no-wrap;
+        opacity: 0;
+    }
+
+    measure-emoji := Text {
+        x: -10000px;
+        y: -10000px;
+        width: 1000px;
+        height: 20px;
+        text: "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀";
+        font-family: Theme.font.editor-family;
+        font-size: Theme.font.editor-size;
+        wrap: TextWrap.no-wrap;
+        opacity: 0;
+    }
+
+    measure-zwj := Text {
+        x: -10000px;
+        y: -10000px;
+        width: 1000px;
+        height: 20px;
+        text: "👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦";
+        font-family: Theme.font.editor-family;
+        font-size: Theme.font.editor-size;
+        wrap: TextWrap.no-wrap;
+        opacity: 0;
+    }
+
+    measure-flag := Text {
+        x: -10000px;
+        y: -10000px;
+        width: 1000px;
+        height: 20px;
+        text: "🇨🇳🇨🇳🇨🇳🇨🇳🇨🇳🇨🇳🇨🇳🇨🇳🇨🇳🇨🇳";
+        font-family: Theme.font.editor-family;
+        font-size: Theme.font.editor-size;
+        wrap: TextWrap.no-wrap;
+        opacity: 0;
+    }
+
+    measure-vs16 := Text {
+        x: -10000px;
+        y: -10000px;
+        width: 1000px;
+        height: 20px;
+        text: "❤️❤️❤️❤️❤️❤️❤️❤️❤️❤️";
+        font-family: Theme.font.editor-family;
+        font-size: Theme.font.editor-size;
+        wrap: TextWrap.no-wrap;
+        opacity: 0;
+    }
+
+    changed measured-editor-metrics => {
+        if (root.measured-editor-metrics.advance > 0px) {
+            root.editor-metrics-changed(root.measured-editor-metrics);
         }
     }
 
@@ -810,6 +890,39 @@ export component AppWindow inherits Window {
             }
         }
 
+        // Non-blocking non-monospace font warning. WYSIWYG caret and
+        // selection geometry assumes a monospace grid; Source mode is still
+        // usable, so this is a dismissible warning rather than an error.
+        if root.font-warning-visible : Rectangle {
+            height: Theme.metrics.banner-height;
+            background: Theme.color.warning-background;
+            border-color: Theme.color.warning;
+            border-width: Theme.border.width;
+
+            HorizontalLayout {
+                padding-left: Theme.space.ms;
+                padding-right: Theme.space.sm;
+                spacing: Theme.space.md;
+
+                Text {
+                    text: root.font-warning;
+                    color: Theme.color.text;
+                    font-size: Theme.font.caption-size;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    wrap: TextWrap.no-wrap;
+                    horizontal-stretch: 1;
+                }
+
+                AppButton {
+                    text: "×";
+                    width: 32px;
+                    tooltip: "关闭字体提示";
+                    clicked => { root.font-warning-dismissed(); }
+                }
+            }
+        }
+
         // Find/replace bar (M4). It sits above the source editor and never
         // blocks editing; Escape or the close button returns focus to the editor.
         Rectangle {
@@ -940,8 +1053,8 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Editor + Markdown preview split (M5). The controller owns the full
-        // document; the text control only contains the current line window.
+        // Editor area. The controller owns the full document; the text
+        // control only contains the current line window.
         Rectangle {
             vertical-stretch: 1;
             background: Theme.color.background;
@@ -1073,7 +1186,7 @@ export component AppWindow inherits Window {
             editor-pane := Rectangle {
                 x: 0px;
                 y: 0;
-                width: max(0px, root.editor-pane-width() - (root.outline-visible ? root.outline-width + 5px : 0px));
+                width: max(0px, root.width - (root.outline-visible ? root.outline-width + 5px : 0px));
                 height: parent.height;
                 visible: root.source-mode;
                 background: Theme.color.surface-raised;
@@ -1137,262 +1250,6 @@ export component AppWindow inherits Window {
                         scrolled => {
                             root.scroll-changed(scroll.content-y, scroll.content-height, scroll.visible-height);
                         }
-                        }
-                    }
-                }
-            }
-
-            split-handle := Rectangle {
-                x: editor-pane.x + editor-pane.width;
-                y: 0;
-                width: 6px;
-                height: parent.height;
-                visible: root.preview-visible;
-                background: split-drag.has-hover ? Theme.color.accent-muted : Theme.color.surface-muted;
-
-                split-drag := TouchArea {
-                    width: parent.width;
-                    height: parent.height;
-                    mouse-cursor: MouseCursor.col-resize;
-                    Tooltip {
-                        text: @markdown("拖动调整预览宽度，双击恢复默认");
-                    }
-                    moved => {
-                        root.split-position = clamp(
-                            self.absolute-position.x + self.mouse-x,
-                            320px,
-                            max(320px, root.width - 326px)
-                        );
-                    }
-                    double-clicked => {
-                        root.split-position = root.width / 2;
-                    }
-                }
-            }
-
-            preview-pane := Rectangle {
-                x: split-handle.x + 6px;
-                y: 0;
-                width: root.preview-visible ? root.width - self.x : 0px;
-                height: parent.height;
-                visible: root.preview-visible;
-                background: Theme.color.surface-raised;
-                border-width: Theme.border.width;
-                border-color: Theme.color.border;
-                clip: true;
-
-                VerticalLayout {
-                    Rectangle {
-                        height: Theme.metrics.panel-header-height;
-                        background: Theme.color.surface;
-                        border-color: Theme.color.border;
-                        border-width: Theme.border.width;
-
-                        HorizontalLayout {
-                            padding-left: Theme.space.ms;
-                            padding-right: Theme.space.sm;
-                            spacing: Theme.space.sm;
-
-                            Text {
-                                text: root.preview-status;
-                                color: Theme.color.text-muted;
-                                font-size: Theme.font.caption-size;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                            }
-                            AppButton {
-                                text: "隐藏";
-                                width: 60px;
-                                tooltip: "隐藏 Markdown 预览";
-                                clicked => { root.preview-toggled(); }
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        vertical-stretch: 1;
-                        background: Theme.color.surface-raised;
-
-                        preview-view := ListView {
-                            x: 0;
-                            y: 0;
-                            width: parent.width;
-                            height: parent.height;
-
-                            changed width => { root.preview-resized(); }
-
-                            for row in root.preview-rows : Rectangle {
-                                width: parent.width;
-                                height: row.height + 12px;
-                                background: transparent;
-
-                                content := VerticalLayout {
-                                    x: 16px;
-                                    y: 6px;
-                                    width: preview-view.visible-width - 32px;
-                                    spacing: Theme.space.xxs;
-
-                                    if row.kind == "rule" : Rectangle {
-                                        height: Theme.border.width;
-                                        background: Theme.color.rule;
-                                    }
-
-                                    if row.kind == "table" : HorizontalLayout {
-                                        spacing: Theme.space.sm;
-                                        if row.marker != "" : Text {
-                                            text: row.marker;
-                                            width: 24px;
-                                            font-size: Theme.font.body-size;
-                                            color: Theme.color.text-muted;
-                                            vertical-alignment: top;
-                                        }
-                                        table-scroll := ScrollView {
-                                            horizontal-stretch: 1;
-                                            height: table-content.preferred-height + 2px;
-                                            content-width: max(self.visible-width, row.columns * 140px);
-                                            content-height: self.visible-height;
-
-                                            table-content := VerticalLayout {
-                                                width: max(table-scroll.visible-width, row.columns * 140px);
-                                                spacing: 0;
-                                                for table-row in row.table-rows : HorizontalLayout {
-                                                    spacing: 0;
-                                                    for cell in table-row.cells : Rectangle {
-                                                        width: 140px;
-                                                        min-height: Theme.metrics.control-height;
-                                                        border-width: Theme.border.width;
-                                                        border-color: Theme.color.border;
-                                                        background: table-row.header ? Theme.color.surface : Theme.color.surface-raised;
-
-                                                        VerticalLayout {
-                                                            padding: Theme.space.sm;
-                                                            if cell.header : Text {
-                                                                text: cell.text;
-                                                                font-size: Theme.font.body-size;
-                                                                font-weight: 700;
-                                                                color: Theme.color.text;
-                                                                wrap: TextWrap.word-wrap;
-                                                                horizontal-alignment: cell.align == "center" ? center : (cell.align == "right" ? right : left);
-                                                            }
-                                                            if !cell.header : StyledText {
-                                                                text: cell.styled;
-                                                                default-font-size: Theme.font.body-size;
-                                                                default-color: Theme.color.text;
-                                                                link-color: Theme.color.accent;
-                                                                horizontal-alignment: cell.align == "center" ? center : (cell.align == "right" ? right : left);
-                                                                link-clicked(link) => { root.preview-link-clicked(link); }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    if row.kind != "rule" && row.kind != "table" : HorizontalLayout {
-                                        padding-left: row.indent + (row.quote * Theme.space.lg);
-                                        spacing: Theme.space.sm;
-                                        if row.quote > 0 : Rectangle {
-                                            width: 3px;
-                                            vertical-stretch: 1;
-                                            background: Theme.color.border;
-                                        }
-                                        if row.marker != "" : Text {
-                                            text: row.marker;
-                                            min-width: 24px;
-                                            font-size: Theme.font.body-size;
-                                            color: Theme.color.text-muted;
-                                            vertical-alignment: top;
-                                        }
-                                        if row.kind == "heading" : StyledText {
-                                            text: row.styled;
-                                            horizontal-stretch: 1;
-                                            default-font-size: root.heading-size(row.level);
-                                            default-color: Theme.color.text;
-                                            link-color: Theme.color.accent;
-                                            link-clicked(link) => { root.preview-link-clicked(link); }
-                                        }
-                                        if row.kind == "paragraph" : StyledText {
-                                            text: row.styled;
-                                            horizontal-stretch: 1;
-                                            default-font-size: Theme.font.body-size;
-                                            default-color: row.quote > 0 ? Theme.color.quote-text : Theme.color.text;
-                                            link-color: Theme.color.accent;
-                                            link-clicked(link) => { root.preview-link-clicked(link); }
-                                        }
-                                        if row.kind == "code" : Rectangle {
-                                            horizontal-stretch: 1;
-                                            background: Theme.color.code-background;
-                                            border-radius: Theme.radius.sm;
-
-                                            VerticalLayout {
-                                                padding: Theme.space.md;
-                                                spacing: Theme.space.xxs;
-                                                if row.language != "" : Text {
-                                                    text: row.language;
-                                                    font-size: Theme.font.status-size;
-                                                    color: Theme.color.text-muted;
-                                                }
-                                                code-scroll := ScrollView {
-                                                    height: code-text.preferred-height + 2px;
-                                                    content-width: max(self.visible-width, code-text.preferred-width + 2px);
-                                                    content-height: self.visible-height;
-                                                    code-text := Text {
-                                                        x: 0;
-                                                        y: 0;
-                                                        text: row.text;
-                                                        font-family: Theme.font.mono-family;
-                                                        font-size: Theme.font.ui-size;
-                                                        color: Theme.color.text;
-                                                        wrap: TextWrap.no-wrap;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if row.kind == "raw-html" : Rectangle {
-                                            horizontal-stretch: 1;
-                                            background: Theme.color.warning-background;
-                                            border-radius: Theme.radius.sm;
-
-                                            VerticalLayout {
-                                                padding: Theme.space.md;
-                                                Text {
-                                                    text: "原始 HTML（仅文本）：" + row.text;
-                                                    font-family: Theme.font.mono-family;
-                                                    font-size: Theme.font.caption-size;
-                                                    color: Theme.color.text;
-                                                    wrap: TextWrap.word-wrap;
-                                                }
-                                            }
-                                        }
-                                        if row.kind == "image" : Rectangle {
-                                            horizontal-stretch: 1;
-                                            height: 44px;
-                                            background: Theme.color.surface;
-                                            border-radius: Theme.radius.sm;
-                                            Text {
-                                                text: "图片：" + row.text + "（不加载远程资源）";
-                                                font-size: Theme.font.caption-size;
-                                                color: Theme.color.text-muted;
-                                                horizontal-alignment: center;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if root.preview-rows.length == 0 : Text {
-                            text: "空文档";
-                            color: Theme.color.text-subtle;
-                            font-size: Theme.font.ui-size;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            x: 0;
-                            y: 0;
-                            width: parent.width;
-                            height: parent.height;
                         }
                     }
                 }
@@ -2500,27 +2357,6 @@ export component AppWindow inherits Window {
                 editor-view.content-y = min(0px, editor-view.visible-height - root.caret-y - 24px);
             }
         }
-    }
-
-    pure function editor-pane-width() -> length {
-        if (!root.preview-visible) {
-            return root.width;
-        }
-        let preferred = root.split-position <= 0px ? root.width / 2 : root.split-position;
-        return clamp(preferred, 320px, max(320px, root.width - 326px));
-    }
-
-    pure function heading-size(level: int) -> length {
-        if (level <= 1) {
-            return Theme.font.heading-1;
-        } else if (level == 2) {
-            return Theme.font.heading-2;
-        } else if (level == 3) {
-            return Theme.font.heading-3;
-        } else if (level == 4) {
-            return Theme.font.heading-4;
-        }
-        return Theme.font.heading-5;
     }
 
     changed recovery-visible => {

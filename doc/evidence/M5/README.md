@@ -1,5 +1,10 @@
 # M5 证据：Markdown 解析与实时预览
 
+> **2026-11-07 更新**：M5 分栏预览面板已移除；本文件的门禁/测试计数和截图保留为
+> 历史证据。`core::markdown` 解析模型继续用于 WYSIWYG/统计；`tests/markdown_preview.rs`
+> 的链接确认测试已迁移到 `tests/link_confirmation.rs`。
+
+
 - 状态：**已完成（2026-11-02 项目所有者验收）**
 - 实现日期：2026-11-02
 - 平台：Windows 11 Pro 10.0.26100 x64，AMD Ryzen 5 7500F，32 GB RAM，SSD

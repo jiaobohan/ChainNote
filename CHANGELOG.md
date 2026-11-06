@@ -8,6 +8,10 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
 
 ### Added
 
+- A dismissible warning when the configured editor font is proportional. Hidden
+  `Text` probes now measure a narrow `i` run alongside space/`M`, and
+  `FontMetrics::looks_monospace()` compares them with the ASCII cell; Source
+  mode remains usable with a proportional font.
 - Wysiwyg soft wrapping driven by the editor viewport width and the
   `editor.word_wrap` setting. Each source row becomes one or more visual lines;
   caret/selection/hit-test/IME geometry stays byte-exact and Up/Down move across
@@ -44,6 +48,11 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
 
 ### Fixed
 
+- Wysiwyg font metrics are measured from the configured font instead of a fixed
+  monospace cell: ASCII/space/CJK/emoji/ZWJ/flag/VS16 advances come from hidden
+  Slint `Text` probes, span widths use Slint's ceiling rule, and the `/28` space
+  fudge is removed. This fixes multi-pixel caret/selection drift on emoji/ZWJ
+  and CJK lines; Windows screenshots at 14/20 px are in `doc/evidence/W2/`.
 - Wysiwyg edits no longer reset the viewport top: every edit rebuild captures the
   top pixel, restores it after the lazy row model reset, and runs the caret
   visibility pass again after Slint recomputes `content-height`. This removes the
@@ -56,11 +65,22 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
 - Settings/recovery/session failures degrade to defaults or a warning instead of
   blocking startup.
 
+### Removed
+
+- The M5 split Markdown preview panel, `PreviewRow` UI model, `preview_model`
+  bridge, preview timers/search auto-hide, controller preview cache and
+  session `preview_*` fields. The `core::markdown` parser/model remains shared
+  with WYSIWYG and document statistics; link confirmation tests moved to
+  `tests/link_confirmation.rs`. Old session JSON preview fields are ignored.
+
 ### Known limitations
 
-- Soft wrap boundaries use the calibrated monospace cell width; non-monospace
-  fonts and CJK fallback glyph widths remain approximate.
-- Font-family alignment is calibrated for monospace fonts; CJK fallback glyph
-  widths and non-monospace fonts are not guaranteed.
+- Soft wrap boundaries use measured glyph-class advances (ASCII/space/CJK/
+  emoji/ZWJ/flag/VS16); arbitrary ZWJ variants, non-monospace fonts and
+  bold/italic runs still use representative widths.
+- Font-family alignment is calibrated for monospace fonts. A proportional font
+  shows a dismissible warning and remains approximate in Wysiwyg; Source mode is
+  still usable. Full proportional-font layout is tracked as roadmap P5 (unscheduled).
+  CJK/emoji widths are measured (see W2 evidence).
 - Packaging, signing, three-platform clean-environment acceptance and the Slint
   licence/third-party notice decision remain release follow-ups.

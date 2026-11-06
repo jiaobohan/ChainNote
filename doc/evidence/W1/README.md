@@ -187,6 +187,9 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
 
 ## 5. 已知限制
 
+> 2026-11-07：CJK/emoji 的 `12/7` cell 近似已被 W2 的实测 glyph-class 度量替代；
+> 本节及下方“emoji 1–2 px”保留为 W1 历史记录。见 `doc/evidence/W2/README.md` 第 7 节。
+
 > 快捷键后续变更（M7，2026-11-04）：`Ctrl+E` 改为行内代码，`Ctrl+Shift+E` 切换
 > `Wysiwyg`/`Source`；本文件其余 W1 时代的快捷键记录保留为当时证据。
 

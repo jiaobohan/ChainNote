@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::time::Instant;
 
 use chainnote::core::markdown;
-use chainnote::core::wysiwyg::{CHAR_WIDTH_RATIO, WysiwygLayout};
+use chainnote::core::wysiwyg::{FontMetrics, WysiwygLayout};
 
 const TARGET_BYTES: usize = 1_048_576;
 
@@ -80,8 +80,13 @@ fn edit_1mb_wrapped() {
     const WRAP_WIDTH: f32 = 600.0;
     let mut source = sample_markdown();
     let doc = markdown::parse(&source);
-    let layout =
-        WysiwygLayout::build_with_font_wrap(&source, &doc, 1.0, CHAR_WIDTH_RATIO, Some(WRAP_WIDTH));
+    let layout = WysiwygLayout::build_with_font_wrap(
+        &source,
+        &doc,
+        1.0,
+        FontMetrics::default(),
+        Some(WRAP_WIDTH),
+    );
     assert!(layout.visual_line_count() > layout.row_count());
 
     let mut samples = Vec::with_capacity(16);
@@ -97,7 +102,7 @@ fn edit_1mb_wrapped() {
             &source,
             &doc,
             1.0,
-            CHAR_WIDTH_RATIO,
+            FontMetrics::default(),
             Some(WRAP_WIDTH),
         );
         samples.push(started.elapsed().as_secs_f64() * 1000.0);
@@ -123,8 +128,13 @@ fn rewrap_1mb() {
     const WRAP_B: f32 = 380.0;
     let source = sample_markdown();
     let doc = markdown::parse(&source);
-    let mut layout =
-        WysiwygLayout::build_with_font_wrap(&source, &doc, 1.0, CHAR_WIDTH_RATIO, Some(WRAP_A));
+    let mut layout = WysiwygLayout::build_with_font_wrap(
+        &source,
+        &doc,
+        1.0,
+        FontMetrics::default(),
+        Some(WRAP_A),
+    );
     let mut samples = Vec::with_capacity(16);
     for index in 0..16 {
         let width = if index % 2 == 0 { WRAP_B } else { WRAP_A };

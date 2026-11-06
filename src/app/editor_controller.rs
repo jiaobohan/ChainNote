@@ -13,7 +13,7 @@ use crate::core::analysis::{self as doc_analysis, DocumentAnalysis};
 use crate::core::document::{Document, LineCol};
 use crate::core::editor_window::EditorWindow;
 use crate::core::history::{Edit, EditHistory, EditKind, HistorySelection};
-use crate::core::markdown::{self, MarkdownDoc};
+use crate::core::markdown;
 use crate::core::search::{self, SearchQuery, SearchSession, SearchStatus};
 use crate::core::wysiwyg::{self, BlockStyle, InlineStyle};
 
@@ -39,7 +39,7 @@ pub struct EditorStatus {
 /// Per-document view mode (ADR-0006).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ViewMode {
-    /// Rich text editing/preview in one page (W1 default).
+    /// Rich text editing in one page (W1 default).
     #[default]
     Wysiwyg,
     /// Existing windowed Markdown source editor.
@@ -104,8 +104,6 @@ pub struct EditorController {
     anchor: usize,
     history: EditHistory,
     search: SearchSession,
-    preview: Option<MarkdownDoc>,
-    preview_revision: Option<u64>,
     pending_link: Option<String>,
     error: Option<String>,
     pending: Option<PendingAction>,
@@ -139,8 +137,6 @@ impl EditorController {
             anchor: 0,
             history: EditHistory::new(),
             search: SearchSession::default(),
-            preview: None,
-            preview_revision: None,
             pending_link: None,
             error: None,
             pending: None,
@@ -1120,28 +1116,6 @@ impl EditorController {
         self.pending = None;
     }
 
-    // -- Markdown preview -----------------------------------------------
-
-    /// Re-parse the current document when its revision changed.
-    ///
-    /// Returns `true` when a new model was built. Parsing is synchronous and
-    /// never modifies the document, cursor or dirty state; the bridge applies
-    /// the 150 ms debounce.
-    pub fn refresh_preview(&mut self) -> bool {
-        let revision = self.document.revision();
-        if self.preview.is_some() && self.preview_revision == Some(revision) {
-            return false;
-        }
-        self.preview = Some(markdown::parse(self.document.text()));
-        self.preview_revision = Some(revision);
-        true
-    }
-
-    /// The most recently parsed preview model, if any.
-    pub fn preview(&self) -> Option<&MarkdownDoc> {
-        self.preview.as_ref()
-    }
-
     /// Ask to open an external link. Safe protocols are queued for the UI
     /// confirmation dialog; other protocols are rejected with an error.
     pub fn request_link(&mut self, url: &str) -> LinkDecision {
@@ -1200,8 +1174,6 @@ impl EditorController {
         self.anchor = 0;
         self.history.reset(&self.document);
         self.search.clear();
-        self.preview = None;
-        self.preview_revision = None;
         self.pending_link = None;
         self.pending = None;
         self.error = None;

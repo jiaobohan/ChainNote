@@ -11,6 +11,7 @@
 *.sh text eol=lf
 *.ps1 text eol=crlf
 *.snap text eol=lf
+*.txt text eol=lf
 
 # These exceptions MUST stay last: later patterns win in .gitattributes.
 # Fixtures are byte-exact test inputs: never normalize their line endings.

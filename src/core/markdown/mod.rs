@@ -1,4 +1,4 @@
-//! Markdown parsing and the stable preview model (M5).
+//! Markdown parsing and the stable UI-independent model (M5).
 //!
 //! `pulldown-cmark` is configured once in [`options`]; parsing is infallible and
 //! never performs I/O. Raw HTML is kept as literal text, images never load

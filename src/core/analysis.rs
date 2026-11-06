@@ -21,7 +21,7 @@ pub struct OutlineItem {
     pub source_range: Range<usize>,
 }
 
-/// Word/reading-time statistics for the preview plain text.
+/// Word/reading-time statistics for the Markdown plain text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TextStats {
     /// Unicode words plus one per CJK character.

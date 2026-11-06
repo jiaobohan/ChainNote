@@ -1,6 +1,7 @@
-//! Stable, UI-independent Markdown preview model.
+//! Stable, UI-independent Markdown model.
 //!
-//! The model is produced by [`super::parse`] and consumed by the preview UI.
+//! The model is produced by [`super::parse`] and consumed by WYSIWYG layout and
+//! document statistics.
 //! Every block and inline run keeps its UTF-8 byte range in the source text so
 //! later milestones (outline navigation, scroll sync) can reuse it. Ranges are
 //! always on character boundaries.
@@ -269,7 +270,7 @@ pub fn plain_text(runs: &[StyledRun]) -> String {
 
 /// Convert runs to the CommonMark subset accepted by Slint's `StyledText`.
 ///
-/// This is the single reconstruction implementation used by the preview UI.
+/// This is the single reconstruction implementation used by WYSIWYG/statistics.
 /// Literal text is escaped so user content can never inject markup or HTML.
 pub fn styled_markdown(runs: &[StyledRun]) -> String {
     let mut out = String::new();

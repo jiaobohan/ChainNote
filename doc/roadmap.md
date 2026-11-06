@@ -15,7 +15,7 @@
 | M2 | [渲染技术验证与架构决策](milestones/M2-rendering-spike.md) | 当前平台源码编辑与 Markdown 预览原型；两份 ADR 被接受 | M0 | v0.1 决策门 | 已完成 |
 | M3 | [单文档编辑器外壳](milestones/M3-editor-shell.md) | 可打开、编辑、保存、关闭保护的单文档应用 | M1, M2 | v0.1 | 已完成 |
 | M4 | [编辑命令层](milestones/M4-editing-commands.md) | 撤销/重做、查找/替换；核心与控制器测试通过 | M1, M3 | v0.1 | 已完成 |
-| M5 | [Markdown 解析与实时预览](milestones/M5-markdown-preview.md) | CommonMark/GFM 子集解析 + 分栏实时预览 | M2, M3 | v0.1 | 已完成 |
+| M5 | [Markdown 解析与实时预览](milestones/M5-markdown-preview.md) | CommonMark/GFM 子集解析；分栏预览面板 2026-11-07 移除，解析模型保留 | M2, M3 | v0.1 | 已完成（面板已移除） |
 | M5.5 | [WYSIWYG 架构与可行性](milestones/M5.5-wysiwyg-feasibility.md) | 自定义富文本架构 + Windows 编辑原型；验证 IME/选择/撤销/往返 | M5 | v0.2 决策门 | 已完成 |
 | W1 | [WYSIWYG MVP](milestones/W1-wysiwyg-mvp.md) | 自定义富文本编辑、每页 Wysiwyg/Source 切换、Markdown 往返 | M5.5 | v0.2 | 已完成 |
 | W2 | [Wysiwyg 软换行](milestones/W2-wysiwyg-word-wrap.md) | 按视口宽度软换行；光标/选区/IME/大纲仍字节精确；可关闭回单行横向滚动 | W1, M9 设置/宽度 | v1.0 | 待验收 |
@@ -36,7 +36,8 @@
 > **M2 已完成（2026-11-02）**：ADR-0001 选定窗口化原生编辑器（约 500 行窗口），
 > ADR-0002 选定块级布局 + 内联 `StyledText`。M3 已完成（2026-11-02）；
 > Windows 冒烟、控制器测试和 1 MB 窗口化数据见 `doc/evidence/M3/`。
-> M4 编辑命令层与 M5 Markdown 解析/实时预览均已完成（2026-11-02）；
+> M4 编辑命令层与 M5 Markdown 解析/实时预览均已完成（2026-11-02）；M5 的分栏
+> 预览面板已于 2026-11-07 移除，解析模型保留给 WYSIWYG/统计；
 > 证据见 `doc/evidence/M4/`、`doc/evidence/M5/`。
 >
 > **WYSIWYG 主目标（2026-11-02）**：产品所有者将 WYSIWYG 提升为主要目标
@@ -102,7 +103,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 - 打开/新建/保存 Markdown 文件；
 - 编辑、撤销/重做、查找/替换；
-- 实时预览；
+- Markdown 解析模型（用于 WYSIWYG/统计；M5 分栏预览面板已移除）；
 - 未保存保护和错误提示；
 - 当前平台（Windows）完成 UI/功能验证；三平台构建与验证随 M9 发布收尾项补齐（CI 暂缓）。
 
@@ -179,6 +180,17 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-07：**移除 M5 分栏预览面板**。删除 `PreviewRow`/`preview_model`、
+  会话 `preview_*` 字段、预览定时器/搜索自动隐藏逻辑和旧 `tests/markdown_preview.rs`
+  （链接确认测试迁移到 `tests/link_confirmation.rs`）；Markdown 解析模型保留给
+  WYSIWYG/统计。新增非等宽字体检测与可关闭警告（探针增加 `i`，与 space/cell 比较）；
+  完整比例字体排序列入后续候选 P5。
+- 2026-11-07：**W2 字体度量实测修复（Windows GUI 复核）**。WYSIWYG 不再使用单一
+  `char_advance` + 固定 `12/7` cell：新增 `FontMetrics`（ASCII/space/CJK/emoji/ZWJ/
+  flag/VS16 em 比例）与 7 个隐藏 Slint `Text` 探针；span 宽度改为 `ceil` 对齐 Slint，
+  删除 `/28` 空格修正；字母采样从 40 提高到 200，消除长行累计偏差。`cjk-emoji.md`
+  行尾光标截图在 14 px / Consolas 20 px 下分别修正约 37/38 px；证据见
+  `doc/evidence/W2/` 第 7 节。真实微软拼音复核仍待项目所有者。
 - 2026-11-06：**W2 Wysiwyg 软换行实现完成（Windows；待真实 IME 复核）**。每个源行按视口宽度拆分为可视行，
   `ListView` 按可视行实例化；换行按含标记的原始列宽计算，光标显隐标记不重排；
   光标/选区/点击/拖选/IME 按可视行定位，上下方向键跨可视行；宽度变化 100 ms 防抖
@@ -320,7 +332,8 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   10 MB 打开约 480–490 ms 与工作集峰值约 265 MB、20k 行 24.1 MB、10×1 MB 标签 22.4 MB；
   打包/CI/三平台验收暂缓，M9 仍为“进行中”；
 - 下一步：W2 真实微软拼音续行复核；随后 M9 发布收尾（打包、CI、三平台验收与 LICENSE 决策）；M6 源码高亮不排期；
-- v1.0 后：按第 8 节评估 P1（相对/本地文件链接）、P2（文档锚点）与 P4（源码高亮实验）；WYSIWYG 由 M5.5 主线决定。
+- v1.0 后：按第 8 节评估 P1（相对/本地文件链接）、P2（文档锚点）、P4（源码高亮实验）
+  与 P5（非等宽/比例字体的完整 WYSIWYG 排版）；WYSIWYG 由 M5.5 主线决定。
 
 ## 8. 后续候选需求（未排期）
 
@@ -333,9 +346,12 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 | P2 | 文档内锚点链接 `#标题` | v1.1 | 复用 M7 标题/源范围；定义标题 ID 与重复标题规则 | 未排期 |
 | P3 | ~~WYSIWYG 编辑器~~ | 已提升为主线 | 由 M5.5 决策；不再是候选需求 | 已提升 |
 | P4 | 源码语法高亮（实验） | 待定 | 仅在 WYSIWYG 架构允许或 Slint 提供可编辑富文本后评估 | 未排期 |
+| P5 | 非等宽/比例字体的完整 WYSIWYG 排版 | v1.1 | Slint 提供逐字形/簇几何，或引入与渲染一致的 shaping/度量层；定义光标、命中、换行、IME 锚点与粗斜体验收 | 未排期 |
 
 规则：
 
 - P1/P2 必须复用 M5 的链接白名单/确认流程，不得在 v1.0 内静默放开 `file:` 或相对路径；
 - P3 已提升为主线，由 M5.5 的 ADR-0006 决定实现范围；P4 不再阻塞任何路标；
-- M9 功能冻结不变；P1/P2/P4 不阻塞 v1.0 发布。
+- P5 在 v1.0 前只保留非等宽警告；完整比例字体不得用“近似宽度”冒充验收，
+  需先补里程碑/ADR；
+- M9 功能冻结不变；P1/P2/P4/P5 不阻塞 v1.0 发布。

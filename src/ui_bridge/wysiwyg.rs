@@ -17,7 +17,7 @@ use chainnote::app::editor_controller::ViewMode;
 use chainnote::app::settings as app_settings;
 use chainnote::core::markdown;
 use chainnote::core::wysiwyg::{
-    self, CHAR_WIDTH_RATIO, CaretMotion, InlineStyle, Row as LayoutRow, RowKind, WysiwygLayout,
+    self, CaretMotion, FontMetrics, InlineStyle, Row as LayoutRow, RowKind, WysiwygLayout,
 };
 
 use crate::{AppWindow, RichRow, RichSpan};
@@ -211,14 +211,10 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool) {
     };
     let doc = markdown::parse(&source);
     ui.set_link_hover_row(-1);
-    let (font_scale, char_width_ratio) = layout_metrics(shared);
+    let (font_scale, metrics) = layout_metrics(shared);
     let wrap_width = current_wrap_width(ui, shared);
     let layout = Rc::new(WysiwygLayout::build_owned_with_font_wrap(
-        &source,
-        doc,
-        font_scale,
-        char_width_ratio,
-        wrap_width,
+        &source, doc, font_scale, metrics, wrap_width,
     ));
     let (caret_row, caret_local) = layout
         .caret_position(cursor)
@@ -460,28 +456,17 @@ pub(crate) fn rewrap_current(ui: &AppWindow, shared: &Shared) {
     rewrap(ui, shared, width);
 }
 
-/// Font scale and measured monospace advance for Wysiwyg geometry.
+/// Font scale and measured advances for Wysiwyg geometry.
 ///
 /// The settings font size is relative to the 14 px design baseline. The
-/// measured advance is supplied by the hidden Slint measurement text; before
-/// the first layout pass (or for a non-monospace font) the calibrated Cascadia
-/// Mono ratio is used.
-fn layout_metrics(shared: &Shared) -> (f32, f32) {
+/// advances are supplied by the hidden Slint measurement texts; before the
+/// first layout pass (or when measurement fails) `FontMetrics::default`
+/// keeps the calibrated monospace design values.
+fn layout_metrics(shared: &Shared) -> (f32, FontMetrics) {
     let settings = shared.settings.borrow();
     let size = settings.editor.font_size.max(1.0);
     let scale = size / app_settings::DEFAULT_FONT_SIZE;
-    let advance = shared.char_advance.get();
-    let ratio = if advance.is_finite() && advance > 1.0 {
-        advance / size
-    } else {
-        CHAR_WIDTH_RATIO
-    };
-    let ratio = if (0.3..=1.5).contains(&ratio) {
-        ratio
-    } else {
-        CHAR_WIDTH_RATIO
-    };
-    (scale, ratio)
+    (scale, shared.font_metrics.get())
 }
 
 /// Average row height used by the Slint `ListView` anchor.
@@ -1722,7 +1707,7 @@ mod tests {
             source,
             &doc,
             1.0,
-            CHAR_WIDTH_RATIO,
+            FontMetrics::default(),
             Some(120.0),
         ));
         let line_count = layout.rows[0].line_count();
@@ -1756,8 +1741,13 @@ mod tests {
     fn scroll_anchor_maps_the_top_pixel_to_a_visual_line() {
         let source = "- one two three four five six seven eight nine ten eleven twelve\n";
         let doc = markdown::parse(source);
-        let layout =
-            WysiwygLayout::build_with_font_wrap(source, &doc, 1.0, CHAR_WIDTH_RATIO, Some(120.0));
+        let layout = WysiwygLayout::build_with_font_wrap(
+            source,
+            &doc,
+            1.0,
+            FontMetrics::default(),
+            Some(120.0),
+        );
         assert!(layout.rows[0].line_count() > 1);
 
         let within = 3.5;

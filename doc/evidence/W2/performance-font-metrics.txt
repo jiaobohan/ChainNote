@@ -1,0 +1,26 @@
+# W2 font-metric fix performance re-run
+# Date: 2026-11-07
+# Platform: Windows 11 x64, Rust 1.99.1, release build
+# Same machine and fixtures as performance.txt (2026-11-06).
+
+cargo test --release --test wysiwyg_performance -- --ignored --nocapture --test-threads=1
+wysiwyg_initial_1mb: bytes=1048646 rows=55291 parse_layout_ms=42.952
+wysiwyg_edit_1mb: samples=16 median_ms=40.837 p95_ms=43.375
+wysiwyg_edit_1mb_wrapped: samples=16 median_ms=47.839 p95_ms=49.136
+wysiwyg_rewrap_1mb: samples=16 median_ms=11.183 p95_ms=12.349 visual_lines=62663
+
+cargo test --release --test m9_performance twenty_thousand_lines_release -- --ignored --nocapture --test-threads=1
+twenty_thousand_lines: bytes=948890 rows=20001 layout_ms=15.1
+twenty_thousand_lines: working_set_before_mb=12.4 after_mb=24.5 delta_mb=12.1
+
+cargo test --release --test m9_performance open_10mb_release -- --ignored --nocapture --test-threads=1
+open_10mb: bytes=10485770 rows=568601 read_ms=16.8 parse_ms=214.3 layout_ms=322.7 total_ms=553.8
+open_10mb: working_set_before_mb=4.5 after_mb=192.3 delta_mb=187.8
+open_10mb: working_set_after_parse_mb=211.0
+open_10mb: working_set_peak_mb=271.3
+
+# The measured-metrics path keeps the same performance envelope as the
+# 2026-11-06 baseline (1 MB wrapped p95 43.6 ms, rewrap 11.4 ms,
+# 10 MB 540 ms / 268.2 MB peak). The fast path scans code points for
+# non-emoji text and only falls back to grapheme segmentation when a
+# ZWJ/VS16/regional-indicator/emoji-presentation code point appears.

@@ -21,16 +21,137 @@ use super::markdown::{Block, MarkdownDoc, StyledRun};
 
 /// Horizontal padding inside the editor content area.
 pub const PADDING_X: f32 = 18.0;
-/// Cascadia Mono advance width as rendered by Slint (measured at 28 px).
+/// Design fallback for the ASCII cell advance (fraction of the em).
 ///
-/// The font's nominal 0.571 em advance is rounded by Slint's rasterizer to
-/// about 7/12 em on Windows; using the rendered width keeps caret and selection
-/// geometry on glyph boundaries.
+/// The UI replaces this with the measured advance on the first layout pass;
+/// headless callers keep it so layout stays deterministic. It was calibrated
+/// against Cascadia Mono on Windows (the measured value is close to 0.586 em).
 pub const CHAR_WIDTH_RATIO: f32 = 7.0 / 12.0;
 /// Extra left indent per block quote level.
 pub const QUOTE_INDENT: f32 = 14.0;
 /// Extra left indent per list level.
 pub const LIST_INDENT: f32 = 18.0;
+
+/// Font-derived advance widths for the editor font, in em units.
+///
+/// The UI measures representative runs with hidden Slint `Text` elements and
+/// converts them through [`FontMetrics::from_advances`]. Layout therefore uses
+/// the configured font's real CJK/emoji fallback advances instead of a
+/// hard-coded character-class table. Headless callers use
+/// [`FontMetrics::default`] (the historical monospace design values).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FontMetrics {
+    /// Advance of one ASCII cell (the monospace grid).
+    pub cell: f32,
+    /// Advance of a space; falls back to [`Self::cell`] when a non-monospace
+    /// font reports a narrower space.
+    pub space: f32,
+    /// Advance of a narrow Latin glyph (for example `i`). Used together with
+    /// [`Self::space`] to detect a non-monospace font.
+    pub narrow: f32,
+    /// Advance of a wide (CJK) glyph.
+    pub wide: f32,
+    /// Advance of a single emoji code point.
+    pub emoji: f32,
+    /// Advance of a complete ZWJ emoji sequence (one grapheme cluster).
+    pub zwj: f32,
+    /// Advance of a regional-indicator flag pair.
+    pub flag: f32,
+    /// Advance of a variation-selector-16 emoji sequence.
+    pub vs16: f32,
+}
+
+impl Default for FontMetrics {
+    fn default() -> Self {
+        Self {
+            cell: CHAR_WIDTH_RATIO,
+            space: CHAR_WIDTH_RATIO,
+            narrow: CHAR_WIDTH_RATIO,
+            wide: 1.0,
+            emoji: 1.0,
+            zwj: 1.0,
+            flag: 1.0,
+            vs16: 1.0,
+        }
+    }
+}
+
+impl FontMetrics {
+    /// Build em ratios from advances measured at `size` (all values in logical
+    /// pixels). `advances` order: cell, space, narrow, wide, emoji, zwj, flag,
+    /// vs16.
+    pub fn from_advances(size: f32, advances: [f32; 8]) -> Self {
+        if !size.is_finite() || size <= 0.0 {
+            return Self::default();
+        }
+        let [cell, space, narrow, wide, emoji, zwj, flag, vs16] = advances;
+        Self {
+            cell: cell / size,
+            space: space / size,
+            narrow: narrow / size,
+            wide: wide / size,
+            emoji: emoji / size,
+            zwj: zwj / size,
+            flag: flag / size,
+            vs16: vs16 / size,
+        }
+        .sanitized()
+    }
+
+    /// Replace non-finite or implausible ratios with the design fallbacks.
+    ///
+    /// A failed space measurement falls back to the measured cell advance so a
+    /// monospace font never ends up with a space narrower than one cell.
+    pub fn sanitized(self) -> Self {
+        let default = Self::default();
+        let cell = sanitized_ratio(self.cell, default.cell);
+        Self {
+            cell,
+            space: sanitized_ratio(self.space, cell),
+            narrow: sanitized_ratio(self.narrow, cell),
+            wide: sanitized_ratio(self.wide, default.wide),
+            emoji: sanitized_ratio(self.emoji, default.emoji),
+            zwj: sanitized_ratio(self.zwj, default.zwj),
+            flag: sanitized_ratio(self.flag, default.flag),
+            vs16: sanitized_ratio(self.vs16, default.vs16),
+        }
+    }
+
+    /// Whether the measured space/narrow advances match the ASCII cell.
+    ///
+    /// WYSIWYG geometry assumes a monospace grid; a proportional font would
+    /// place the caret and selection on the wrong glyphs. This is a heuristic
+    /// used for a user warning, not a rendering fallback.
+    pub fn looks_monospace(&self) -> bool {
+        let close = |value: f32| (value - self.cell).abs() <= self.cell * 0.1;
+        close(self.space) && close(self.narrow)
+    }
+
+    /// Whether any measured ratio moved enough to justify a layout rebuild.
+    pub fn differs(&self, other: &Self) -> bool {
+        const EPSILON: f32 = 0.001;
+        [
+            (self.cell, other.cell),
+            (self.space, other.space),
+            (self.narrow, other.narrow),
+            (self.wide, other.wide),
+            (self.emoji, other.emoji),
+            (self.zwj, other.zwj),
+            (self.flag, other.flag),
+            (self.vs16, other.vs16),
+        ]
+        .into_iter()
+        .any(|(left, right)| (left - right).abs() > EPSILON)
+    }
+}
+
+fn sanitized_ratio(value: f32, fallback: f32) -> f32 {
+    if value.is_finite() && (0.05..=4.0).contains(&value) {
+        value
+    } else {
+        fallback
+    }
+}
 
 /// Visual block kind for a source line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,6 +269,8 @@ pub struct Row {
     pub font_size: f32,
     /// Advance width of one monospace cell at this row's font size.
     pub char_width: f32,
+    /// Font advances used for CJK/emoji/space geometry on this row.
+    pub metrics: FontMetrics,
     pub line_height: f32,
     /// Visual top of the row in the full content coordinate space.
     pub top: f32,
@@ -172,6 +295,30 @@ impl Row {
         self.char_width
     }
 
+    /// Font advances used for this row's CJK/emoji/space geometry.
+    pub fn metrics(&self) -> FontMetrics {
+        self.metrics
+    }
+
+    /// Width in pixels of a text slice at this row's font size.
+    fn width_px_of(&self, text: &str) -> f32 {
+        columns_of(text, &self.metrics) * self.char_width
+    }
+
+    /// Width in pixels between two row-local byte offsets.
+    fn width_px_range(&self, start: usize, end: usize) -> f32 {
+        let start = start.min(self.text.len());
+        let end = end.min(self.text.len()).max(start);
+        let columns = columns_up_to(&self.text, end, &self.metrics)
+            - columns_up_to(&self.text, start, &self.metrics);
+        columns * self.char_width
+    }
+
+    /// Width in pixels before a row-local byte offset.
+    fn width_px_up_to(&self, local: usize) -> f32 {
+        columns_up_to(&self.text, local, &self.metrics) * self.char_width
+    }
+
     /// Visual columns occupied by the row's source text.
     pub fn columns(&self) -> f32 {
         self.raw_columns
@@ -179,7 +326,7 @@ impl Row {
 
     /// Visual width of the row's source text in pixels.
     pub fn text_width(&self) -> f32 {
-        self.columns() * self.char_width()
+        (self.raw_columns * self.char_width).ceil()
     }
 
     /// Recompute visual lines for a wrap width (`None` disables wrapping).
@@ -202,7 +349,13 @@ impl Row {
                 let available = width - self.content_x - right_padding;
                 let columns = (available / self.char_width()).max(1.0);
                 let break_words = self.kind != RowKind::CodeBlock;
-                wrap_ranges(&self.text, self.raw_columns, columns, break_words)
+                wrap_ranges(
+                    &self.text,
+                    self.raw_columns,
+                    columns,
+                    break_words,
+                    &self.metrics,
+                )
             }
         };
         self.visual_lines = ranges
@@ -223,17 +376,17 @@ impl Row {
 
     /// Convert a row-local byte offset into a visual column.
     pub fn column_at_local(&self, local: usize) -> f32 {
-        columns_up_to(&self.text, local)
+        columns_up_to(&self.text, local, &self.metrics)
     }
 
     /// Convert a visual column to a row-local byte offset.
     pub fn local_at_column(&self, column: f32) -> usize {
-        local_at_column(&self.text, column)
+        local_at_column(&self.text, column, &self.metrics)
     }
 
     /// Horizontal caret position for a row-local byte offset.
     pub fn x_at_local(&self, local: usize) -> f32 {
-        self.content_x + self.column_at_local(local) * self.char_width()
+        self.content_x + self.width_px_up_to(local)
     }
 
     /// Horizontal caret position for a global source offset.
@@ -273,14 +426,15 @@ impl Row {
     pub fn column_in_line(&self, local: usize) -> f32 {
         let local = local.min(self.text.len());
         let line = self.visual_line(self.line_for_local(local));
-        columns_up_to(&self.text, local) - columns_up_to(&self.text, line.start)
+        columns_up_to(&self.text, local, &self.metrics)
+            - columns_up_to(&self.text, line.start, &self.metrics)
     }
 
     /// Row-local byte offset for a raw column inside one visual line.
     pub fn local_at_column_in_line(&self, line: usize, column: f32) -> usize {
         let visual = self.visual_line(line);
         let text = self.text.get(visual.start..visual.end).unwrap_or_default();
-        visual.start + local_at_column(text, column)
+        visual.start + local_at_column(text, column, &self.metrics)
     }
 
     /// Horizontal display position inside a visual line for a row-local offset.
@@ -318,9 +472,9 @@ impl Row {
             }
             let upto = end.min(local);
             if upto == end {
-                x += self.span_display_width_range(span, start, end);
-            } else if let Some(text) = self.text.get(start..upto) {
-                x += columns_of(text) * self.char_width();
+                x += self.span_display_width_range(start, end);
+            } else {
+                x += self.width_px_range(start, upto);
             }
         }
         x
@@ -350,11 +504,11 @@ impl Row {
             if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
                 continue;
             }
-            let width = self.span_display_width_range(span, start, end);
+            let width = self.span_display_width_range(start, end);
             if target_x < x + width {
                 let column = ((target_x - x).max(0.0) / self.char_width()).max(0.0);
                 let text = self.text.get(start..end).unwrap_or_default();
-                return start + local_at_column(text, column);
+                return start + local_at_column(text, column, &self.metrics);
             }
             x += width;
         }
@@ -381,8 +535,8 @@ impl Row {
             }
             if end == span.range.end {
                 x += self.span_display_width(span);
-            } else if let Some(text) = self.text.get(span.range.start..end) {
-                x += columns_of(text) * self.char_width();
+            } else {
+                x += self.width_px_range(span.range.start, end);
             }
         }
         x
@@ -401,15 +555,24 @@ impl Row {
     /// hit testing and selection geometry must use the same visibility rule.
     pub fn display_columns_up_to(&self, local: usize, hide_markers: bool) -> f32 {
         let local = local.min(self.text.len());
+        if !hide_markers {
+            return self.column_at_local(local);
+        }
         let mut columns = 0.0;
-        for (offset, character) in self.text.char_indices() {
+        for (offset, grapheme) in self.text.grapheme_indices(true) {
             if offset >= local {
                 break;
             }
-            if hide_markers && self.is_marker_at(offset) {
+            if self.is_marker_at(offset) {
                 continue;
             }
-            columns += character_cells(character);
+            let end = offset + grapheme.len();
+            if end <= local {
+                columns += grapheme_columns(grapheme, &self.metrics);
+            } else {
+                columns += columns_of(&self.text[offset..local], &self.metrics);
+                break;
+            }
         }
         columns
     }
@@ -419,18 +582,22 @@ impl Row {
         if target <= 0.0 {
             return 0;
         }
-        let mut columns = 0.0;
-        for (offset, character) in self.text.char_indices() {
+        if !hide_markers {
+            return self.local_at_column(target);
+        }
+        let target_px = target * self.char_width();
+        let mut width = 0.0;
+        for (offset, grapheme) in self.text.grapheme_indices(true) {
             if hide_markers && self.is_marker_at(offset) {
                 continue;
             }
-            let width = character_cells(character);
-            if columns + width > target + 0.01 {
+            let width_px = self.width_px_of(grapheme);
+            if width + width_px > target_px + 0.01 {
                 return self.advance_past_markers(offset, hide_markers);
             }
-            columns += width;
-            if columns >= target - 0.01 {
-                return self.advance_past_markers(offset + character.len_utf8(), hide_markers);
+            width += width_px;
+            if width >= target_px - 0.01 {
+                return self.advance_past_markers(offset + grapheme.len(), hide_markers);
             }
         }
         self.text.len()
@@ -461,7 +628,7 @@ impl Row {
             if target_x < x + width {
                 let column = ((target_x - x).max(0.0) / self.char_width()).max(0.0);
                 let text = self.text.get(span.range.clone()).unwrap_or_default();
-                return span.range.start + local_at_column(text, column);
+                return span.range.start + local_at_column(text, column, &self.metrics);
             }
             x += width;
         }
@@ -470,19 +637,17 @@ impl Row {
 
     /// Width of one visible Slint `Text` span.
     ///
-    /// `space_extra_cells` compensates for Slint's rendered space advance,
-    /// which is slightly wider than the calibrated monospace cell. The result
-    /// is rounded to a whole pixel like `Text.preferred-width`.
+    /// Slint's `text_layout_info` rounds a span's preferred width up to whole
+    /// logical pixels, so layout must use the same ceiling to keep the next
+    /// span (and the caret at a span boundary) on the painted glyph edge.
     fn span_display_width(&self, span: &StyleSpan) -> f32 {
-        self.span_display_width_range(span, span.range.start, span.range.end)
+        self.span_display_width_range(span.range.start, span.range.end)
     }
 
-    /// Width of one visible Slint `Text` span slice, rounded to a whole pixel.
-    fn span_display_width_range(&self, _span: &StyleSpan, start: usize, end: usize) -> f32 {
-        let text = self.text.get(start..end).unwrap_or_default();
-        let spaces = text.chars().filter(|character| *character == ' ').count();
-        let columns = columns_of(text) + spaces as f32 / 28.0;
-        (columns * self.char_width()).round()
+    /// Width of one visible Slint `Text` span slice, rounded up to a whole
+    /// pixel like `Text.preferred-width`.
+    fn span_display_width_range(&self, start: usize, end: usize) -> f32 {
+        self.width_px_range(start, end).ceil()
     }
 
     fn is_hidden_marker_at(&self, local: usize, visible_markers: &[Range<usize>]) -> bool {
@@ -521,30 +686,29 @@ pub struct WysiwygLayout {
 }
 
 impl WysiwygLayout {
-    /// Build the layout from the Markdown source and its parsed preview model.
+    /// Build the layout from the Markdown source and its parsed Markdown model.
     pub fn build(source: &str, doc: &MarkdownDoc) -> Self {
-        Self::build_with_font_wrap(source, doc, 1.0, CHAR_WIDTH_RATIO, None)
+        Self::build_with_font_wrap(source, doc, 1.0, FontMetrics::default(), None)
     }
 
     /// Owned-document variant of [`Self::build`] that releases the parsed
     /// document before materializing rows.
     pub fn build_owned(source: &str, doc: MarkdownDoc) -> Self {
-        Self::build_owned_with_font_wrap(source, doc, 1.0, CHAR_WIDTH_RATIO, None)
+        Self::build_owned_with_font_wrap(source, doc, 1.0, FontMetrics::default(), None)
     }
 
-    /// Build with a font scale and measured monospace advance ratio.
+    /// Build with a font scale and measured font metrics.
     ///
-    /// `font_scale` is relative to the 14 px design baseline; `char_width_ratio`
-    /// is the advance width per em measured from the configured editor font.
-    /// Invalid values fall back to the design defaults so layout can never
-    /// produce NaN geometry.
+    /// `font_scale` is relative to the 14 px design baseline; `metrics` holds
+    /// the editor font's per-class advances in em units. Invalid values fall
+    /// back to the design defaults so layout can never produce NaN geometry.
     pub fn build_with_font(
         source: &str,
         doc: &MarkdownDoc,
         font_scale: f32,
-        char_width_ratio: f32,
+        metrics: FontMetrics,
     ) -> Self {
-        Self::build_with_font_wrap(source, doc, font_scale, char_width_ratio, None)
+        Self::build_with_font_wrap(source, doc, font_scale, metrics, None)
     }
 
     /// Build with soft wrapping at `wrap_width` (editor viewport width).
@@ -556,7 +720,7 @@ impl WysiwygLayout {
         source: &str,
         doc: &MarkdownDoc,
         font_scale: f32,
-        char_width_ratio: f32,
+        metrics: FontMetrics,
         wrap_width: Option<f32>,
     ) -> Self {
         let (block_spans, inline_runs) = layout_parts(doc);
@@ -565,7 +729,7 @@ impl WysiwygLayout {
             block_spans,
             inline_runs,
             font_scale,
-            char_width_ratio,
+            metrics,
             wrap_width,
         )
     }
@@ -581,9 +745,9 @@ impl WysiwygLayout {
         source: &str,
         doc: MarkdownDoc,
         font_scale: f32,
-        char_width_ratio: f32,
+        metrics: FontMetrics,
     ) -> Self {
-        Self::build_owned_with_font_wrap(source, doc, font_scale, char_width_ratio, None)
+        Self::build_owned_with_font_wrap(source, doc, font_scale, metrics, None)
     }
 
     /// Owned-document variant of [`Self::build_with_font_wrap`].
@@ -591,7 +755,7 @@ impl WysiwygLayout {
         source: &str,
         doc: MarkdownDoc,
         font_scale: f32,
-        char_width_ratio: f32,
+        metrics: FontMetrics,
         wrap_width: Option<f32>,
     ) -> Self {
         let (block_spans, inline_runs) = layout_parts(&doc);
@@ -601,7 +765,7 @@ impl WysiwygLayout {
             block_spans,
             inline_runs,
             font_scale,
-            char_width_ratio,
+            metrics,
             wrap_width,
         )
     }
@@ -611,7 +775,7 @@ impl WysiwygLayout {
         block_spans: Vec<BlockSpan>,
         inline_runs: Vec<LayoutInline>,
         font_scale: f32,
-        char_width_ratio: f32,
+        metrics: FontMetrics,
         wrap_width: Option<f32>,
     ) -> Self {
         let font_scale = if font_scale.is_finite() && font_scale > 0.0 {
@@ -619,11 +783,7 @@ impl WysiwygLayout {
         } else {
             1.0
         };
-        let char_width_ratio = if char_width_ratio.is_finite() && char_width_ratio > 0.0 {
-            char_width_ratio
-        } else {
-            CHAR_WIDTH_RATIO
-        };
+        let metrics = metrics.sanitized();
         let line_index = LineIndex::new(source);
         let line_starts = line_index.line_starts().to_vec();
 
@@ -692,7 +852,7 @@ impl WysiwygLayout {
             let setext_underline =
                 matches!(kind, RowKind::Heading(_)) && is_setext_underline(&text);
             let spans = style_line(&text, kind, context.readonly, start, &inline_runs);
-            let raw_columns = columns_of(&text);
+            let raw_columns = columns_of(&text, &metrics);
             let mut row = Row {
                 source_start: start,
                 source_end: end,
@@ -706,7 +866,8 @@ impl WysiwygLayout {
                 list_depth,
                 readonly: context.readonly || kind.is_readonly(),
                 font_size,
-                char_width: font_size * char_width_ratio,
+                char_width: font_size * metrics.cell,
+                metrics,
                 line_height,
                 top,
                 height: line_height,
@@ -2866,7 +3027,13 @@ fn marker_span(range: Range<usize>) -> StyleSpan {
 /// included. Wrapping therefore stays stable when the caret reveals markers on
 /// the active line; the only visible cost is trailing space on lines that
 /// contain hidden markers.
-fn wrap_ranges(text: &str, columns: f32, max_columns: f32, break_words: bool) -> Vec<Range<usize>> {
+fn wrap_ranges(
+    text: &str,
+    columns: f32,
+    max_columns: f32,
+    break_words: bool,
+    metrics: &FontMetrics,
+) -> Vec<Range<usize>> {
     let max_columns = max_columns.max(1.0);
     if text.is_empty() {
         return vec![Range { start: 0, end: 0 }];
@@ -2885,7 +3052,7 @@ fn wrap_ranges(text: &str, columns: f32, max_columns: f32, break_words: bool) ->
     let mut last_break: Option<(usize, f32)> = None;
 
     for (start, grapheme) in text.grapheme_indices(true) {
-        let width = grapheme_columns(grapheme);
+        let width = grapheme_columns(grapheme, metrics);
         if start > line_start && line_columns + width > max_columns + 0.01 {
             let (break_at, break_columns) =
                 match last_break.filter(|(position, _)| *position > line_start) {
@@ -2899,9 +3066,7 @@ fn wrap_ranges(text: &str, columns: f32, max_columns: f32, break_words: bool) ->
         }
 
         if break_words && start > line_start {
-            let wide = grapheme
-                .chars()
-                .any(|character| character_cells(character) > 1.0);
+            let wide = width > 1.0 + 0.001;
             let previous_is_space = text[line_start..start]
                 .chars()
                 .next_back()
@@ -2921,33 +3086,116 @@ fn wrap_ranges(text: &str, columns: f32, max_columns: f32, break_words: bool) ->
     ranges
 }
 
-fn grapheme_columns(grapheme: &str) -> f32 {
-    grapheme.chars().map(character_cells).sum()
+/// Columns occupied by one grapheme cluster.
+///
+/// Emoji clusters are classified before falling back to per-code-point
+/// widths: ZWJ sequences, regional-indicator pairs and VS16 sequences are
+/// shaped into a single glyph by the fallback emoji font, so summing their
+/// code points would over-count the advance several times.
+fn grapheme_columns(grapheme: &str, metrics: &FontMetrics) -> f32 {
+    grapheme_em(grapheme, metrics) / metrics.cell
 }
 
-fn columns_of(text: &str) -> f32 {
-    text.chars().map(character_cells).sum()
+fn columns_of(text: &str, metrics: &FontMetrics) -> f32 {
+    if text.is_ascii() {
+        return ascii_columns(text, metrics);
+    }
+    // CJK and combining marks have the same per-code-point width as their
+    // grapheme clusters. Only emoji clusters need segmentation, so scan once
+    // and fall back to graphemes when such a code point appears.
+    let mut columns = 0.0;
+    for character in text.chars() {
+        if is_cluster_special(character) {
+            return text
+                .graphemes(true)
+                .map(|grapheme| grapheme_columns(grapheme, metrics))
+                .sum();
+        }
+        columns += character_em(character, metrics) / metrics.cell;
+    }
+    columns
 }
 
-fn columns_up_to(text: &str, local: usize) -> f32 {
-    let local = local.min(text.len());
+/// Code points that can change a grapheme cluster's advance relative to the
+/// sum of its code-point widths.
+fn is_cluster_special(character: char) -> bool {
+    matches!(character, '\u{200D}' | '\u{FE0F}')
+        || is_regional_indicator(character)
+        || is_emoji_presentation(character)
+}
+
+/// Columns of ASCII text, honoring a measured space advance that differs from
+/// the cell advance (non-monospace fonts).
+fn ascii_columns(text: &str, metrics: &FontMetrics) -> f32 {
+    let spaces = text.bytes().filter(|byte| *byte == b' ').count() as f32;
+    let tabs = text.bytes().filter(|byte| *byte == b'\t').count() as f32;
+    let other = text.len() as f32 - spaces - tabs;
+    other + spaces * (metrics.space / metrics.cell) + tabs * 4.0
+}
+
+fn columns_up_to(text: &str, local: usize, metrics: &FontMetrics) -> f32 {
+    let local = clamp_to_char_boundary(text, local);
+    if text.is_ascii() {
+        return ascii_columns(&text[..local], metrics);
+    }
     let mut columns = 0.0;
     for (offset, character) in text.char_indices() {
         if offset >= local {
             break;
         }
-        columns += character_cells(character);
+        if is_cluster_special(character) {
+            return columns_up_to_graphemes(text, local, metrics);
+        }
+        columns += character_em(character, metrics) / metrics.cell;
     }
     columns
 }
 
-fn local_at_column(text: &str, target: f32) -> usize {
+fn columns_up_to_graphemes(text: &str, local: usize, metrics: &FontMetrics) -> f32 {
+    let mut columns = 0.0;
+    for (offset, grapheme) in text.grapheme_indices(true) {
+        if offset >= local {
+            break;
+        }
+        let end = offset + grapheme.len();
+        if end <= local {
+            columns += grapheme_columns(grapheme, metrics);
+        } else {
+            columns += columns_of(&text[offset..local], metrics);
+            break;
+        }
+    }
+    columns
+}
+
+fn local_at_column(text: &str, target: f32, metrics: &FontMetrics) -> usize {
     if target <= 0.0 {
         return 0;
     }
+    if text.is_ascii() {
+        let mut columns = 0.0;
+        for (offset, byte) in text.bytes().enumerate() {
+            let width = match byte {
+                b'\t' => 4.0,
+                b' ' => metrics.space / metrics.cell,
+                _ => 1.0,
+            };
+            if columns + width > target + 0.01 {
+                return offset;
+            }
+            columns += width;
+            if columns >= target - 0.01 {
+                return offset + 1;
+            }
+        }
+        return text.len();
+    }
     let mut columns = 0.0;
     for (offset, character) in text.char_indices() {
-        let width = character_cells(character);
+        if is_cluster_special(character) {
+            return local_at_grapheme_column(text, target, metrics);
+        }
+        let width = character_em(character, metrics) / metrics.cell;
         if columns + width > target + 0.01 {
             return offset;
         }
@@ -2959,25 +3207,142 @@ fn local_at_column(text: &str, target: f32) -> usize {
     text.len()
 }
 
-fn character_cells(character: char) -> f32 {
-    if character == '\t' {
-        return 4.0;
+fn local_at_grapheme_column(text: &str, target: f32, metrics: &FontMetrics) -> usize {
+    let mut columns = 0.0;
+    for (offset, grapheme) in text.grapheme_indices(true) {
+        let width = grapheme_columns(grapheme, metrics);
+        if columns + width > target + 0.01 {
+            return offset;
+        }
+        columns += width;
+        if columns >= target - 0.01 {
+            return offset + grapheme.len();
+        }
     }
-    if is_emoji(character) {
-        return 12.0 / 7.0;
+    text.len()
+}
+
+fn grapheme_em(grapheme: &str, metrics: &FontMetrics) -> f32 {
+    if grapheme.is_ascii() {
+        return grapheme
+            .bytes()
+            .map(|byte| match byte {
+                b'\t' => metrics.cell * 4.0,
+                b' ' => metrics.space,
+                _ => metrics.cell,
+            })
+            .sum();
     }
-    match character.width() {
-        Some(2) => 12.0 / 7.0,
-        Some(1) => 1.0,
-        Some(0) => 0.0,
-        _ => 1.0,
+    let mut has_emoji = false;
+    let mut has_zwj = false;
+    let mut has_vs16 = false;
+    let mut regional_indicators = 0usize;
+    for character in grapheme.chars() {
+        match character {
+            '\u{200D}' => has_zwj = true,
+            '\u{FE0F}' => has_vs16 = true,
+            _ if is_regional_indicator(character) => {
+                regional_indicators += 1;
+                has_emoji = true;
+            }
+            _ if is_emoji_presentation(character) => has_emoji = true,
+            _ => {}
+        }
+    }
+    if has_zwj && has_emoji {
+        return metrics.zwj;
+    }
+    if regional_indicators >= 2 {
+        return metrics.flag;
+    }
+    if has_vs16 {
+        return metrics.vs16;
+    }
+    if has_emoji {
+        return metrics.emoji;
+    }
+    grapheme
+        .chars()
+        .map(|character| character_em(character, metrics))
+        .sum()
+}
+
+/// Advance of one code point, used for graphemes that are not emoji clusters.
+fn character_em(character: char, metrics: &FontMetrics) -> f32 {
+    match character {
+        '\t' => metrics.cell * 4.0,
+        ' ' => metrics.space,
+        '\u{200D}' | '\u{FE0E}' | '\u{FE0F}' => 0.0,
+        _ if is_emoji_presentation(character) => metrics.emoji,
+        _ => match character.width() {
+            Some(2) => metrics.wide,
+            Some(1) => metrics.cell,
+            Some(0) => 0.0,
+            _ => metrics.cell,
+        },
     }
 }
 
-fn is_emoji(character: char) -> bool {
+fn is_regional_indicator(character: char) -> bool {
+    matches!(character as u32, 0x1F1E6..=0x1F1FF)
+}
+
+/// Unicode `Emoji_Presentation=Yes` code points (plus regional indicators).
+///
+/// Text-presentation symbols such as `✓` or `☀` are not included; when the
+/// source adds VS16 they are classified as an emoji cluster by
+/// [`grapheme_em`] instead.
+fn is_emoji_presentation(character: char) -> bool {
     matches!(
         character as u32,
-        0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF
+        0x231A..=0x231B
+            | 0x23E9..=0x23EC
+            | 0x23F0
+            | 0x23F3
+            | 0x25FD..=0x25FE
+            | 0x2614..=0x2615
+            | 0x2648..=0x2653
+            | 0x267F
+            | 0x2693
+            | 0x26A1
+            | 0x26AA..=0x26AB
+            | 0x26BD..=0x26BE
+            | 0x26C4..=0x26C5
+            | 0x26CE
+            | 0x26D4
+            | 0x26EA
+            | 0x26F2..=0x26F3
+            | 0x26F5
+            | 0x26FA
+            | 0x26FD
+            | 0x2705
+            | 0x270A..=0x270B
+            | 0x2728
+            | 0x274C
+            | 0x274E
+            | 0x2753..=0x2755
+            | 0x2757
+            | 0x2795..=0x2797
+            | 0x27B0
+            | 0x27BF
+            | 0x2B1B..=0x2B1C
+            | 0x2B50
+            | 0x2B55
+            | 0x1F004
+            | 0x1F0CF
+            | 0x1F18E
+            | 0x1F191..=0x1F19A
+            | 0x1F1E6..=0x1F1FF
+            | 0x1F201
+            | 0x1F21A
+            | 0x1F22F
+            | 0x1F232..=0x1F23A
+            | 0x1F250..=0x1F251
+            | 0x1F300..=0x1F5FF
+            | 0x1F600..=0x1F64F
+            | 0x1F680..=0x1F6FF
+            | 0x1F900..=0x1F9FF
+            | 0x1FA70..=0x1FAFF
     )
 }
 
@@ -3193,11 +3558,170 @@ mod tests {
     }
 
     #[test]
+    fn measured_emoji_cluster_advances_drive_columns() {
+        let metrics = FontMetrics {
+            cell: 0.5,
+            wide: 1.0,
+            emoji: 1.4,
+            zwj: 1.5,
+            flag: 0.9,
+            vs16: 1.4,
+            ..FontMetrics::default()
+        };
+        let source = "a😀👨‍👩‍👧‍👦🇨🇳❤️b";
+        let doc = markdown::parse(source);
+        let layout = WysiwygLayout::build_with_font(source, &doc, 1.0, metrics);
+        let row = &layout.rows[0];
+        let cell = 14.0 * metrics.cell;
+        // a + emoji + ZWJ family + flag pair + VS16 heart + b.
+        assert!((row.columns() - 12.4).abs() < 0.01);
+        let x = |offset: usize| row.x_at_source(offset) - row.content_x;
+        assert!((x(1) - cell).abs() < 0.01);
+        assert!((x(5) - (1.0 + 1.4 / 0.5) * cell).abs() < 0.01);
+        assert!((x(30) - (1.0 + 1.4 / 0.5 + 1.5 / 0.5) * cell).abs() < 0.01);
+        assert!((x(38) - (1.0 + 2.8 + 3.0 + 0.9 / 0.5) * cell).abs() < 0.01);
+        assert!((x(44) - (1.0 + 2.8 + 3.0 + 1.8 + 1.4 / 0.5) * cell).abs() < 0.01);
+        assert!((x(45) - 12.4 * cell).abs() < 0.01);
+    }
+
+    #[test]
+    fn text_presentation_symbols_keep_one_cell() {
+        let metrics = FontMetrics {
+            cell: 0.5,
+            emoji: 1.4,
+            ..FontMetrics::default()
+        };
+        let doc = markdown::parse("✓☀");
+        let layout = WysiwygLayout::build_with_font("✓☀", &doc, 1.0, metrics);
+        assert!((layout.rows[0].columns() - 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn measured_space_advance_is_used_in_partial_and_whole_spans() {
+        let metrics = FontMetrics {
+            cell: 0.5,
+            space: 0.75,
+            ..FontMetrics::default()
+        };
+        let source = "a b";
+        let doc = markdown::parse(source);
+        let layout = WysiwygLayout::build_with_font(source, &doc, 1.0, metrics);
+        let row = &layout.rows[0];
+        let cell = 14.0 * metrics.cell;
+        assert!((row.x_at_source(1) - row.content_x - cell).abs() < 0.01);
+        assert!((row.x_at_source(2) - row.content_x - (0.5 + 0.75) * 14.0).abs() < 0.01);
+        assert!((row.x_at_source(3) - row.content_x - (0.5 + 0.75 + 0.5) * 14.0).abs() < 0.01);
+
+        // A whole span is ceiled like Slint's `preferred-width`; the prefix
+        // inside it stays continuous, so only the sub-pixel remainder jumps.
+        let end = row.x_at_local_in_line_visible(3, 0, &[]);
+        assert!((end - row.content_x - 25.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn span_width_uses_slint_ceiling_instead_of_rounding() {
+        let metrics = FontMetrics {
+            cell: 0.501,
+            ..FontMetrics::default()
+        };
+        let source = "ab";
+        let doc = markdown::parse(source);
+        let layout = WysiwygLayout::build_with_font(source, &doc, 1.0, metrics);
+        let row = &layout.rows[0];
+        // 2 * 14 * 0.501 = 14.028: ceil is 15, round would be 14.
+        let end = row.x_at_local_in_line_visible(2, 0, &[]);
+        assert!((end - row.content_x - 15.0).abs() < 0.01);
+        let prefix = row.x_at_local_in_line_visible(1, 0, &[]);
+        assert!((prefix - row.content_x - 7.014).abs() < 0.01);
+    }
+
+    #[test]
+    fn font_metrics_sanitize_invalid_advances() {
+        let defaults = FontMetrics::default();
+        let invalid = FontMetrics {
+            cell: f32::NAN,
+            space: -1.0,
+            wide: f32::INFINITY,
+            ..FontMetrics::default()
+        };
+        assert_eq!(invalid.sanitized(), defaults);
+
+        let measured =
+            FontMetrics::from_advances(14.0, [f32::NAN, -1.0, -1.0, 14.0, 19.2, 19.2, 12.9, 19.2]);
+        assert!((measured.cell - defaults.cell).abs() < 0.001);
+        assert!((measured.space - defaults.cell).abs() < 0.001);
+        assert!((measured.narrow - defaults.cell).abs() < 0.001);
+        assert!((measured.wide - 1.0).abs() < 0.001);
+        assert!((measured.emoji - 19.2 / 14.0).abs() < 0.001);
+        assert!(!measured.differs(&measured));
+        assert!(measured.differs(&defaults));
+    }
+
+    #[test]
+    fn non_monospace_metrics_are_flagged() {
+        let mono = FontMetrics::default();
+        assert!(mono.looks_monospace());
+        assert!(
+            !FontMetrics {
+                cell: 0.9,
+                space: 0.27,
+                narrow: 0.3,
+                ..mono
+            }
+            .looks_monospace()
+        );
+        // A wide space alone is enough to flag a proportional font.
+        assert!(
+            !FontMetrics {
+                cell: 0.9,
+                space: 0.9,
+                narrow: 0.3,
+                ..mono
+            }
+            .looks_monospace()
+        );
+    }
+
+    #[test]
+    fn columns_agree_between_full_and_prefix_scans() {
+        let metrics = FontMetrics {
+            cell: 0.5,
+            space: 0.6,
+            narrow: 0.5,
+            wide: 1.0,
+            emoji: 1.4,
+            zwj: 1.6,
+            flag: 0.9,
+            vs16: 1.4,
+        };
+        let text = "a😀中 b👨‍👩‍👧‍👦\t🇨🇳❤️z";
+        let total = columns_of(text, &metrics);
+        assert!((columns_up_to(text, text.len(), &metrics) - total).abs() < 0.01);
+        let mut previous = 0.0;
+        for (offset, _) in text.grapheme_indices(true) {
+            let value = columns_up_to(text, offset, &metrics);
+            assert!(value >= previous - 0.01);
+            assert!(value <= total + 0.01);
+            previous = value;
+        }
+        assert!((columns_up_to(text, text.len(), &metrics) - total).abs() < 0.01);
+    }
+
+    #[test]
     fn font_scale_and_measured_advance_drive_geometry() {
         let source = "# 标题\n\n段落\n";
         let doc = markdown::parse(source);
         let baseline = WysiwygLayout::build(source, &doc);
-        let scaled = WysiwygLayout::build_with_font(source, &doc, 2.0, 0.5);
+        let scaled = WysiwygLayout::build_with_font(
+            source,
+            &doc,
+            2.0,
+            FontMetrics {
+                cell: 0.5,
+                space: 0.5,
+                ..FontMetrics::default()
+            },
+        );
 
         assert!((scaled.rows[0].font_size - baseline.rows[0].font_size * 2.0).abs() < 0.01);
         assert!((scaled.rows[0].height - baseline.rows[0].height * 2.0).abs() < 0.01);
@@ -3206,7 +3730,15 @@ mod tests {
         assert!(scaled.content_width > baseline.content_width);
 
         // Invalid metrics fall back to the calibrated design values.
-        let fallback = WysiwygLayout::build_with_font(source, &doc, f32::NAN, 0.0);
+        let fallback = WysiwygLayout::build_with_font(
+            source,
+            &doc,
+            f32::NAN,
+            FontMetrics {
+                cell: f32::NAN,
+                ..FontMetrics::default()
+            },
+        );
         assert_eq!(fallback.rows[0].font_size, baseline.rows[0].font_size);
         assert_eq!(fallback.rows[0].char_width(), baseline.rows[0].char_width());
     }
@@ -3500,9 +4032,9 @@ Sub
         let row = &layout.rows[0];
         let local = row.source_end - row.source_start;
         let visible = visible_markers_for_caret(row, local);
-        // Each visible Slint Text span rounds to whole pixels; the final span
-        // contains a leading space and three CJK characters.
-        assert!((row.x_at_local_visible(local, &visible) - 336.0).abs() < 0.01);
+        // Each visible Slint Text span rounds up to whole pixels; the final
+        // span contains a leading space and three CJK characters.
+        assert!((row.x_at_local_visible(local, &visible) - 333.0).abs() < 0.01);
         assert_eq!(
             row.local_at_visible_x(row.x_at_local_visible(local, &visible), &visible),
             local
@@ -3666,14 +4198,14 @@ Sub
             source,
             &markdown::parse(source),
             1.0,
-            CHAR_WIDTH_RATIO,
+            FontMetrics::default(),
             Some(width),
         )
     }
 
     /// Width in pixels that fits `columns` raw character cells after padding.
     fn width_for_columns(columns: f32) -> f32 {
-        PADDING_X * 2.0 + columns * 14.0 * CHAR_WIDTH_RATIO
+        PADDING_X * 2.0 + columns * 14.0 * FontMetrics::default().cell
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Markdown parser: `pulldown-cmark` events into the stable preview model.
+//! Markdown parser: `pulldown-cmark` events into the stable Markdown model.
 
 use std::ops::Range;
 use std::sync::Arc;

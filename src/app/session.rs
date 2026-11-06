@@ -74,9 +74,6 @@ pub struct SessionTabDto {
     pub anchor: usize,
     pub editor_scroll: f32,
     pub wysiwyg_scroll: f32,
-    pub preview_scroll: f32,
-    pub preview_visible: bool,
-    pub preview_ratio: f32,
     pub outline_visible: bool,
     /// `"wysiwyg"` or `"source"`.
     pub view_mode: String,
@@ -90,9 +87,6 @@ impl Default for SessionTabDto {
             anchor: 0,
             editor_scroll: 0.0,
             wysiwyg_scroll: 0.0,
-            preview_scroll: 0.0,
-            preview_visible: false,
-            preview_ratio: 0.0,
             outline_visible: false,
             view_mode: "wysiwyg".to_owned(),
         }
@@ -108,9 +102,6 @@ pub struct SessionDto {
     pub active_tab: usize,
     pub tabs: Vec<SessionTabDto>,
     pub recent_files: Vec<String>,
-    /// Legacy top-level preview state; tab state is authoritative.
-    pub preview_visible: bool,
-    pub preview_ratio: f32,
 }
 
 impl Default for SessionDto {
@@ -121,8 +112,6 @@ impl Default for SessionDto {
             active_tab: 0,
             tabs: Vec::new(),
             recent_files: Vec::new(),
-            preview_visible: false,
-            preview_ratio: 0.0,
         }
     }
 }
@@ -197,9 +186,6 @@ pub fn to_dto(manager: &TabManager, window: WindowBounds) -> SessionDto {
                 anchor: controller.anchor(),
                 editor_scroll: view.editor_scroll,
                 wysiwyg_scroll: view.wysiwyg_scroll,
-                preview_scroll: view.preview_scroll,
-                preview_visible: view.preview_visible,
-                preview_ratio: view.preview_ratio,
                 outline_visible: view.outline_visible,
                 view_mode: match controller.view_mode() {
                     ViewMode::Wysiwyg => "wysiwyg",
@@ -215,15 +201,12 @@ pub fn to_dto(manager: &TabManager, window: WindowBounds) -> SessionDto {
         .map(|path| paths::storage_path(path))
         .filter_map(|path| path.to_str().map(str::to_owned))
         .collect();
-    let active_view = manager.active_view();
     SessionDto {
         version: SESSION_VERSION,
         window: window.sanitized(),
         active_tab: manager.active_index(),
         tabs,
         recent_files,
-        preview_visible: active_view.preview_visible,
-        preview_ratio: active_view.preview_ratio,
     }
 }
 
@@ -298,9 +281,6 @@ fn view_from_dto(dto: &SessionTabDto) -> TabViewState {
     TabViewState {
         editor_scroll: dto.editor_scroll,
         wysiwyg_scroll: dto.wysiwyg_scroll,
-        preview_scroll: dto.preview_scroll,
-        preview_visible: dto.preview_visible,
-        preview_ratio: dto.preview_ratio,
         outline_visible: dto.outline_visible,
     }
     .sanitized()

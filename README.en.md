@@ -12,7 +12,9 @@ Current implementation status:
 - **M1** document core and file service: UTF-8 reading, BOM/line-ending handling, dirty
   revisions, line/column indexing and atomic saves. Headless tests pass on the current
   Windows development machine.
-- **M0-M5** are complete on Windows. **M5.5 WYSIWYG prototype** is complete, including
+- **M0-M5** are complete on Windows. The M5 split preview panel was removed on
+  2026-11-07; `core::markdown` remains shared with WYSIWYG and document statistics.
+  **M5.5 WYSIWYG prototype** is complete, including
   manual Microsoft Pinyin candidate-window/composition verification; see
   `doc/evidence/M5.5/`.
 - **W1 WYSIWYG MVP** is complete and accepted: per-page `Wysiwyg`/`Source`
@@ -83,8 +85,8 @@ cargo build
 cargo run
 ```
 
-The M0 shell opens a static 1200x800 window (minimum 800x600) with toolbar, source/preview
-placeholders and a status bar. All controls are intentionally inactive until M3.
+The M0 shell opens a static 1200x800 window (minimum 800x600) with toolbar, source
+placeholder and a status bar (the M5 preview placeholder was later removed). All controls are intentionally inactive until M3.
 
 ## Settings and themes
 
@@ -99,8 +101,10 @@ Open settings from the toolbar or `Primary+,`. Available: light/dark/system them
 editor font family and size (10–32), word wrap for Source and Wysiwyg, session restore and
 crash-recovery toggles; `recent.max` (1–50) is config-file only. Invalid values and
 corrupt/unsupported files fall back to defaults with a warning. Wysiwyg wraps at the
-editor viewport width; wrap points use the calibrated monospace cell width, so
-non-monospace font caret alignment is not guaranteed.
+editor viewport width; wrap points use measured glyph-class advances (ASCII/space/
+CJK/emoji/ZWJ/flag/VS16). A proportional editor font shows a dismissible warning;
+Source mode remains usable, while arbitrary ZWJ variants, non-monospace fonts and
+bold/italic runs remain approximate in Wysiwyg.
 
 ## Tests and quality gates
 

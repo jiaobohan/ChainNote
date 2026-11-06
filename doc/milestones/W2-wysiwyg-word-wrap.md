@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 待验收（实现与 Windows 自动化/截图完成；真实微软拼音续行复核待项目所有者；三平台随 M9 发布收尾） |
+| 状态 | 待验收（实现、Windows 自动化/截图、2026-11-07 字体度量修复、非等宽警告与预览面板移除完成；真实微软拼音续行复核待项目所有者；三平台随 M9 发布收尾） |
 | 阶段 | v1.0（M9 发布收尾前置） |
 | 依赖 | W1、M9 设置/字体/宽度 |
 | 验收方式 | headless 测试 + Windows GUI 冒烟 + 性能记录 |
@@ -35,11 +35,13 @@ Wysiwyg 编辑区按编辑区宽度自动软换行，光标/选区/IME/大纲与
 ### 2.2 不包含
 
 - 源行内嵌套 DTO / 每行多个 ListView 子项的重构；
-- 预览/Source 的滚动锚点（仅 Wysiwyg rewrap）；
-- 真正的字体度量排版（仍使用等宽字符格近似）；
+- Source 的滚动锚点（仅 Wysiwyg rewrap）；
+- 完整字形 shaping/逐字形度量（仍按 ASCII/space/CJK/emoji/ZWJ/flag/VS16 glyph class 近似；非等宽字体不保证）；
 - 表内单元格软换行、图片尺寸自适应；
-- Source 模式（已由 Slint `TextInput` 换行）；
-- 预览（始终按块软换行，与开关无关）。
+- Source 模式（已由 Slint `TextInput` 换行）。
+
+> 2026-11-07：M5 分栏预览面板已移除；Wysiwyg/Source 单页模式为唯一编辑界面，
+> `core::markdown` 解析模型保留给 WYSIWYG/统计。
 
 ## 3. 验收标准
 
@@ -95,6 +97,38 @@ Wysiwyg 编辑区按编辑区宽度自动软换行，光标/选区/IME/大纲与
 
 > 真实微软拼音组合路径无法由 `SendKeys`/`SendInput` 自动化复现（W1 证据已记录
 > 同一限制），因此 W2-AC2 仍需项目所有者用真实键盘复核；通过前 W2 保持“待验收”。
+
+## 4.2 2026-11-07 字体度量实测修复
+
+项目所有者要求检查 WYSIWYG 字体度量近似。旧实现用单一 `char_advance` + 固定
+`12/7` cell 表示 CJK/emoji，并在整 span 上使用 `round` 与 `1/28` 空格修正：
+
+- emoji/ZWJ 固定按 1 em 计，而 Windows emoji fallback 的实际 advance 约 1.37 em；
+  `👨‍👩‍👧‍👦` 在 fallback 字体中是一个合成 glyph，旧模型按 4 个 emoji 计约 56 px；
+- 40 字符 `M` 采样被 Slint 的 `ceil` 量化，长行会产生约 2 px/100 字符的累计偏差；
+- CJK 固定 `12/7` cell 只在 `char_advance_ratio = 7/12` 时等于 1 em；
+- Slint `text_layout_info` 使用 `ceil`，旧模型使用 `round`；空格 `1/28` 修正只作用于
+  整 span，部分前缀不一致。
+
+本轮改为：
+
+1. `core::wysiwyg::FontMetrics`（ASCII/space/CJK/emoji/ZWJ/flag/VS16 的 em 比例）；
+2. `app-window.slint` 用 7 个隐藏 `Text` 探针实测（`M`×200、空格×100、`中`×100、
+   emoji×20、ZWJ/flag/VS16 各×10），字体/字号变化后重新测量；
+3. `FontMetrics::from_advances` 换算并降级非法值；bridge 在 metrics 变化时重建；
+4. 按 grapheme 分类 emoji 簇，span 宽度改为 `ceil`，删除 `/28`，空格使用实测
+   advance；IME 隐藏输入继续使用同一份 metrics-aware 列宽；
+5. 新增 core 测试覆盖 emoji/ZWJ/flag/VS16、空格、ceil 与非法 metrics；
+6. 新增窄字符探针 `i`，`FontMetrics::looks_monospace()` 用 space/cell 与
+   narrow/cell 判断；非等宽字体显示可关闭的顶部警告，Source 模式仍可继续使用。
+7. 移除 M5 分栏预览面板、`preview_model`、会话 `preview_*` 字段和相关测试；
+   链接确认测试迁移到 `tests/link_confirmation.rs`。
+
+Windows GUI 证据：`font-metrics-emoji-end-14.png`、`font-metrics-consolas20-end.png`
+（点击 `cjk-emoji.md` 的 Emoji 行后按 `End`，光标均落在行尾 `。` 单元格末端；
+旧模型分别偏右约 37 px / 38 px）。详见 `doc/evidence/W2/README.md` 第 7 节。
+
+> 真实微软拼音续行复核仍未完成；W2 继续保持“待验收”。
 
 ## 5. 完成定义
 
