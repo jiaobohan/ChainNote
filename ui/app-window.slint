@@ -161,6 +161,7 @@ export component AppWindow inherits Window {
     in-out property <string> preedit-preview;
     out property <int> hidden-cursor: hidden.cursor-position-byte-offset;
     out property <int> hidden-anchor: hidden.anchor-position-byte-offset;
+    out property <bool> hidden-focused: hidden.has-focus;
     in-out property <bool> link-edit-visible: false;
     in-out property <string> link-edit-text;
     in-out property <string> link-edit-url;
@@ -1548,6 +1549,7 @@ export component AppWindow inherits Window {
                                 vertical-alignment: center;
                                 horizontal-stretch: 0;
                                 vertical-stretch: 0;
+                                height: parent.height;
                             }
 
                             Rectangle {
@@ -1568,6 +1570,7 @@ export component AppWindow inherits Window {
                                     wrap: TextWrap.no-wrap;
                                     horizontal-stretch: 0;
                                     vertical-stretch: 0;
+                                    height: parent.height;
                                 }
                             }
 
@@ -1582,6 +1585,7 @@ export component AppWindow inherits Window {
                                 vertical-alignment: center;
                                 horizontal-stretch: 0;
                                 vertical-stretch: 0;
+                                height: parent.height;
                             }
                         }
 
@@ -1606,6 +1610,7 @@ export component AppWindow inherits Window {
                                 vertical-alignment: center;
                                 horizontal-stretch: 0;
                                 vertical-stretch: 0;
+                                height: parent.height;
                             }
                         }
 
@@ -1628,6 +1633,7 @@ export component AppWindow inherits Window {
                                 vertical-alignment: center;
                                 horizontal-stretch: 0;
                                 vertical-stretch: 0;
+                                height: parent.height;
                             }
                         }
 

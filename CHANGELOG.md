@@ -44,6 +44,14 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
 
 ### Fixed
 
+- Wysiwyg edits no longer reset the viewport top: every edit rebuild captures the
+  top pixel, restores it after the lazy row model reset, and runs the caret
+  visibility pass again after Slint recomputes `content-height`. This removes the
+  visible line jump when a wrapped CJK line grows/shrinks under the caret.
+- The hidden IME input is only re-focused when it lost focus, so a commit or
+  Backspace no longer resets the active composition context on every edit.
+- Wysiwyg span and preedit `Text` elements use the row height as their layout
+  box, keeping mixed CJK/Latin span baselines stable across commits/deletes.
 - Removed the remaining production `expect` calls in Wysiwyg marker handling.
 - Settings/recovery/session failures degrade to defaults or a warning instead of
   blocking startup.

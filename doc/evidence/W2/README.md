@@ -110,7 +110,40 @@ cargo test --release --test m9_performance twenty_thousand_lines_release -- --ig
 4. 视口应仍停留在 section 20/21 附近，而不是跳回光标所在的 Ln1/顶部
    （截图 `scroll-anchor-after-outline.png`）。
 
-## 6. 已知限制
+## 6. 2026-11-07 IME 抖动修复（待真实 IME 复核）
+
+项目所有者反馈：拼音输入法提交中文后光标所在行抖动，删除中文后同样抖动。
+
+自动化无法进入真实微软拼音组合路径（`SendKeys`/`SendInput` 只验证了逐字提交），
+因此本轮修复以结构性问题为主，并用隔离 `APPDATA` 的 Windows GUI 冒烟复核视口
+稳定性：
+
+| 修复 | 文件 | 说明 |
+| --- | --- | --- |
+| 编辑后保留视口顶部 | `src/ui_bridge/wysiwyg.rs` | `rebuild_preserving_scroll` 记录顶部像素，模型重置后立即恢复，并在下一事件循环用新的 `content-height` 再恢复一次；光标可见性检查延后，避免用过期高度抢先滚动 |
+| 不重复聚焦 IME 桥 | `src/ui_bridge/wysiwyg.rs`、`ui/app-window.slint` | 新增只读属性 `hidden-focused`；仅在隐藏输入失焦时调用 `focus-hidden`，避免提交/删除回调中重入重置组合上下文 |
+| 固定 span 行内盒 | `ui/app-window.slint` | 光标行、预编辑框与普通 span 的 `Text` 统一 `height: parent.height`，消除混合 CJK/Latin span 的 preferred-height 基线差 |
+
+自动化结果：
+
+```text
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-targets
+```
+
+全部通过；新增 `ui_bridge::wysiwyg::tests::scroll_anchor_maps_the_top_pixel_to_a_visual_line`。
+focus 探针（临时 `CHAINNOTE_FOCUS_TRACE=1`）在逐字 CJK 提交与 Backspace 删除时
+均为 `hidden_focused=true`，确认编辑回调不再重复调用 `focus-hidden`。
+
+复现脚本（临时，未归档）：使用 `SendInput` 逐字发送 CJK，检查编辑前后同一
+静态行的像素 y 坐标、`editor-scroll-y` 与 `content-height`；本次覆盖了普通段落、
+标题、粗体混合行、换行行和文末滚动位置，未再出现视口/行基线抖动。
+
+**仍需项目所有者用真实微软拼音复核**：在换行处组合输入中文、提交、Backspace
+删除，确认光标行不再抖动；通过后 W2-AC2 才可标记完成。
+
+## 7. 已知限制
 
 - 换行按等宽字体的字符格宽计算；CJK 回退字形和非等宽字体的实际宽度仍为近似
   （沿用 W1/M9 的既有校准限制）。

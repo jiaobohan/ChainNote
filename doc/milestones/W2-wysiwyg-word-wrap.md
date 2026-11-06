@@ -71,6 +71,31 @@ Wysiwyg 编辑区按编辑区宽度自动软换行，光标/选区/IME/大纲与
 8. 用 `SLINT_SCALE_FACTOR=1.5/2` 与 800×600 窗口重复第 2–4 步并截图。
 9. 运行 `cargo test --release --test w2_performance -- --ignored --nocapture`。
 
+## 4.1 2026-11-07 IME 抖动修复（待真实 IME 复核）
+
+项目所有者反馈：用拼音输入法提交中文后，光标所在行会抖动；删除中文后同样抖动。
+
+本轮在不改变 Markdown 事实来源和可视行模型的前提下处理了三个结构性问题：
+
+1. **每次编辑重置 `ListView` 后未恢复视口顶部。** `after_document_change` 现在走
+   `rebuild_preserving_scroll`：编辑前记录顶部像素对应的可视行，模型重置后立即
+   恢复，并在下一事件循环用 Slint 重新计算的 `content-height` 再恢复一次；
+   光标可见性检查延后到该轮之后，避免用过期的 `content-height` 抢先滚动。
+   rewrap、加载、切换标签仍使用原来的重建路径，不会覆盖显式滚动目标。
+2. **每次编辑都重新聚焦隐藏 IME 输入。** `after_document_change` 仅在隐藏输入
+   已失去焦点时调用 `focus-hidden`，避免在 IME 提交/Backspace 回调中重入地
+   重置组合上下文。UI 新增只读属性 `hidden-focused`。
+3. **混合 CJK/Latin span 的行内盒不稳定。** 光标行、预编辑框和普通 span 的
+   `Text` 统一使用 `height: parent.height`，保证同一行内不同字体回退的
+   preferred-height 不再改变垂直基线。
+
+自动化：`cargo fmt` / `cargo clippy -D warnings` / `cargo test --all-targets`
+通过；新增 bridge 单元测试
+`ui_bridge::wysiwyg::tests::scroll_anchor_maps_the_top_pixel_to_a_visual_line`。
+
+> 真实微软拼音组合路径无法由 `SendKeys`/`SendInput` 自动化复现（W1 证据已记录
+> 同一限制），因此 W2-AC2 仍需项目所有者用真实键盘复核；通过前 W2 保持“待验收”。
+
 ## 5. 完成定义
 
 - [x] W2-AC1、W2-AC3–W2-AC11 通过（Windows；三平台随 M9 发布收尾）；

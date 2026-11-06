@@ -177,10 +177,29 @@ impl WysiwygState {
 
 /// Rebuild the layout and all row DTOs from the controller document.
 pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
+    rebuild_inner(ui, shared, false);
+}
+
+/// Rebuild after an edit and keep the current viewport top stable.
+///
+/// Every edit resets the lazy `ListView` model. Slint recalculates its
+/// `content-height` from the instantiated rows, so a changed wrapped line can
+/// move `content-y` and make the text jump under the caret. Capturing the top
+/// pixel before the reset and restoring it after the next layout pass keeps
+/// typing (including CJK/IME commits) visually anchored.
+fn rebuild_preserving_scroll(ui: &AppWindow, shared: &Shared) {
+    rebuild_inner(ui, shared, true);
+}
+
+fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool) {
     let started = Instant::now();
-    shared
-        .wysiwyg_scroll_generation
-        .set(shared.wysiwyg_scroll_generation.get().wrapping_add(1));
+    let scroll_before = if preserve_scroll {
+        ui.get_editor_scroll_y()
+    } else {
+        0.0
+    };
+    let scroll_generation = shared.wysiwyg_scroll_generation.get().wrapping_add(1);
+    shared.wysiwyg_scroll_generation.set(scroll_generation);
     let (source, selection, cursor, mode) = {
         let controller = shared.tabs.borrow();
         (
@@ -204,6 +223,11 @@ pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
     let (caret_row, caret_local) = layout
         .caret_position(cursor)
         .map_or((0, 0), |position| (position.row, position.local));
+    let scroll_anchor = if scroll_before.is_finite() && scroll_before < -0.5 {
+        scroll_anchor_at_content_y(&layout, -scroll_before)
+    } else {
+        None
+    };
     {
         let mut state = shared.wysiwyg.borrow_mut();
         state
@@ -226,7 +250,17 @@ pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
         });
     ui.set_wysiwyg_content_width(content_width);
     ui.set_source_mode(mode == ViewMode::Source);
-    sync_caret(ui, shared);
+    if let Some(anchor) = scroll_anchor {
+        // Keep the synchronous caret sync from scrolling with a stale
+        // `content-height`; the deferred pass runs after the new layout.
+        ui.set_suppress_caret_scroll(true);
+        sync_caret(ui, shared);
+        restore_scroll_anchor(ui, shared, anchor);
+        ui.set_suppress_caret_scroll(false);
+        schedule_scroll_caret_sync(ui, shared, anchor, scroll_generation);
+    } else {
+        sync_caret(ui, shared);
+    }
     super::refresh_ui_status(ui, shared);
     if std::env::var_os("CHAINNOTE_WYSIWYG_TRACE").is_some() {
         use std::io::Write as _;
@@ -257,10 +291,12 @@ pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
 /// Rebuild rows after an edit/history change and return focus to the rich
 /// editor. Source mode never calls this path.
 pub(crate) fn after_document_change(ui: &AppWindow, shared: &Shared) {
-    rebuild(ui, shared);
+    rebuild_preserving_scroll(ui, shared);
     super::schedule_document_meta(ui, shared);
     super::schedule_recovery(ui, shared);
-    ui.invoke_focus_hidden();
+    if !ui.get_hidden_focused() {
+        ui.invoke_focus_hidden();
+    }
 }
 
 /// Current soft-wrap width in pixels, or `None` when the setting is off.
@@ -285,7 +321,14 @@ fn capture_scroll_anchor(ui: &AppWindow, layout: &WysiwygLayout) -> Option<Scrol
     if !scroll.is_finite() || scroll > -0.5 {
         return None;
     }
-    let top = -scroll;
+    scroll_anchor_at_content_y(layout, -scroll)
+}
+
+/// Anchor the source position currently painted at `top`.
+fn scroll_anchor_at_content_y(layout: &WysiwygLayout, top: f32) -> Option<ScrollAnchor> {
+    if !top.is_finite() || top < 0.5 {
+        return None;
+    }
     let (row, line) = layout.visual_at_content_y(top)?;
     let info = &layout.rows[row];
     let visual_line = info.visual_line(line);
@@ -332,6 +375,31 @@ fn schedule_scroll_restore(ui: &AppWindow, shared: &Shared, anchor: ScrollAnchor
             return;
         }
         restore_scroll_anchor(&ui, &shared, anchor);
+    });
+}
+
+/// Restore the viewport anchor after an edit, then run the caret visibility
+/// pass with the `content-height` Slint has recomputed for the new model.
+fn schedule_scroll_caret_sync(
+    ui: &AppWindow,
+    shared: &Shared,
+    anchor: ScrollAnchor,
+    generation: u64,
+) {
+    let weak = ui.as_weak();
+    let shared = shared.clone();
+    Timer::single_shot(Duration::from_millis(0), move || {
+        if shared.wysiwyg_scroll_generation.get() != generation {
+            return;
+        }
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
+            return;
+        }
+        restore_scroll_anchor(&ui, &shared, anchor);
+        sync_caret(&ui, &shared);
     });
 }
 
@@ -1682,5 +1750,26 @@ mod tests {
         let second = model.row_data(1).expect("second visual line");
         assert!(first.prefix_spans.iter().next().is_none());
         assert!(!second.prefix_spans.iter().next().is_none());
+    }
+
+    #[test]
+    fn scroll_anchor_maps_the_top_pixel_to_a_visual_line() {
+        let source = "- one two three four five six seven eight nine ten eleven twelve\n";
+        let doc = markdown::parse(source);
+        let layout =
+            WysiwygLayout::build_with_font_wrap(source, &doc, 1.0, CHAR_WIDTH_RATIO, Some(120.0));
+        assert!(layout.rows[0].line_count() > 1);
+
+        let within = 3.5;
+        let top = layout.visual_top(0, 1) + within;
+        let anchor = scroll_anchor_at_content_y(&layout, top).expect("anchor");
+        assert_eq!(anchor.row, 0);
+        assert_eq!(anchor.local, layout.rows[0].visual_line(1).start);
+        assert!((anchor.within - within).abs() < 0.01);
+
+        // A viewport at the very top has nothing to restore; using an anchor
+        // there would fight `reset-wysiwyg-scroll` on tab loads.
+        assert!(scroll_anchor_at_content_y(&layout, 0.0).is_none());
+        assert!(scroll_anchor_at_content_y(&layout, f32::NAN).is_none());
     }
 }
