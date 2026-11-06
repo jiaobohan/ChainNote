@@ -154,6 +154,78 @@ Windows GUI 证据：`font-metrics-emoji-end-14.png`、`font-metrics-consolas20-
 > 真实微软拼音组合输入仍需项目所有者复核；本轮用剪贴板/直接文本插入复现同一
 > `line_diff` 布局重建路径。
 
+## 4.4 2026-11-07 跨源行选择高亮修复
+
+项目所有者反馈：鼠标左键长按拖选时，选区高亮与实际选中的内容不一致。
+
+根因：`WysiwygLayout::selection_segments_for_row_visible` 收到的是**全局**文档
+偏移，但 `visual_lines` 和 `x_at_local_in_line_visible` 使用**行内**偏移。旧实现
+直接拿全局 `start`/`end` 与行内可视行边界比较，导致：
+
+- 跨源行选择只有第一条源行有高亮；后续源行全部被跳过；
+- 在文档中间某一行内拖选时（该行 `source_start > 0`），整行被跳过，状态栏
+  显示 `Sel N` 但没有任何高亮；
+- W2 的 `drag-selection-visual-lines.png` 只覆盖同一个源行的多条可视行
+  （`source_start == 0`），因此没有暴露该问题。
+
+修复：先把全局选区边界 clamp 并减去 `source_start`，统一转换为行内偏移后
+再交给可视行范围和 x 坐标函数。
+
+回归测试：
+
+- `selection_segments_cover_every_source_row`：跨 3 条源行的选择逐行都有 segment；
+- `selection_segments_are_row_local_for_later_rows_and_wrapped_lines`：非首行、
+  软换行行内选区的 x1/x2 与光标几何一致；
+- `ui_bridge::wysiwyg::tests::row_model_marks_selection_on_non_first_rows`：
+  Slint 行 DTO 在第二条源行设置 `sel-visible`。
+
+Windows GUI 复核（隔离 `APPDATA`）：
+`selection-cross-lines-before/after.png`（同一拖选，修复前仅首行高亮）、
+`selection-later-line-before/after.png`（第二条源行内拖选，修复前 `Sel 24`
+但无高亮）。
+
+> 真实微软拼音复核仍未完成；W2 继续保持“待验收”。
+
+## 4.5 2026-11-07 方向键折叠选区修复
+
+项目所有者反馈：用 Shift+方向键选区和用鼠标拖选后，再按左/右方向键的结果
+不一致；预期左键定位于选区第一个字符左侧，右键定位于最后一个字符右侧。
+
+根因：`move_or_select` 的非 Shift 分支始终从当前 `cursor`（焦点端）移动一个
+字符，而未使用规范化后的 `selection.start/end`。因此鼠标从右往左拖选和
+Shift+Left 选区的焦点在左端时，Left 会越过选区起点；Right 则可能停在选区内部。
+
+修复：非 Shift 的 Left/Right 先按规范化选区折叠：Left → `selection.start`，
+Right → `selection.end`，再令 anchor 等于新 cursor；其他方向键和 Shift+方向键
+的扩展/收缩行为不变。
+
+回归测试：`ui_bridge::wysiwyg::tests::plain_arrows_collapse_a_selection_to_its_edges`。
+
+Windows GUI 复核（隔离 `APPDATA`）：
+`arrow-collapse-mouse-left/right.png`、`arrow-collapse-shift-left/right.png`。
+
+> 真实微软拼音复核仍未完成；W2 继续保持“待验收”。
+
+## 4.6 2026-11-07 Shift 键插入方框修复
+
+项目所有者反馈：选中一段内容后按一下 Shift，选区在界面中变成一个方框。
+
+根因：Slint 把修饰键/功能键作为字符串传给 `key-pressed`：Shift 是 `U+0010`，
+ShiftR 是 `U+0015`，CapsLock 是 `U+0014`，F1–F24 等是 `U+F700..=U+F748`。
+`handle_key` 的文本回退分支只要 `text` 非空且有选区就调用 `insert_text`，
+于是 Shift 被当作普通文本替换了选区；`U+0010` 在 UI 中显示为控制字符方框。
+
+修复：回退插入前新增 `is_text_input` 检查，拒绝空串、控制字符和 Slint 私有键码
+（`U+F700..=U+F748`）；可打印字符、空格、中文和 emoji 仍正常替换选区。
+
+回归测试：`ui_bridge::wysiwyg::tests::named_keys_are_not_inserted_as_text`。
+
+Windows GUI 复核（隔离 `APPDATA`）：`shift-key-box-before.png`（Shift 后选区被
+`U+0010` 替换、文档变脏）、`shift-key-box-after.png`（Shift 后选区保持 `Sel 21`，
+文档不变脏）。
+
+> 真实微软拼音复核仍未完成；W2 继续保持“待验收”。
+
 ## 5. 完成定义
 
 - [x] W2-AC1、W2-AC3–W2-AC11 通过（Windows；三平台随 M9 发布收尾）；

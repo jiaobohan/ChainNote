@@ -837,7 +837,7 @@ pub(crate) fn handle_key(
         "\u{F72C}" => page_move(ui, shared, true, shift),
         "\u{F72D}" => page_move(ui, shared, false, shift),
         _ => {
-            if text.is_empty() {
+            if !is_text_input(text) {
                 return false;
             }
             if shared.tabs.borrow().selection().is_empty() {
@@ -852,6 +852,19 @@ pub(crate) fn handle_key(
             }
         }
     }
+}
+
+/// Whether a Slint key event carries committed text rather than a named key.
+///
+/// Modifier/special keys arrive as control characters (Shift `U+0010`, ShiftR
+/// `U+0015`, CapsLock `U+0014`, ...) or the `U+F700..=U+F748` private-use key
+/// codes. Replacing a selection with those values inserts a control glyph/tofu
+/// box into the document.
+fn is_text_input(text: &str) -> bool {
+    !text.is_empty()
+        && text.chars().all(|character| {
+            !character.is_control() && !matches!(character, '\u{F700}'..='\u{F748}')
+        })
 }
 
 /// Apply the hidden input's line text to the controller.
@@ -1188,27 +1201,47 @@ fn redo(ui: &AppWindow, shared: &Shared) {
 }
 
 fn move_or_select(ui: &AppWindow, shared: &Shared, motion: CaretMotion, shift: bool) -> bool {
-    let (source, cursor, anchor) = {
+    let (source, cursor, anchor, selection) = {
         let controller = shared.tabs.borrow();
         (
             controller.document().text().to_owned(),
             controller.cursor(),
             controller.anchor(),
+            controller.selection(),
         )
     };
-    let Some(next) = ({
+    let next = {
         let state = shared.wysiwyg.borrow();
-        state
-            .layout
-            .as_ref()
-            .map(|layout| layout.move_caret(&source, cursor, motion))
-    }) else {
-        return true;
+        let Some(layout) = state.layout.as_ref() else {
+            return true;
+        };
+        if !shift {
+            collapse_selection(motion, &selection)
+                .unwrap_or_else(|| layout.move_caret(&source, cursor, motion))
+        } else {
+            layout.move_caret(&source, cursor, motion)
+        }
     };
     let anchor = if shift { anchor } else { next };
     shared.tabs.borrow_mut().update_cursor(next, anchor);
     finish_selection(ui, shared);
     true
+}
+
+/// Target caret for a plain horizontal arrow over a non-empty selection.
+///
+/// Left collapses to the first selected character and Right to the right of
+/// the last one, independently of whether the mouse or Shift+arrow created
+/// the selection (and thus of which end currently owns the focus).
+fn collapse_selection(motion: CaretMotion, selection: &Range<usize>) -> Option<usize> {
+    if selection.is_empty() {
+        return None;
+    }
+    match motion {
+        CaretMotion::Left => Some(selection.start),
+        CaretMotion::Right => Some(selection.end),
+        _ => None,
+    }
 }
 
 fn page_move(ui: &AppWindow, shared: &Shared, up: bool, shift: bool) -> bool {
@@ -1696,6 +1729,50 @@ mod tests {
         model.update(0..0, (2, 0), &[]);
         let body = model.row_data(2).expect("body row");
         assert!(body.text.contains("粗体"));
+    }
+
+    #[test]
+    fn named_keys_are_not_inserted_as_text() {
+        assert!(is_text_input("a"));
+        assert!(is_text_input("中"));
+        assert!(is_text_input("😀"));
+        assert!(is_text_input(" "));
+        assert!(!is_text_input(""));
+        assert!(!is_text_input("\u{10}"), "Shift");
+        assert!(!is_text_input("\u{11}"), "Control");
+        assert!(!is_text_input("\u{12}"), "Alt");
+        assert!(!is_text_input("\u{14}"), "CapsLock");
+        assert!(!is_text_input("\u{15}"), "ShiftR");
+        assert!(!is_text_input("\u{F704}"), "F1");
+        assert!(!is_text_input("\u{F735}"), "Menu");
+    }
+
+    #[test]
+    fn plain_arrows_collapse_a_selection_to_its_edges() {
+        let selection = 3..9;
+        assert_eq!(collapse_selection(CaretMotion::Left, &selection), Some(3));
+        assert_eq!(collapse_selection(CaretMotion::Right, &selection), Some(9));
+        assert_eq!(collapse_selection(CaretMotion::Up, &selection), None);
+        assert_eq!(collapse_selection(CaretMotion::Left, &(3..3)), None);
+    }
+
+    #[test]
+    fn row_model_marks_selection_on_non_first_rows() {
+        let source = "one\ntwo three\nfour";
+        let doc = markdown::parse(source);
+        let layout = Rc::new(WysiwygLayout::build(source, &doc));
+        let row_start = layout.rows[1].source_start;
+        let row_end = layout.rows[1].source_end;
+        let caret_local = row_end - row_start;
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.reset(layout, row_start + 2..row_end, (1, caret_local));
+
+        let selected = model.row_data(1).expect("selected row");
+        assert!(selected.sel_visible);
+        assert!(selected.sel_x2 > selected.sel_x1);
+        assert!(!model.row_data(0).expect("earlier row").sel_visible);
+        assert!(!model.row_data(2).expect("later row").sel_visible);
     }
 
     #[test]

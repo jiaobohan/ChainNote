@@ -48,6 +48,21 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
 
 ### Fixed
 
+- Modifier and named keys are no longer inserted as text when a Wysiwyg
+  selection is active. Slint reports Shift/ShiftR/CapsLock as control characters
+  and function keys as private-use key codes; the fallback replaced the selection
+  with `U+0010` (a tofu box) when Shift was tapped. Only committed text now
+  replaces a selection.
+- Plain Left/Right now collapse a Wysiwyg selection to its edges: Left moves to
+  the first selected character and Right to the right of the last one, whether
+  the mouse or Shift+arrow created the selection. Previously the arrow moved one
+  character from the focus end, so both selection directions collapsed
+  differently.
+- Wysiwyg mouse selections now highlight every source row they cover. The
+  selection segment builder compared global document offsets with row-local
+  visual-line bounds, so only the first row of a cross-line selection (and a
+  single later row) received a highlight. Bounds are converted to row-local
+  once, with regression tests for cross-row, later-row and wrapped selections.
 - Wysiwyg font metrics are measured from the configured font instead of a fixed
   monospace cell: ASCII/space/CJK/emoji/ZWJ/flag/VS16 advances come from hidden
   Slint `Text` probes, span widths use Slint's ceiling rule, and the `/28` space

@@ -1152,8 +1152,11 @@ impl WysiwygLayout {
         if selection.is_empty() {
             return Vec::new();
         }
-        let start = selection.start.max(info.source_start);
-        let end = selection.end.min(info.source_end);
+        // The selection is global, while visual lines and the x helpers below
+        // are row-local. Convert once; comparing global offsets with
+        // row-local line bounds skipped every row after the first one.
+        let start = selection.start.clamp(info.source_start, info.source_end) - info.source_start;
+        let end = selection.end.clamp(info.source_start, info.source_end) - info.source_start;
         if start >= end {
             return Vec::new();
         }
@@ -3751,6 +3754,43 @@ mod tests {
         assert!(x2 > x1);
         let rows = layout.selection_row_range(&(1..7)).unwrap();
         assert_eq!(rows, 0..=1);
+    }
+
+    #[test]
+    fn selection_segments_cover_every_source_row() {
+        let source = "alpha beta\nsecond line here\nthird line";
+        let layout = layout(source);
+        let start = 2;
+        let end = source.find("third").unwrap() + 5;
+        for row in 0..3 {
+            let segments = layout.selection_segments_for_row_visible(row, &(start..end), &[]);
+            assert_eq!(segments.len(), 1, "row {row} has no selection segment");
+            assert!(segments[0].x2 > segments[0].x1, "row {row}");
+        }
+    }
+
+    #[test]
+    fn selection_segments_are_row_local_for_later_rows_and_wrapped_lines() {
+        let source = "first\none two three four five six seven eight\nlast";
+        let layout = wrapped(source, width_for_columns(10.0));
+        let row = &layout.rows[1];
+        assert!(row.line_count() > 1);
+        let selection = row.source_start..row.source_end;
+        let segments = layout.selection_segments_for_row_visible(1, &selection, &[]);
+        assert_eq!(segments.len(), row.line_count());
+        let local_start = 2;
+        let local_end = row.text.len() - 1;
+        let partial = layout.selection_segments_for_row_visible(
+            1,
+            &(row.source_start + local_start..row.source_start + local_end),
+            &[],
+        );
+        assert!(!partial.is_empty());
+        let expected_start = row.x_at_local_in_line_visible(local_start, 0, &[]);
+        assert!((partial[0].x1 - expected_start).abs() < 0.01);
+        let last = partial.last().unwrap();
+        let expected_end = row.x_at_local_in_line_visible(local_end, last.line, &[]);
+        assert!((last.x2 - expected_end).abs() < 0.01);
     }
 
     #[test]

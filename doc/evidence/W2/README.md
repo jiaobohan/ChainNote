@@ -24,7 +24,7 @@
 | AC | 结果 | 证据 |
 | --- | --- | --- |
 | W2-AC1 | 通过（Windows） | `wrap-on-800.png`、`wrap-on-1216.png`、`word-wrap-before.png`：段落/标题/列表/引用/代码按宽度换行、无横向滚动 |
-| W2-AC2 | 部分通过（Windows；真实 IME 待复核） | `word-wrap-after-click.png`（续行点击）、`preedit-wrapped-line.png`（IME 预编辑在续行）、`selection-visual-lines.png`（Shift+Down 跨可视行选择）、`drag-selection-visual-lines.png`（鼠标跨 4 条可视行拖选，Sel 396）；`wrapped_caret_and_hit_test_round_trip`、`selection_geometry_is_split_per_visual_line`、`drag_offsets_cross_visual_lines_in_both_directions`；IME 证据为 `CHAINNOTE_WYSIWYG_PREEDIT` 探针，未替代真实微软拼音 |
+| W2-AC2 | 部分通过（Windows；真实 IME 待复核） | `word-wrap-after-click.png`（续行点击）、`preedit-wrapped-line.png`（IME 预编辑在续行）、`selection-visual-lines.png`（Shift+Down 跨可视行选择）、`drag-selection-visual-lines.png`（鼠标跨 4 条可视行拖选，Sel 396）、`selection-cross-lines-before/after.png` 与 `selection-later-line-before/after.png`（跨源行/非首行选择高亮修复）、`arrow-collapse-mouse-left/right.png` 与 `arrow-collapse-shift-left/right.png`（方向键折叠选区）、`shift-key-box-before/after.png`（Shift 键方框修复）；`wrapped_caret_and_hit_test_round_trip`、`selection_geometry_is_split_per_visual_line`、`selection_segments_cover_every_source_row`、`plain_arrows_collapse_a_selection_to_its_edges`、`named_keys_are_not_inserted_as_text`、`drag_offsets_cross_visual_lines_in_both_directions`；IME 证据为 `CHAINNOTE_WYSIWYG_PREEDIT` 探针，未替代真实微软拼音 |
 | W2-AC3 | 通过（Windows） | `up_and_down_cross_visual_lines_and_home_end_stay_logical`；手工方向键/Home/End |
 | W2-AC4 | 通过 | `wrap_boundaries_are_stable_when_markers_are_revealed`；`word-wrap-before/after-click.png` 换行点不变 |
 | W2-AC5 | 部分通过（Windows） | `wrap-off-1216.png`（关闭后单行 + 横向滚动）；`rewrap_updates_geometry_without_reparsing_and_is_reversible`；设置持久化；设置对话框即时切换未单独截图 |
@@ -286,7 +286,77 @@ p95 12.3 ms，10 MB 打开 553.8 ms / 峰值 271.3 MB，20k 行 15.1 ms；与修
 > 真实微软拼音组合输入仍需项目所有者复核；本轮用剪贴板/直接文本插入复现同一
 > 布局重建路径（IME 提交也走 `line_diff` 事务）。
 
-## 8. 已知限制
+## 8. 2026-11-07 跨源行/非首行选择高亮修复
+
+项目所有者反馈：鼠标左键长按拖选时，选区高亮与实际选中的内容不一致。
+
+根因：`selection_segments_for_row_visible` 收到的是全局文档偏移，而
+`visual_lines` 与 `x_at_local_in_line_visible` 使用行内偏移。旧实现直接用全局
+`start`/`end` 与行内可视行边界比较，导致跨源行选择只有第一条源行有高亮；
+在 `source_start > 0` 的某一行内拖选时整行被跳过（状态栏有 `Sel N`，界面无高亮）。
+
+修复：先 clamp 全局边界并减去 `source_start`，再计算可视行 segment。
+
+| 证据 | 内容 |
+| --- | --- |
+| [`selection-cross-lines-before.png`](selection-cross-lines-before.png) | 同一拖选，修复前仅第一条源行高亮（`Sel 121`） |
+| [`selection-cross-lines-after.png`](selection-cross-lines-after.png) | 修复后三条源行逐行高亮（`Sel 121`） |
+| [`selection-later-line-before.png`](selection-later-line-before.png) | 第二条源行内拖选，修复前 `Sel 24` 但无高亮 |
+| [`selection-later-line-after.png`](selection-later-line-after.png) | 修复后同一行内选区完整高亮 |
+
+自动化：
+
+- `core::wysiwyg::tests::selection_segments_cover_every_source_row`；
+- `core::wysiwyg::tests::selection_segments_are_row_local_for_later_rows_and_wrapped_lines`；
+- `ui_bridge::wysiwyg::tests::row_model_marks_selection_on_non_first_rows`；
+- `cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、
+  `cargo test --all-targets`、`cargo build --release` 均通过。
+
+## 9. 2026-11-07 方向键折叠选区修复
+
+项目所有者反馈：Shift+方向键选区与鼠标选区后按左/右方向键的结果不一致；预期
+Left 定位于选区第一个字符左侧，Right 定位于最后一个字符右侧。
+
+根因：`move_or_select` 的非 Shift 分支从当前焦点端 `cursor` 移动一字符，没有使用
+规范化后的 `selection.start/end`；反向选区（焦点在当前选区左端）时 Left 会越过
+起点，Right 也可能停在选区内部。
+
+修复：非 Shift 的 Left/Right 先折叠到规范化选区边界（Left → start，Right → end），
+其他方向键和 Shift+方向键行为不变。
+
+| 证据 | 内容 |
+| --- | --- |
+| [`arrow-collapse-mouse-left.png`](arrow-collapse-mouse-left.png) | 鼠标拖选后按 Left：`Ln 1, Col 1`，`Sel 0` |
+| [`arrow-collapse-mouse-right.png`](arrow-collapse-mouse-right.png) | 鼠标拖选后按 Right：`Ln 1, Col 29`，`Sel 0` |
+| [`arrow-collapse-shift-left.png`](arrow-collapse-shift-left.png) | Shift+Left 选区后按 Left：折叠到选区起点，`Col 28`，`Sel 0` |
+| [`arrow-collapse-shift-right.png`](arrow-collapse-shift-right.png) | Shift+Right 选区后按 Right：折叠到选区终点，`Col 23`，`Sel 0` |
+
+自动化：`ui_bridge::wysiwyg::tests::plain_arrows_collapse_a_selection_to_its_edges`；
+`cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、
+`cargo test --all-targets`、`cargo build --release` 均通过。
+
+## 10. 2026-11-07 Shift 键插入方框修复
+
+项目所有者反馈：选中内容后按一下 Shift，被选中内容变成一个方框。
+
+根因：Slint 的 `key-pressed` 把修饰键/功能键也作为字符串上报：Shift `U+0010`、
+ShiftR `U+0015`、CapsLock `U+0014`，F1–F24 等为 `U+F700..=U+F748`。
+`handle_key` 的文本回退分支在选区非空时直接把非空 `text` 交给 `insert_text`，
+因此 Shift 替换了选区，`U+0010` 渲染为控制字符方框。
+
+修复：新增 `is_text_input`，只允许非空、非控制字符、且不在 Slint 私有键码区间的
+文本进入替换逻辑；空格、中文、emoji 和普通字符不受影响。
+
+| 证据 | 内容 |
+| --- | --- |
+| [`shift-key-box-before.png`](shift-key-box-before.png) | 选区后按 Shift：选区被 `U+0010` 替换，行首出现方框，文档变脏 |
+| [`shift-key-box-after.png`](shift-key-box-after.png) | 同一操作后：选区保持 `Sel 21`，无方框，文档不变脏 |
+
+自动化：`ui_bridge::wysiwyg::tests::named_keys_are_not_inserted_as_text`；
+`cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、
+`cargo test --all-targets`、`cargo build --release` 均通过。
+
+## 11. 已知限制
 
 - 换行按实测 glyph class（ASCII/space/CJK/emoji/ZWJ/flag/VS16）的 advance 计算；
   任意 ZWJ 变体、非等宽字体以及粗体/斜体仍使用代表值近似（见第 7 节）。
