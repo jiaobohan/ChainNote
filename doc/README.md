@@ -319,7 +319,8 @@ M1 与 M2 可以在 M0 完成后并行。M2 是决策门：M3/M5 的具体实现
 5. **数据安全优先**：保存失败、非法编码、关闭提示等场景必须有测试或手工验收。
 6. **不做“假验收”**：后续路标的占位控件不能作为当前路标的验收依据。
 
-统一门禁、证据规范和手工验收模板见 [verification.md](verification.md)。
+统一门禁、证据规范和手工验收模板见 [verification.md](verification.md)；
+当前剩余性能瓶颈与优化顺序见 [performance-bottlenecks.md](performance-bottlenecks.md)。
 
 ## 8. 主要风险
 

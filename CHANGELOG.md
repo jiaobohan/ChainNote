@@ -36,6 +36,19 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
 
 ### Changed
 
+- Wysiwyg plain-text typing/deletion now updates only the edited row and
+  notifies the affected Slint rows. It no longer reparses Markdown, rebuilds the
+  whole `WysiwygLayout`, or resets the `ListView` model on every keystroke.
+  Structural edits (newlines, marker characters, multiline selections,
+  formatting commands, undo/redo) keep the full-rebuild path. Release
+  benchmark: 1 MB incremental layout p95 0.08 ms (was ~44 ms full rebuild);
+  10 MB incremental layout p95 1.9–3.7 ms. Remaining structural/meta/rewrap/
+  recovery bottlenecks are recorded in `doc/performance-bottlenecks.md`.
+- `Document::replace_range` updates the cached line index and Unicode char count
+  incrementally; the status bar no longer rescans the whole document per
+  keystroke. Formatting/link commands reuse the layout's cached read-only ranges
+  instead of building a second full layout, and the tab model is only reset
+  when its visible title/dirty/active state changes.
 - Wysiwyg rows use a lazy Slint `Model`; only visible rows are materialized.
 - `WysiwygLayout` collects lightweight block/inline spans, releases the parsed
   Markdown document before building rows, and stores exact-size span slices.

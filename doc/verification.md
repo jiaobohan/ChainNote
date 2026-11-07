@@ -150,6 +150,9 @@ fixtures/
 
 ## 7. 性能验证方法
 
+> 当前已知瓶颈、实测/估算数据和优化优先级见
+> [`performance-bottlenecks.md`](performance-bottlenecks.md)。
+
 M9 起额外运行（本机固定脚本）：
 
 ```bash

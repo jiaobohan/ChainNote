@@ -55,10 +55,17 @@ cargo test --release --test m9_performance -- --ignored --nocapture --test-threa
 | 1 MB Markdown 解析 | 20.6–21.5 ms | < 300 ms |
 | 1 MB WYSIWYG 初始布局 | 38.0 ms | — |
 | 1 MB WYSIWYG 编辑重建 p95 | 34.2 ms | < 50 ms |
+| 1 MB WYSIWYG 普通输入增量布局 p95（2026-11-08） | 0.08 ms | — |
+| 10 MB WYSIWYG 普通输入增量布局 p95（2026-11-08） | 3.7 ms | — |
 | 1 MB 查找 | 0.84 ms | < 200 ms |
 | 空载进程工作集 | 82.1 MB | ≤ 100 MB |
 | 1.1 MB WYSIWYG 进程工作集 | 99.6 MB | ≤ 200 MB |
 
+> 2026-11-08 起，单行普通输入/删除走 `WysiwygLayout::apply_local_edit`，不再
+> 每次全文解析、全量重建布局或重置 `ListView`；表中增量行只覆盖布局更新，原始
+> 输出见 `doc/evidence/W2/incremental-edit.txt`。结构编辑仍走全量重建路径；
+> 剩余瓶颈清单见 [`doc/performance-bottlenecks.md`](../../performance-bottlenecks.md)。
+>
 > 进程工作集通过 `GetProcessMemoryInfo` 采样；10 MB 峰值由后台线程在布局期间
 > 每 1 ms 采样 `WorkingSetSize`。分配明细可用
 > `cargo run --release --example m9_memprobe` 复现：10 MB 解析后 live 191.6 MB，

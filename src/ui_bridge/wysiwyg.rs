@@ -17,7 +17,8 @@ use chainnote::app::editor_controller::ViewMode;
 use chainnote::app::settings as app_settings;
 use chainnote::core::markdown;
 use chainnote::core::wysiwyg::{
-    self, CaretMotion, FontMetrics, InlineStyle, Row as LayoutRow, RowKind, WysiwygLayout,
+    self, CaretMotion, FontMetrics, InlineStyle, LayoutEdit, Row as LayoutRow, RowKind,
+    WysiwygLayout,
 };
 
 use crate::{AppWindow, RichRow, RichSpan};
@@ -41,6 +42,14 @@ struct RowModelData {
 pub(crate) struct WysiwygRowsModel {
     data: Rc<RefCell<RowModelData>>,
     notify: ModelNotify,
+    #[cfg(test)]
+    resets: std::cell::Cell<usize>,
+    #[cfg(test)]
+    added: std::cell::Cell<usize>,
+    #[cfg(test)]
+    removed: std::cell::Cell<usize>,
+    #[cfg(test)]
+    changed: std::cell::Cell<usize>,
 }
 
 impl WysiwygRowsModel {
@@ -48,6 +57,14 @@ impl WysiwygRowsModel {
         Self {
             data,
             notify: ModelNotify::default(),
+            #[cfg(test)]
+            resets: std::cell::Cell::new(0),
+            #[cfg(test)]
+            added: std::cell::Cell::new(0),
+            #[cfg(test)]
+            removed: std::cell::Cell::new(0),
+            #[cfg(test)]
+            changed: std::cell::Cell::new(0),
         }
     }
 
@@ -58,6 +75,8 @@ impl WysiwygRowsModel {
             data.selection = selection;
             data.caret = caret;
         }
+        #[cfg(test)]
+        self.resets.set(self.resets.get() + 1);
         self.notify.reset();
     }
 
@@ -66,6 +85,90 @@ impl WysiwygRowsModel {
     /// before the next UI pass.
     fn detach_layout(&self) {
         self.data.borrow_mut().layout = None;
+    }
+
+    /// Install a layout after an in-place edit without resetting the model.
+    fn update_layout(&self, layout: Rc<WysiwygLayout>) {
+        self.data.borrow_mut().layout = Some(layout);
+    }
+
+    /// Notify only the rows affected by an in-place local edit.
+    ///
+    /// The layout must already be installed in the model. Structural
+    /// notifications happen first so Slint's repeater sees the new visual-line
+    /// count before individual rows are refreshed.
+    fn notify_local_edit(
+        &self,
+        edit: LayoutEdit,
+        old_selection_rows: &[usize],
+        old_caret_row: Option<usize>,
+        selection: Range<usize>,
+        caret: (usize, usize),
+    ) {
+        {
+            let mut data = self.data.borrow_mut();
+            data.selection = selection.clone();
+            data.caret = caret;
+        }
+
+        if edit.new_visual_count > edit.old_visual_count {
+            #[cfg(test)]
+            self.added
+                .set(self.added.get() + edit.new_visual_count - edit.old_visual_count);
+            self.notify.row_added(
+                edit.visual + edit.old_visual_count,
+                edit.new_visual_count - edit.old_visual_count,
+            );
+        } else if edit.new_visual_count < edit.old_visual_count {
+            #[cfg(test)]
+            self.removed
+                .set(self.removed.get() + edit.old_visual_count - edit.new_visual_count);
+            self.notify.row_removed(
+                edit.visual + edit.new_visual_count,
+                edit.old_visual_count - edit.new_visual_count,
+            );
+        }
+
+        let row_count = self.row_count();
+        let visual_delta = edit.visual_delta();
+        let map_old_row = |old: usize| -> Option<usize> {
+            if old < edit.visual {
+                Some(old)
+            } else if old < edit.visual + edit.old_visual_count {
+                None
+            } else {
+                let mapped = old as isize + visual_delta;
+                (mapped >= 0).then_some(mapped as usize)
+            }
+        };
+
+        let mut changed: Vec<usize> = (edit.visual..edit.visual + edit.new_visual_count).collect();
+        changed.extend(
+            old_selection_rows
+                .iter()
+                .filter_map(|row| map_old_row(*row)),
+        );
+        changed.extend(old_caret_row.and_then(map_old_row));
+        {
+            let data = self.data.borrow();
+            if let Some(layout) = data.layout.as_ref() {
+                if let Some(rows) = layout.selection_visual_range(&selection) {
+                    changed.extend(*rows.start()..=*rows.end());
+                }
+                if let Some(info) = layout.rows.get(caret.0) {
+                    changed.push(info.visual_start + info.line_for_local(caret.1));
+                }
+            }
+        }
+        changed.sort_unstable();
+        changed.dedup();
+        for row in changed {
+            if row < row_count {
+                #[cfg(test)]
+                self.changed.set(self.changed.get() + 1);
+                self.notify.row_changed(row);
+            }
+        }
     }
 
     /// Update selection/caret and notify the rows whose geometry changed.
@@ -216,6 +319,11 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool) {
     let layout = Rc::new(WysiwygLayout::build_owned_with_font_wrap(
         &source, doc, font_scale, metrics, wrap_width,
     ));
+    shared
+        .tabs
+        .borrow_mut()
+        .active_mut()
+        .set_wysiwyg_readonly_ranges(layout.readonly_ranges());
     let (caret_row, caret_local) = layout
         .caret_position(cursor)
         .map_or((0, 0), |position| (position.row, position.local));
@@ -1044,8 +1152,10 @@ pub(crate) fn handle_row_double_click(ui: &AppWindow, shared: &Shared, row: i32,
     let Some((offset, _)) = row_offset_at(shared, row, x) else {
         return;
     };
-    let text = shared.tabs.borrow().document().text().to_owned();
-    let (start, end) = word_range(&text, offset);
+    let (start, end) = {
+        let controller = shared.tabs.borrow();
+        word_range(controller.document().text(), offset)
+    };
     shared.tabs.borrow_mut().update_cursor(end, start);
     finish_selection(ui, shared);
     ui.invoke_focus_hidden();
@@ -1201,28 +1311,26 @@ fn redo(ui: &AppWindow, shared: &Shared) {
 }
 
 fn move_or_select(ui: &AppWindow, shared: &Shared, motion: CaretMotion, shift: bool) -> bool {
-    let (source, cursor, anchor, selection) = {
+    let (next, anchor) = {
         let controller = shared.tabs.borrow();
-        (
-            controller.document().text().to_owned(),
-            controller.cursor(),
-            controller.anchor(),
-            controller.selection(),
-        )
-    };
-    let next = {
-        let state = shared.wysiwyg.borrow();
-        let Some(layout) = state.layout.as_ref() else {
-            return true;
+        let source = controller.document().text();
+        let cursor = controller.cursor();
+        let selection = controller.selection();
+        let next = {
+            let state = shared.wysiwyg.borrow();
+            let Some(layout) = state.layout.as_ref() else {
+                return true;
+            };
+            if !shift {
+                collapse_selection(motion, &selection)
+                    .unwrap_or_else(|| layout.move_caret(source, cursor, motion))
+            } else {
+                layout.move_caret(source, cursor, motion)
+            }
         };
-        if !shift {
-            collapse_selection(motion, &selection)
-                .unwrap_or_else(|| layout.move_caret(&source, cursor, motion))
-        } else {
-            layout.move_caret(&source, cursor, motion)
-        }
+        let anchor = if shift { controller.anchor() } else { next };
+        (next, anchor)
     };
-    let anchor = if shift { anchor } else { next };
     shared.tabs.borrow_mut().update_cursor(next, anchor);
     finish_selection(ui, shared);
     true
@@ -1245,32 +1353,30 @@ fn collapse_selection(motion: CaretMotion, selection: &Range<usize>) -> Option<u
 }
 
 fn page_move(ui: &AppWindow, shared: &Shared, up: bool, shift: bool) -> bool {
-    let (source, mut cursor) = {
+    let (cursor, anchor) = {
         let controller = shared.tabs.borrow();
-        (controller.document().text().to_owned(), controller.cursor())
-    };
-    let motion = if up {
-        CaretMotion::Up
-    } else {
-        CaretMotion::Down
-    };
-    for _ in 0..12 {
-        let next = {
-            let state = shared.wysiwyg.borrow();
-            state
-                .layout
-                .as_ref()
-                .map_or(cursor, |layout| layout.move_caret(&source, cursor, motion))
+        let source = controller.document().text();
+        let mut cursor = controller.cursor();
+        let motion = if up {
+            CaretMotion::Up
+        } else {
+            CaretMotion::Down
         };
-        if next == cursor {
-            break;
+        for _ in 0..12 {
+            let next = {
+                let state = shared.wysiwyg.borrow();
+                state
+                    .layout
+                    .as_ref()
+                    .map_or(cursor, |layout| layout.move_caret(source, cursor, motion))
+            };
+            if next == cursor {
+                break;
+            }
+            cursor = next;
         }
-        cursor = next;
-    }
-    let anchor = if shift {
-        shared.tabs.borrow().anchor()
-    } else {
-        cursor
+        let anchor = if shift { controller.anchor() } else { cursor };
+        (cursor, anchor)
     };
     shared.tabs.borrow_mut().update_cursor(cursor, anchor);
     finish_selection(ui, shared);
@@ -1284,61 +1390,54 @@ fn finish_selection(ui: &AppWindow, shared: &Shared) {
 }
 
 fn delete_backward(ui: &AppWindow, shared: &Shared) {
-    let (selection, cursor, source) = {
+    let range = {
         let controller = shared.tabs.borrow();
-        (
-            controller.selection(),
-            controller.cursor(),
-            controller.document().text().to_owned(),
-        )
-    };
-    if selection.is_empty()
-        && let Some(range) = wysiwyg::list_prefix_removal(&source, cursor)
-    {
-        let cursor_after = range.start;
-        apply_range(ui, shared, range, "", cursor_after, cursor_after);
-        return;
-    }
-    let range = if selection.is_empty() {
-        if cursor == 0 {
-            return;
+        let source = controller.document().text();
+        let selection = controller.selection();
+        let cursor = controller.cursor();
+        if selection.is_empty()
+            && let Some(range) = wysiwyg::list_prefix_removal(source, cursor)
+        {
+            range
+        } else if selection.is_empty() {
+            if cursor == 0 {
+                return;
+            }
+            let previous = {
+                let state = shared.wysiwyg.borrow();
+                state.layout.as_ref().map_or(cursor, |layout| {
+                    layout.move_caret(source, cursor, CaretMotion::Left)
+                })
+            };
+            previous..cursor
+        } else {
+            selection
         }
-        let previous = {
-            let state = shared.wysiwyg.borrow();
-            state.layout.as_ref().map_or(cursor, |layout| {
-                layout.move_caret(&source, cursor, CaretMotion::Left)
-            })
-        };
-        previous..cursor
-    } else {
-        selection
     };
     let cursor_after = range.start;
     apply_range(ui, shared, range, "", cursor_after, cursor_after);
 }
 
 fn delete_forward(ui: &AppWindow, shared: &Shared) {
-    let (selection, cursor, source) = {
+    let range = {
         let controller = shared.tabs.borrow();
-        (
-            controller.selection(),
-            controller.cursor(),
-            controller.document().text().to_owned(),
-        )
-    };
-    let range = if selection.is_empty() {
-        if cursor >= source.len() {
-            return;
+        let source = controller.document().text();
+        let selection = controller.selection();
+        let cursor = controller.cursor();
+        if selection.is_empty() {
+            if cursor >= source.len() {
+                return;
+            }
+            let next = {
+                let state = shared.wysiwyg.borrow();
+                state.layout.as_ref().map_or(cursor, |layout| {
+                    layout.move_caret(source, cursor, CaretMotion::Right)
+                })
+            };
+            cursor..next
+        } else {
+            selection
         }
-        let next = {
-            let state = shared.wysiwyg.borrow();
-            state.layout.as_ref().map_or(cursor, |layout| {
-                layout.move_caret(&source, cursor, CaretMotion::Right)
-            })
-        };
-        cursor..next
-    } else {
-        selection
     };
     let cursor_after = range.start;
     apply_range(ui, shared, range, "", cursor_after, cursor_after);
@@ -1357,21 +1456,19 @@ fn insert_text(ui: &AppWindow, shared: &Shared, text: &str) {
 }
 
 fn insert_newline(ui: &AppWindow, shared: &Shared) {
-    let (selection, cursor, source) = {
+    let (range, inserted) = {
         let controller = shared.tabs.borrow();
-        (
-            controller.selection(),
-            controller.cursor(),
-            controller.document().text().to_owned(),
-        )
+        let selection = controller.selection();
+        let cursor = controller.cursor();
+        let range = if selection.is_empty() {
+            cursor..cursor
+        } else {
+            selection
+        };
+        let inserted = wysiwyg::list_continuation(controller.document().text(), range.start)
+            .unwrap_or_else(|| "\n".to_owned());
+        (range, inserted)
     };
-    let range = if selection.is_empty() {
-        cursor..cursor
-    } else {
-        selection
-    };
-    let inserted =
-        wysiwyg::list_continuation(&source, range.start).unwrap_or_else(|| "\n".to_owned());
     let cursor_after = range.start + inserted.len();
     apply_range(ui, shared, range, &inserted, cursor_after, cursor_after);
 }
@@ -1400,17 +1497,128 @@ fn apply_range(
         sync_caret(ui, shared);
         return;
     }
-    let changed = shared
-        .tabs
-        .borrow_mut()
-        .replace_source_range(range, replacement, cursor, anchor);
+
+    // Capture the old selection/caret rows before the controller changes the
+    // document. The local-edit notification path needs the pre-edit visual
+    // indices to clear selection painting on rows that are about to shift.
+    let (old_selection_rows, old_caret_row) = {
+        let controller = shared.tabs.borrow();
+        let old_selection = controller.selection();
+        let old_caret = controller.cursor();
+        let state = shared.wysiwyg.borrow();
+        state.layout.as_ref().map_or((Vec::new(), None), |layout| {
+            let selection_rows = layout
+                .selection_visual_range(&old_selection)
+                .map(|rows| (*rows.start()..=*rows.end()).collect::<Vec<_>>())
+                .unwrap_or_default();
+            let caret_row = layout
+                .caret_position(old_caret)
+                .map(|position| layout.rows[position.row].visual_start + position.line);
+            (selection_rows, caret_row)
+        })
+    };
+
+    let changed =
+        shared
+            .tabs
+            .borrow_mut()
+            .replace_source_range(range.clone(), replacement, cursor, anchor);
     if changed {
         shared.tabs.borrow_mut().dismiss_error();
-        super::after_edit(ui, shared);
+        if !try_apply_local_edit(
+            ui,
+            shared,
+            &range,
+            replacement,
+            &old_selection_rows,
+            old_caret_row,
+        ) {
+            super::after_edit(ui, shared);
+        }
     } else {
         sync_caret(ui, shared);
         super::refresh_ui_status(ui, shared);
     }
+}
+
+/// Apply a single-row edit without reparsing Markdown or resetting the
+/// `ListView` model. Returns `false` when the layout says the edit is
+/// structural and must take the full rebuild path.
+fn try_apply_local_edit(
+    ui: &AppWindow,
+    shared: &Shared,
+    range: &Range<usize>,
+    replacement: &str,
+    old_selection_rows: &[usize],
+    old_caret_row: Option<usize>,
+) -> bool {
+    let started = Instant::now();
+    let (selection, caret) = {
+        let controller = shared.tabs.borrow();
+        (controller.selection(), controller.cursor())
+    };
+    let mut state = shared.wysiwyg.borrow_mut();
+    let Some(mut layout) = state.layout.take() else {
+        return false;
+    };
+    state.rows_model.detach_layout();
+    let Some(edit) = Rc::make_mut(&mut layout).apply_local_edit(range.clone(), replacement) else {
+        state.rows_model.update_layout(layout.clone());
+        state.layout = Some(layout);
+        return false;
+    };
+
+    let caret_position = layout
+        .caret_position(caret)
+        .map_or((0, 0), |position| (position.row, position.local));
+    let content_width = if layout.wrap_width().is_some() {
+        0.0
+    } else {
+        layout.content_width
+    };
+    state.rows_model.update_layout(layout.clone());
+    state.rows_model.notify_local_edit(
+        edit,
+        old_selection_rows,
+        old_caret_row,
+        selection,
+        caret_position,
+    );
+    state.layout = Some(layout);
+    drop(state);
+
+    shared
+        .tabs
+        .borrow_mut()
+        .active_mut()
+        .touch_wysiwyg_readonly_cache();
+    ui.set_wysiwyg_content_width(content_width);
+    sync_caret(ui, shared);
+    super::refresh_ui_status(ui, shared);
+    super::schedule_document_meta(ui, shared);
+    super::schedule_recovery(ui, shared);
+    if !ui.get_hidden_focused() {
+        ui.invoke_focus_hidden();
+    }
+    if std::env::var_os("CHAINNOTE_WYSIWYG_TRACE").is_some() {
+        use std::io::Write as _;
+        if let Ok(mut log) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("target/wysiwyg-w1-perf.log")
+        {
+            let _ = writeln!(
+                log,
+                "local_edit_ms={:.3} row={} visual_delta={} old_lines={} new_lines={}",
+                started.elapsed().as_secs_f64() * 1000.0,
+                edit.row,
+                edit.visual_delta(),
+                edit.old_visual_count,
+                edit.new_visual_count,
+            );
+        }
+    }
+    true
 }
 
 fn copy(ui: &AppWindow, shared: &Shared) {
@@ -1812,6 +2020,55 @@ mod tests {
         let second = model.row_data(1).expect("second visual line");
         assert!(first.prefix_spans.iter().next().is_none());
         assert!(!second.prefix_spans.iter().next().is_none());
+    }
+
+    #[test]
+    fn local_edit_notifies_rows_without_resetting_the_model() {
+        let source = "alpha\nbeta\n";
+        let doc = markdown::parse(source);
+        let mut layout = Rc::new(WysiwygLayout::build(source, &doc));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.reset(layout.clone(), 0..0, (0, 0));
+        assert_eq!(model.resets.get(), 1);
+
+        model.detach_layout();
+        let edit = Rc::make_mut(&mut layout)
+            .apply_local_edit(2..2, "X")
+            .expect("local insert");
+        model.update_layout(layout.clone());
+        model.notify_local_edit(edit, &[], None, 3..3, (0, 3));
+
+        assert_eq!(model.resets.get(), 1, "local edit must not reset");
+        assert_eq!(model.added.get(), 0);
+        assert_eq!(model.removed.get(), 0);
+        assert!(model.changed.get() > 0);
+        assert!(model.row_data(0).expect("row").text.contains("alXpha"));
+
+        let source = "one two three four five six seven eight nine ten\n";
+        let doc = markdown::parse(source);
+        let mut layout = Rc::new(WysiwygLayout::build_with_font_wrap(
+            source,
+            &doc,
+            1.0,
+            FontMetrics::default(),
+            Some(120.0),
+        ));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.reset(layout.clone(), 0..0, (0, 0));
+        assert_eq!(model.resets.get(), 1);
+        let before = model.row_count();
+        model.detach_layout();
+        let edit = Rc::make_mut(&mut layout)
+            .apply_local_edit(9..9, "more words here")
+            .expect("wrapped local insert");
+        assert!(edit.new_visual_count > edit.old_visual_count);
+        model.update_layout(layout.clone());
+        model.notify_local_edit(edit, &[], None, 9..9, (0, 9));
+        assert_eq!(model.resets.get(), 1);
+        assert!(model.added.get() > 0);
+        assert_eq!(model.row_count(), before + model.added.get());
     }
 
     #[test]

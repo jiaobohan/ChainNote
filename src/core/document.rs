@@ -177,6 +177,43 @@ impl LineIndex {
                 .map_or(self.text_len, |next_start| next_start - 1),
         )
     }
+
+    /// Update the index after one in-place ranged replacement.
+    ///
+    /// Only line starts inside the replaced range are removed, new starts in
+    /// the replacement are inserted, and later starts are shifted by the byte
+    /// delta. This keeps editing O(edited range + shifted line table) instead
+    /// of rescanning the whole document for every keystroke.
+    pub(crate) fn apply_edit(&mut self, range: Range<usize>, replacement: &str) {
+        debug_assert!(range.start <= range.end);
+        debug_assert!(range.end <= self.text_len);
+
+        let removed = range.end - range.start;
+        let added = replacement.len();
+        let delta = added as isize - removed as isize;
+
+        // Keep the line start at `range.start`; remove starts created by
+        // newlines inside the replaced range (including one at its end).
+        let keep = self
+            .line_starts
+            .partition_point(|start| *start <= range.start);
+        let remove_end = self
+            .line_starts
+            .partition_point(|start| *start <= range.end);
+        self.line_starts.drain(keep..remove_end);
+
+        let inserted_starts = replacement
+            .bytes()
+            .enumerate()
+            .filter_map(|(offset, byte)| (byte == b'\n').then_some(range.start + offset + 1))
+            .collect::<Vec<_>>();
+
+        for start in &mut self.line_starts[keep..] {
+            *start = (*start as isize + delta) as usize;
+        }
+        self.line_starts.splice(keep..keep, inserted_starts);
+        self.text_len = (self.text_len as isize + delta) as usize;
+    }
 }
 
 /// An open document: normalized text plus path, revision and encoding metadata.
@@ -194,6 +231,7 @@ pub struct Document {
     has_bom: bool,
     mixed_line_endings: bool,
     line_index: LineIndex,
+    char_count: usize,
 }
 
 impl Default for Document {
@@ -211,6 +249,7 @@ impl Document {
     /// Create an in-memory document with default metadata.
     pub fn from_text(text: String) -> Self {
         let line_index = LineIndex::new(&text);
+        let char_count = text.chars().count();
         Self {
             text,
             path: None,
@@ -220,12 +259,14 @@ impl Document {
             has_bom: false,
             mixed_line_endings: false,
             line_index,
+            char_count,
         }
     }
 
     /// Create a clean document from a successfully read file.
     pub fn from_file(path: PathBuf, content: FileContent) -> Self {
         let line_index = LineIndex::new(&content.text);
+        let char_count = content.text.chars().count();
         Self {
             text: content.text,
             path: Some(path),
@@ -235,6 +276,7 @@ impl Document {
             has_bom: content.has_bom,
             mixed_line_endings: content.mixed_line_endings,
             line_index,
+            char_count,
         }
     }
 
@@ -251,6 +293,7 @@ impl Document {
         mixed_line_endings: bool,
     ) -> Self {
         let line_index = LineIndex::new(&text);
+        let char_count = text.chars().count();
         Self {
             text,
             path,
@@ -260,6 +303,7 @@ impl Document {
             has_bom,
             mixed_line_endings,
             line_index,
+            char_count,
         }
     }
 
@@ -295,6 +339,14 @@ impl Document {
         &self.line_index
     }
 
+    /// Number of Unicode scalar values in the document.
+    ///
+    /// Kept in sync with [`Document::replace_range`] so the status bar does
+    /// not rescan the whole document on every keystroke.
+    pub fn char_count(&self) -> usize {
+        self.char_count
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.revision != self.saved_revision
     }
@@ -309,6 +361,7 @@ impl Document {
         }
         self.text = text;
         self.rebuild_after_change();
+        self.char_count = self.text.chars().count();
         true
     }
 
@@ -326,8 +379,12 @@ impl Document {
         {
             return false;
         }
+        let removed_chars = self.text[range.clone()].chars().count();
+        let inserted_chars = text.chars().count();
+        self.line_index.apply_edit(range.clone(), text);
         self.text.replace_range(range, text);
-        self.rebuild_after_change();
+        self.char_count = self.char_count - removed_chars + inserted_chars;
+        self.revision = self.revision.saturating_add(1);
         true
     }
 
@@ -491,6 +548,97 @@ mod tests {
         assert!(!document.replace_range(2..5, "x"));
         assert_eq!(document.text(), "a😀b");
         assert_eq!(document.revision(), 0);
+    }
+
+    #[test]
+    fn replace_range_keeps_incremental_line_index_in_sync() {
+        let cases: &[(&str, Range<usize>, &str)] = &[
+            ("a\nb\nc", 2..3, "B"),
+            ("a\nb\nc", 1..2, "\n\n"),
+            ("a\nb\nc", 0..0, "x\n"),
+            ("a\nb\nc", 2..4, ""),
+            ("a\nb\nc", 5..5, "\n"),
+            ("a\nb\nc", 0..5, ""),
+            ("", 0..0, "a\nb"),
+            ("one", 3..3, "\n\ntwo"),
+            ("one\n\n", 0..3, "ONE"),
+            ("a\nb\n", 0..4, "x"),
+        ];
+        for (case, (source, range, replacement)) in cases.iter().enumerate() {
+            let mut document = Document::from_text((*source).to_owned());
+            assert!(
+                document.replace_range(range.clone(), replacement),
+                "case {case}: source={source:?} range={range:?} replacement={replacement:?}"
+            );
+            let fresh = LineIndex::new(document.text());
+            assert_eq!(
+                document.line_index().line_starts(),
+                fresh.line_starts(),
+                "source={source:?} range={range:?} replacement={replacement:?}"
+            );
+            assert_eq!(document.line_index().text_len(), document.text().len());
+            assert_eq!(document.char_count(), document.text().chars().count());
+            for offset in [0, document.text().len()] {
+                assert_eq!(
+                    document.line_index().line_col(document.text(), offset),
+                    fresh.line_col(document.text(), offset)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn random_replacements_keep_line_index_and_char_count_in_sync() {
+        fn next(seed: &mut u64) -> u64 {
+            *seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            *seed >> 33
+        }
+
+        let mut document = Document::from_text("start\nline two\n中文行\n\nend".to_owned());
+        let replacements = ["x", "\n", "\n\n", "", "中文", "a\nb\n", "😀", "\nend\n"];
+        let mut seed = 0x1234_5678_u64;
+        for step in 0..500 {
+            let text = document.text().to_owned();
+            let boundaries = text
+                .char_indices()
+                .map(|(offset, _)| offset)
+                .chain(std::iter::once(text.len()))
+                .collect::<Vec<_>>();
+            let start = boundaries[(next(&mut seed) as usize) % boundaries.len()];
+            let end = boundaries[(next(&mut seed) as usize) % boundaries.len()];
+            let (start, end) = if start <= end {
+                (start, end)
+            } else {
+                (end, start)
+            };
+            let replacement = replacements[(next(&mut seed) as usize) % replacements.len()];
+            document.replace_range(start..end, replacement);
+            let fresh = LineIndex::new(document.text());
+            assert_eq!(
+                document.line_index().line_starts(),
+                fresh.line_starts(),
+                "step {step} text={:?}",
+                document.text()
+            );
+            assert_eq!(document.line_index().text_len(), document.text().len());
+            assert_eq!(document.char_count(), document.text().chars().count());
+        }
+    }
+
+    #[test]
+    fn char_count_tracks_unicode_replacements() {
+        let mut document = Document::from_text("a😀b".to_owned());
+        assert_eq!(document.char_count(), 3);
+        assert!(document.replace_range(1..5, "X"));
+        assert_eq!(document.text(), "aXb");
+        assert_eq!(document.char_count(), 3);
+        assert!(document.replace_range(1..2, "😀😀"));
+        assert_eq!(document.text(), "a😀😀b");
+        assert_eq!(document.char_count(), 4);
+        assert!(document.replace_all(String::new()));
+        assert_eq!(document.char_count(), 0);
     }
 
     #[test]

@@ -50,6 +50,9 @@ pub(crate) struct Shared {
     meta_key: Rc<Cell<Option<(u64, u64)>>>,
     top_scroll_generation: Rc<Cell<u64>>,
     tab_model: Rc<VecModel<TabEntry>>,
+    /// Last rendered tab title/dirty/active key. Avoids resetting the tab
+    /// `VecModel` on every keystroke when nothing visible changed.
+    tab_entries_key: Rc<RefCell<Vec<(String, bool, bool)>>>,
     recent_model: Rc<VecModel<SharedString>>,
     recovery_model: Rc<VecModel<RecoveryEntry>>,
     recovery_entries: Rc<RefCell<Vec<recovery::StoredSnapshot>>>,
@@ -84,6 +87,7 @@ impl Shared {
             meta_key: Rc::new(Cell::new(None)),
             top_scroll_generation: Rc::new(Cell::new(0)),
             tab_model: Rc::new(VecModel::<TabEntry>::default()),
+            tab_entries_key: Rc::new(RefCell::new(Vec::new())),
             recent_model: Rc::new(VecModel::<SharedString>::default()),
             recovery_model: Rc::new(VecModel::<RecoveryEntry>::default()),
             recovery_entries: Rc::new(RefCell::new(Vec::new())),
@@ -2323,6 +2327,14 @@ fn refresh_tabs(ui: &AppWindow, shared: &Shared) {
         })
         .collect();
     drop(tabs);
+    let key = entries
+        .iter()
+        .map(|entry| (entry.title.to_string(), entry.dirty, entry.active))
+        .collect::<Vec<_>>();
+    if *shared.tab_entries_key.borrow() == key {
+        return;
+    }
+    *shared.tab_entries_key.borrow_mut() = key;
     shared.tab_model.set_vec(entries);
     keep_active_tab_visible(ui, active);
 }

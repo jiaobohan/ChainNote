@@ -671,6 +671,27 @@ impl Row {
     }
 }
 
+/// A source row's updated geometry after an in-place local edit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LayoutEdit {
+    /// Index of the edited source row in [`WysiwygLayout::rows`].
+    pub row: usize,
+    /// First visual line index of the edited row.
+    pub visual: usize,
+    pub old_visual_count: usize,
+    pub new_visual_count: usize,
+    pub old_height: f32,
+    pub new_height: f32,
+    pub byte_delta: isize,
+}
+
+impl LayoutEdit {
+    /// Change in the edited row's visual-line count.
+    pub fn visual_delta(self) -> isize {
+        self.new_visual_count as isize - self.old_visual_count as isize
+    }
+}
+
 /// A parsed row/layout snapshot for one document revision.
 #[derive(Debug, Clone)]
 pub struct WysiwygLayout {
@@ -924,6 +945,158 @@ impl WysiwygLayout {
         }
         self.total_height = top;
         true
+    }
+
+    /// Apply a single-row text edit in place.
+    ///
+    /// This is the per-keystroke fast path: the edited row's text, spans,
+    /// wrapping and the following rows' source offsets are updated without
+    /// re-parsing Markdown or rebuilding every row. Structural edits
+    /// (newlines, marker characters, cross-row ranges, block-prefix changes)
+    /// return `None` so the caller can fall back to a full rebuild.
+    pub fn apply_local_edit(
+        &mut self,
+        range: Range<usize>,
+        replacement: &str,
+    ) -> Option<LayoutEdit> {
+        if self.rows.is_empty()
+            || range.start > range.end
+            || range.end > self.source_len
+            || (!range.is_empty() && !replacement.is_empty())
+        {
+            return None;
+        }
+        if range.is_empty() == replacement.is_empty() {
+            return None;
+        }
+        if !replacement.is_empty()
+            && (replacement.contains(['\n', '\r'])
+                || !replacement.chars().all(is_plain_insert_char))
+        {
+            return None;
+        }
+
+        let row_index = self.row_for_offset(range.start);
+        let row = self.rows.get(row_index)?;
+        if range.start < row.source_start || range.end > row.source_end {
+            return None;
+        }
+        if row.readonly
+            || row.setext_underline
+            || row.text.is_empty()
+            || row.text.trim().is_empty()
+            || matches!(
+                row.kind,
+                RowKind::Rule | RowKind::Table | RowKind::Image | RowKind::RawHtml | RowKind::Blank
+            )
+        {
+            return None;
+        }
+
+        let local = range.start - row.source_start..range.end - row.source_start;
+        if local.start > row.text.len()
+            || local.end > row.text.len()
+            || !row.text.is_char_boundary(local.start)
+            || !row.text.is_char_boundary(local.end)
+        {
+            return None;
+        }
+        // Editing indentation in a code line can turn indented code into a
+        // paragraph. Edits at or after the leading whitespace stay local.
+        if row.kind == RowKind::CodeBlock {
+            let indent = row.text.len() - row.text.trim_start_matches([' ', '\t']).len();
+            if local.start < indent || (replacement.is_empty() && local.end <= indent) {
+                return None;
+            }
+        }
+
+        let mut new_text = row.text.clone();
+        new_text.replace_range(local.clone(), replacement);
+        if new_text.trim().is_empty() || block_prefix_changed(&row.text, &new_text, row.kind) {
+            return None;
+        }
+
+        let new_spans = if replacement.is_empty() {
+            plan_delete_spans(&row.spans, local.clone())?
+        } else {
+            plan_insert_spans(&row.spans, local.start, replacement.len())?
+        };
+        debug_assert!(spans_cover_text(&new_spans, new_text.len()));
+
+        let old_visual_count = row.line_count();
+        let old_height = row.height;
+        let old_row_width = row.content_x + row.text_width() + self.right_padding;
+        let removed = local.end - local.start;
+        let byte_delta = replacement.len() as isize - removed as isize;
+
+        let row = &mut self.rows[row_index];
+        row.text = new_text;
+        row.spans = new_spans;
+        row.source_end = (row.source_end as isize + byte_delta) as usize;
+        row.raw_columns = columns_of(&row.text, &row.metrics);
+        row.apply_wrap(self.wrap_width, self.right_padding);
+        let new_visual_count = row.line_count();
+        let new_height = row.height;
+        let new_row_width = row.content_x + row.text_width() + self.right_padding;
+        let visual_delta = new_visual_count as isize - old_visual_count as isize;
+        let height_delta = new_height - old_height;
+
+        if byte_delta != 0 || visual_delta != 0 || height_delta != 0.0 {
+            for later in &mut self.rows[row_index + 1..] {
+                later.source_start = (later.source_start as isize + byte_delta) as usize;
+                later.source_end = (later.source_end as isize + byte_delta) as usize;
+                later.top += height_delta;
+                later.visual_start = (later.visual_start as isize + visual_delta) as usize;
+            }
+        }
+        self.total_height += height_delta;
+        self.source_len = (self.source_len as isize + byte_delta) as usize;
+
+        if new_row_width > self.content_width + 0.01 {
+            self.content_width = new_row_width;
+        } else if old_row_width >= self.content_width - 0.01 {
+            self.content_width = self
+                .rows
+                .iter()
+                .map(|row| row.content_x + row.text_width() + self.right_padding)
+                .fold(self.right_padding * 2.0, f32::max);
+        }
+
+        Some(LayoutEdit {
+            row: row_index,
+            visual: self.rows[row_index].visual_start,
+            old_visual_count,
+            new_visual_count,
+            old_height,
+            new_height,
+            byte_delta,
+        })
+    }
+
+    /// Read-only source ranges, merged across adjacent rows.
+    ///
+    /// The controller caches this per revision so formatting/link commands do
+    /// not need to rebuild the whole layout just to reject table/image/HTML
+    /// placeholder rows.
+    pub fn readonly_ranges(&self) -> Vec<Range<usize>> {
+        let mut ranges: Vec<Range<usize>> = Vec::new();
+        for row in &self.rows {
+            if !row.readonly {
+                continue;
+            }
+            // Include the newline/end position so a caret at the end of a
+            // readonly line still maps to the placeholder row; the next line
+            // start is `end` and stays outside the half-open range.
+            let end = row.source_end.saturating_add(1).max(row.source_start);
+            if let Some(last) = ranges.last_mut()
+                && last.end >= row.source_start
+            {
+                last.end = last.end.max(end);
+            } else {
+                ranges.push(row.source_start..end);
+            }
+        }
+        ranges
     }
 
     /// Total number of visual lines (the flat `ListView` model length).
@@ -2805,6 +2978,281 @@ fn is_setext_underline(text: &str) -> bool {
     characters.all(|character| character == first)
 }
 
+/// Characters that can be inserted into a styled run without changing
+/// Markdown inline syntax by themselves.
+///
+/// Inline markers (`*`, `_`, `~`, backtick, brackets, backslash, `|`, `<`,
+/// `&`, `=`, `!`) always fall back to a full parse so spans stay
+/// parser-accurate. Block-prefix-safe characters (`-`, `+`, `>`, `.`,
+/// whitespace) are checked separately after the line has been edited.
+fn is_plain_insert_char(character: char) -> bool {
+    if character == '\t' {
+        return true;
+    }
+    if character.is_control() || matches!(character, '\r' | '\n' | '\u{2028}' | '\u{2029}') {
+        return false;
+    }
+    !matches!(
+        character,
+        '*' | '_' | '~' | '`' | '[' | ']' | '<' | '&' | '\\' | '|' | '=' | '!' | '#'
+    )
+}
+
+/// Innermost block construct visible at the start of a row.
+fn content_block_prefix(text: &str) -> RowKind {
+    let mut rest = text.trim_start_matches([' ', '\t']);
+    let mut innermost = RowKind::Paragraph;
+    loop {
+        if let Some(after) = rest.strip_prefix('>') {
+            innermost = RowKind::BlockQuote;
+            rest = after.trim_start_matches([' ', '\t']);
+            continue;
+        }
+        if let Some((kind, after)) = strip_list_prefix(rest) {
+            innermost = kind;
+            rest = after.trim_start_matches([' ', '\t']);
+            continue;
+        }
+        break;
+    }
+    if let Some(level) = atx_heading_level(rest) {
+        return RowKind::Heading(level);
+    }
+    if rest.starts_with("```") || rest.starts_with("~~~") {
+        return RowKind::CodeBlock;
+    }
+    if is_thematic_break(rest) {
+        return RowKind::Rule;
+    }
+    if rest.starts_with('|') {
+        return RowKind::Table;
+    }
+    if rest.starts_with('<') {
+        return RowKind::RawHtml;
+    }
+    innermost
+}
+
+fn strip_list_prefix(text: &str) -> Option<(RowKind, &str)> {
+    let bytes = text.as_bytes();
+    match bytes.first().copied()? {
+        b'-' | b'+' | b'*' => {
+            let after = text.get(1..)?;
+            if after.is_empty() {
+                return Some((RowKind::List, after));
+            }
+            let rest = after.strip_prefix([' ', '\t'])?;
+            Some((RowKind::List, rest))
+        }
+        byte if byte.is_ascii_digit() => {
+            let digits = bytes
+                .iter()
+                .take_while(|byte| byte.is_ascii_digit())
+                .count();
+            if !(1..=9).contains(&digits) {
+                return None;
+            }
+            let marker = bytes.get(digits).copied()?;
+            if marker != b'.' && marker != b')' {
+                return None;
+            }
+            let after = text.get(digits + 1..)?;
+            if after.is_empty() {
+                return Some((RowKind::List, after));
+            }
+            let rest = after.strip_prefix([' ', '\t'])?;
+            Some((RowKind::List, rest))
+        }
+        _ => None,
+    }
+}
+
+fn atx_heading_level(text: &str) -> Option<u8> {
+    let hashes = text.bytes().take_while(|byte| *byte == b'#').count();
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    let rest = text.get(hashes..)?;
+    if rest.is_empty() || rest.starts_with([' ', '\t']) {
+        Some(hashes as u8)
+    } else {
+        None
+    }
+}
+
+fn is_thematic_break(text: &str) -> bool {
+    let trimmed = text.trim_end_matches([' ', '\t']);
+    let mut characters = trimmed.chars();
+    let Some(first) = characters.next() else {
+        return false;
+    };
+    if !matches!(first, '-' | '*' | '_') {
+        return false;
+    }
+    let mut count = 1usize;
+    for character in characters {
+        if character == first {
+            count += 1;
+        } else if !matches!(character, ' ' | '\t') {
+            return false;
+        }
+    }
+    count >= 3
+}
+
+/// Reject edits that would change the row's Markdown block prefix.
+fn block_prefix_changed(old_text: &str, new_text: &str, old_kind: RowKind) -> bool {
+    // Code-block content is literal; only fenced markers matter, and those are
+    // protected by the marker-span checks in `plan_*_spans`.
+    if old_kind == RowKind::CodeBlock {
+        return false;
+    }
+
+    let old_prefix = content_block_prefix(old_text);
+    let new_prefix = content_block_prefix(new_text);
+    if old_prefix != new_prefix {
+        return true;
+    }
+    if !prefix_matches_row(old_kind, new_prefix) {
+        return true;
+    }
+    // A line that becomes only '-'/'=' can retitle the previous paragraph as
+    // a Setext heading even though this row's prefix still looks like text.
+    if is_setext_underline(new_text) && !is_setext_underline(old_text) {
+        return true;
+    }
+    let old_indent = old_text.len() - old_text.trim_start_matches([' ', '\t']).len();
+    let new_indent = new_text.len() - new_text.trim_start_matches([' ', '\t']).len();
+    old_indent != new_indent
+}
+
+fn prefix_matches_row(old_kind: RowKind, prefix: RowKind) -> bool {
+    match (old_kind, prefix) {
+        (RowKind::Paragraph, RowKind::Paragraph) => true,
+        // Setext heading content and heading text after quote/list prefixes do
+        // not start with `#`, but they are still Heading rows.
+        (RowKind::Heading(_), RowKind::Paragraph) => true,
+        (RowKind::Heading(a), RowKind::Heading(b)) => a == b,
+        (RowKind::List | RowKind::ListItem, RowKind::List) => true,
+        (RowKind::BlockQuote, RowKind::BlockQuote) => true,
+        (RowKind::Rule, RowKind::Rule) => true,
+        (RowKind::Table, RowKind::Table) => true,
+        (RowKind::Image, RowKind::Image) => true,
+        (RowKind::RawHtml, RowKind::RawHtml) => true,
+        _ => false,
+    }
+}
+
+/// Update spans for a plain-text insertion at a row-local byte offset.
+fn plan_insert_spans(spans: &[StyleSpan], at: usize, len: usize) -> Option<Box<[StyleSpan]>> {
+    if len == 0 {
+        return None;
+    }
+    let mut spans = spans.to_vec();
+
+    if let Some(index) = spans
+        .iter()
+        .position(|span| span.range.start < at && at < span.range.end)
+    {
+        if spans[index].marker {
+            return None;
+        }
+        spans[index].range.end += len;
+        for span in &mut spans[index + 1..] {
+            span.range.start += len;
+            span.range.end += len;
+        }
+        merge_spans(&mut spans);
+        return Some(spans.into_boxed_slice());
+    }
+
+    // Inserting before a marker would move that marker away from the line
+    // prefix it belongs to. Inserting after a marker (for example after `# `
+    // or `- `) inherits the following text span instead.
+    if spans
+        .iter()
+        .any(|span| span.marker && span.range.start == at)
+    {
+        return None;
+    }
+    let style = spans
+        .iter()
+        .find(|span| span.range.start >= at && !span.marker)
+        .or_else(|| spans.last().filter(|span| !span.marker))?
+        .clone();
+
+    for span in &mut spans {
+        if span.range.start >= at {
+            span.range.start += len;
+            span.range.end += len;
+        }
+    }
+    let mut inserted = style;
+    inserted.range = at..at + len;
+    inserted.marker = false;
+    spans.push(inserted);
+    spans.sort_by_key(|span| span.range.start);
+    merge_spans(&mut spans);
+    Some(spans.into_boxed_slice())
+}
+
+/// Update spans for a plain-text deletion inside one non-marker span.
+fn plan_delete_spans(spans: &[StyleSpan], range: Range<usize>) -> Option<Box<[StyleSpan]>> {
+    if range.is_empty() {
+        return None;
+    }
+    if spans
+        .iter()
+        .any(|span| span.marker && span.range.start < range.end && range.start < span.range.end)
+    {
+        return None;
+    }
+    let index = spans.iter().position(|span| {
+        !span.marker && span.range.start <= range.start && range.end <= span.range.end
+    })?;
+    if range.start == spans[index].range.start && range.end == spans[index].range.end {
+        return None;
+    }
+    let removed = range.end - range.start;
+    let mut spans = spans.to_vec();
+    spans[index].range.end -= removed;
+    for span in &mut spans[index + 1..] {
+        span.range.start -= removed;
+        span.range.end -= removed;
+    }
+    merge_spans(&mut spans);
+    Some(spans.into_boxed_slice())
+}
+
+fn merge_spans(spans: &mut Vec<StyleSpan>) {
+    let mut merged: Vec<StyleSpan> = Vec::with_capacity(spans.len());
+    for span in spans.drain(..) {
+        if span.range.start >= span.range.end {
+            continue;
+        }
+        if let Some(last) = merged.last_mut()
+            && last.range.end == span.range.start
+            && last.same_style(&span)
+        {
+            last.range.end = span.range.end;
+        } else {
+            merged.push(span);
+        }
+    }
+    *spans = merged;
+}
+
+fn spans_cover_text(spans: &[StyleSpan], text_len: usize) -> bool {
+    let mut cursor = 0usize;
+    for span in spans {
+        if span.range.start != cursor || span.range.end < span.range.start {
+            return false;
+        }
+        cursor = span.range.end;
+    }
+    cursor == text_len
+}
+
 fn row_metrics(kind: RowKind) -> (f32, f32) {
     match kind {
         RowKind::Heading(1) => (28.0, 42.0),
@@ -4459,6 +4907,239 @@ Sub
         assert_eq!(layout.rows[0].line_count(), 1);
         assert!((layout.total_height - unwrapped_height).abs() < 0.01);
         assert_eq!(layout.visual_line_count(), layout.row_count());
+    }
+
+    fn normalized_spans(spans: &[StyleSpan]) -> Vec<StyleSpan> {
+        let mut out: Vec<StyleSpan> = Vec::new();
+        for span in spans {
+            if let Some(last) = out.last_mut()
+                && last.range.end == span.range.start
+                && last.same_style(span)
+            {
+                last.range.end = span.range.end;
+            } else {
+                out.push(span.clone());
+            }
+        }
+        out
+    }
+
+    fn assert_layout_matches(left: &WysiwygLayout, right: &WysiwygLayout) {
+        assert_eq!(left.rows.len(), right.rows.len());
+        assert_eq!(left.source_len, right.source_len);
+        assert!((left.total_height - right.total_height).abs() < 0.01);
+        assert!((left.content_width - right.content_width).abs() < 0.01);
+        for (index, (left, right)) in left.rows.iter().zip(&right.rows).enumerate() {
+            assert_eq!(left.text, right.text, "row {index} text");
+            assert_eq!(left.source_start, right.source_start, "row {index} start");
+            assert_eq!(left.source_end, right.source_end, "row {index} end");
+            assert_eq!(left.kind, right.kind, "row {index} kind");
+            assert_eq!(left.level, right.level, "row {index} level");
+            assert_eq!(left.quote_depth, right.quote_depth, "row {index} quote");
+            assert_eq!(left.list_depth, right.list_depth, "row {index} list");
+            assert_eq!(left.readonly, right.readonly, "row {index} readonly");
+            assert_eq!(left.raw_columns, right.raw_columns, "row {index} columns");
+            assert_eq!(left.visual_start, right.visual_start, "row {index} visual");
+            assert_eq!(left.visual_lines, right.visual_lines, "row {index} lines");
+            assert_eq!(
+                normalized_spans(&left.spans),
+                normalized_spans(&right.spans),
+                "row {index} spans"
+            );
+            assert!((left.top - right.top).abs() < 0.01, "row {index} top");
+            assert!(
+                (left.height - right.height).abs() < 0.01,
+                "row {index} height"
+            );
+        }
+    }
+
+    fn apply_local(source: &str, range: Range<usize>, replacement: &str) -> WysiwygLayout {
+        let mut edited = source.to_owned();
+        edited.replace_range(range.clone(), replacement);
+        let mut local = layout(source);
+        local
+            .apply_local_edit(range, replacement)
+            .expect("local edit should be supported");
+        let rebuilt = layout(&edited);
+        assert_layout_matches(&local, &rebuilt);
+        local
+    }
+
+    #[test]
+    fn local_insert_updates_text_offsets_and_matches_full_rebuild() {
+        let source = "alpha\nbeta\n# heading\n\n- item\n";
+        let layout = apply_local(source, 2..2, "X");
+        assert_eq!(layout.rows[0].text, "alXpha");
+        assert_eq!(layout.rows[1].source_start, 7);
+        assert_eq!(layout.rows[1].visual_start, 1);
+        assert_eq!(layout.source_len, source.len() + 1);
+        assert!(spans_cover_text(
+            &layout.rows[0].spans,
+            layout.rows[0].text.len()
+        ));
+    }
+
+    #[test]
+    fn local_insert_inside_bold_link_and_code_matches_full_rebuild() {
+        let source = "intro **bold** and [link](https://example.com) `code` tail\n";
+        let bold = source.find("bold").unwrap();
+        apply_local(source, bold + 1..bold + 1, "X");
+
+        let link = source.find("link").unwrap();
+        apply_local(source, link + 2..link + 2, "X");
+
+        let code = source.find("code").unwrap();
+        apply_local(source, code + 1..code + 1, "X");
+    }
+
+    #[test]
+    fn local_delete_inside_styled_span_matches_full_rebuild() {
+        let source = "intro **bold** tail\n";
+        let bold = source.find("bold").unwrap();
+        apply_local(source, bold + 1..bold + 2, "");
+    }
+
+    #[test]
+    fn local_insert_and_delete_cjk_match_full_rebuild() {
+        let source = "你好世界\n第二行\n";
+        apply_local(source, 3..3, "测试");
+        apply_local(source, 3..6, "");
+        apply_local(source, 3..3, "😀");
+    }
+
+    #[test]
+    fn local_edit_with_wrapping_matches_full_rebuild() {
+        let source = "one two three four five six seven eight nine ten\ntail\n";
+        let width = width_for_columns(10.0);
+        let at = source.find("five").unwrap() + 2;
+        let mut edited = source.to_owned();
+        edited.replace_range(at..at, " extra words");
+        let mut layout = wrapped(source, width);
+        let old_visual = layout.rows[0].line_count();
+        let edit = layout
+            .apply_local_edit(at..at, " extra words")
+            .expect("wrapped local edit");
+        assert!(edit.new_visual_count > old_visual);
+        assert_eq!(
+            layout.rows[1].visual_start,
+            layout.rows[0].visual_start + layout.rows[0].line_count()
+        );
+        assert_layout_matches(&layout, &wrapped(&edited, width));
+    }
+
+    #[test]
+    fn local_edit_rejects_structural_changes() {
+        let source = "alpha\nbeta\n";
+        let mut alpha = layout(source);
+        assert!(alpha.apply_local_edit(2..2, "\n").is_none());
+        assert!(alpha.apply_local_edit(2..2, "*").is_none());
+        assert!(alpha.apply_local_edit(2..2, "[").is_none());
+        assert!(alpha.apply_local_edit(2..2, "`").is_none());
+        assert!(alpha.apply_local_edit(0..0, " ").is_none());
+        assert!(alpha.apply_local_edit(5..5, "x").is_some());
+
+        let mut ordered = layout("1\n");
+        assert!(ordered.apply_local_edit(1..1, ".").is_none());
+
+        let mut markers = layout("**bold**\n");
+        assert!(markers.apply_local_edit(0..2, "").is_none());
+        assert!(markers.apply_local_edit(1..1, "x").is_none());
+        assert!(markers.apply_local_edit(2..2, "x").is_some());
+
+        let mut heading = layout("# heading\n");
+        assert!(heading.apply_local_edit(2..2, "x").is_some());
+        assert!(heading.apply_local_edit(0..0, "x").is_none());
+    }
+
+    #[test]
+    fn random_plain_edit_sequences_match_full_rebuild() {
+        fn next(seed: &mut u64) -> u64 {
+            *seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            *seed >> 33
+        }
+
+        let sources = [
+            "alpha beta gamma delta\nsecond line\n",
+            "intro **bold text** and [link](https://example.com) tail\n\nnext\n",
+            "# heading with text\n\n- list item with text\n  - nested item\n",
+            "你好世界，这是普通段落。\n第二行中文内容。\n",
+            "```rust\nfn main() { println!(\"ok\"); }\n```\n",
+        ];
+        let alphabet = [
+            'a', 'Z', '中', '文', ' ', '.', ',', '，', '。', '-', '+', '>', '(', ')', '😀', '#',
+            '*',
+        ];
+        let mut seed = 0x5eed_u64;
+
+        for source in sources {
+            let mut source = source.to_owned();
+            let mut current = layout(&source);
+            for _ in 0..160 {
+                let row_index = (next(&mut seed) as usize) % current.rows.len();
+                let row = &current.rows[row_index];
+                let Some(span) = row
+                    .spans
+                    .iter()
+                    .filter(|span| !span.marker)
+                    .find(|span| span.range.end > span.range.start)
+                else {
+                    continue;
+                };
+                let span_text = row.text.get(span.range.clone()).unwrap_or_default();
+                let boundaries = span_text
+                    .char_indices()
+                    .map(|(offset, _)| offset)
+                    .collect::<Vec<_>>();
+                if boundaries.is_empty() {
+                    continue;
+                }
+                let pick = |seed: &mut u64| boundaries[(next(seed) as usize) % boundaries.len()];
+                let insert = next(&mut seed).is_multiple_of(2);
+                let (local, replacement) = if insert {
+                    let local = pick(&mut seed);
+                    let character = alphabet[(next(&mut seed) as usize) % alphabet.len()];
+                    (local..local, character.to_string())
+                } else {
+                    let start = pick(&mut seed);
+                    let mut end = start;
+                    let mut chars = span_text[start..].chars();
+                    if let Some(character) = chars.next() {
+                        end = start + character.len_utf8();
+                    }
+                    if start == end {
+                        continue;
+                    }
+                    (start..end, String::new())
+                };
+                let global = row.source_start + span.range.start + local.start;
+                let global_end = row.source_start + span.range.start + local.end;
+                let mut source_after = source.clone();
+                source_after.replace_range(global..global_end, &replacement);
+                if let Some(_edit) = current.apply_local_edit(global..global_end, &replacement) {
+                    source = source_after;
+                    assert_layout_matches(&current, &layout(&source));
+                } else {
+                    source = source_after;
+                    current = layout(&source);
+                }
+                if current.rows.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn readonly_ranges_merge_adjacent_rows() {
+        let source = "| a | b |\n| - | - |\n| 1 | 2 |\n\ntext\n\n![x](y.png)\n";
+        let layout = layout(source);
+        let ranges = layout.readonly_ranges();
+        assert_eq!(ranges.len(), 2);
+        assert!(ranges[0].contains(&0));
+        assert!(ranges[1].start > ranges[0].end);
     }
 
     #[test]

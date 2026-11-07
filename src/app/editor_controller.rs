@@ -109,6 +109,10 @@ pub struct EditorController {
     pending: Option<PendingAction>,
     view_mode: ViewMode,
     document_serial: u64,
+    /// Read-only source ranges cached from the current Wysiwyg layout.
+    /// `formatting/link` commands use this instead of rebuilding the layout
+    /// just to reject table/image/HTML placeholder rows.
+    wysiwyg_readonly_cache: Option<(u64, Vec<Range<usize>>)>,
 }
 
 impl Default for EditorController {
@@ -142,6 +146,7 @@ impl EditorController {
             pending: None,
             view_mode: ViewMode::default(),
             document_serial: 0,
+            wysiwyg_readonly_cache: None,
         }
     }
 
@@ -180,7 +185,7 @@ impl EditorController {
     }
 
     pub fn char_count(&self) -> usize {
-        self.document.text().chars().count()
+        self.document.char_count()
     }
 
     /// Identity of the currently loaded document (new/open increments it).
@@ -612,15 +617,13 @@ impl EditorController {
         if removed == inserted {
             return false;
         }
-        let mut expected = text.to_owned();
-        expected.replace_range(range.clone(), &inserted);
         let selection_before = HistorySelection {
             cursor: self.cursor,
             anchor: self.anchor,
         };
         let selection_after = HistorySelection {
-            cursor: clamp_to_char_boundary(&expected, cursor_after),
-            anchor: clamp_to_char_boundary(&expected, anchor_after),
+            cursor: clamp_after_edit(text, &range, &inserted, cursor_after),
+            anchor: clamp_after_edit(text, &range, &inserted, anchor_after),
         };
         let edit = Edit {
             range,
@@ -651,15 +654,47 @@ impl EditorController {
         if self.view_mode != ViewMode::Wysiwyg {
             return true;
         }
+        if let Some((revision, readonly)) = &self.wysiwyg_readonly_cache
+            && *revision == self.document.revision()
+        {
+            if ranges
+                .iter()
+                .all(|range| !range_touches_readonly(range, readonly))
+            {
+                self.error = None;
+                return true;
+            }
+            self.error =
+                Some("该块为只读占位；请切换到 Source 模式编辑表格、图片或 HTML。".to_owned());
+            return false;
+        }
+
+        // Fallback for callers that did not publish a cached layout (tests and
+        // future non-UI callers). The UI publishes the cache on every rebuild.
         let source = self.document.text();
         let layout = wysiwyg::WysiwygLayout::build_owned(source, markdown::parse(source));
-        if ranges.iter().all(|range| layout.is_editable_range(range)) {
+        let editable = ranges.iter().all(|range| layout.is_editable_range(range));
+        self.wysiwyg_readonly_cache = Some((self.document.revision(), layout.readonly_ranges()));
+        if editable {
             self.error = None;
             true
         } else {
             self.error =
                 Some("该块为只读占位；请切换到 Source 模式编辑表格、图片或 HTML。".to_owned());
             false
+        }
+    }
+
+    /// Publish the read-only ranges from the current Wysiwyg layout.
+    pub fn set_wysiwyg_readonly_ranges(&mut self, ranges: Vec<Range<usize>>) {
+        self.wysiwyg_readonly_cache = Some((self.document.revision(), ranges));
+    }
+
+    /// Keep the cached read-only ranges valid after a local edit that cannot
+    /// change which blocks are read-only.
+    pub fn touch_wysiwyg_readonly_cache(&mut self) {
+        if let Some((_, ranges)) = self.wysiwyg_readonly_cache.take() {
+            self.wysiwyg_readonly_cache = Some((self.document.revision(), ranges));
         }
     }
 
@@ -1178,6 +1213,7 @@ impl EditorController {
         self.pending = None;
         self.error = None;
         self.view_mode = ViewMode::default();
+        self.wysiwyg_readonly_cache = None;
     }
 
     fn clamp_cursors_to_document(&mut self) {
@@ -1204,6 +1240,39 @@ fn clamp_to_char_boundary(text: &str, offset: usize) -> usize {
 
 fn clamp_local_offset(text: &str, offset: usize) -> usize {
     clamp_to_char_boundary(text, offset)
+}
+
+/// Clamp a post-edit byte offset against the edited text without cloning the
+/// whole document.
+///
+/// `text` is the pre-edit source, `range` the replaced range and `inserted`
+/// the normalized replacement. Offsets inside the inserted text are clamped
+/// against it; offsets in the unchanged prefix/suffix reuse the original
+/// string's char boundaries.
+fn clamp_after_edit(text: &str, range: &Range<usize>, inserted: &str, offset: usize) -> usize {
+    let removed = range.end - range.start;
+    if offset <= range.start {
+        return clamp_to_char_boundary(text, offset);
+    }
+    let inserted_end = range.start + inserted.len();
+    if offset < inserted_end {
+        return range.start + clamp_to_char_boundary(inserted, offset - range.start);
+    }
+    let old_offset = offset - inserted.len() + removed;
+    let clamped_old = clamp_to_char_boundary(text, old_offset);
+    clamped_old - removed + inserted.len()
+}
+
+fn range_touches_readonly(range: &Range<usize>, readonly: &[Range<usize>]) -> bool {
+    if range.is_empty() {
+        readonly
+            .iter()
+            .any(|block| block.start <= range.start && range.start < block.end)
+    } else {
+        readonly
+            .iter()
+            .any(|block| block.start < range.end && range.start < block.end)
+    }
 }
 
 fn map_selection_through_edit(selection: HistorySelection, edit: &Edit) -> HistorySelection {
@@ -1299,5 +1368,86 @@ fn save_error_message(error: &SaveError) -> String {
     match error {
         SaveError::NoPath => "当前文档还没有保存路径，请使用“另存为”。".to_owned(),
         SaveError::File(error) => file_error_message(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamp_after_edit_handles_multibyte_insert_and_delete() {
+        let text = "a😀b";
+        assert_eq!(clamp_after_edit(text, &(1..5), "XY", 1), 1);
+        assert_eq!(clamp_after_edit(text, &(1..5), "XY", 2), 2);
+        assert_eq!(clamp_after_edit(text, &(1..5), "XY", 5), 4);
+        assert_eq!(clamp_after_edit(text, &(1..5), "", 1), 1);
+        assert_eq!(clamp_after_edit(text, &(1..5), "", 9), 2);
+        assert_eq!(clamp_after_edit(text, &(1..1), "😀", 2), 1);
+        assert_eq!(clamp_after_edit(text, &(1..1), "😀", 5), 5);
+    }
+
+    #[test]
+    fn clamp_after_edit_matches_the_materialized_expected_text() {
+        fn next(seed: &mut u64) -> u64 {
+            *seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            *seed >> 33
+        }
+
+        let base = "a😀b中文\nsecond line\n\nend";
+        let replacements = ["", "x", "中文", "😀", "a\nb", "\n", "longer text"];
+        let mut seed = 0xabcdef_u64;
+        for _ in 0..500 {
+            let boundaries = base
+                .char_indices()
+                .map(|(offset, _)| offset)
+                .chain(std::iter::once(base.len()))
+                .collect::<Vec<_>>();
+            let start = boundaries[(next(&mut seed) as usize) % boundaries.len()];
+            let end = boundaries[(next(&mut seed) as usize) % boundaries.len()];
+            let (start, end) = if start <= end {
+                (start, end)
+            } else {
+                (end, start)
+            };
+            let replacement = replacements[(next(&mut seed) as usize) % replacements.len()];
+            let mut expected = base.to_owned();
+            expected.replace_range(start..end, replacement);
+            for offset in 0..=expected.len() + 2 {
+                let actual = clamp_after_edit(base, &(start..end), replacement, offset);
+                let expected_offset = clamp_to_char_boundary(&expected, offset.min(expected.len()));
+                assert_eq!(
+                    actual, expected_offset,
+                    "base={base:?} range={start}..{end} replacement={replacement:?} offset={offset}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn readonly_cache_includes_line_end_and_excludes_next_line_start() {
+        let source = "text\n| a | b |\n| - | - |\n| 1 | 2 |\nnext\n";
+        let layout = wysiwyg::WysiwygLayout::build(source, &markdown::parse(source));
+        let readonly = layout.readonly_ranges();
+        assert_eq!(readonly.len(), 1);
+        let block = readonly[0].clone();
+        let mut controller =
+            EditorController::from_document(Document::from_text(source.to_owned()));
+        controller.set_wysiwyg_readonly_ranges(readonly);
+
+        assert!(!controller.wysiwyg_range_editable(&(block.start..block.start)));
+        let line_end = block.end - 1;
+        assert!(!controller.wysiwyg_range_editable(&(line_end..line_end)));
+        assert!(
+            controller.wysiwyg_range_editable(&(block.end..block.end)),
+            "the line after a readonly block must stay editable"
+        );
+        assert!(
+            controller.wysiwyg_range_editable(&(block.start - 1..block.start - 1)),
+            "the line before a readonly block must stay editable"
+        );
+        assert!(!controller.wysiwyg_range_editable(&(block.start..block.start + 1)));
     }
 }

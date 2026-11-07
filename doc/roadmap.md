@@ -2,7 +2,7 @@
 
 > 状态：M0–M5 已完成（Windows 本地验收）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；W2 Wysiwyg 软换行实现完成、待真实微软拼音续行复核（2026-11-06；三平台随 M9 发布收尾）；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；M9 非发布部分完成（M9 整体进行中；打包与 CI 暂缓；W2 待验收，发布收尾待启动）；M6 已取消；CI 门禁暂缓
 >
-> 更新日期：2026-11-06
+> 更新日期：2026-11-08
 
 本文件只负责“顺序、依赖、发布切片和状态”。每个路标的目标、验收标准和证据要求见 `milestones/` 下对应文档。
 
@@ -180,6 +180,16 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-08：**W2 Wysiwyg 普通输入改增量更新**。单行普通文本插入/删除不再每次
+  全文 `markdown::parse`、全量重建 `WysiwygLayout` 或 `notify.reset()` 整个
+  `ListView`；只更新受影响行、后续行偏移和对应 Slint 行通知。结构编辑
+  （回车、标记字符、跨行选区、格式化、撤销/重做）仍走全量重建。`Document`
+  增量维护 `LineIndex` 与字符计数，格式化/链接命令复用只读范围缓存，标签模型
+  仅在标题/脏状态/活动页变化时刷新。release 基准：1 MB 增量布局 p95 0.07 ms
+  （原全量约 44 ms），10 MB 增量布局 p95 1.9–3.7 ms；`cargo fmt`/`clippy`/
+  `test --all-targets`/`build --release` 通过。证据见
+  `doc/evidence/W2/incremental-edit.txt` 与 `doc/evidence/W2/README.md` 第 12 节；
+  剩余瓶颈见 [`performance-bottlenecks.md`](performance-bottlenecks.md)。
 - 2026-11-07：**移除 M5 分栏预览面板**。删除 `PreviewRow`/`preview_model`、
   会话 `preview_*` 字段、预览定时器/搜索自动隐藏逻辑和旧 `tests/markdown_preview.rs`
   （链接确认测试迁移到 `tests/link_confirmation.rs`）；Markdown 解析模型保留给

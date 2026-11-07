@@ -358,6 +358,10 @@ ShiftR `U+0015`、CapsLock `U+0014`，F1–F24 等为 `U+F700..=U+F748`。
 
 ## 11. 已知限制
 
+- 普通单行输入/删除已走增量布局；回车、跨行删除/粘贴、标记字符、格式化、
+  撤销/重做和宽度变化仍会全量重建并重置 `ListView` 模型。
+- 大纲/字数统计仍由 200 ms 防抖的完整 Markdown 解析更新；10 MB 文档在停止输入
+  后仍有一次约 0.2 s 的解析峰值，这是后续可继续优化的点。
 - 换行按实测 glyph class（ASCII/space/CJK/emoji/ZWJ/flag/VS16）的 advance 计算；
   任意 ZWJ 变体、非等宽字体以及粗体/斜体仍使用代表值近似（见第 7 节）。
 - 窗口/大纲宽度变化后的 rewrap 会重置 `ListView` 模型；当前通过视口顶部源偏移 + 行内像素偏移
@@ -372,3 +376,50 @@ ShiftR `U+0015`、CapsLock `U+0014`，F1–F24 等为 `U+F700..=U+F748`。
   ascent/descent 差异更大的字体仍可能有 1–2 px 行位移，归入 roadmap P5。
 - macOS/Linux 的字体度量、IME 与 150%/200% 缩放仍未在本轮验证；三平台验收仍属
   M9 发布收尾项。
+
+## 12. 2026-11-08 普通输入增量编辑
+
+问题：每次输入都会 `markdown::parse` 全文、全量构建 `WysiwygLayout`，并
+`notify.reset()` 整个 `ListView` 模型。1 MB 文档的布局重建约 41–49 ms/键，
+10 MB 约 0.5 s/键且伴随数百 MB 分配。
+
+修复：
+
+- `WysiwygLayout::apply_local_edit` 只接受单行普通文本插入/删除；更新该行
+  text/spans/换行/高度，按字节差平移后续行偏移，并返回可视行增量和高度增量。
+- `WysiwygRowsModel` 用 `row_changed` / `row_added` / `row_removed` 替代
+  `reset()`；只刷新编辑行、旧/新光标行和选区行。
+- 回车、跨行、标记字符、块级前缀变化、格式化、撤销/重做仍走全量重建。
+- `Document::replace_range` 增量维护 `LineIndex` 和字符计数；格式化/链接命令
+  复用布局只读范围缓存；标签模型仅在可见状态变化时 `set_vec`。
+
+基准（release，Windows 11；仅布局路径，不含 Document/Slint 绘制）：
+
+| 场景 | 结果 |
+| --- | --- |
+| 1 MB 普通文本增量布局 | median 0.034 ms，p95 0.076 ms（55,291 行） |
+| 10 MB 普通文本增量布局 | median 1.875 ms，p95 3.709 ms（482,637 行） |
+| 1 MB 全量重建基线（修复前） | median ~41 ms，p95 ~44 ms |
+| 10 MB 全量解析 + 布局（修复前） | 约 500 ms/键 |
+
+原始输出见 [`incremental-edit.txt`](incremental-edit.txt)。
+
+新增测试：
+
+- `core::wysiwyg::tests`：`local_insert_*`、`local_delete_*`、
+  `local_edit_with_wrapping_matches_full_rebuild`、
+  `random_plain_edit_sequences_match_full_rebuild`（5 组文档 × 160 次随机编辑，
+  每次增量结果与全量重建逐行比较）、`local_edit_rejects_structural_changes`、
+  `readonly_ranges_merge_adjacent_rows`；
+- `core::document::tests`：`replace_range_keeps_incremental_line_index_in_sync`、
+  `random_replacements_keep_line_index_and_char_count_in_sync`、
+  `char_count_tracks_unicode_replacements`；
+- `ui_bridge::wysiwyg::tests::local_edit_notifies_rows_without_resetting_the_model`；
+- `app::editor_controller::tests`：`readonly_cache_includes_line_end_and_excludes_next_line_start`、
+  `clamp_after_edit_matches_the_materialized_expected_text`。
+
+> 说明：以上增量数值只覆盖布局更新；Document 的 `LineIndex` 平移、
+> 状态栏和 Slint 行更新为常数级/行级。更大文档或结构编辑仍按全量路径记录。
+
+> 剩余的全量路径（结构编辑、meta、rewrap、恢复、查找）及优先级见
+> [`doc/performance-bottlenecks.md`](../../performance-bottlenecks.md)。
