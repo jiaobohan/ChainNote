@@ -79,6 +79,17 @@ export struct OutlineEntry {
     collapsed: bool,
 }
 
+// M10 folder sidebar entry. `depth` is the visible indentation level; the
+// bridge owns sorting, filtering and the active-file comparison.
+export struct FolderEntry {
+    name: string,
+    path: string,
+    depth: int,
+    is-dir: bool,
+    expanded: bool,
+    active: bool,
+}
+
 // M8 tab strip entry.
 export struct TabEntry {
     index: int,
@@ -167,6 +178,19 @@ export component AppWindow inherits Window {
     in-out property <bool> outline-visible: false;
     in-out property <length> outline-width: 220px;
 
+    // M10 folder sidebar (left). `folder-visible` means a folder is open;
+    // `folder-sidebar-visible` lets the user hide it without closing it.
+    in-out property <[FolderEntry]> folder-items;
+    in-out property <bool> folder-visible: false;
+    in-out property <bool> folder-sidebar-visible: false;
+    in-out property <bool> folder-can-reopen: false;
+    in-out property <length> folder-width: 240px;
+    in-out property <string> folder-root-name: "";
+    in-out property <string> folder-root-path: "";
+    in-out property <string> folder-last-path: "";
+    property <length> folder-offset: root.folder-visible && root.folder-sidebar-visible ? root.folder-width + 5px : 0px;
+    property <length> outline-offset: root.outline-visible ? root.outline-width + 5px : 0px;
+
     // M8 tabs, recent files and crash recovery.
     in-out property <[TabEntry]> tab-items;
     in-out property <int> tab-drag-index: -1;
@@ -225,12 +249,18 @@ export component AppWindow inherits Window {
 
     callback new-requested();
     callback open-requested();
+    callback open-folder-requested();
+    callback reopen-folder-requested();
+    callback folder-row-clicked(int);
+    callback folder-refresh-requested();
+    callback folder-close-requested();
     callback save-requested();
     callback save-as-requested();
     callback close-requested();
     callback tab-selected(int);
     callback tab-close-requested(int);
     callback tab-reorder(int, int);
+    callback tabs-viewport-changed();
     callback recent-selected(int);
     callback recent-clear-requested();
     callback recovery-restore(int);
@@ -410,6 +440,12 @@ export component AppWindow inherits Window {
         }
     }
 
+    // The first layout pass reports the real tab viewport. Re-scroll to the
+    // active tab after layout instead of treating the initial 0 px as 1 px.
+    changed tabs-visible-width => {
+        root.tabs-viewport-changed();
+    }
+
     VerticalLayout {
         // Toolbar.
         Rectangle {
@@ -433,6 +469,27 @@ export component AppWindow inherits Window {
                     width: 60px;
                     tooltip: "打开文档 (Ctrl+O)";
                     clicked => { root.open-requested(); }
+                }
+                AppButton {
+                    text: "Folder";
+                    width: 64px;
+                    tooltip: "打开文件夹 (Ctrl+Shift+K)";
+                    clicked => { root.open-folder-requested(); }
+                }
+                if !root.folder-visible && root.folder-can-reopen : AppButton {
+                    text: "Reopen";
+                    width: 56px;
+                    tooltip: "重新打开上次文件夹：" + root.folder-last-path;
+                    clicked => { root.reopen-folder-requested(); }
+                }
+                if root.folder-visible : AppButton {
+                    text: root.folder-sidebar-visible ? "Hide" : "Show";
+                    width: 48px;
+                    tooltip: root.folder-sidebar-visible ? "隐藏文件夹侧边栏 (Ctrl+Shift+B)" : "显示文件夹侧边栏 (Ctrl+Shift+B)";
+                    clicked => {
+                        root.folder-sidebar-visible = !root.folder-sidebar-visible;
+                        root.focus-editor();
+                    }
                 }
                 AppButton {
                     text: "Save";
@@ -562,7 +619,9 @@ export component AppWindow inherits Window {
         }
 
         // M8 tab strip. The ListView-free horizontal ScrollView keeps the
-        // active tab reachable when many documents are open.
+        // active tab reachable when many documents are open. The ScrollView
+        // height includes a dedicated band below the 32 px tab cards so its
+        // 14 px overlay scrollbar never covers tab text or close-button hits.
         Rectangle {
             height: Theme.metrics.tab-strip-height;
             background: Theme.color.surface;
@@ -573,16 +632,18 @@ export component AppWindow inherits Window {
                 padding-left: Theme.space.sm;
                 padding-right: Theme.space.sm;
                 spacing: Theme.space.sm;
+                cross-axis-alignment: start;
 
                 tabs-view := ScrollView {
                     horizontal-stretch: 1;
-                    height: Theme.metrics.tab-height;
+                    vertical-stretch: 0;
+                    height: Theme.metrics.tab-strip-height - 2px;
                     content-width: max(self.visible-width, tab-strip.width);
-                    content-height: self.visible-height;
+                    content-height: Theme.metrics.tab-height;
 
                     tab-strip := Rectangle {
                         width: max(tabs-view.visible-width, root.tab-items.length * Theme.metrics.tab-pitch);
-                        height: tabs-view.visible-height;
+                        height: Theme.metrics.tab-height;
 
                         HorizontalLayout {
                             spacing: Theme.space.xxs;
@@ -1067,6 +1128,156 @@ export component AppWindow inherits Window {
             vertical-stretch: 1;
             background: Theme.color.background;
 
+            // M10 workspace folder sidebar. It lives on the left, while the
+            // existing outline keeps its resizable place on the right.
+            folder-pane := Rectangle {
+                x: 0;
+                y: 0;
+                width: root.folder-visible && root.folder-sidebar-visible ? root.folder-width : 0px;
+                height: parent.height;
+                visible: root.folder-visible && root.folder-sidebar-visible;
+                background: Theme.color.surface-alt;
+                border-color: Theme.color.border;
+                border-width: Theme.border.width;
+                clip: true;
+
+                VerticalLayout {
+                    Rectangle {
+                        height: Theme.metrics.panel-header-height;
+                        background: Theme.color.surface;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 4px;
+                            spacing: 4px;
+
+                            Text {
+                                text: root.folder-root-name;
+                                color: Theme.color.text;
+                                font-size: Theme.font.caption-size;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                wrap: TextWrap.no-wrap;
+                                horizontal-stretch: 1;
+                            }
+                            AppButton {
+                                text: "↻";
+                                width: 30px;
+                                tooltip: "刷新文件夹";
+                                clicked => { root.folder-refresh-requested(); }
+                            }
+                            AppButton {
+                                text: "×";
+                                width: 28px;
+                                tooltip: "关闭文件夹";
+                                clicked => { root.folder-close-requested(); }
+                            }
+                        }
+
+                        Tooltip {
+                            text: @markdown("\{root.folder-root-path}");
+                        }
+                    }
+
+                    if root.folder-items.length == 0 : Rectangle {
+                        height: 64px;
+                        background: transparent;
+
+                        Text {
+                            x: 12px;
+                            y: 12px;
+                            width: max(20px, parent.width - 24px);
+                            text: "文件夹为空，或只包含隐藏项/符号链接";
+                            color: Theme.color.text-subtle;
+                            font-size: Theme.font.caption-size;
+                            horizontal-alignment: left;
+                            vertical-alignment: top;
+                            wrap: TextWrap.word-wrap;
+                        }
+                    }
+
+                    folder-view := ListView {
+                        vertical-stretch: 1;
+                        for entry[index] in root.folder-items : Rectangle {
+                            height: Theme.metrics.control-height;
+                            background: entry.active ? Theme.color.accent-subtle : (folder-row-touch.has-hover ? Theme.color.surface : transparent);
+
+                            // Match the M7 outline's 16 px disclosure column and
+                            // 12 px per-level indent so hierarchy reads the same
+                            // on both sides of the editor.
+                            Text {
+                                x: 8px + entry.depth * 12px;
+                                width: 16px;
+                                height: parent.height;
+                                text: entry.is-dir ? (entry.expanded ? "−" : "+") : "";
+                                color: Theme.color.text-muted;
+                                font-size: Theme.font.ui-size;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                x: 26px + entry.depth * 12px;
+                                width: max(20px, folder-view.visible-width - self.x - 8px);
+                                height: parent.height;
+                                text: entry.name;
+                                color: entry.active ? Theme.color.accent-hover : Theme.color.text;
+                                font-size: Theme.font.caption-size;
+                                font-weight: entry.is-dir ? 600 : 400;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                wrap: TextWrap.no-wrap;
+                            }
+
+                            folder-row-touch := TouchArea {
+                                width: parent.width;
+                                height: parent.height;
+                                accessible-role: button;
+                                accessible-label: entry.name;
+                                accessible-checkable: entry.is-dir;
+                                accessible-checked: entry.expanded;
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { root.folder-row-clicked(index); }
+                            }
+
+                            Tooltip {
+                                text: @markdown("\{entry.path}");
+                            }
+                        }
+                    }
+                }
+            }
+
+            folder-drag := Rectangle {
+                x: max(0px, root.folder-offset - 5px);
+                y: 0;
+                width: 5px;
+                height: parent.height;
+                visible: root.folder-visible && root.folder-sidebar-visible;
+                background: folder-drag-area.has-hover ? Theme.color.accent-muted : Theme.color.surface-muted;
+
+                folder-drag-area := TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    mouse-cursor: MouseCursor.col-resize;
+                    Tooltip {
+                        text: @markdown("拖动调整文件夹侧边栏宽度，双击恢复默认");
+                    }
+                    moved => {
+                        let pointer-x = self.absolute-position.x + self.mouse-x;
+                        root.folder-width = clamp(
+                            pointer-x - folder-pane.absolute-position.x,
+                            160px,
+                            max(160px, root.width - 520px)
+                        );
+                    }
+                    double-clicked => {
+                        root.folder-width = 240px;
+                    }
+                }
+            }
+
             // M7 collapsible outline. Clicking an entry only moves the
             // caret; it never edits the document or creates history.
             // The outline lives on the right; the left content edge stays free
@@ -1192,9 +1403,9 @@ export component AppWindow inherits Window {
             }
 
             editor-pane := Rectangle {
-                x: 0px;
+                x: root.folder-offset;
                 y: 0;
-                width: max(0px, root.width - (root.outline-visible ? root.outline-width + 5px : 0px));
+                width: max(0px, root.width - root.folder-offset - root.outline-offset);
                 height: parent.height;
                 visible: root.source-mode;
                 background: Theme.color.surface-raised;
@@ -1267,9 +1478,9 @@ export component AppWindow inherits Window {
             // the list only instantiates visible rows, while a hidden native
             // TextInput handles IME composition for the current line.
             wysiwyg-pane := Rectangle {
-                x: 0px;
+                x: root.folder-offset;
                 y: 0;
-                width: max(0px, parent.width - (root.outline-visible ? root.outline-width + 5px : 0px));
+                width: max(0px, root.width - root.folder-offset - root.outline-offset);
                 height: parent.height;
                 visible: !root.source-mode;
                 background: Theme.color.surface-raised;
@@ -2393,13 +2604,13 @@ export component AppWindow inherits Window {
     }
 
     changed width => {
-        root.compact-toolbar = self.width < 900px;
-        root.roomy-toolbar = self.width >= 1100px;
+        root.compact-toolbar = self.width < 1120px;
+        root.roomy-toolbar = self.width >= 1200px;
     }
 
     init => {
-        root.compact-toolbar = root.width < 900px;
-        root.roomy-toolbar = root.width >= 1100px;
+        root.compact-toolbar = root.width < 1120px;
+        root.roomy-toolbar = root.width >= 1200px;
         if (root.source-mode) {
             editor.focus();
         } else {

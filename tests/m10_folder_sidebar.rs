@@ -1,0 +1,153 @@
+//! M10 folder sidebar integration: the app-level tree and tabs share paths
+//! without the UI layer reading the filesystem.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use chainnote::app::folder_tree::{FolderActivation, FolderTree};
+use chainnote::app::session::{self, SESSION_VERSION, SessionDto, WindowBounds};
+use chainnote::app::tab_manager::TabManager;
+
+const WINDOW: &str = include_str!("../ui/app-window.slint");
+
+fn write(path: &Path) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, "# Note\n").unwrap();
+}
+
+fn row_index(tree: &FolderTree, name: &str) -> usize {
+    tree.rows()
+        .iter()
+        .position(|row| row.name == name)
+        .unwrap_or_else(|| panic!("missing row {name}"))
+}
+
+#[test]
+fn clicking_a_folder_file_opens_it_in_a_tab() {
+    let directory = tempfile::tempdir().unwrap();
+    let note = directory.path().join("notes/one.md");
+    write(&note);
+    write(&directory.path().join("notes/two.txt"));
+
+    let mut tree = FolderTree::default();
+    tree.open(directory.path()).unwrap();
+    let folder_index = row_index(&tree, "notes");
+    assert_eq!(
+        tree.activate(folder_index).unwrap(),
+        Some(FolderActivation::Expanded)
+    );
+    let file_index = row_index(&tree, "one.md");
+    let activation = tree.activate(file_index).unwrap();
+    let Some(FolderActivation::File(path)) = activation else {
+        panic!("expected file activation, got {activation:?}");
+    };
+
+    let mut manager = TabManager::new();
+    manager.open_in_new_tab(&path).unwrap();
+    assert_eq!(manager.active().path(), Some(note.as_path()));
+    assert_eq!(manager.active().document().text(), "# Note\n");
+}
+
+#[test]
+fn workspace_folder_roundtrips_through_the_session_dto() {
+    let directory = tempfile::tempdir().unwrap();
+    let note: PathBuf = directory.path().join("note.md");
+    write(&note);
+
+    let mut manager = TabManager::new();
+    manager.open_in_new_tab(&note).unwrap();
+    let bounds = WindowBounds::default();
+    let dto = session::to_dto_with_workspace(&manager, bounds, Some(directory.path()), true);
+    assert_eq!(dto.version, SESSION_VERSION);
+    assert_eq!(dto.workspace_folder.as_deref(), directory.path().to_str());
+    assert_eq!(dto.last_workspace_folder, dto.workspace_folder);
+    assert!(dto.folder_sidebar_visible);
+
+    let file = directory.path().join("session.json");
+    session::save_to(&file, &dto).unwrap();
+    let loaded = session::load_from(&file).unwrap().unwrap();
+    assert_eq!(loaded, dto);
+
+    let restored = session::restore(&loaded);
+    assert!(restored.warnings.is_empty());
+    assert_eq!(restored.workspace_folder.as_deref(), Some(directory.path()));
+    assert_eq!(
+        restored.last_workspace_folder.as_deref(),
+        Some(directory.path())
+    );
+    assert!(restored.folder_sidebar_visible);
+    assert_eq!(restored.manager.tab_count(), 1);
+}
+
+#[test]
+fn closing_a_folder_is_not_persisted_as_an_open_workspace() {
+    let manager = TabManager::new();
+    let dto = session::to_dto_with_workspace(&manager, WindowBounds::default(), None, false);
+    assert!(dto.workspace_folder.is_none());
+    assert!(!dto.folder_sidebar_visible);
+
+    let restored = session::restore(&dto);
+    assert!(restored.workspace_folder.is_none());
+    assert!(!restored.folder_sidebar_visible);
+    assert!(restored.last_workspace_folder.is_none());
+}
+
+#[test]
+fn a_closed_workspace_keeps_the_last_folder_for_reopen() {
+    let directory = tempfile::tempdir().unwrap();
+    let dto = SessionDto {
+        last_workspace_folder: Some(directory.path().to_str().unwrap().to_owned()),
+        ..Default::default()
+    };
+    let restored = session::restore(&dto);
+    assert!(restored.workspace_folder.is_none());
+    assert_eq!(
+        restored.last_workspace_folder.as_deref(),
+        Some(directory.path())
+    );
+    assert!(!restored.folder_sidebar_visible);
+}
+
+#[test]
+fn folder_sidebar_ui_hooks_stay_wired() {
+    for needle in [
+        "export struct FolderEntry",
+        "folder-items",
+        "folder-visible",
+        "folder-sidebar-visible",
+        "folder-can-reopen",
+        "folder-root-name",
+        "folder-last-path",
+        "open-folder-requested",
+        "reopen-folder-requested",
+        "folder-row-clicked",
+        "folder-refresh-requested",
+        "folder-close-requested",
+        "folder-width",
+    ] {
+        assert!(
+            WINDOW.contains(needle),
+            "app-window.slint is missing {needle}"
+        );
+    }
+}
+
+#[test]
+fn folder_rows_follow_the_outline_metrics() {
+    // Keep the left tree visually aligned with the right outline: same row
+    // height, disclosure column and 12 px per-level indent.
+    for needle in [
+        "height: Theme.metrics.control-height;",
+        "x: 8px + entry.depth * 12px;",
+        "width: 16px;",
+        "x: 26px + entry.depth * 12px;",
+        "entry.expanded ? \"−\" : \"+\"",
+    ] {
+        assert!(
+            WINDOW.contains(needle),
+            "folder rows must match the outline metric: {needle}"
+        );
+    }
+}

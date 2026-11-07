@@ -8,6 +8,16 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
 
 ### Added
 
+- Workspace folder sidebar (M10): **Folder**/`Primary+Shift+K` opens a local folder,
+  the left pane lists directories and every visible file (regardless of extension)
+  lazily, and clicking a file opens it as UTF-8 text in a tab (or activates the
+  existing tab). The rows reuse the outline's 32 px height, 16 px disclosure column,
+  12 px per-level indent and `+`/`−` markers; switching tabs reveals and expands the
+  active file's ancestor folders. Closing the folder keeps the last root behind a
+  **Reopen** toolbar button that also survives a restart. Includes active-file
+  highlight, manual refresh, close/hide, drag-to-resize, and session persistence for
+  the root, last folder and sidebar visibility. Hidden entries and symlinks are
+  skipped; no file watcher is added. See `doc/milestones/M10-folder-sidebar.md`.
 - Wysiwyg task-list checkboxes are now clickable and toggle `[ ]` / `[x]` as one
   undoable controller transaction; only the first visual line of a task row owns
   the checkbox hit area.
@@ -84,6 +94,14 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
 
 ### Fixed
 
+- The tab strip now reserves a dedicated 18 px band below its 32 px cards for
+  the Slint horizontal scrollbar. Previously the overlay bar covered the lower
+  part of tab cards, so bottom-area clicks could grab the scrollbar instead of
+  the tab/close button, and tab content looked vertically clipped when many
+  documents were open. The strip is 50 px tall and all children top-align.
+  The first layout pass no longer treats a zero tab viewport as 1 px, and
+  `tabs-visible-width` changes re-scroll to the active tab, so the first active
+  tab is not hidden immediately after opening multiple files.
 - Wysiwyg list/quote Enter, Backspace prefix removal and block-style commands
   now ignore fenced/indented code rows instead of rewriting code literals; block
   commands show a short error instead of changing the code.
@@ -162,6 +180,11 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
 
 ### Known limitations
 
+- The folder sidebar has no file watcher; refresh manually after external changes.
+  It lists all visible regular files, skips dotfiles and symlinks, caps one directory
+  at 2000 entries, and does not persist non-UTF-8 root paths in the session. Binary
+  files are listed but fail with an encoding error if clicked; use Source mode only
+  for UTF-8 text.
 - Soft wrap boundaries use measured glyph-class advances (ASCII/space/CJK/
   emoji/ZWJ/flag/VS16); arbitrary ZWJ variants, non-monospace fonts and
   bold/italic runs still use representative widths.

@@ -28,7 +28,7 @@ ChainNote 是一个本地优先的 Markdown 桌面编辑器：
 | 工程形态 | 单 Cargo package，同时提供 lib 与 bin |
 | 目标平台 | Windows 10/11 x64、macOS 13+、Linux x86_64 |
 
-当前实现状态：M0 静态 Slint 外壳与 M1 文档/文件层已完成本地 Windows 验收；M2 已完成（ADR-0001 窗口化编辑器、ADR-0002 块级预览）；M3 单文档编辑器、M4 编辑命令层、M5 Markdown 解析与实时预览均已完成（证据 `doc/evidence/M5/`；分栏预览面板已移除，解析模型保留）；WYSIWYG 为主要产品目标（ADR-0005）；架构为自定义富文本、禁止 WebView、目标 v0.2、每页 Wysiwyg/Source 切换（ADR-0006）。M6 源码高亮取消；M5.5 WYSIWYG 原型已完成并通过项目所有者真实微软拼音手工复核（证据 `doc/evidence/M5.5/`）；W1 WYSIWYG MVP 已完成并验收通过（每页 Wysiwyg/Source、光标附近标记显示、格式化/链接事务、只读占位、隐藏 IME 输入桥、1 MB 性能），自动化、Windows GUI 冒烟与真实微软拼音复核均通过（证据 `doc/evidence/W1/`）；M7 导航与写作辅助已完成并验收通过（含项目所有者真实微软拼音复核；2026-11-05 修复大纲跳转抖动/定位、首个标题定位、文末方向键/回车失效与标题尾部空格光标），自动化/Windows GUI 冒烟/1 MB 分析性能通过（证据 `doc/evidence/M7/`）；M8 多标签、最近文件、会话/崩溃恢复已完成（每标签独立状态、标签栏/快捷键、原子会话、恢复快照、命令行多文件；Windows 强杀恢复冒烟通过，证据 `doc/evidence/M8/`）；M8.5 UI 打磨与鼠标光标已完成并验收通过（`ui/theme.slint`/`ui/controls.slint`、统一组件状态、鼠标光标矩阵、标签拖拽重排、800×600/150%/200% 截图与 1 MB 性能记录；证据 `doc/evidence/M8.5/`）；W2 Wysiwyg 软换行实现完成、2026-11-07 修复 IME 行抖动与字体度量近似（CJK/emoji/space 实测）、新增非等宽字体警告、修复英文行插入/删除中文的行抖动并移除 M5 分栏预览面板、待真实微软拼音续行复核（按视口宽度软换行、光标/选区/IME/大纲字节精确、宽度变化保持视口锚点、关闭后单行横向滚动；ADR-0007；证据 `doc/evidence/W2/`）；M9 设置、浅色/深色/跟随系统主题、字体/字号/自动换行、10 MB WYSIWYG 内存优化（延迟行模型）、proptest 与设置故障演练已完成（证据 `doc/evidence/M9/`）；按 2026-11-06 范围变更，打包、CI、三平台安装验收与 LICENSE 决策暂缓，M9 仍为“进行中”。
+当前实现状态：M0 静态 Slint 外壳与 M1 文档/文件层已完成本地 Windows 验收；M2 已完成（ADR-0001 窗口化编辑器、ADR-0002 块级预览）；M3 单文档编辑器、M4 编辑命令层、M5 Markdown 解析与实时预览均已完成（证据 `doc/evidence/M5/`；分栏预览面板已移除，解析模型保留）；WYSIWYG 为主要产品目标（ADR-0005）；架构为自定义富文本、禁止 WebView、目标 v0.2、每页 Wysiwyg/Source 切换（ADR-0006）。M6 源码高亮取消；M5.5 WYSIWYG 原型已完成并通过项目所有者真实微软拼音手工复核（证据 `doc/evidence/M5.5/`）；W1 WYSIWYG MVP 已完成并验收通过（每页 Wysiwyg/Source、光标附近标记显示、格式化/链接事务、只读占位、隐藏 IME 输入桥、1 MB 性能），自动化、Windows GUI 冒烟与真实微软拼音复核均通过（证据 `doc/evidence/W1/`）；M7 导航与写作辅助已完成并验收通过（含项目所有者真实微软拼音复核；2026-11-05 修复大纲跳转抖动/定位、首个标题定位、文末方向键/回车失效与标题尾部空格光标），自动化/Windows GUI 冒烟/1 MB 分析性能通过（证据 `doc/evidence/M7/`）；M8 多标签、最近文件、会话/崩溃恢复已完成（每标签独立状态、标签栏/快捷键、原子会话、恢复快照、命令行多文件；Windows 强杀恢复冒烟通过，证据 `doc/evidence/M8/`）；M8.5 UI 打磨与鼠标光标已完成并验收通过（`ui/theme.slint`/`ui/controls.slint`、统一组件状态、鼠标光标矩阵、标签拖拽重排、800×600/150%/200% 截图与 1 MB 性能记录；证据 `doc/evidence/M8.5/`）；W2 Wysiwyg 软换行实现完成、2026-11-07 修复 IME 行抖动与字体度量近似（CJK/emoji/space 实测）、新增非等宽字体警告、修复英文行插入/删除中文的行抖动并移除 M5 分栏预览面板、待真实微软拼音续行复核（按视口宽度软换行、光标/选区/IME/大纲字节精确、宽度变化保持视口锚点、关闭后单行横向滚动；ADR-0007；证据 `doc/evidence/W2/`）；M9 设置、浅色/深色/跟随系统主题、字体/字号/自动换行、10 MB WYSIWYG 内存优化（延迟行模型）、proptest 与设置故障演练已完成（证据 `doc/evidence/M9/`）；M10 文件夹侧边栏实现完成、待 Windows GUI 验收（`app::folder_tree` 懒加载树、左侧可调宽侧边栏并沿用大纲行高/缩进/展开标记、打开/刷新/关闭文件夹、展示所有可见文件、点击文件按 UTF-8 文本打开、活动文件高亮并自动展开祖先目录、关闭后 **Reopen** 恢复上次文件夹、会话恢复根路径/可见性；证据 `doc/evidence/M10/`）；按 2026-11-06 范围变更，打包、CI、三平台安装验收与 LICENSE 决策暂缓，M9 仍为“进行中”。
 CI 门禁**已暂缓**（2026-11-02 范围变更）：开发期只在本机运行质量门禁；2026-11-06 起 M9 打包/CI 也暂缓，三平台验证随发布收尾项重新评估并补齐。
 文档默认中文；`README.md` 为中文默认入口，`README.en.md` 为英文参考。
 
@@ -166,6 +166,7 @@ SessionDocumentDto    会话文件 DTO
 | 换行归一化/BOM | `src/app/file_service.rs` |
 | 脏状态/revision | `src/core/document.rs::Document` |
 | 原子保存流程 | `src/app/file_service.rs` |
+| 文件夹扫描/排序/展开 | `src/app/folder_tree.rs` |
 | 平台替换差异 | `src/app/platform/fs.rs` |
 | 未来 Markdown 解析 | `src/core/markdown/`（按路标） |
 | 未来搜索匹配 | `src/core/search/`（按路标） |

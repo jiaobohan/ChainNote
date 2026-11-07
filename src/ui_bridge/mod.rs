@@ -10,14 +10,15 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use slint::{
-    CloseRequestResponse, ComponentHandle, LogicalPosition, LogicalSize, ModelRc, SharedString,
-    Timer, VecModel,
+    CloseRequestResponse, ComponentHandle, LogicalPosition, LogicalSize, Model, ModelRc,
+    SharedString, Timer, VecModel,
 };
 
 use chainnote::app::editor_controller::{
     ActionDecision, EditorController, PendingAction, UnsavedChoice, UnsavedResolution, ViewMode,
 };
-use chainnote::app::platform::{file_dialog, opener, shortcut};
+use chainnote::app::folder_tree::{FolderActivation, FolderRow, FolderTree};
+use chainnote::app::platform::{file_dialog, opener, paths, shortcut};
 use chainnote::app::recovery;
 use chainnote::app::session::{self, WindowBounds};
 use chainnote::app::settings::{self, Settings, ThemeChoice};
@@ -25,7 +26,9 @@ use chainnote::app::tab_manager::{CloseScope, CloseStep, TabId, TabManager, TabV
 use chainnote::core::analysis::{self, OutlineItem};
 use chainnote::core::wysiwyg::{BlockStyle, FontMetrics, InlineStyle};
 
-use crate::{AppWindow, EditorFontMetrics, OutlineEntry, RecoveryEntry, TabEntry, Theme};
+use crate::{
+    AppWindow, EditorFontMetrics, FolderEntry, OutlineEntry, RecoveryEntry, TabEntry, Theme,
+};
 
 mod wysiwyg;
 
@@ -46,6 +49,13 @@ pub(crate) struct Shared {
     outline: Rc<RefCell<Vec<OutlineItem>>>,
     outline_collapsed: Rc<RefCell<HashSet<usize>>>,
     outline_model: Rc<VecModel<OutlineEntry>>,
+    folder: Rc<RefCell<FolderTree>>,
+    /// Root of the last closed folder, used by the Reopen toolbar action.
+    last_folder: Rc<RefCell<Option<PathBuf>>>,
+    folder_model: Rc<VecModel<FolderEntry>>,
+    /// Last active file key used to avoid rebuilding the folder model on every
+    /// cursor-only status refresh.
+    folder_active_key: Rc<RefCell<Option<PathBuf>>>,
     meta_generation: Rc<Cell<u64>>,
     meta_key: Rc<Cell<Option<(u64, u64)>>>,
     top_scroll_generation: Rc<Cell<u64>>,
@@ -71,7 +81,12 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    fn new(tabs: TabManager, settings: Settings) -> Self {
+    fn new(
+        tabs: TabManager,
+        settings: Settings,
+        folder: FolderTree,
+        last_folder: Option<PathBuf>,
+    ) -> Self {
         Self {
             tabs: Rc::new(RefCell::new(tabs)),
             wysiwyg: Rc::new(RefCell::new(wysiwyg::WysiwygState::new())),
@@ -83,6 +98,10 @@ impl Shared {
             outline: Rc::new(RefCell::new(Vec::new())),
             outline_collapsed: Rc::new(RefCell::new(HashSet::new())),
             outline_model: Rc::new(VecModel::<OutlineEntry>::default()),
+            folder: Rc::new(RefCell::new(folder)),
+            last_folder: Rc::new(RefCell::new(last_folder)),
+            folder_model: Rc::new(VecModel::<FolderEntry>::default()),
+            folder_active_key: Rc::new(RefCell::new(None)),
             meta_generation: Rc::new(Cell::new(0)),
             meta_key: Rc::new(Cell::new(None)),
             top_scroll_generation: Rc::new(Cell::new(0)),
@@ -126,23 +145,50 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     } else {
         Ok(None)
     };
-    let (mut manager, window, session_warnings) = if initial_paths.is_empty() {
+    let (
+        mut manager,
+        window,
+        session_warnings,
+        workspace_folder,
+        folder_sidebar_visible,
+        last_workspace_folder,
+    ) = if initial_paths.is_empty() {
         match loaded_session {
             Ok(Some(dto)) => {
                 let restored = session::restore(&dto);
-                (restored.manager, restored.window, restored.warnings)
+                let session::RestoredSession {
+                    manager,
+                    window,
+                    warnings,
+                    workspace_folder,
+                    folder_sidebar_visible,
+                    last_workspace_folder,
+                } = restored;
+                (
+                    manager,
+                    window,
+                    warnings,
+                    workspace_folder,
+                    folder_sidebar_visible,
+                    last_workspace_folder,
+                )
             }
-            Ok(None) => (TabManager::new(), None, Vec::new()),
+            Ok(None) => (TabManager::new(), None, Vec::new(), None, false, None),
             Err(error) => (
                 TabManager::new(),
                 None,
                 vec![format!("无法读取上次会话，已从空文档启动：{error}")],
+                None,
+                false,
+                None,
             ),
         }
     } else {
         let mut manager = TabManager::new();
+        let mut last_folder = None;
         if let Ok(Some(dto)) = &loaded_session {
             manager.set_recent_files(session::recent_files_from(dto));
+            last_folder = dto.last_workspace_folder.as_deref().map(PathBuf::from);
         }
         let report = manager.open_paths(&initial_paths);
         let mut warnings = report
@@ -153,10 +199,33 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
         if report.opened.is_empty() && !initial_paths.is_empty() {
             warnings.push("命令行文件都不可用，已从空文档启动。".to_owned());
         }
-        (manager, None, warnings)
+        (manager, None, warnings, None, false, last_folder)
     };
     let mut warnings = settings_warnings;
     warnings.extend(session_warnings);
+
+    let mut folder = FolderTree::default();
+    let mut folder_restore_warning = None;
+    if let Some(path) = workspace_folder
+        && let Err(error) = folder.open(&path)
+    {
+        folder_restore_warning = Some(format!(
+            "无法恢复文件夹侧边栏（{}）：{error}",
+            path.display()
+        ));
+    }
+    if let Some(path) = manager.active().path() {
+        folder.reveal(path);
+    }
+    let last_folder = folder
+        .root()
+        .map(Path::to_path_buf)
+        .or(last_workspace_folder);
+    let folder_open = folder.is_open();
+    warnings.extend(folder.take_warnings());
+    if let Some(warning) = folder_restore_warning {
+        warnings.push(warning);
+    }
     manager.set_recent_limit(profile.recent.max);
     let missing_recent = manager.remove_missing_recent();
     if !missing_recent.is_empty() {
@@ -165,13 +234,15 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
             missing_recent.len()
         ));
     }
-    let shared = Shared::new(manager, profile);
+    let shared = Shared::new(manager, profile, folder, last_folder);
     if let Some(window) = window {
         apply_window_bounds(&ui, window);
     }
 
     ui.set_wysiwyg_rows(ModelRc::new(shared.wysiwyg.borrow().rows_model.clone()));
     ui.set_outline_items(ModelRc::new(shared.outline_model.clone()));
+    ui.set_folder_items(ModelRc::new(shared.folder_model.clone()));
+    ui.set_folder_sidebar_visible(folder_open && folder_sidebar_visible);
     ui.set_tab_items(ModelRc::new(shared.tab_model.clone()));
     ui.set_recent_files(ModelRc::new(shared.recent_model.clone()));
     ui.set_recovery_items(ModelRc::new(shared.recovery_model.clone()));
@@ -218,6 +289,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     }
     refresh_tabs(&ui, &shared);
     refresh_recent(&ui, &shared);
+    refresh_folder(&ui, &shared);
     load_active_tab(&ui, &shared);
     show_recovery_if_needed(&ui, &shared);
 
@@ -241,6 +313,56 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 request_action(&ui, &shared, PendingAction::Open);
+            }
+        }
+    });
+
+    ui.on_open_folder_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                choose_workspace_folder(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_reopen_folder_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                reopen_workspace_folder(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_row_clicked({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |index| {
+            if let Some(ui) = weak.upgrade() {
+                activate_folder_row(&ui, &shared, index);
+            }
+        }
+    });
+
+    ui.on_folder_refresh_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                refresh_workspace_folder(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_close_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                close_workspace_folder(&ui, &shared);
             }
         }
     });
@@ -282,6 +404,17 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             if let Some(ui) = weak.upgrade() {
                 select_tab(&ui, &shared, index);
             }
+        }
+    });
+
+    ui.on_tabs_viewport_changed({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            keep_active_tab_visible(&ui, shared.tabs.borrow().active_index());
         }
     });
 
@@ -702,6 +835,14 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                     }
                     "o" => {
                         request_action(&ui, &shared, PendingAction::Open);
+                        true
+                    }
+                    "k" if shift => {
+                        choose_workspace_folder(&ui, &shared);
+                        true
+                    }
+                    "b" if shift => {
+                        toggle_folder_sidebar(&ui, &shared);
                         true
                     }
                     "s" if shift => {
@@ -1492,7 +1633,18 @@ fn format_font_size(value: f32) -> String {
 fn save_session(ui: &AppWindow, shared: &Shared) {
     capture_view(ui, shared);
     let bounds = current_window_bounds(ui);
-    let dto = session::to_dto(&shared.tabs.borrow(), bounds);
+    let workspace_folder = shared.folder.borrow().root().map(Path::to_path_buf);
+    let mut dto = session::to_dto_with_workspace(
+        &shared.tabs.borrow(),
+        bounds,
+        workspace_folder.as_deref(),
+        ui.get_folder_sidebar_visible(),
+    );
+    dto.last_workspace_folder = shared
+        .last_folder
+        .borrow()
+        .as_deref()
+        .and_then(session::storage_string);
     let _ = session::save(&dto);
 }
 
@@ -1597,6 +1749,7 @@ fn load_active_tab(ui: &AppWindow, shared: &Shared) {
     };
     ui.set_source_mode(mode == ViewMode::Source);
     ui.set_outline_visible(view.outline_visible);
+    refresh_folder_active(shared);
     load_window(ui, shared, ScrollTarget::Top);
     let weak = ui.as_weak();
     let source_scroll = view.editor_scroll;
@@ -1736,6 +1889,7 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
     }
     ui.invoke_focus_editor();
     refresh_ui_status(ui, shared);
+    refresh_folder_active(shared);
     refresh_recent(ui, shared);
     if result.is_err() {
         return;
@@ -2361,18 +2515,44 @@ fn refresh_tabs(ui: &AppWindow, shared: &Shared) {
 }
 
 fn keep_active_tab_visible(ui: &AppWindow, active: usize) {
-    let tab_width = ui.get_tab_width().max(1.0);
-    let tab_pitch = ui.get_tab_pitch().max(tab_width);
-    let viewport = ui.get_tabs_visible_width().max(1.0);
+    let Some(scroll_x) = tab_scroll_target(
+        active,
+        ui.get_tab_width(),
+        ui.get_tab_pitch(),
+        ui.get_tabs_visible_width(),
+        ui.get_tabs_scroll_x(),
+    ) else {
+        return;
+    };
+    ui.set_tabs_scroll_x(scroll_x);
+}
+
+/// Scroll offset that brings `active` into the tab viewport.
+///
+/// Returns `None` before the first layout pass: a zero/tiny viewport must not
+/// be treated as 1 px, otherwise the initial multi-tab strip scrolls right and
+/// hides the first active tab. `tabs-viewport-changed` retries after layout.
+fn tab_scroll_target(
+    active: usize,
+    tab_width: f32,
+    tab_pitch: f32,
+    viewport: f32,
+    current_scroll_x: f32,
+) -> Option<f32> {
+    if !viewport.is_finite() || viewport <= 1.0 {
+        return None;
+    }
+    let tab_width = tab_width.max(1.0);
+    let tab_pitch = tab_pitch.max(tab_width);
     let left = active as f32 * tab_pitch;
     let right = left + tab_width;
-    let mut offset = (-ui.get_tabs_scroll_x()).max(0.0);
+    let mut offset = (-current_scroll_x).max(0.0);
     if left < offset {
         offset = left;
     } else if right > offset + viewport {
         offset = right - viewport;
     }
-    ui.set_tabs_scroll_x(-offset.max(0.0));
+    Some(-offset.max(0.0))
 }
 
 fn refresh_recent(ui: &AppWindow, shared: &Shared) {
@@ -2385,6 +2565,289 @@ fn refresh_recent(ui: &AppWindow, shared: &Shared) {
         .collect();
     shared.recent_model.set_vec(entries);
     ui.set_recent_index(-1);
+}
+
+fn choose_workspace_folder(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    match file_dialog::open_folder() {
+        Ok(Some(path)) => open_workspace_folder(ui, shared, &path),
+        Ok(None) => ui.invoke_focus_editor(),
+        Err(error) => {
+            shared
+                .tabs
+                .borrow_mut()
+                .active_mut()
+                .set_error(error.to_string());
+            refresh_ui_status(ui, shared);
+            ui.invoke_focus_editor();
+        }
+    }
+}
+
+fn open_workspace_folder(ui: &AppWindow, shared: &Shared, path: &Path) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let result = shared.folder.borrow_mut().open(path);
+    match result {
+        Ok(()) => {
+            // Opening an explicit folder always reveals the sidebar; a
+            // restored workspace keeps the visibility saved in the session.
+            *shared.last_folder.borrow_mut() = shared.folder.borrow().root().map(Path::to_path_buf);
+            reveal_active_file(shared);
+            ui.set_folder_sidebar_visible(true);
+            refresh_folder(ui, shared);
+            show_folder_warnings(ui, shared);
+        }
+        Err(error) => {
+            shared
+                .tabs
+                .borrow_mut()
+                .active_mut()
+                .set_error(format!("无法打开文件夹：{error}"));
+            refresh_ui_status(ui, shared);
+        }
+    }
+    ui.invoke_focus_editor();
+}
+
+fn refresh_workspace_folder(ui: &AppWindow, shared: &Shared) {
+    let result = shared.folder.borrow_mut().refresh();
+    match result {
+        Ok(()) => {
+            refresh_folder(ui, shared);
+            show_folder_warnings(ui, shared);
+        }
+        Err(error) => {
+            shared
+                .tabs
+                .borrow_mut()
+                .active_mut()
+                .set_error(format!("无法刷新文件夹：{error}"));
+            refresh_ui_status(ui, shared);
+        }
+    }
+    ui.invoke_focus_editor();
+}
+
+fn close_workspace_folder(ui: &AppWindow, shared: &Shared) {
+    // Keep the root for the Reopen action and the next session.
+    *shared.last_folder.borrow_mut() = shared.folder.borrow().root().map(Path::to_path_buf);
+    shared.folder.borrow_mut().close();
+    ui.set_folder_sidebar_visible(false);
+    refresh_folder(ui, shared);
+    ui.invoke_focus_editor();
+}
+
+fn reopen_workspace_folder(ui: &AppWindow, shared: &Shared) {
+    let path = shared.last_folder.borrow().clone();
+    let Some(path) = path else {
+        return;
+    };
+    open_workspace_folder(ui, shared, &path);
+}
+
+fn toggle_folder_sidebar(ui: &AppWindow, shared: &Shared) {
+    if !shared.folder.borrow().is_open() {
+        return;
+    }
+    ui.set_folder_sidebar_visible(!ui.get_folder_sidebar_visible());
+    ui.invoke_focus_editor();
+}
+
+fn activate_folder_row(ui: &AppWindow, shared: &Shared, index: i32) {
+    let Ok(index) = usize::try_from(index) else {
+        return;
+    };
+    let result = shared.folder.borrow_mut().activate(index);
+    match result {
+        Ok(Some(FolderActivation::Expanded | FolderActivation::Collapsed)) => {
+            refresh_folder(ui, shared);
+            show_folder_warnings(ui, shared);
+            ui.invoke_focus_editor();
+        }
+        Ok(Some(FolderActivation::File(path))) => open_folder_file(ui, shared, &path),
+        Ok(None) => {}
+        Err(error) => {
+            shared
+                .tabs
+                .borrow_mut()
+                .active_mut()
+                .set_error(format!("无法展开文件夹：{error}"));
+            refresh_ui_status(ui, shared);
+            ui.invoke_focus_editor();
+        }
+    }
+}
+
+fn open_folder_file(ui: &AppWindow, shared: &Shared, path: &Path) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let already_active = shared
+        .tabs
+        .borrow()
+        .active()
+        .path()
+        .is_some_and(|active| paths::path_key(active) == paths::path_key(path));
+    if already_active {
+        ui.invoke_focus_editor();
+        return;
+    }
+    capture_view(ui, shared);
+    let result = shared.tabs.borrow_mut().open_in_new_tab(path);
+    match result {
+        Ok(_) => {
+            reset_search_ui(ui, shared);
+            ui.set_notice_suppressed(false);
+            load_active_tab(ui, shared);
+            refresh_recent(ui, shared);
+            ui.invoke_focus_editor();
+        }
+        Err(error) => {
+            shared
+                .tabs
+                .borrow_mut()
+                .active_mut()
+                .set_error(format!("无法打开 {}：{error}", path.display()));
+            refresh_ui_status(ui, shared);
+            ui.invoke_focus_editor();
+        }
+    }
+}
+
+fn reveal_active_file(shared: &Shared) {
+    let active_path = shared.tabs.borrow().active().path().map(Path::to_path_buf);
+    if let Some(path) = active_path {
+        shared.folder.borrow_mut().reveal(&path);
+    }
+}
+
+fn show_folder_warnings(ui: &AppWindow, shared: &Shared) {
+    let warnings = shared.folder.borrow_mut().take_warnings();
+    if warnings.is_empty() {
+        return;
+    }
+    shared
+        .tabs
+        .borrow_mut()
+        .active_mut()
+        .set_error(warnings.join("；"));
+    refresh_ui_status(ui, shared);
+}
+
+/// Rebuild the Slint folder rows from the app-level tree. The active file is
+/// compared by platform path identity so casing/separator differences do not
+/// hide the highlight.
+fn refresh_folder(ui: &AppWindow, shared: &Shared) {
+    let active_path = shared.tabs.borrow().active().path().map(Path::to_path_buf);
+    let active_key = active_path.as_deref().map(paths::path_key);
+    let (entries, root_name, root_path, open) = {
+        let folder = shared.folder.borrow();
+        (
+            build_folder_entries(&folder, active_path.as_deref(), active_key.as_ref()),
+            folder.root_name().to_owned(),
+            folder
+                .root()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
+            folder.is_open(),
+        )
+    };
+    *shared.folder_active_key.borrow_mut() = active_key;
+    shared.folder_model.set_vec(entries);
+    let last_folder = shared.last_folder.borrow().clone();
+    ui.set_folder_visible(open);
+    ui.set_folder_root_name(root_name.into());
+    ui.set_folder_root_path(root_path.into());
+    ui.set_folder_can_reopen(!open && last_folder.is_some());
+    ui.set_folder_last_path(
+        last_folder
+            .map(|path| path.display().to_string())
+            .unwrap_or_default()
+            .into(),
+    );
+    if !open {
+        ui.set_folder_sidebar_visible(false);
+    }
+}
+
+/// Build the Slint DTO rows. The active file is compared by platform path
+/// identity so casing/separator differences do not hide the highlight.
+fn build_folder_entries(
+    folder: &FolderTree,
+    active_path: Option<&Path>,
+    active_key: Option<&PathBuf>,
+) -> Vec<FolderEntry> {
+    folder
+        .rows()
+        .into_iter()
+        .map(|row| folder_entry(row, active_path, active_key))
+        .collect()
+}
+
+fn folder_entry(
+    row: FolderRow,
+    active_path: Option<&Path>,
+    active_key: Option<&PathBuf>,
+) -> FolderEntry {
+    let active = match (active_path, active_key) {
+        (Some(active_path), Some(active_key)) => {
+            !row.is_dir
+                && (row.path.as_path() == active_path
+                    || (row.path.file_name() == active_path.file_name()
+                        && paths::path_key(&row.path) == *active_key))
+        }
+        _ => false,
+    };
+    FolderEntry {
+        name: row.name.into(),
+        path: row.path.to_string_lossy().into_owned().into(),
+        depth: i32::try_from(row.depth).unwrap_or(i32::MAX),
+        is_dir: row.is_dir,
+        expanded: row.expanded,
+        active,
+    }
+}
+
+/// Refresh only when the active tab's file identity changed. `load_active_tab`
+/// runs on tab switches; update just the `active` flags so the tree's scroll
+/// position is not reset by a full model rebuild.
+fn refresh_folder_active(shared: &Shared) {
+    let active_path = shared.tabs.borrow().active().path().map(Path::to_path_buf);
+    let active_key = active_path.as_deref().map(paths::path_key);
+    if *shared.folder_active_key.borrow() == active_key {
+        return;
+    }
+    if !shared.folder.borrow().is_open() {
+        *shared.folder_active_key.borrow_mut() = active_key;
+        return;
+    }
+    if let Some(path) = active_path.as_deref() {
+        // Mirror the outline's current-section behaviour: switching to a file
+        // expands its ancestor folders so the active row is visible.
+        shared.folder.borrow_mut().reveal(path);
+    }
+    let entries = {
+        let folder = shared.folder.borrow();
+        build_folder_entries(&folder, active_path.as_deref(), active_key.as_ref())
+    };
+    if shared.folder_model.row_count() == entries.len() {
+        for (index, entry) in entries.into_iter().enumerate() {
+            if shared
+                .folder_model
+                .row_data(index)
+                .is_none_or(|old| old.active != entry.active)
+            {
+                shared.folder_model.set_row_data(index, entry);
+            }
+        }
+    } else {
+        shared.folder_model.set_vec(entries);
+    }
+    *shared.folder_active_key.borrow_mut() = active_key;
 }
 
 fn request_close_tab_index(ui: &AppWindow, shared: &Shared, index: i32) {
@@ -2780,4 +3243,29 @@ fn schedule_edge_swap(ui: &AppWindow, shared: &Shared) {
             load_window(&ui, &shared, ScrollTarget::Bottom);
         }
     });
+}
+
+#[cfg(test)]
+mod tab_strip_tests {
+    use super::tab_scroll_target;
+
+    #[test]
+    fn zero_viewport_is_ignored_before_the_first_layout() {
+        assert_eq!(tab_scroll_target(0, 154.0, 156.0, 0.0, 0.0), None);
+        assert_eq!(tab_scroll_target(0, 154.0, 156.0, 1.0, -153.0), None);
+    }
+
+    #[test]
+    fn first_tab_resets_a_stale_initial_scroll() {
+        assert_eq!(tab_scroll_target(0, 154.0, 156.0, 800.0, -153.0), Some(0.0));
+    }
+
+    #[test]
+    fn active_tab_is_scrolled_into_view() {
+        let scroll = tab_scroll_target(7, 154.0, 156.0, 600.0, 0.0).unwrap();
+        let left = 7.0 * 156.0;
+        assert!(scroll < 0.0);
+        assert!(left + 154.0 <= -scroll + 600.0 + 0.01);
+        assert!(left >= -scroll - 0.01);
+    }
 }

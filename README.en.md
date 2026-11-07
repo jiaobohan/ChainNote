@@ -41,6 +41,14 @@ Current implementation status:
   proptest invariants and settings fault drills. Evidence: `doc/evidence/M9/`.
   Packaging, CI and three-platform release acceptance are deferred per the
   2026-11-06 scope change.
+- **M10** folder sidebar is implemented and awaits Windows GUI acceptance:
+  **Folder**/`Primary+Shift+K` opens a local folder; the left pane lazily lists
+  all visible files (not just Markdown/TXT) using the outline's row height,
+  disclosure column, indentation and `+`/`−` markers. Clicking a file opens it as
+  UTF-8 text or activates its tab; the active file is highlighted and its ancestor
+  folders are revealed. Closing the folder keeps the last root behind a one-click
+  **Reopen** toolbar button, including after a restart, and the root/visibility are
+  restored with the session. Evidence: `doc/evidence/M10/`.
 - **M6** source highlighting is cancelled.
 - Cross-platform CI gating is temporarily deferred (scope change 2026-11-02). Run the
   quality gates locally during development; packaging/CI and three-platform build/test

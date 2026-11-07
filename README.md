@@ -36,6 +36,12 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   标签栏与快捷键、最近文件、会话原子保存/恢复、崩溃快照/启动恢复/丢弃/7 天清理、
   命令行多文件打开；Windows 冒烟含强杀恢复且原文件未被自动覆盖。证据见
   `doc/evidence/M8/`。
+- **M10 文件夹侧边栏（实现完成，待 Windows GUI 验收）**：`Folder`/`Primary+Shift+K`
+  打开本地文件夹，左侧懒加载树浏览目录与所有可见文件（不限扩展名）；点击目录
+  展开/折叠，点击文件在新标签打开或激活已有标签，活动文件高亮；关闭文件夹后
+  工具栏 **Reopen** 可一键恢复上次目录，重启后仍可用；支持刷新、拖动调宽、
+  `Primary+Shift+B` 显示/隐藏，以及会话恢复根路径和侧边栏可见性。证据见
+  `doc/evidence/M10/`，手工脚本见 `doc/milestones/M10-folder-sidebar.md`。
 - **M6 源码语法高亮**：已取消，保留 G5 验证记录。
 - **W2 Wysiwyg 软换行（实现完成，待真实 IME 复核）**：按编辑区宽度软换行，
   光标/选区/IME/大纲仍按源字节定位；关闭自动换行恢复单行横向滚动；证据见
@@ -109,10 +115,11 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 
 启动后显示 `Untitled — ChainNote` 和单文档编辑器：
 
-- 工具栏：New / Open / Save / Save As / Undo / Redo / Find / Replace，
+- 工具栏：New / Open / Folder / Save / Save As / Undo / Redo / Find / Replace，
   Wysiwyg/Source 切换，B/I/S/行内代码/链接，设置，以及 M7 的大纲和块级格式
   （H1–H6、无序/有序/任务列表、引用、代码围栏）
 - `Primary` 快捷键：`N` 新建、`O` 打开、`Shift+O` 显示/隐藏大纲、
+  `Shift+K` 打开文件夹、`Shift+B` 显示/隐藏文件夹侧边栏、
   `S` 保存、`Shift+S` 另存为、`W` 关闭、`Q` 退出、
   `Shift+E` 切换 `Wysiwyg`/`Source`、`,` 打开设置
 - Wysiwyg 默认视图：光标附近显示 Markdown 标记，其余隐藏；Setext 标题的 `=`/`-` 下划线在标题行选中/光标所在时显示；
@@ -132,7 +139,11 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
   `Primary+Shift+7` 有序列表、`Primary+Shift+T` 任务列表、
   `Primary+Shift+9` 引用、``Primary+Shift+` `` 代码围栏；
   `Tab`/`Shift+Tab` 缩进/反缩进
-- 右侧大纲可折叠、可拖动宽度，并支持按标题层级折叠；左侧为后续项目结构预留；
+- 左侧文件夹侧边栏可打开/关闭/刷新/拖动调宽，目录懒加载并沿用大纲的行高/缩进/展开标记；
+  展示文件夹下所有可见文件；点击文件按 UTF-8 文本打开；活动文件高亮，切换标签时
+  自动展开其祖先目录；关闭后可用 **Reopen** 恢复上次文件夹；根目录和可见性随会话
+  恢复；未打开文件夹时编辑区占满窗口
+- 右侧大纲可折叠、可拖动宽度，并支持按标题层级折叠；
   点击标题跳转，光标移动时高亮当前章节
 - Source 模式为窗口化原生编辑器；大文档会显示“窗口化编辑”提示，并提供
   “上一窗/下一窗”按钮
@@ -173,6 +184,8 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 非等宽字体会显示可关闭警告，Wysiwyg 仍按等宽近似；粗体/斜体与任意 ZWJ 变体仍是近似；
 无斜体字形的 CJK 仅用色调区分，不是真正倾斜（真正倾斜列为 roadmap P6，未排期）；
 行内图片仍显示原始 Markdown，独立图片仍是只读占位，本地图片显示列为 roadmap P7（未排期）；
+文件夹侧边栏没有文件监视，外部新增/删除需手动刷新；隐藏项、符号链接不列出，
+非 UTF-8/二进制文件会显示但点击后按文本打开会提示错误；非 UTF-8 根路径不写入会话；
 HTML 实体不还原；
 窗口宽度变化后会按视口顶部的源行/像素锚点恢复滚动位置，极端情况下可能有一行以内的偏差；
 复制/剪切只产生可见纯文本，不提供富文本/HTML 剪贴板；

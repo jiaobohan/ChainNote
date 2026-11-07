@@ -116,6 +116,28 @@ fn cursor_matrix_is_present() {
 }
 
 #[test]
+fn tab_strip_reserves_space_below_cards_for_the_horizontal_scrollbar() {
+    // Slint ScrollView draws its 14 px scrollbar over the bottom of the
+    // viewport. Keep the tab cards (32 px) above a dedicated band so the bar
+    // never covers tab text, close buttons or drag hit areas.
+    assert!(
+        THEME.contains("tab-strip-height: 50px,"),
+        "tab strip must reserve a scrollbar band"
+    );
+    for needle in [
+        "height: Theme.metrics.tab-strip-height - 2px;",
+        "content-height: Theme.metrics.tab-height;",
+        "height: Theme.metrics.tab-height;",
+        "cross-axis-alignment: start;",
+    ] {
+        assert!(
+            WINDOW.contains(needle),
+            "tab strip scrollbar/layout fix is missing: {needle}"
+        );
+    }
+}
+
+#[test]
 fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
     // Slint's centered text line box follows the fallback font's ascent, which
     // moved a pure-English line down when Chinese was inserted. WYSIWYG rows

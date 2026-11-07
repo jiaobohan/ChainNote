@@ -102,6 +102,12 @@ pub struct SessionDto {
     pub active_tab: usize,
     pub tabs: Vec<SessionTabDto>,
     pub recent_files: Vec<String>,
+    /// Root of the M10 folder sidebar. `None` means no workspace is open.
+    pub workspace_folder: Option<String>,
+    pub folder_sidebar_visible: bool,
+    /// Last folder, kept even after closing the workspace so the sidebar can
+    /// offer a one-click reopen after a restart.
+    pub last_workspace_folder: Option<String>,
 }
 
 impl Default for SessionDto {
@@ -112,6 +118,9 @@ impl Default for SessionDto {
             active_tab: 0,
             tabs: Vec::new(),
             recent_files: Vec::new(),
+            workspace_folder: None,
+            folder_sidebar_visible: false,
+            last_workspace_folder: None,
         }
     }
 }
@@ -133,6 +142,9 @@ pub struct RestoredSession {
     pub manager: TabManager,
     pub window: Option<WindowBounds>,
     pub warnings: Vec<String>,
+    pub workspace_folder: Option<PathBuf>,
+    pub folder_sidebar_visible: bool,
+    pub last_workspace_folder: Option<PathBuf>,
 }
 
 /// Full path of the session file.
@@ -169,8 +181,27 @@ pub fn save_to(path: &Path, dto: &SessionDto) -> Result<(), SessionError> {
     Ok(())
 }
 
+/// Convert a path to the UTF-8 representation used by session DTOs.
+pub fn storage_string(path: &Path) -> Option<String> {
+    paths::storage_path(path).to_str().map(str::to_owned)
+}
+
 /// Build a DTO snapshot from the current manager and window geometry.
+///
+/// The folder sidebar is not part of the tab manager, so the UI bridge uses
+/// [`to_dto_with_workspace`] to include it. This wrapper keeps the existing
+/// headless API and tests focused on tabs.
 pub fn to_dto(manager: &TabManager, window: WindowBounds) -> SessionDto {
+    to_dto_with_workspace(manager, window, None, false)
+}
+
+/// Build a DTO including the optional workspace folder.
+pub fn to_dto_with_workspace(
+    manager: &TabManager,
+    window: WindowBounds,
+    workspace_folder: Option<&Path>,
+    folder_sidebar_visible: bool,
+) -> SessionDto {
     let tabs: Vec<SessionTabDto> = manager
         .tabs()
         .iter()
@@ -178,10 +209,7 @@ pub fn to_dto(manager: &TabManager, window: WindowBounds) -> SessionDto {
             let controller = tab.controller();
             let view = tab.view();
             SessionTabDto {
-                path: controller
-                    .path()
-                    .map(paths::storage_path)
-                    .and_then(|path| path.to_str().map(str::to_owned)),
+                path: controller.path().and_then(storage_string),
                 cursor: controller.cursor(),
                 anchor: controller.anchor(),
                 editor_scroll: view.editor_scroll,
@@ -198,15 +226,18 @@ pub fn to_dto(manager: &TabManager, window: WindowBounds) -> SessionDto {
     let recent_files: Vec<String> = manager
         .recent_files()
         .iter()
-        .map(|path| paths::storage_path(path))
-        .filter_map(|path| path.to_str().map(str::to_owned))
+        .filter_map(|path| storage_string(path))
         .collect();
+    let workspace_folder = workspace_folder.and_then(storage_string);
     SessionDto {
         version: SESSION_VERSION,
         window: window.sanitized(),
         active_tab: manager.active_index(),
         tabs,
         recent_files,
+        last_workspace_folder: workspace_folder.clone(),
+        workspace_folder,
+        folder_sidebar_visible,
     }
 }
 
@@ -253,10 +284,15 @@ pub fn restore(dto: &SessionDto) -> RestoredSession {
             .map(PathBuf::from),
     );
     let manager = TabManager::from_restored(tabs, dto.active_tab, recent_files);
+    let workspace_folder = non_empty_path(dto.workspace_folder.as_deref());
+    let last_workspace_folder = non_empty_path(dto.last_workspace_folder.as_deref());
     RestoredSession {
         manager,
         window: Some(dto.window.sanitized()),
         warnings,
+        workspace_folder,
+        folder_sidebar_visible: dto.folder_sidebar_visible,
+        last_workspace_folder,
     }
 }
 
@@ -268,6 +304,13 @@ pub fn recent_files_from(dto: &SessionDto) -> RecentFiles {
             .filter(|value| !value.is_empty())
             .map(PathBuf::from),
     )
+}
+
+fn non_empty_path(value: Option<&str>) -> Option<PathBuf> {
+    value
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
 }
 
 fn parse_view_mode(value: &str) -> ViewMode {

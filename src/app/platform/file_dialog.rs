@@ -30,6 +30,12 @@ pub fn open_file() -> Result<Option<PathBuf>, DialogError> {
         .pick_file())
 }
 
+/// Ask the user for a folder to open as the workspace sidebar root.
+/// `None` means the dialog was cancelled.
+pub fn open_folder() -> Result<Option<PathBuf>, DialogError> {
+    Ok(FileDialog::new().set_title("Open folder").pick_folder())
+}
+
 /// Ask the user for a save path. `None` means the dialog was cancelled.
 pub fn save_file(default_name: &str) -> Result<Option<PathBuf>, DialogError> {
     Ok(FileDialog::new()

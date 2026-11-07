@@ -24,6 +24,7 @@
 | `source-mode-notice.png` | Source 模式窗口化提示、1 MB 文档 |
 | `outline-open.png` | 大纲打开后的右侧面板、当前项高亮 |
 | `tab-reordered.png` | 标签拖拽重排后的顺序与 tooltip |
+| `tab-scrollbar-fixed.png` | 10 个标签时滚动条位于卡片下方，首个活动标签可见 |
 | `cursor-matrix.txt` | 光标探针原始结果与平台映射说明 |
 | `cursor-tour.gif` | 光标矩阵动画：I-beam、按钮/禁用箭头、标签/关闭 pointer、链接 pointer、分隔条 resize、标签按压/拖拽 Grab/Grabbing |
 | `perf-wysiwyg-before.txt` / `perf-wysiwyg.txt` / `perf-wysiwyg-final.txt` | 同一台机器上 M8 与 M8.5 的 1 MB WYSIWYG 重建基准（含最终 2 次） |
@@ -31,12 +32,16 @@
 
 ## 2. 自动化证据
 
-- `tests/m8_5_ui_theme.rs`（4 项）：
+- `tests/m8_5_ui_theme.rs`（6 项）：
   - `theme_is_the_only_place_with_literal_colors`：`theme.slint` 之外没有十六进制颜色；
   - `theme_exposes_the_m8_5_semantic_tokens`：颜色/字体/行高 token 集中存在；
   - `components_do_not_hardcode_font_sizes_or_families`：组件只使用 `Theme.font.*`；
   - `cursor_matrix_is_present`：`Text`/`pointer`/`grab`/`grabbing`/`col-resize`/`default`
-    出现在 UI 源码，禁用态不使用 `NotAllowed`。
+    出现在 UI 源码，禁用态不使用 `NotAllowed`；
+  - `tab_strip_reserves_space_below_cards_for_the_horizontal_scrollbar`：标签条高度与
+    滚动条独立带；
+  - `wysiwyg_rows_top_align_text_for_fallback_baseline_stability`：WYSIWYG 行文本顶部
+    对齐，避免 fallback 基线抖动。
 - `tests/m8_tab_manager.rs` 新增 `move_tab_reorders_tabs_and_preserves_active_document`：
   拖拽重排保持活动文档身份、光标/历史不串扰；越界与 no-op 返回 false。
 - 既有 129 项 lib、26 项编辑命令、24 项文件服务、14 项 M7、18 项 M8 标签、8 项会话、
@@ -174,3 +179,23 @@ $env:SLINT_SCALE_FACTOR = "1.5"   # 或 "2.0"
 
 截图使用 `PrintWindow` 捕获完整窗口；光标探针使用 Win32 `GetCursorInfo` 对比
 `LoadCursor` 标准句柄。探针脚本为临时验收工具，不进入产品代码。
+
+## 11. 2026-11-08 标签横向滚动条修复
+
+问题：标签较多时，Slint `ScrollView` 的 14 px 横向滚动条绘制在 32 px 标签卡片
+底部，覆盖标签文字下缘、关闭按钮和拖拽命中区；点击标签下半部可能变成拖滚动条。
+
+修复：标签条高度从 40 px 调整为 50 px；`tabs-view` 占 48 px，内容仍为 32 px，
+滚动条落在标签卡片下方的独立带内；`HorizontalLayout` 使用
+`cross-axis-alignment: start`，让标签、新建按钮和最近文件控件顶部对齐。
+
+另修复首次布局前 `tabs-visible-width == 0` 被当作 1 px、导致首个活动标签被
+横向滚出视口的问题：初次最小值时不滚动，`tabs-visible-width` 变化后按活动索引
+重新定位。
+
+证据：`tab-scrollbar-fixed.png`（10 个标签、1200×800、debug，临时 APPDATA；
+活动首标签可见，滚动条与标签卡片分离）。自动化：
+`tests/m8_5_ui_theme.rs::tab_strip_reserves_space_below_cards_for_the_horizontal_scrollbar`
+检查主题高度与布局约束；`src/ui_bridge/mod.rs` 的 3 项 `tab_strip_tests` 覆盖
+零视口忽略、首次布局后清除陈旧滚动量和活动标签滚动定位。真实点击/拖拽复核
+待项目所有者用最新 release 构建确认；修复前证据见 `../M8/tab-overflow.png`。
