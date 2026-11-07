@@ -21,7 +21,7 @@ use chainnote::core::wysiwyg::{
     WysiwygLayout,
 };
 
-use crate::{AppWindow, RichRow, RichSpan};
+use crate::{AppWindow, RichRow, RichSpan, RichStrike};
 
 use super::Shared;
 
@@ -1093,6 +1093,36 @@ pub(crate) fn handle_row_pointer(
     ui.invoke_focus_hidden();
 }
 
+/// Toggle the task checkbox of the visual row clicked in the UI.
+///
+/// Only the first visual line of a task row owns the checkbox. The handler
+/// preserves the document caret and funnels the marker edit through the
+/// controller so it shares history and the Wysiwyg readonly guard.
+pub(crate) fn toggle_task_at_visual(ui: &AppWindow, shared: &Shared, visual: i32) {
+    let visual = visual.max(0) as usize;
+    let offset = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        let Some((row, line)) = layout.row_for_visual(visual) else {
+            return;
+        };
+        if line != 0 {
+            return;
+        }
+        layout.rows[row].source_start
+    };
+    let changed = shared.tabs.borrow_mut().toggle_task_at(offset);
+    if changed {
+        super::after_edit(ui, shared);
+    } else {
+        sync_caret(ui, shared);
+        super::refresh_ui_status(ui, shared);
+    }
+    ui.invoke_focus_hidden();
+}
+
 /// Dragging extends the selection from the existing anchor.
 pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32, y: f32) {
     let row = row.max(0) as usize;
@@ -1389,6 +1419,42 @@ fn finish_selection(ui: &AppWindow, shared: &Shared) {
     super::refresh_ui_status(ui, shared);
 }
 
+/// Whether the source range touches a WYSIWYG code-block row.
+fn layout_touches_code_block(layout: &WysiwygLayout, selection: &Range<usize>) -> bool {
+    if selection.is_empty() {
+        return layout
+            .caret_position(selection.start)
+            .is_some_and(|position| layout.rows[position.row].kind == RowKind::CodeBlock);
+    }
+    let first = layout.row_for_offset(selection.start);
+    let last = layout.row_for_offset(selection.end.saturating_sub(1));
+    layout.rows[first..=last]
+        .iter()
+        .any(|row| row.kind == RowKind::CodeBlock)
+}
+
+/// Whether the source offset is on a WYSIWYG code-block row.
+fn offset_is_code_block(shared: &Shared, offset: usize) -> bool {
+    let state = shared.wysiwyg.borrow();
+    let Some(layout) = state.layout.as_ref() else {
+        return false;
+    };
+    layout_touches_code_block(layout, &(offset..offset))
+}
+
+/// Whether any row touched by the current selection is a code block.
+///
+/// Block-level list/quote commands must not rewrite fenced or indented code
+/// content in Wysiwyg mode.
+pub(crate) fn selection_touches_code_block(shared: &Shared) -> bool {
+    let selection = shared.tabs.borrow().selection();
+    let state = shared.wysiwyg.borrow();
+    let Some(layout) = state.layout.as_ref() else {
+        return false;
+    };
+    layout_touches_code_block(layout, &selection)
+}
+
 fn delete_backward(ui: &AppWindow, shared: &Shared) {
     let range = {
         let controller = shared.tabs.borrow();
@@ -1396,6 +1462,7 @@ fn delete_backward(ui: &AppWindow, shared: &Shared) {
         let selection = controller.selection();
         let cursor = controller.cursor();
         if selection.is_empty()
+            && !offset_is_code_block(shared, cursor)
             && let Some(range) = wysiwyg::list_prefix_removal(source, cursor)
         {
             range
@@ -1456,21 +1523,66 @@ fn insert_text(ui: &AppWindow, shared: &Shared, text: &str) {
 }
 
 fn insert_newline(ui: &AppWindow, shared: &Shared) {
-    let (range, inserted) = {
+    let code_context = {
+        let selection = shared.tabs.borrow().selection();
+        if selection.is_empty() {
+            offset_is_code_block(shared, selection.start)
+        } else {
+            selection_touches_code_block(shared)
+        }
+    };
+    let (range, inserted, cursor_after, anchor_after) = {
         let controller = shared.tabs.borrow();
         let selection = controller.selection();
         let cursor = controller.cursor();
-        let range = if selection.is_empty() {
-            cursor..cursor
+        let source = controller.document().text();
+        if code_context {
+            if selection.is_empty() {
+                let inserted = "
+"
+                .to_owned();
+                let after = cursor + inserted.len();
+                (cursor..cursor, inserted, after, after)
+            } else {
+                let inserted = "
+"
+                .to_owned();
+                let after = selection.start + inserted.len();
+                (selection, inserted, after, after)
+            }
+        } else if !selection.is_empty() {
+            let inserted = wysiwyg::block_continuation(source, selection.start)
+                .unwrap_or_else(|| "\n".to_owned());
+            let after = selection.start + inserted.len();
+            (selection, inserted, after, after)
+        } else if let Some(edit) = wysiwyg::empty_list_exit(source, cursor) {
+            (
+                edit.range,
+                edit.replacement,
+                edit.cursor_after,
+                edit.anchor_after,
+            )
+        } else if let Some(edit) = wysiwyg::empty_quote_exit(source, cursor) {
+            (
+                edit.range,
+                edit.replacement,
+                edit.cursor_after,
+                edit.anchor_after,
+            )
+        } else if let Some(edit) = wysiwyg::enter_edit(source, cursor) {
+            (
+                edit.range,
+                edit.replacement,
+                edit.cursor_after,
+                edit.anchor_after,
+            )
         } else {
-            selection
-        };
-        let inserted = wysiwyg::list_continuation(controller.document().text(), range.start)
-            .unwrap_or_else(|| "\n".to_owned());
-        (range, inserted)
+            let inserted = "\n".to_owned();
+            let after = cursor + inserted.len();
+            (cursor..cursor, inserted, after, after)
+        }
     };
-    let cursor_after = range.start + inserted.len();
-    apply_range(ui, shared, range, &inserted, cursor_after, cursor_after);
+    apply_range(ui, shared, range, &inserted, cursor_after, anchor_after);
 }
 
 fn apply_range(
@@ -1518,18 +1630,22 @@ fn apply_range(
         })
     };
 
-    let changed =
-        shared
-            .tabs
-            .borrow_mut()
-            .replace_source_range(range.clone(), replacement, cursor, anchor);
-    if changed {
+    let applied = shared.tabs.borrow_mut().replace_source_range_applied(
+        range.clone(),
+        replacement,
+        cursor,
+        anchor,
+    );
+    if let Some(applied) = applied {
         shared.tabs.borrow_mut().dismiss_error();
+        // Ordered-list renumbering can expand the edit beyond this row; use
+        // the controller's actual range/replacement so the local layout path
+        // never misses a marker change. Multi-row edits fall back to rebuild.
         if !try_apply_local_edit(
             ui,
             shared,
-            &range,
-            replacement,
+            &applied.range,
+            &applied.replacement,
             &old_selection_rows,
             old_caret_row,
         ) {
@@ -1621,9 +1737,29 @@ fn try_apply_local_edit(
     true
 }
 
+/// Plain text for clipboard/search seeding from the current selection.
+///
+/// Wysiwyg selections use the painted text (Markdown syntax markers removed)
+/// while Source mode keeps the exact source bytes.
+pub(crate) fn selected_display_text(shared: &Shared) -> Option<String> {
+    let controller = shared.tabs.borrow();
+    let selection = controller.selection();
+    let source_text = controller.selected_text().map(str::to_owned);
+    if controller.view_mode() != ViewMode::Wysiwyg {
+        return source_text;
+    }
+    let state = shared.wysiwyg.borrow();
+    match state.layout.as_ref() {
+        Some(layout) => {
+            let text = layout.visible_text_for_range(controller.document().text(), &selection);
+            (!text.is_empty()).then_some(text)
+        }
+        None => source_text,
+    }
+}
+
 fn copy(ui: &AppWindow, shared: &Shared) {
-    let selected = shared.tabs.borrow().selected_text().map(str::to_owned);
-    if let Some(text) = selected
+    if let Some(text) = selected_display_text(shared)
         && let Ok(mut clipboard) = arboard::Clipboard::new()
     {
         let _ = clipboard.set_text(text);
@@ -1654,6 +1790,45 @@ fn paste(ui: &AppWindow, shared: &Shared) {
     insert_text(ui, shared, &text);
 }
 
+/// Horizontal segments of strikethrough runs on one visual line.
+///
+/// Slint's `Text` has no strikethrough property, so the UI paints a 1 px line
+/// over each run. Using the same visible-marker geometry as caret/selection
+/// keeps the line aligned when the active row reveals `~~` markers.
+fn strike_segments_for_line(
+    row: &LayoutRow,
+    line: usize,
+    visible_markers: &[Range<usize>],
+) -> Vec<RichStrike> {
+    let visual = row.visual_line(line);
+    row.spans
+        .iter()
+        .filter(|span| span.strikethrough && !span.marker)
+        .filter_map(|span| {
+            let start = span.range.start.max(visual.start);
+            let end = span.range.end.min(visual.end);
+            if start >= end {
+                return None;
+            }
+            let x1 = row.x_at_local_in_line_visible(start, line, visible_markers);
+            let x2 = row.x_at_local_in_line_visible(end, line, visible_markers);
+            (x2 > x1).then_some(RichStrike { x1, x2 })
+        })
+        .collect()
+}
+
+/// Decorative quote-bar positions for one row.
+///
+/// Bars are hidden while the literal `>` prefix is revealed on the active row,
+/// otherwise the same quote level would be painted twice.
+fn quote_bars_for_row(row: &LayoutRow, visible_markers: &[Range<usize>]) -> Vec<f32> {
+    if wysiwyg::quote_prefix_visible(row, visible_markers) {
+        Vec::new()
+    } else {
+        row.quote_bar_positions()
+    }
+}
+
 fn build_row(
     layout: &WysiwygLayout,
     index: usize,
@@ -1681,6 +1856,8 @@ fn build_row(
         .selection_segments_for_row_visible(index, selection, &visible_markers)
         .into_iter()
         .find(|segment| segment.line == line_index);
+    let strike_segments = strike_segments_for_line(row, line_index, &visible_markers);
+    let quote_bars = quote_bars_for_row(row, &visible_markers);
     let first_line = line_index == 0;
     let task = task_state(&row.text);
     let raw_prefix_visible = first_line
@@ -1696,12 +1873,14 @@ fn build_row(
         spans: ModelRc::new(VecModel::from(spans)),
         prefix_spans: ModelRc::new(VecModel::from(prefix_spans)),
         suffix_spans: ModelRc::new(VecModel::from(suffix_spans)),
+        strike_segments: ModelRc::new(VecModel::from(strike_segments)),
         kind: row.kind.label().into(),
         level: row.level as i32,
         font_size: row.font_size,
         height: row.line_height,
         indent: row.content_x,
         quote: row.quote_depth as i32,
+        quote_bars: ModelRc::new(VecModel::from(quote_bars)),
         readonly: row.readonly,
         show_badge: first_line && row.readonly && (index == 0 || !layout.rows[index - 1].readonly),
         code_block: row.kind == RowKind::CodeBlock,
@@ -1918,6 +2097,21 @@ mod tests {
     use chainnote::core::document::LineIndex;
 
     #[test]
+    fn code_block_rows_are_detected_for_prefix_command_guards() {
+        let source = "```\n1. literal\n```\n\nparagraph\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let code = source.find("literal").unwrap();
+        assert!(layout_touches_code_block(&layout, &(code..code + 1)));
+        assert!(layout_touches_code_block(&layout, &(0..0)));
+        let paragraph = source.find("paragraph").unwrap();
+        assert!(!layout_touches_code_block(
+            &layout,
+            &(paragraph..paragraph + 1)
+        ));
+        assert!(!layout_touches_code_block(&layout, &(paragraph..paragraph)));
+    }
+
+    #[test]
     fn lazy_row_model_builds_rows_on_demand_and_updates_caret() {
         let source = "# 标题\n\n正文 **粗体**\n";
         let doc = markdown::parse(source);
@@ -1962,6 +2156,39 @@ mod tests {
         assert_eq!(collapse_selection(CaretMotion::Right, &selection), Some(9));
         assert_eq!(collapse_selection(CaretMotion::Up, &selection), None);
         assert_eq!(collapse_selection(CaretMotion::Left, &(3..3)), None);
+    }
+
+    #[test]
+    fn strike_segments_cover_only_the_styled_run() {
+        let source = "~~done~~ and plain";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let row = &layout.rows[0];
+        let segments = strike_segments_for_line(row, 0, &[]);
+        assert_eq!(segments.len(), 1);
+        assert!(segments[0].x2 > segments[0].x1);
+        assert!(segments[0].x1 >= row.content_x);
+
+        let visible = wysiwyg::visible_markers_for_caret(row, 0);
+        let active_segments = strike_segments_for_line(row, 0, &visible);
+        assert_eq!(active_segments.len(), 1);
+        assert!(active_segments[0].x2 > active_segments[0].x1);
+    }
+
+    #[test]
+    fn quote_bars_follow_depth_and_hide_when_the_prefix_is_visible() {
+        let source = "> plain\n> > nested\n> > > deep\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let bars = |index: usize, caret: usize| {
+            let row = &layout.rows[index];
+            let visible = wysiwyg::visible_markers_for_caret(row, caret);
+            quote_bars_for_row(row, &visible)
+        };
+
+        let content = layout.rows[1].text.find('n').unwrap();
+        assert_eq!(bars(0, layout.rows[0].text.len()).len(), 1);
+        assert_eq!(bars(1, content).len(), 2);
+        assert_eq!(bars(2, layout.rows[2].text.find('d').unwrap()).len(), 3);
+        assert!(bars(1, 0).is_empty(), "revealed `>` must replace the bar");
     }
 
     #[test]

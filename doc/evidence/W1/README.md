@@ -20,7 +20,8 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 - 每页 `Wysiwyg`/`Source` 切换，不并排；模式切换不修改文本、光标、脏状态或历史；
 - 标题 H1–H6、段落、软/硬换行、粗体/斜体/删除线/行内代码、有序/无序/任务列表、
   引用（含嵌套）、围栏/缩进代码块、链接、分隔线；
-- 光标附近显示 Markdown 标记，其余标记隐藏；列表显示项目符号/序号，任务显示只读复选框；
+- 光标附近显示 Markdown 标记，其余标记隐藏；列表显示项目符号/序号，任务显示复选框；
+  （2026-11-08 后续增强：复选框可点击切换，复制/剪切输出可见文本，列表/引用 Enter 续写）
 - 表格、图片、原始 HTML 在 Wysiwyg 中只读占位，点击时提示切到 Source；Source 可完整编辑；
 - 光标/鼠标命中/拖拽选择/跨行选择、方向键/Home/End/PageUp/PageDown、Ctrl+A/C/X/V；
 - 微软拼音输入桥（隐藏原生 `TextInput`，当前行）；预编辑使用前缀/预编辑框/后缀布局；
@@ -47,7 +48,7 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 | [`title-caret.png`](title-caret.png) | 点击 `Markdown` 附近，光标落在字符边界而非字母内部 |
 | [`heading-click.png`](heading-click.png) | 点击标题文字内部时仍显示 `#` 前缀 |
 | [`list-enter.png`](list-enter.png) | 无序列表项末尾回车，新行保留相同缩进/项目符号 |
-| [`task-enter.png`](task-enter.png) | 任务项末尾回车，新行生成对齐的只读复选框 |
+| [`task-enter.png`](task-enter.png) | 任务项末尾回车，新行生成对齐的复选框（2026-11-08 起可点击切换） |
 | [`task-start.png`](task-start.png) | 任务行开头显示 `- [ ]` 时不同时显示复选框 |
 | [`list-backspace.png`](list-backspace.png) | 列表新行按一次 Backspace，整个标记被移除且空白行回到左边距 |
 | [`list-backspace-second.png`](list-backspace-second.png) | 再按一次 Backspace 合并空行，不再出现残留编号字符 |
@@ -64,6 +65,13 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 | [`performance.txt`](performance.txt) | 核心/GUI 重建 p95 与内存 |
 | [`ui-rebuild-trace.txt`](ui-rebuild-trace.txt) | GUI 每次编辑后的 `rebuild_ms` 原始记录 |
 | [`quality-gate.txt`](quality-gate.txt) | `scripts/check.ps1` 全部通过 |
+| [`quote-fix-active-nested.png`](quote-fix-active-nested.png) | 2026-11-08：三层引用中光标在正文，隐藏 `>`，按层级显示竖线且正文不位移 |
+| [`quote-fix-prefix-visible.png`](quote-fix-prefix-visible.png) | 2026-11-08：同一行光标到达前缀，显示 `> > ` 并隐藏该行竖线 |
+| [`quote-fixes.txt`](quote-fixes.txt) | 2026-11-08：引用修复的针对性测试输出与 GUI 证据索引 |
+| [`ordered-list-renumber.txt`](ordered-list-renumber.txt) | 2026-11-08：有序列表结构改动自动重排的针对性测试输出 |
+| [`prefix-and-list-reset.txt`](prefix-and-list-reset.txt) | 2026-11-08：前导空格/列表内引用与首项重置的针对性测试输出 |
+| [`code-block-search-nested.txt`](code-block-search-nested.txt) | 2026-11-08：代码块前缀屏蔽、查找替换编号与深层 list/quote 续行的针对性测试输出 |
+| [`quote-prefix-and-list.png`](quote-prefix-and-list.png) | 2026-11-08：前导空格引用、列表内引用和引用内有序列表的 Windows GUI 渲染 |
 
 ## 3. 自动化验收
 
@@ -199,15 +207,24 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
   布局按 ASCII 1 cell、CJK 1.75 cell 近似；
 - 此前 `NSimSun` 在大字号标题上会把 `M` 等拉丁字母画成异常竖线，已改用
   Cascadia Mono；
-- 未实现自动折行：长行按源行水平延伸，超出窗口部分在 Wysiwyg 中不可见；
-  W1 只记录该限制，折行/水平滚动留到后续；
-- 删除线当前只使用灰色文本，没有绘制贯穿线（Slint `Text` 无删除线属性）；
+- 自动折行已由 W2 实现；关闭自动换行时仍恢复单行 + 横向滚动；
+- 删除线自 2026-11-08 起绘制贯穿线（Slint `Text` 无删除线属性，按 span 几何叠加）；
+  无斜体字形的 CJK 使用 `text-muted` 色调辅助区分斜体；真正倾斜列为 roadmap P6（未排期）；
 - 宽代码行可能超出视口；可切到 Source 查看/编辑；
 - 代码围栏行在 Wysiwyg 中隐藏为空白行；
-- 任务复选框只读，W1 不支持点击切换；
-- 有序列表回车只递增当前行编号，不自动重排后续行编号；
-- 空列表项回车暂不自动退出列表；
-- 复制/剪切使用 Markdown 源文本（含未隐藏语法的字节），不是渲染后的纯文本；
+- 任务复选框自 2026-11-08 起可点击切换（本节其余 W1 时代限制保留为历史记录）；
+- 有序列表回车自 2026-11-08 起自动递增；删除/插入/粘贴项、行合并和格式化/
+  缩进等结构改动后从首项编号重排后续同级项；删除首项重置为 1，lazy continuation
+  参与扫描（同一撤销事务，跳过代码块/只读占位）；
+- 空列表项回车自 2026-11-08 起移除标记并退出列表；空引用行再次回车退出引用；
+- 引用竖线按嵌套层级生成；光标在正文时隐藏 `>` 并保持内容缩进，光标到达
+  前缀或空引用行时显示 `>` 并隐藏该行竖线，避免重复显示；引用前缀支持 1–3 个
+  前导空格和列表项内引用，4 空格缩进仍按代码块处理；
+- YAML front matter、引用式链接/脚注定义行以只读原文占位显示，不再整行隐藏；
+  行内脚注引用 `[^1]` 保持可见；行内图片仍是原始 Markdown，独立图片仍是只读
+  占位（本地图片显示列为 roadmap P7，未排期）；HTML 实体不还原；
+- 复制/剪切产生 WYSIWYG 可见纯文本（不含 Markdown 语法标记），不提供富文本/HTML 剪贴板；
+  表格/图片占位仍按原文复制；
 - emoji ZWJ/肤色序列的列宽为近似值，可能有 1–2 px 误差；
 - Source 模式仍是 500 行窗口化编辑器，不是 1 MB 性能目标；
 - 三平台 IME/字体/可访问性留到 M9。
@@ -228,3 +245,233 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
 | W1-AC10 | 通过（基准） | p95 30.9 ms、WS 102.9 MB；`performance.txt` |
 | W1-AC11 | 通过 | `quality-gate.txt` |
 | W1-AC12 | 通过（项目所有者确认） | Windows GUI 冒烟与真实 IME 复核通过 |
+
+## 12. 2026-11-08 Wysiwyg 交互增强（W1 follow-up）
+
+本轮在不改变 Markdown 单一事实来源和 W1 范围的前提下，补充三项交互：
+
+| 增强 | 实现 | 测试 |
+| --- | --- | --- |
+| 任务复选框点击切换 | `core::wysiwyg::task_toggle` + `EditorController::toggle_task_at` + 行内命中区域 | `tests/wysiwyg_editing.rs::task_checkboxes_toggle_without_moving_the_caret` |
+| 复制/剪切可见文本 | `WysiwygLayout::visible_text_for_range`；跳过 marker span，保留只读占位原文 | `visible_text_omits_markdown_markers_and_preserves_placeholders` |
+| 引用 Enter 续写 | `core::wysiwyg::quote_continuation`，保留嵌套 `>` 前缀 | `core_quote_continuation_preserves_nested_prefixes_and_skips_empty_quotes` |
+
+复制/剪切仍输出纯文本而非富文本；切到 Source 后仍复制精确源码字节。
+
+自动化覆盖核心事务、可见文本布局与 UI 回调静态接线；Windows GUI 冒烟
+（隔离 `APPDATA`，release）补充验证如下：
+
+| 场景 | 结果 | 证据 |
+| --- | --- | --- |
+| 点击未完成任务复选框 | 变为 `[x]`，状态栏仍为 `Ln 1, Col 1`，文档变脏 | [`task-toggle-before.png`](task-toggle-before.png)、[`task-toggle-after.png`](task-toggle-after.png) |
+| 点击后 `Ctrl+Z` | 恢复 `[ ]`，状态栏回到“已保存” | [`task-toggle-undo.png`](task-toggle-undo.png) |
+| 选中活动行的粗体/链接后复制 | 界面显示 `**`/`[](url)` 标记，剪贴板为 `bold and link` | [`copy-visible-text.png`](copy-visible-text.png) |
+| 引用段末按 Enter | 新行立即显示 `>` 和引用竖线，状态栏 `Ln 2, Col 3` | [`quote-continuation.png`](quote-continuation.png) |
+
+嵌套引用、表格/图片占位复制和 Source 精确复制由 core/控制器测试覆盖，
+本轮未单独重复 GUI 截图。
+
+验证命令：
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-targets
+cargo build --release
+```
+
+本轮证据：`wysiwyg_editing` 当时 12 项测试全部通过（第 14 节当时累计 16 项；
+第 16 节当时累计 18 项；第 17 节当时累计 20 项；第 18 节累计 22 项）；完整门禁输出见
+[`wysiwyg-enhancements.txt`](wysiwyg-enhancements.txt)。
+
+## 13. 2026-11-08 引用渲染修复
+
+复现：打开 `> quote`（或 `> > nested`），Wysiwyg 中只有普通缩进文本，没有引用
+竖线/背景；`> - item` 也没有列表项目符号。按 Enter 续行后，空白引用行只显示
+光标，看不到 `>`。
+
+根因：`WysiwygLayout` 用“当前源行首字节上活跃的 block span”选择行 context。
+引用子块（Paragraph/Heading/List/CodeBlock）的 span 从 `>` 前缀之后开始，行首
+只看得到外层 `BlockQuote`（`quote=0`），于是 `quote_depth` 被记成 0；单条列表也
+可能只选中外层 `List` 而丢失 `list_depth`。
+
+修复：
+
+- 从源行的实际 `>` 前缀恢复 quote depth（支持嵌套 `> >`），与解析得到的
+  `context.quote` 取最大值；
+- 引用内标题/列表/代码/表格/HTML 使用行前缀恢复嵌套视觉 kind；
+- 单条列表或引用内列表在 context list 为 0 时补回 `list_depth = 1`；
+- 仅有 `>` 前缀的空引用行始终显示 `>` 标记；非空引用行只在光标到达前缀
+  时显示 `>`，光标在正文时隐藏前缀并保留竖线；
+- 不在引用中的代码/表格/HTML/图片行即使文本以 `>` 开头也不会误加引用缩进。
+
+自动化覆盖：`tests/wysiwyg_editing.rs::block_quotes_keep_depth_and_render_nested_blocks`
+（简单/嵌套引用、引用内标题/列表、单条列表、代码块不误判、空引用前缀）。
+
+GUI 证据：[`quote-continuation.png`](quote-continuation.png)（历史记录：续行后
+新空行显示 `>` 和引用竖线）、[`quote-fixed.png`](quote-fixed.png)（历史记录：
+非空引用行的竖线/缩进）。2026-11-08 后续修复改变了活动行 `>`/竖线的互斥
+策略，见第 15 节。
+
+## 14. 2026-11-08 样式/元数据/列表增强
+
+本轮完成五项增强：
+
+| 项目 | 实现 | 证据/测试 |
+| --- | --- | --- |
+| 斜体展示 | 保留 `font-italic`；无斜体字形的 CJK 增加 `text-muted` 色调区分 | [`italic-strike.png`](italic-strike.png) |
+| 删除线展示 | `RichRow.strike-segments` 按可见 span 几何叠加 1 px 贯穿线 | `ui_bridge::wysiwyg::tests::strike_segments_cover_only_the_styled_run`、[`italic-strike.png`](italic-strike.png) |
+| 真实性/数据安全 | front matter、引用式链接/脚注定义行改为可见只读占位；行内 `[^1]` 不再隐藏 | `front_matter_and_reference_definitions_are_visible_readonly_placeholders`、`inline_footnote_reference_stays_visible`、[`metadata-placeholders.png`](metadata-placeholders.png) |
+| `>` 显示 | 光标在正文时隐藏 `>`、保留竖线；光标到达前缀或空引用行时显示 `>` 并隐藏该行竖线；竖线按层级生成 | `block_quotes_keep_depth_and_render_nested_blocks`、`quote_bars_follow_depth_and_hide_when_the_prefix_is_visible` |
+| 有序列表自动编号 | Enter 插入新项并把后续同级有序项重排；结构改动后同一层级从首项编号重排，删除首项重置为 1，lazy continuation 参与扫描（同一撤销事务、跳过代码块/只读占位） | `ordered_list_enter_renumbers_following_siblings`、`ordered_lists_renumber_after_structural_edits`、`controller_renumbers_ordered_lists_as_one_undoable_edit`、[`ordered-list-autonumber.png`](ordered-list-autonumber.png) |
+| 空列表项退出 | Enter 移除列表标记，保留引用前缀 | `ordered_list_enter_renumbers_following_siblings`（`empty_list_exit` 部分）、[`empty-list-exit.png`](empty-list-exit.png) |
+
+CJK 真正倾斜（合成 skew）列为 `doc/roadmap.md` P6 候选任务，未排期；
+本地图片显示列为 `doc/roadmap.md` P7 候选任务，未排期；
+`wysiwyg_editing` 现有 22 项测试；完整门禁输出见
+[`wysiwyg-enhancements.txt`](wysiwyg-enhancements.txt) 与
+[`ordered-list-renumber.txt`](ordered-list-renumber.txt)。引用列表、front matter
+定义续行和行内图片/实体仍是后续候选；本轮没有把表格/图片富文本编辑纳入 W1。
+
+## 15. 2026-11-08 引用标记/竖线/空引用回车修复
+
+复现：
+
+1. 光标放入 `> > nested` 或更深的引用行后，整条 `>` 前缀显示并把正文向右
+   推移，缩进与只有一层 `>` 的行不一致；
+2. 同一行同时画出引用竖线和字面 `>`，同一层级出现两套标识；
+3. 在 `> quote` 末尾回车生成 `> ` 后再次回车，`> ` 空引用行仍然保留。
+
+根因与修复：
+
+- `visible_markers_for_caret` 把 `BlockQuote` 放进 "活动行始终显示" 集，
+  导致光标在正文时仍显示全部 `>` 前缀；去掉该特例，引用前缀改为普通
+  "光标到达前缀才显示"规则，空引用行例外保留 `>`。
+- Slint 行模板固定只画两层竖线；改为 Rust 按 `quote_depth` 生成
+  `quote-bars` 位置（每层间距与 `QUOTE_INDENT` 一致），并在
+  `quote_prefix_visible` 为真时返回空列表，保证 `>` 与竖线互斥。
+- 新增 `empty_quote_exit`：空引用行回车移除完整 `> > ` 前缀，回到普通空行；
+  `insert_newline` 在空列表退出之后调用它。
+
+自动化覆盖：
+
+- `tests/wysiwyg_editing.rs::block_quotes_keep_depth_and_render_nested_blocks`
+  （正文光标隐藏前缀且不位移、前缀光标显示标记、1/2/3 层竖线数量）；
+- `tests/wysiwyg_editing.rs::core_quote_continuation_preserves_nested_prefixes_and_skips_empty_quotes`
+  （第一次回车续写 `> `，第二次回车退出引用；嵌套空引用退出）；
+- `ui_bridge::wysiwyg::tests::quote_bars_follow_depth_and_hide_when_the_prefix_is_visible`
+  （竖线随层级生成，`>` 可见时竖线为空）。
+
+针对性测试输出见 [`quote-fixes.txt`](quote-fixes.txt)。
+
+GUI 证据（Windows 11 x64，release，隔离 `APPDATA`）：
+[`quote-fix-active-nested.png`](quote-fix-active-nested.png) 为三层引用正文光标，
+前缀隐藏、逐层竖线可见、正文未右移；
+[`quote-fix-prefix-visible.png`](quote-fix-prefix-visible.png) 为同一行光标到达
+前缀，`> > ` 显示且该行竖线消失。`quote-continuation.png` / `quote-prefix-active.png`
+记录的是修复前行为，保留为历史证据。空引用行第二次回车退出引用由
+`core_quote_continuation_preserves_nested_prefixes_and_skips_empty_quotes`
+覆盖；本轮未单独截取该步 GUI 图。
+
+## 16. 2026-11-08 有序列表结构改动自动重排
+
+复现：`1. one / 2. two / 3. three` 中删除第二项后，第三项仍显示 `3.`；在两项
+之间粘贴新项后，后续编号不递增。此前只有 Enter 路径（`ordered_list_enter`）
+会重排。
+
+实现：
+
+- `core::wysiwyg::renumber_ordered_lists_after_edit` 接收编辑前源码、替换范围和
+  归一化后的插入文本，返回**编辑后坐标**的数字区间编辑；
+- 只处理结构改动：包含换行、行首/块前缀内的编辑；正文纯输入不扫描列表；
+- 以受影响的同一层级列表首项编号为起点递增；删除首项时重置为 1。保留嵌套层级、
+  引用前缀、缩进和 `.`/`)` 分隔符；松散列表的空行不断开同一层级；lazy
+  continuation 段落参与扫描，空行后的独立段落/标题会停止；
+- 若检测到真实编号变化，才用 Markdown 解析器的字面/只读块 range 过滤，确保
+  围栏/缩进代码块、原始 HTML、表格和图片占位中的 `1.` 字面内容不被改写；
+- `EditorController::replace_source_range_applied` 把用户编辑与编号编辑合成
+  一个最小 Edit，仍是一次撤销；`Source` 模式不自动重排；
+- Wysiwyg 桥使用返回的实际范围/替换文本刷新布局；跨行重排自然回退到全量重建，
+  不会把编号变化漏在增量布局之外。
+
+自动化覆盖：
+
+- `tests/wysiwyg_editing.rs::ordered_lists_renumber_after_structural_edits`
+  （删除中间项/首项重置、插入错号项、lazy continuation、段落分隔、嵌套层级独立、
+  `3)` 分隔符、正文输入不触发、代码块跳过）；
+- `tests/wysiwyg_editing.rs::controller_renumbers_ordered_lists_as_one_undoable_edit`
+  （控制器同一事务、撤销/重做、光标保持在结构边界）；
+- 全量门禁：`cargo fmt --check`、`cargo clippy --all-targets --all-features -D warnings`、
+  `cargo test --all-targets`、`cargo build --release`。
+
+针对性测试输出见 [`ordered-list-renumber.txt`](ordered-list-renumber.txt)。
+本轮未新增 GUI 截图；删除/粘贴列表项后的视觉编号由同一布局路径刷新，
+自动化覆盖了字节结果、光标和撤销事务。
+
+## 17. 2026-11-08 前导空格引用、列表内引用与首项重置
+
+复现与修复：
+
+- `  > quote`（1–3 个前导空格）此前只画引用竖线，行类型仍是普通段落，Enter、
+  空引用退出、标记显示和列表编号都不识别。现在 `line_layout`、
+  `parse_list_prefix` 和 `scan_block_prefix` 统一允许最多三个前导空格；布局从
+  源前缀恢复 `BlockQuote` kind，4 空格缩进仍按代码块处理。
+- `- > quote` / `1. > quote` 此前不显示引用竖线/缩进，Enter 只续写列表。
+  现在行保留列表项目符号，同时生成引用层级：`quote_depth=1`、`list_depth=1`、
+  `content_x=50`；Enter 续写 `- > ` / `1. > `，空引用行按一次 Enter 只移除内层
+  `> `（`- > ` → `- `），再按一次退出列表。
+- 有序列表结构扫描现在会把 CommonMark lazy continuation 段落当作列表项内容
+  继续寻找同级项，但遇到空行后的独立段落仍停止，避免合并两个列表。
+- 删除有序列表首项时，剩余项从 1 重新编号；删除前有独立标题/段落的分隔时不会
+  误重置。
+
+自动化覆盖：
+
+- `leading_space_quotes_use_the_same_quote_rules`
+  （1–3 空格引用、4 空格代码、续行/退出/竖线互斥、引用内有序列表重排）；
+- `quotes_inside_list_items_render_and_continue`
+  （列表内引用 kind/depth/缩进/竖线、无序号与有序列表续行、空引用退出）；
+- `ordered_lists_renumber_after_structural_edits`
+  （lazy continuation、首项重置、列表从 5 开始也重置、标题/段落分隔不误合并）；
+- `controller_renumbers_ordered_lists_as_one_undoable_edit`
+  （删除首项仍是一次撤销事务）。
+
+完整门禁：`cargo fmt --check`、`cargo clippy --all-targets --all-features -D warnings`、
+`cargo test --all-targets`、`cargo build --release`。
+针对性测试输出见 [`prefix-and-list-reset.txt`](prefix-and-list-reset.txt)。
+GUI 证据：[`quote-prefix-and-list.png`](quote-prefix-and-list.png)（Windows 11 x64，
+release，隔离 `APPDATA`）显示 `  > indented quote`、`- > quote in list`、
+`1. > ordered quote` 和引用内有序列表；活动行前缀可编辑，其余行显示竖线/项目符号。
+
+
+## 18. 2026-11-08 代码块屏蔽、查找替换编号与深层嵌套续行
+
+复现与修复：
+
+- 代码块行（围栏或缩进）按 Enter 会被当成列表/引用并插入 `1. ` / `> `；
+  内容起点 Backspace 会删除代码里的列表标记；块级列表/引用命令也能改写代码。
+  现在 Wysiwyg 的 Enter、Backspace 和块级格式先检查当前布局行类型：代码块行
+  只做普通换行/删除，块级格式给出提示且不修改代码。
+- Wysiwyg 查找替换 current/all 之前直接写历史，替换 `1.` 等编号后不会重排后续
+  项。现在两条路径都经过编号重排；替换被首项序列抵消时返回未修改，不记录空事务，
+  仍保持一次撤销。
+- `- > - item` / `1. > 2. item` 的 Enter 只续写最外层列表，丢失内层 quote/list
+  前缀。现在 `innermost_list_prefix` 保留完整前缀链；嵌套有序列表后续项也参与
+  自动编号。
+
+自动化覆盖：
+
+- `ui_bridge::wysiwyg::tests::code_block_rows_are_detected_for_prefix_command_guards`
+  （围栏代码块与普通段落的行类型判断）；
+- `tests/wysiwyg_editing.rs::find_replace_renumbers_ordered_lists`
+  （replace current/all 重排、首项改号、被抵消替换不产生空事务、撤销）；
+- `tests/wysiwyg_editing.rs::nested_list_quote_list_continuation_preserves_the_chain`
+  （list→quote→list、有序内层续行与后续编号）；
+- `tests/wysiwyg_editing.rs::ordered_lists_renumber_after_structural_edits`
+  （lazy continuation、首项重置、段落分隔等回归）。
+
+完整门禁：`cargo fmt --check`、`cargo clippy --all-targets --all-features -D warnings`、
+`cargo test --all-targets`、`cargo build --release`。
+针对性测试输出见 [`code-block-search-nested.txt`](code-block-search-nested.txt)。
+本轮未新增 GUI 截图；代码块行类型由现有 Wysiwyg 布局提供，查找替换/续行由
+控制器与核心测试覆盖。

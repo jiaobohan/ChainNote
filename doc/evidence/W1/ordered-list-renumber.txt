@@ -1,0 +1,36 @@
+ChainNote W1 ordered-list structural renumbering evidence
+Date: 2026-11-08
+Platform: Windows 11 x64
+Toolchain: rustc/cargo 1.99.1
+
+Targeted tests
+--------------
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.32s
+     Running tests\wysiwyg_editing.rs (target\debug\deps\wysiwyg_editing-7db56054936b9256.exe)
+
+running 1 test
+test ordered_lists_renumber_after_structural_edits ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.29s
+     Running tests\wysiwyg_editing.rs (target\debug\deps\wysiwyg_editing-7db56054936b9256.exe)
+
+running 1 test
+test controller_renumbers_ordered_lists_as_one_undoable_edit ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.00s
+
+
+Behavior
+--------
+Deleting 2 from 1./2./3. yields 1./2.
+Deleting the first item resets the remaining sequence to 1./2.
+Inserting a wrong-numbered item renumbers it and following siblings.
+Lazy continuation paragraphs are scanned; blank-separated paragraphs stop the run.
+Nested levels, quote prefixes and . / ) delimiters stay independent.
+Content-only typing, code blocks and read-only placeholders never renumber.
+The user edit and all number edits are one undo/redo transaction.
+
+Full gate: cargo fmt --check, clippy -D warnings, cargo test --all-targets,
+cargo build --release all passed on this machine.

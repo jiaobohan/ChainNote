@@ -46,6 +46,17 @@ pub enum ViewMode {
     Source,
 }
 
+/// Actual edit recorded by [`EditorController::replace_source_range_applied`].
+///
+/// Automatic ordered-list renumbering can expand the requested range, so the
+/// Wysiwyg bridge uses this result instead of assuming its own range/replacement
+/// was applied byte-for-byte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppliedSourceEdit {
+    pub range: Range<usize>,
+    pub replacement: String,
+}
+
 /// An action that may need an unsaved-changes decision first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingAction {
@@ -520,6 +531,30 @@ impl EditorController {
         )
     }
 
+    /// Toggle a task-list checkbox without moving the caret.
+    ///
+    /// The task marker is edited as one controller transaction, so undo/redo
+    /// and the save point behave like any other Markdown edit.
+    pub fn toggle_task_at(&mut self, offset: usize) -> bool {
+        if self.view_mode != ViewMode::Wysiwyg {
+            return false;
+        }
+        let source = self.document.text();
+        let Some(edit) = wysiwyg::task_toggle(source, offset) else {
+            return false;
+        };
+        if !self.wysiwyg_range_editable(&edit.range) {
+            return false;
+        }
+        let cursor = self.cursor;
+        let anchor = self.anchor;
+        let changed = self.replace_source_range(edit.range, &edit.replacement, cursor, anchor);
+        if changed {
+            self.error = None;
+        }
+        changed
+    }
+
     /// Indent or outdent selected lines (M7 Tab/Shift+Tab).
     pub fn indent_selection(&mut self, outdent: bool) -> bool {
         let source = self.document.text();
@@ -604,39 +639,102 @@ impl EditorController {
         cursor_after: usize,
         anchor_after: usize,
     ) -> bool {
+        self.replace_source_range_applied(range, replacement, cursor_after, anchor_after)
+            .is_some()
+    }
+
+    /// Like [`Self::replace_source_range`] but reports the exact edit recorded.
+    ///
+    /// In Wysiwyg mode an ordered-list edit may also renumber later sibling
+    /// items. The combined edit is still one history transaction; returning its
+    /// actual range/replacement lets the UI refresh the layout with the same
+    /// bytes the controller stored.
+    pub fn replace_source_range_applied(
+        &mut self,
+        range: Range<usize>,
+        replacement: &str,
+        cursor_after: usize,
+        anchor_after: usize,
+    ) -> Option<AppliedSourceEdit> {
         let text = self.document.text();
         if range.start > range.end
             || range.end > text.len()
             || !text.is_char_boundary(range.start)
             || !text.is_char_boundary(range.end)
         {
-            return false;
+            return None;
         }
         let removed = text[range.clone()].to_owned();
         let (inserted, _, _) = file_service::normalize_newlines(replacement);
         if removed == inserted {
-            return false;
+            return None;
         }
+
+        let renumber = if self.view_mode == ViewMode::Wysiwyg {
+            wysiwyg::renumber_ordered_lists_after_edit(text, range.clone(), &inserted)
+        } else {
+            Vec::new()
+        };
+        let (applied_range, applied_inserted, cursor_after, anchor_after) = if renumber.is_empty() {
+            (range, inserted, cursor_after, anchor_after)
+        } else {
+            let mut updated = String::with_capacity(text.len() + inserted.len() - removed.len());
+            updated.push_str(&text[..range.start]);
+            updated.push_str(&inserted);
+            updated.push_str(&text[range.end..]);
+            let number_edits: Vec<Edit> = renumber
+                .into_iter()
+                .map(|change| Edit {
+                    removed: updated
+                        .get(change.range.clone())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    range: change.range,
+                    inserted: change.replacement,
+                })
+                .collect();
+            let cursor_after = map_offset_through_number_edits(cursor_after, &number_edits);
+            let anchor_after = map_offset_through_number_edits(anchor_after, &number_edits);
+            let mut sorted = number_edits;
+            sorted.sort_by_key(|edit| std::cmp::Reverse(edit.range.start));
+            for change in sorted {
+                updated.replace_range(change.range, &change.inserted);
+            }
+            let (start, old_end, new_end) = minimal_text_diff(text, &updated);
+            if start == old_end && new_end == start {
+                // Automatic renumbering can cancel the requested marker edit.
+                return None;
+            }
+            let applied = updated.get(start..new_end).unwrap_or_default().to_owned();
+            (start..old_end, applied, cursor_after, anchor_after)
+        };
+
         let selection_before = HistorySelection {
             cursor: self.cursor,
             anchor: self.anchor,
         };
         let selection_after = HistorySelection {
-            cursor: clamp_after_edit(text, &range, &inserted, cursor_after),
-            anchor: clamp_after_edit(text, &range, &inserted, anchor_after),
+            cursor: clamp_after_edit(text, &applied_range, &applied_inserted, cursor_after),
+            anchor: clamp_after_edit(text, &applied_range, &applied_inserted, anchor_after),
         };
         let edit = Edit {
-            range,
-            removed,
-            inserted,
+            removed: text
+                .get(applied_range.clone())
+                .unwrap_or_default()
+                .to_owned(),
+            range: applied_range.clone(),
+            inserted: applied_inserted.clone(),
         };
         let kind = classify_edit(&edit, selection_before);
         if !self.record_edit(edit, selection_before, selection_after, kind) {
-            return false;
+            return None;
         }
         self.window = self.window_around_cursor();
         self.reveal_selection();
-        true
+        Some(AppliedSourceEdit {
+            range: applied_range,
+            replacement: applied_inserted,
+        })
     }
 
     /// Read-only placeholder blocks (table/image/raw HTML) reject Wysiwyg
@@ -898,33 +996,19 @@ impl EditorController {
             self.find_next();
             return 0;
         }
-        let selection_before = HistorySelection {
-            cursor: range.end,
-            anchor: range.start,
-        };
         let inserted_end = range.start + replacement.len();
-        let edit = Edit {
-            range,
-            removed: removed.to_owned(),
-            inserted: replacement.to_owned(),
-        };
-        let recorded = self.history.record(
-            &mut self.document,
-            vec![edit],
-            selection_before,
-            HistorySelection::collapsed(inserted_end),
-            EditKind::Replace,
-            Instant::now(),
-        );
-        if recorded.is_err() {
+        // Search may have moved the match selection without moving the editor
+        // cursor; make the current match the controller selection before the
+        // shared (renumber-aware) edit path records history.
+        self.update_cursor(range.end, range.start);
+        if self
+            .replace_source_range_applied(range, replacement, inserted_end, inserted_end)
+            .is_none()
+        {
             return 0;
         }
-        self.cursor = inserted_end;
-        self.anchor = inserted_end;
-        self.clamp_cursors_to_document();
-        let status = self
-            .search
-            .refresh_after(self.document.text(), inserted_end);
+        let cursor = self.cursor;
+        let status = self.search.refresh_after(self.document.text(), cursor);
         if status.current > 0 {
             self.select_current_search_match();
         } else {
@@ -946,15 +1030,74 @@ impl EditorController {
         if edits.is_empty() {
             return 0;
         }
+        let count = edits.len();
         let selection_before = HistorySelection {
             cursor: self.cursor,
             anchor: self.anchor,
         };
+
+        if self.view_mode == ViewMode::Wysiwyg {
+            let text = self.document.text();
+            let (mut updated, post_ranges) = text_after_edits(text, &edits);
+            let number_edits = wysiwyg::renumber_ordered_lists_after_ranges(&updated, &post_ranges);
+            if !number_edits.is_empty() {
+                let number_edits: Vec<Edit> = number_edits
+                    .into_iter()
+                    .map(|change| Edit {
+                        removed: updated
+                            .get(change.range.clone())
+                            .unwrap_or_default()
+                            .to_owned(),
+                        range: change.range,
+                        inserted: change.replacement,
+                    })
+                    .collect();
+                let after_search = HistorySelection {
+                    cursor: map_offset_through_edits(self.cursor, &edits),
+                    anchor: map_offset_through_edits(self.anchor, &edits),
+                };
+                let selection_after = HistorySelection {
+                    cursor: map_offset_through_number_edits(after_search.cursor, &number_edits),
+                    anchor: map_offset_through_number_edits(after_search.anchor, &number_edits),
+                };
+                let mut sorted = number_edits;
+                sorted.sort_by_key(|edit| std::cmp::Reverse(edit.range.start));
+                for edit in sorted {
+                    updated.replace_range(edit.range, &edit.inserted);
+                }
+                let (start, old_end, new_end) = minimal_text_diff(text, &updated);
+                if start == old_end && new_end == start {
+                    return 0;
+                }
+                let combined = Edit {
+                    removed: text.get(start..old_end).unwrap_or_default().to_owned(),
+                    range: start..old_end,
+                    inserted: updated.get(start..new_end).unwrap_or_default().to_owned(),
+                };
+                let recorded = self.history.record(
+                    &mut self.document,
+                    vec![combined],
+                    selection_before,
+                    selection_after,
+                    EditKind::ReplaceAll,
+                    Instant::now(),
+                );
+                if recorded.is_err() {
+                    return 0;
+                }
+                self.cursor = selection_after.cursor;
+                self.anchor = selection_after.anchor;
+                self.clamp_cursors_to_document();
+                self.reveal_selection();
+                self.refresh_search_matches();
+                return count;
+            }
+        }
+
         let selection_after = HistorySelection {
             cursor: map_offset_through_edits(self.cursor, &edits),
             anchor: map_offset_through_edits(self.anchor, &edits),
         };
-        let count = edits.len();
         let recorded = self.history.record(
             &mut self.document,
             edits,
@@ -1306,6 +1449,78 @@ fn map_offset_through_edits(offset: usize, edits: &[Edit]) -> usize {
                 as usize;
         }
         delta += edit.inserted.len() as isize - edit.removed.len() as isize;
+    }
+    (offset as isize + delta).max(0) as usize
+}
+
+/// Apply multiple non-overlapping edits and return post-edit ranges of the
+/// inserted text (used to locate affected ordered-list runs).
+fn text_after_edits(source: &str, edits: &[Edit]) -> (String, Vec<Range<usize>>) {
+    let mut sorted: Vec<&Edit> = edits.iter().collect();
+    sorted.sort_by_key(|edit| edit.range.start);
+    let mut updated = String::with_capacity(source.len());
+    let mut post_ranges = Vec::with_capacity(sorted.len());
+    let mut position = 0;
+    for edit in sorted {
+        if edit.range.start < position || edit.range.end > source.len() {
+            continue;
+        }
+        updated.push_str(&source[position..edit.range.start]);
+        let start = updated.len();
+        updated.push_str(&edit.inserted);
+        post_ranges.push(start..updated.len());
+        position = edit.range.end;
+    }
+    updated.push_str(&source[position..]);
+    (updated, post_ranges)
+}
+
+/// Minimal changed span between two valid UTF-8 strings.
+///
+/// Returns `(old_start, old_end, new_end)`: the common prefix is kept, the
+/// suffix is aligned, and `old[old_start..old_end]` is replaced by
+/// `new[old_start..new_end]`. Both ends stay on character boundaries.
+fn minimal_text_diff(old: &str, new: &str) -> (usize, usize, usize) {
+    let mut prefix = 0;
+    for ((offset, left), (_, right)) in old.char_indices().zip(new.char_indices()) {
+        if left != right {
+            break;
+        }
+        prefix = offset + left.len_utf8();
+    }
+    let old_tail = old.get(prefix..).unwrap_or_default();
+    let new_tail = new.get(prefix..).unwrap_or_default();
+    let mut suffix = 0;
+    for (left, right) in old_tail.chars().rev().zip(new_tail.chars().rev()) {
+        if left != right {
+            break;
+        }
+        suffix += left.len_utf8();
+    }
+    (prefix, old.len() - suffix, new.len() - suffix)
+}
+
+/// Map a caret through number-only edits with left affinity at marker starts.
+///
+/// A caret sitting immediately before a renumbered item must stay before that
+/// marker (for example after inserting the previous line), while a caret inside
+/// the digits follows the replacement.
+fn map_offset_through_number_edits(offset: usize, edits: &[Edit]) -> usize {
+    let mut sorted: Vec<&Edit> = edits.iter().collect();
+    sorted.sort_by_key(|edit| edit.range.start);
+    let mut delta: isize = 0;
+    for edit in sorted {
+        if offset < edit.range.start {
+            break;
+        }
+        if offset == edit.range.start {
+            return (edit.range.start as isize + delta).max(0) as usize;
+        }
+        if offset > edit.range.end {
+            delta += edit.inserted.len() as isize - edit.removed.len() as isize;
+            continue;
+        }
+        return (edit.range.start as isize + delta + edit.inserted.len() as isize).max(0) as usize;
     }
     (offset as isize + delta).max(0) as usize
 }

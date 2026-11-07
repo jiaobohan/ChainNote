@@ -180,6 +180,38 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-08：**新增候选任务 P7（WYSIWYG 本地图片显示）**。第一版只支持独立
+  图片块 `![alt](relative.png)` 的只读缩略图，基于文档目录解析本地路径，拒绝
+  远程/`data:`/`file:`/UNC；固定图片行高、缓存/失败降级，不改变 Markdown 往返。
+  图片编辑、行内图片、自然尺寸、拖放/粘贴插入列为后续阶段；未排期，不阻塞 v1.0。
+- 2026-11-08：**新增候选任务 P6（CJK/无 italic 字形的真正倾斜）**。当前
+  `font-italic` 对 Latin 生效，CJK fallback 字体无 italic face，因此保留
+  `text-muted` 色调降级；P6 依赖 P5/等效 shaping 层，要求 advance、基线、
+  光标/选区/IME 几何不变，并补 ADR/里程碑与三平台验收；未排期，不阻塞 v1.0。
+- 2026-11-08：**Wysiwyg 交互增强（W1 follow-up）**。任务复选框从只读改为可点击
+  切换（`core::wysiwyg::task_toggle`、`EditorController::toggle_task_at`）；
+  复制/剪切在 WYSIWYG 中输出可见文本（`WysiwygLayout::visible_text_for_range`，
+  跳过隐藏标记，只读占位仍复制原文）；列表/引用中 Enter 自动续写前缀
+  （`quote_continuation`），空引用行再次 Enter 由 `empty_quote_exit` 退出引用；
+  查找框优先用可见文本作为初始查询。同时修复引用渲染：子块 span 从 `>`
+  前缀之后开始时不参与行首 context，导致引用竖线/缩进缺失；现从源行前缀恢复
+  quote depth 与嵌套 kind，按层级生成竖线。引用标记改用普通“光标到达前缀才
+  显示”规则：光标在正文时隐藏 `>`、内容不位移且只画竖线；光标到达前缀或空引用
+  行时显示 `>` 并隐藏该行竖线，避免二者重复。后续补齐 1–3 个前导空格引用、
+  列表项内引用的渲染/续行，以及 4 空格缩进代码不被误识别为引用。
+  同轮补充：删除线按 span 几何绘制贯穿线，无斜体字形的 CJK 用色调辅助区分；
+  front matter 与引用/脚注定义改为可见只读占位，行内脚注引用保持可见；
+  有序列表 Enter 自动编号；删除/插入/粘贴项、行合并、格式化/缩进等结构改动后，
+  同一层级列表从首项编号自动重排后续项（删除首项重置为 1；同一历史事务，保留
+  嵌套、引用前缀和 `.`/`)` 分隔符，跳过代码块/只读占位，支持 lazy continuation）；
+  空列表项 Enter 退出列表。`renumber_ordered_lists_after_edit` 覆盖编辑后重排，
+  列表内容纯输入不触发扫描。后续补齐：代码块行不触发列表/引用 Enter、Backspace
+  和块级格式；Wysiwyg 查找替换 current/all 走编号重排且保持一次撤销；深层
+  list→quote→list 续行保留完整前缀，嵌套有序项参与重排。
+  新增/扩展 `tests/wysiwyg_editing.rs` 测试（任务、复制、续行、前导空格/列表内
+  引用、深层嵌套、查找替换编号、列表编号/首项重置/退出、元数据占位、斜体/
+  删除线 UI 接线），W1 支持矩阵与已知限制、README/CHANGELOG 已同步；证据见
+  `doc/evidence/W1/` 第 12–18 节。
 - 2026-11-08：**W2 Wysiwyg 普通输入改增量更新**。单行普通文本插入/删除不再每次
   全文 `markdown::parse`、全量重建 `WysiwygLayout` 或 `notify.reset()` 整个
   `ListView`；只更新受影响行、后续行偏移和对应 Slint 行通知。结构编辑
@@ -347,7 +379,8 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   打包/CI/三平台验收暂缓，M9 仍为“进行中”；
 - 下一步：W2 真实微软拼音续行复核；随后 M9 发布收尾（打包、CI、三平台验收与 LICENSE 决策）；M6 源码高亮不排期；
 - v1.0 后：按第 8 节评估 P1（相对/本地文件链接）、P2（文档锚点）、P4（源码高亮实验）
-  与 P5（非等宽/比例字体的完整 WYSIWYG 排版）；WYSIWYG 由 M5.5 主线决定。
+  与 P5（非等宽/比例字体的完整 WYSIWYG 排版）、P6（CJK/无 italic 字形的真正倾斜）、
+  P7（WYSIWYG 本地图片显示）；WYSIWYG 由 M5.5 主线决定。
 
 ## 8. 后续候选需求（未排期）
 
@@ -361,6 +394,8 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 | P3 | ~~WYSIWYG 编辑器~~ | 已提升为主线 | 由 M5.5 决策；不再是候选需求 | 已提升 |
 | P4 | 源码语法高亮（实验） | 待定 | 仅在 WYSIWYG 架构允许或 Slint 提供可编辑富文本后评估 | 未排期 |
 | P5 | 非等宽/比例字体与 fallback 基线的完整 WYSIWYG 排版 | v1.1 | Slint 提供逐字形/簇几何，或引入与渲染一致的 shaping/度量层（含 ascent/descent 基线）；定义光标、命中、换行、IME 锚点与粗斜体验收 | 未排期 |
+| P6 | WYSIWYG CJK/无 italic 字形的真正倾斜 | 待定（依赖 P5） | 字形 shaping/合成斜切能力；保持 advance/基线/光标/选区/IME 不变；ADR 与验收基线 | 未排期 |
+| P7 | WYSIWYG 本地图片显示 | v0.3+（待定） | Markdown 图片目标保留；app 路径解析/加载与缓存；固定高度只读图片行；本地安全规则 | 未排期 |
 
 规则：
 
@@ -368,4 +403,73 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 - P3 已提升为主线，由 M5.5 的 ADR-0006 决定实现范围；P4 不再阻塞任何路标；
 - P5 在 v1.0 前只保留非等宽警告；完整比例字体不得用“近似宽度”冒充验收，
   需先补里程碑/ADR；
-- M9 功能冻结不变；P1/P2/P4/P5 不阻塞 v1.0 发布。
+- P7 第一阶段只支持独立本地图片块，不加载远程/`data:`/HTML；图片行保持只读，
+  编辑仍走 Source；
+- M9 功能冻结不变；P1/P2/P4/P5/P6/P7 不阻塞 v1.0 发布。
+
+### P6：CJK / 无 italic 字形的真正倾斜（候选任务）
+
+现状（2026-11-08）：WYSIWYG 对所有 italic span 设置 `font-italic`，但 Cascadia Mono
+及常见 CJK fallback 字体没有 italic face；Slint 1.18 的 `Text` 只有
+`transform-rotation`/`transform-scale`，没有 skew/shear，因此 Latin 可倾斜，CJK
+主要靠 `text-muted` 色调辅助区分。这是可见降级，不是真正的斜体排版。
+
+目标：在**不使用 WebView** 的前提下，让 CJK/无 italic 字形文本获得可见且稳定的
+倾斜效果，同时保持现有 WYSIWYG 的字节精确几何。
+
+前置条件：
+
+- 先完成 P5 或提供等效的字形 shaping/度量层；
+- 明确斜切由字体渲染层还是自绘字形实现；不得用改变字宽或旋转整行的近似冒充；
+- 新增 ADR 与里程碑/验收文档，确认实现范围、字体 fallback 和回退策略。
+
+必须验收：
+
+1. CJK 斜体可见倾斜，不再只靠颜色区分；
+2. 正体/斜体的 advance、换行点、行高和基线一致，光标、选区、链接命中与 IME
+   锚点无偏移；
+3. Latin 保留原生 italic 或明确 fallback；代码、链接、删除线互不破坏；
+4. 800×600、150%/200%、CJK/emoji/组合字符截图与 1 MB 性能记录；
+5. Markdown 保存/重开字节与结构不变；
+6. Windows/macOS/Linux 字体 fallback 验证；任一平台不通过时必须保留
+   `font-italic` + 色调 fallback，并在设置/文档中明确提示。
+
+不采用：WebView/CSS skew、旋转整行、改变字宽、仅为截图伪造倾斜。
+
+
+### P7：WYSIWYG 本地图片显示（候选任务）
+
+现状（2026-11-08）：`![alt](path)` 在 Wysiwyg 中只显示只读源文本占位；解析器
+`Block::Image` 只保存 `alt`，`src/core/markdown/parse.rs` 丢弃 `Tag::Image` 的目标
+路径，UI 也没有加载本地图片。远程图片、`data:` URI、HTML `<img>` 仍明确不加载。
+
+目标：第一版在 WYSIWYG 中显示独立图片块 `![alt](local.png)` 的本地缩略图，
+保持 Markdown 往返和图片行只读；图片编辑、插入、拖放、自然尺寸和行内图片放到
+后续阶段。
+
+建议实现：
+
+1. `Block::Image` 保存 `destination`/`title`（仅字符串，core 不访问文件系统）；
+2. 新增 `app::image_service`：相对当前 `.md` 文件目录解析，支持路径安全校验和
+   `slint::Image` 加载；拒绝 `http(s)`/`data:`/`file:`/UNC/设备路径；
+3. `WysiwygLayout::Row` 携带图片纯数据；`ui_bridge` 的 `RowModelData` 保存
+   文档目录和图片缓存，在 `RichRow` 输出 `image`、`show-image`、`image-alt`；
+4. 第一阶段使用固定图片行高（如 180 px）+ `ImageFit.contain`，缺失/损坏/超大
+  图片显示 alt 占位和错误提示；
+5. 图片行保持只读，点击提示切到 Source；不改变 Markdown 字节。
+
+第一阶段必须验收：
+
+1. 独立图片块按相对文档目录显示本地图片；
+2. 远程 URL、`data:`、UNC/`file:` 路径不加载，缺失/损坏图片降级为占位；
+3. 文档切换后不显示上一个文档的图片缓存；
+4. 图片行只读，Source 可编辑；保存/重开 Markdown 字节不变；
+5. 固定高度图片行不破坏光标、选区、滚动锚点和 IME；
+6. 1 MB 文档滚动/普通图片加载无明显卡顿，并记录图片缓存上限；
+7. Windows/macOS/Linux 路径与大小写行为测试。
+
+明确不包含（第一阶段）：行内图片、自然尺寸/缩放、拖放/粘贴插入、图片编辑、
+远程图片、HTML `<img>`、WebView。第二阶段再评估自然尺寸、行内图片、非 UTF-8
+路径、图片刷新和插入命令。
+
+> 本任务不改变 W1/W2/M9 的已完成/待验收状态，也不进入 v1.0 发布门禁。

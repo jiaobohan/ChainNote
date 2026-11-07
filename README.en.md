@@ -21,8 +21,10 @@ Current implementation status:
   switching, caret-near marker visibility, formatting/link transactions, read-only
   table/image/HTML placeholders, hidden IME input bridge, search, undo and 1 MB
   performance path. Automated gates, Windows GUI smoke and real Microsoft Pinyin
-  verification pass. See `doc/evidence/W1/`; M7 navigation/formatting is also
-  complete and accepted.
+  verification pass. Later Wysiwyg interaction enhancements add clickable task
+  checkboxes, visible-text copy/cut, quote continuation/exit and per-level quote bars.
+  See `doc/evidence/W1/`;
+  M7 navigation/formatting is also complete and accepted.
 - **M8** tabs, recent files and session/crash recovery are complete: independent
   per-tab document/history/cursor/mode/scroll, tab strip and shortcuts, recent
   files, atomic session restore, dirty-tab recovery snapshots with restore/discard
@@ -104,7 +106,12 @@ corrupt/unsupported files fall back to defaults with a warning. Wysiwyg wraps at
 editor viewport width; wrap points use measured glyph-class advances (ASCII/space/
 CJK/emoji/ZWJ/flag/VS16). A proportional editor font shows a dismissible warning;
 Source mode remains usable, while arbitrary ZWJ variants, non-monospace fonts and
-bold/italic runs remain approximate in Wysiwyg.
+bold/italic runs remain approximate in Wysiwyg. CJK text without an italic face
+uses a muted tint rather than a true oblique; true CJK oblique is tracked as
+roadmap P6 (unscheduled). Inline images stay as raw Markdown, standalone image
+blocks remain read-only placeholders, and local image display is tracked as
+roadmap P7 (unscheduled). HTML entities are not decoded. Wysiwyg copy/cut returns visible plain text
+without Markdown syntax markers; rich/HTML clipboard output is not implemented.
 
 ## Tests and quality gates
 

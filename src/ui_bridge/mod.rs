@@ -907,6 +907,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
+    ui.on_task_toggle_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |row| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::toggle_task_at_visual(&ui, &shared, row);
+            }
+        }
+    });
+
     ui.on_row_drag({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -1859,7 +1869,7 @@ fn redo(ui: &AppWindow, shared: &Shared) {
 pub(crate) fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {
     let was_visible = ui.get_search_visible();
     if !was_visible {
-        let selected = shared.tabs.borrow().selected_text().map(str::to_owned);
+        let selected = wysiwyg::selected_display_text(shared);
         if let Some(selected) = selected {
             ui.set_search_query(selected.into());
         }
@@ -2279,6 +2289,17 @@ pub(crate) fn block_shortcut(text: &str, shift: bool) -> Option<BlockStyle> {
 }
 
 pub(crate) fn apply_block_style(ui: &AppWindow, shared: &Shared, style: BlockStyle) {
+    if shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg
+        && wysiwyg::selection_touches_code_block(shared)
+    {
+        shared
+            .tabs
+            .borrow_mut()
+            .set_error("代码块内不能应用列表/引用等块级格式；请先退出代码块。");
+        refresh_ui_status(ui, shared);
+        ui.invoke_focus_editor();
+        return;
+    }
     let changed = shared.tabs.borrow_mut().toggle_block_style(style);
     if changed {
         after_edit(ui, shared);

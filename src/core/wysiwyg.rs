@@ -10,6 +10,7 @@
 //! responsible for converting [`Row`] values into Slint DTOs and for choosing
 //! the active/inactive marker visibility.
 
+use std::collections::BTreeMap;
 use std::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 
@@ -31,6 +32,13 @@ pub const CHAR_WIDTH_RATIO: f32 = 7.0 / 12.0;
 pub const QUOTE_INDENT: f32 = 14.0;
 /// Extra left indent per list level.
 pub const LIST_INDENT: f32 = 18.0;
+/// Distance between quote bars in the left gutter (design pixels).
+///
+/// Matches [`QUOTE_INDENT`], so the last bar keeps a constant gap before the
+/// content for every nesting depth.
+const QUOTE_BAR_STEP: f32 = QUOTE_INDENT;
+/// Left inset of the first quote bar in the content area (design pixels).
+const QUOTE_BAR_INSET: f32 = 8.0;
 
 /// Font-derived advance widths for the editor font, in em units.
 ///
@@ -267,6 +275,8 @@ pub struct Row {
     pub list_depth: usize,
     pub readonly: bool,
     pub font_size: f32,
+    /// Layout scale relative to the design baseline (for gutter geometry).
+    pub font_scale: f32,
     /// Advance width of one monospace cell at this row's font size.
     pub char_width: f32,
     /// Font advances used for CJK/emoji/space geometry on this row.
@@ -298,6 +308,16 @@ impl Row {
     /// Font advances used for this row's CJK/emoji/space geometry.
     pub fn metrics(&self) -> FontMetrics {
         self.metrics
+    }
+
+    /// X positions of the decorative quote bars for this row.
+    ///
+    /// The UI hides these bars on a row whose literal `>` prefix is currently
+    /// revealed, so the source marker and the bar never duplicate each other.
+    pub fn quote_bar_positions(&self) -> Vec<f32> {
+        (0..self.quote_depth)
+            .map(|level| (QUOTE_BAR_INSET + level as f32 * QUOTE_BAR_STEP) * self.font_scale)
+            .collect()
     }
 
     /// Width in pixels of a text slice at this row's font size.
@@ -392,6 +412,37 @@ impl Row {
     /// Horizontal caret position for a global source offset.
     pub fn x_at_source(&self, offset: usize) -> f32 {
         self.x_at_local(offset.saturating_sub(self.source_start))
+    }
+
+    /// Append the non-marker text inside a row-local range.
+    fn push_visible_text(&self, output: &mut String, range: Range<usize>) {
+        let range = range.start.min(self.text.len())..range.end.min(self.text.len());
+        let mut cursor = range.start;
+        for span in &self.spans {
+            let start = span.range.start.max(range.start);
+            let end = span.range.end.min(range.end);
+            if start >= end {
+                continue;
+            }
+            if span.marker {
+                cursor = cursor.max(end);
+                continue;
+            }
+            if start > cursor
+                && let Some(text) = self.text.get(cursor..start)
+            {
+                output.push_str(text);
+            }
+            if let Some(text) = self.text.get(start..end) {
+                output.push_str(text);
+            }
+            cursor = end;
+        }
+        if cursor < range.end
+            && let Some(text) = self.text.get(cursor..range.end)
+        {
+            output.push_str(text);
+        }
     }
 
     /// Number of visual lines after soft wrapping.
@@ -817,6 +868,7 @@ impl WysiwygLayout {
         let mut previous: Option<BlockSpan> = None;
         let wrap_width = wrap_width.filter(|width| width.is_finite() && *width > 1.0);
         let right_padding = PADDING_X * font_scale;
+        let front_matter = front_matter_range(source);
 
         for line in 1..=line_starts.len() {
             let start = line_starts[line - 1];
@@ -847,14 +899,63 @@ impl WysiwygLayout {
             previous = Some(context.clone());
 
             let text = source.get(start..end).unwrap_or_default().to_owned();
-            let kind = if text.trim().is_empty()
+            let literal_placeholder = front_matter.as_ref().is_some_and(|range| start < range.end)
+                || is_reference_definition_line(&text);
+            let line_prefix = content_block_prefix(&text);
+            let kind = if literal_placeholder {
+                // Front matter and reference/footnote definitions are metadata,
+                // not the paragraph/heading the Markdown parser may see. Keep
+                // them visible and read-only instead of hiding unmatched marker
+                // characters or rewriting the block.
+                RowKind::RawHtml
+            } else if text.trim().is_empty()
                 && !matches!(
                     context.kind,
                     RowKind::CodeBlock | RowKind::Table | RowKind::RawHtml | RowKind::Image
-                ) {
+                )
+            {
                 RowKind::Blank
+            } else if matches!(context.kind, RowKind::BlockQuote | RowKind::List) {
+                // A quote/list child block starts after the prefix, so it may
+                // not be active yet at the source line's first byte. Use the
+                // line prefix to recover the nested visual kind (quote heading,
+                // quote list, fenced code inside a quote, ...).
+                match line_prefix {
+                    RowKind::Heading(_)
+                    | RowKind::CodeBlock
+                    | RowKind::Rule
+                    | RowKind::Table
+                    | RowKind::RawHtml
+                    | RowKind::List => line_prefix,
+                    RowKind::BlockQuote if context.kind == RowKind::BlockQuote => line_prefix,
+                    _ => context.kind,
+                }
+            } else if context.kind == RowKind::Paragraph && line_prefix != RowKind::Paragraph {
+                // Valid block quotes/headings may be preceded by up to three
+                // spaces. The parser's span then starts after the line start,
+                // so recover the visual kind from the source prefix.
+                match line_prefix {
+                    RowKind::Heading(_)
+                    | RowKind::BlockQuote
+                    | RowKind::CodeBlock
+                    | RowKind::Rule
+                    | RowKind::Table
+                    | RowKind::RawHtml
+                    | RowKind::Image
+                    | RowKind::List => line_prefix,
+                    RowKind::Paragraph | RowKind::ListItem | RowKind::Blank => context.kind,
+                }
             } else {
                 context.kind
+            };
+            let line_quote = if matches!(
+                context.kind,
+                RowKind::CodeBlock | RowKind::Table | RowKind::RawHtml | RowKind::Image
+            ) && context.quote == 0
+            {
+                0
+            } else {
+                quote_depth_of_line(&text)
             };
             let (font_size, line_height) = row_metrics(kind);
             let font_size = font_size * font_scale;
@@ -865,14 +966,26 @@ impl WysiwygLayout {
             let (quote_depth, list_depth) = if kind == RowKind::Blank {
                 (0, 0)
             } else {
-                (context.quote, context.list)
+                let list_depth = if context.list == 0
+                    && matches!(
+                        kind,
+                        RowKind::List | RowKind::ListItem | RowKind::BlockQuote
+                    )
+                    && parse_list_prefix(&text).is_some()
+                {
+                    1
+                } else {
+                    context.list
+                };
+                (context.quote.max(line_quote), list_depth)
             };
             let content_x =
                 (PADDING_X + quote_depth as f32 * QUOTE_INDENT + list_depth as f32 * LIST_INDENT)
                     * font_scale;
             let setext_underline =
                 matches!(kind, RowKind::Heading(_)) && is_setext_underline(&text);
-            let spans = style_line(&text, kind, context.readonly, start, &inline_runs);
+            let readonly = context.readonly || kind.is_readonly() || literal_placeholder;
+            let spans = style_line(&text, kind, readonly, start, &inline_runs);
             let raw_columns = columns_of(&text, &metrics);
             let mut row = Row {
                 source_start: start,
@@ -885,8 +998,9 @@ impl WysiwygLayout {
                 },
                 quote_depth,
                 list_depth,
-                readonly: context.readonly || kind.is_readonly(),
+                readonly,
                 font_size,
+                font_scale,
                 char_width: font_size * metrics.cell,
                 metrics,
                 line_height,
@@ -1097,6 +1211,40 @@ impl WysiwygLayout {
             }
         }
         ranges
+    }
+
+    /// Plain text that is actually painted for a source selection.
+    ///
+    /// Markdown syntax spans are omitted regardless of whether the caret is
+    /// currently revealing them on the active row. Read-only placeholder rows
+    /// have one non-marker span, so their raw source text is preserved. Source
+    /// mode keeps its own exact-source clipboard path.
+    pub fn visible_text_for_range(&self, source: &str, selection: &Range<usize>) -> String {
+        let start = selection.start.min(selection.end).min(self.source_len);
+        let end = selection.end.max(selection.start).min(self.source_len);
+        if start >= end || self.rows.is_empty() {
+            return String::new();
+        }
+        let first = self.row_for_offset(start);
+        let last = self.row_for_offset(end.saturating_sub(1));
+        let mut output = String::new();
+        for index in first..=last {
+            let row = &self.rows[index];
+            let local_start = start.saturating_sub(row.source_start).min(row.text.len());
+            let local_end = end
+                .min(row.source_end)
+                .saturating_sub(row.source_start)
+                .min(row.text.len());
+            if local_start < local_end {
+                row.push_visible_text(&mut output, local_start..local_end);
+            }
+            // Preserve selected newlines between source rows. A selection that
+            // ends exactly at the row end does not include its newline.
+            if end > row.source_end && source.as_bytes().get(row.source_end) == Some(&b'\n') {
+                output.push('\n');
+            }
+        }
+        output
     }
 
     /// Total number of visual lines (the flat `ListView` model length).
@@ -1644,10 +1792,16 @@ pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usi
 
     if let Some(index) = block_prefix {
         let span = &row.spans[index];
+        // Inactive quote rows rely on the decorative bars/indent. Revealing
+        // the whole `>` chain on every active row would both duplicate the bar
+        // and shift the content right, so quote markers follow the normal
+        // "caret near the marker" rule. An empty quote line has no content to
+        // show, so it keeps the marker visible to make Enter/Backspace obvious.
+        let empty_quote = row.kind == RowKind::BlockQuote && empty_quote_content(&row.text);
         let always_visible = matches!(
             row.kind,
             RowKind::Heading(_) | RowKind::CodeBlock | RowKind::Rule
-        );
+        ) || empty_quote;
         if always_visible || span.range.contains(&caret_local) || caret_local == span.range.start {
             visible.push(span.range.clone());
         }
@@ -1677,6 +1831,26 @@ pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usi
     visible.sort_by(|left, right| left.start.cmp(&right.start).then(left.end.cmp(&right.end)));
     visible.dedup();
     visible
+}
+
+/// Whether the literal `>` prefix of a quote row is currently painted.
+///
+/// The UI uses this to hide the decorative quote bars on that row, so one
+/// quote level never shows both a bar and its source marker.
+pub fn quote_prefix_visible(row: &Row, visible_markers: &[Range<usize>]) -> bool {
+    if row.quote_depth == 0 {
+        return false;
+    }
+    row.spans.iter().any(|span| {
+        span.marker
+            && row
+                .text
+                .get(span.range.clone())
+                .is_some_and(|text| text.contains('>'))
+            && visible_markers
+                .iter()
+                .any(|range| range.start <= span.range.start && range.end >= span.range.end)
+    })
 }
 
 /// Reveal the complete marker groups before/after a styled text run.
@@ -1759,6 +1933,16 @@ pub struct FormatEdit {
     pub replacement: String,
     pub cursor_after: usize,
     pub anchor_after: usize,
+}
+
+/// One ordered-list number replacement produced after a structural edit.
+///
+/// The range covers only the digits of the marker; the delimiter, indentation,
+/// quote prefix and item content stay untouched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListNumberEdit {
+    pub range: Range<usize>,
+    pub replacement: String,
 }
 
 /// Toggle one inline style around the selection (or the current word/run).
@@ -2202,19 +2386,14 @@ struct LineLayout<'a> {
     content: &'a str,
 }
 
-/// Split one source line into quote prefix, indentation and block content.
+/// Split one source line into the leading quote prefix, indentation and block
+/// content.
+///
+/// CommonMark allows up to three leading spaces before a block quote marker;
+/// those spaces are part of `quote_len`, so continuation and toggle commands
+/// keep the same indentation.
 fn line_layout(line: &str) -> LineLayout<'_> {
-    let mut quote_len = 0usize;
-    loop {
-        let rest = line.get(quote_len..).unwrap_or_default();
-        let Some(after) = rest.strip_prefix('>') else {
-            break;
-        };
-        quote_len += 1;
-        if after.starts_with(' ') {
-            quote_len += 1;
-        }
-    }
+    let quote_len = leading_quote_prefix_end(line).unwrap_or(0);
     let rest = line.get(quote_len..).unwrap_or_default();
     let indent_len = rest.len() - rest.trim_start_matches([' ', '\t']).len();
     let content_start = quote_len + indent_len;
@@ -2225,16 +2404,126 @@ fn line_layout(line: &str) -> LineLayout<'_> {
     }
 }
 
-fn strip_quote_prefix(line: &str) -> &str {
+/// End offset of a leading quote chain after up to three indentation bytes.
+fn leading_quote_prefix_end(line: &str) -> Option<usize> {
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    if indent > 3 {
+        return None;
+    }
+    let mut position = indent;
+    let mut saw_quote = false;
+    while line
+        .get(position..)
+        .is_some_and(|rest| rest.starts_with('>'))
+    {
+        saw_quote = true;
+        position += 1;
+        if line
+            .get(position..)
+            .is_some_and(|rest| rest.starts_with(' '))
+        {
+            position += 1;
+        }
+    }
+    saw_quote.then_some(position)
+}
+
+/// Block prefixes at the start of one line, including quotes nested in lists.
+#[derive(Debug, Clone, Copy, Default)]
+struct BlockPrefixScan {
+    quote_depth: usize,
+    last_quote_end: usize,
+    /// First quote marker after the most recent list marker, if any.
+    first_quote_after_list: Option<usize>,
+}
+
+/// Scan quote/list prefixes in source order without allocating.
+///
+/// This mirrors `content_block_prefix` but keeps offsets/depth so quote
+/// continuation, empty-quote exit and quote-in-list rendering agree with the
+/// parser's nesting.
+fn scan_block_prefix(line: &str) -> BlockPrefixScan {
+    let mut scan = BlockPrefixScan::default();
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let mut position = indent;
+    let mut first_prefix = true;
+    let mut after_list = false;
+    loop {
+        let rest = line.get(position..).unwrap_or_default();
+        if rest.starts_with('>') {
+            if first_prefix && indent > 3 {
+                break;
+            }
+            first_prefix = false;
+            let start = position;
+            position += 1;
+            if line
+                .get(position..)
+                .is_some_and(|after| after.starts_with(' '))
+            {
+                position += 1;
+            }
+            scan.quote_depth += 1;
+            scan.last_quote_end = position;
+            if after_list && scan.first_quote_after_list.is_none() {
+                scan.first_quote_after_list = Some(start);
+            }
+            let whitespace = line.get(position..).map_or(0, |after| {
+                after.len() - after.trim_start_matches([' ', '\t']).len()
+            });
+            position += whitespace;
+            continue;
+        }
+        if let Some((_, after)) = strip_list_prefix(rest) {
+            first_prefix = false;
+            position += rest.len() - after.len();
+            let whitespace = line.get(position..).map_or(0, |after| {
+                after.len() - after.trim_start_matches([' ', '\t']).len()
+            });
+            position += whitespace;
+            after_list = true;
+            scan.first_quote_after_list = None;
+            continue;
+        }
+        break;
+    }
+    scan
+}
+
+/// Whether a line contains only block quote/list prefixes and whitespace.
+fn empty_quote_content(line: &str) -> bool {
+    let scan = scan_block_prefix(line);
+    scan.quote_depth > 0
+        && line
+            .get(scan.last_quote_end..)
+            .is_some_and(|rest| rest.trim().is_empty())
+}
+
+/// Count Markdown blockquote markers in the block prefix of one source line.
+/// This includes quotes nested inside list items.
+fn quote_depth_of_line(text: &str) -> usize {
+    scan_block_prefix(text).quote_depth
+}
+
+fn strip_quote_prefix(line: &str) -> String {
     let layout = line_layout(line);
-    line.get(layout.quote_len..).unwrap_or_default()
+    if layout.quote_len == 0 {
+        return line.to_owned();
+    }
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    format!(
+        "{}{}",
+        line.get(..indent).unwrap_or_default(),
+        line.get(layout.quote_len..).unwrap_or_default()
+    )
 }
 
 fn toggle_quote_lines(lines: &[&str]) -> Vec<String> {
+    let quoted = |line: &str| line_layout(line).quote_len > 0;
     let all_quoted = lines
         .iter()
         .filter(|line| !line.trim().is_empty())
-        .all(|line| line.starts_with('>'));
+        .all(|line| quoted(line));
     lines
         .iter()
         .map(|line| {
@@ -2242,8 +2531,8 @@ fn toggle_quote_lines(lines: &[&str]) -> Vec<String> {
                 return (*line).to_owned();
             }
             if all_quoted {
-                strip_quote_prefix(line).to_owned()
-            } else if line.starts_with('>') {
+                strip_quote_prefix(line)
+            } else if quoted(line) {
                 (*line).to_owned()
             } else {
                 format!("> {line}")
@@ -2583,6 +2872,676 @@ pub fn list_continuation(source: &str, cursor: usize) -> Option<String> {
     ))
 }
 
+/// Remove an empty list item marker when Enter is pressed.
+///
+/// The quote prefix is kept, so `> - ` becomes `> ` and a plain `- ` becomes
+/// an empty line. Non-empty items return `None` and continue through the
+/// normal list/ordered-list enter path.
+pub fn empty_list_exit(source: &str, cursor: usize) -> Option<FormatEdit> {
+    let cursor = clamp_to_char_boundary(source, cursor);
+    let line_start = source[..cursor].rfind('\u{a}').map_or(0, |index| index + 1);
+    let line_end = source[cursor..]
+        .find('\u{a}')
+        .map_or(source.len(), |index| cursor + index);
+    let line = source.get(line_start..line_end)?;
+    let local = cursor - line_start;
+    let prefix = parse_list_prefix(line)?;
+    if local < prefix.content_start || !line.get(prefix.content_start..)?.trim().is_empty() {
+        return None;
+    }
+    let start = line_start + prefix.quote_end;
+    let range = start..line_end;
+    if range.is_empty() {
+        return None;
+    }
+    Some(FormatEdit {
+        range,
+        replacement: String::new(),
+        cursor_after: start,
+        anchor_after: start,
+    })
+}
+
+/// Insert a new ordered-list item and renumber following sibling items.
+///
+/// The edit replaces the current line through the last contiguous sibling
+/// (including nested child lines between siblings) as one undoable
+/// transaction. Nested lists keep their own numbering. Unordered/task items
+/// and empty items return `None` so callers can use `list_continuation` or
+/// `empty_list_exit` instead.
+pub fn ordered_list_enter(source: &str, cursor: usize) -> Option<FormatEdit> {
+    let cursor = clamp_to_char_boundary(source, cursor);
+    let line_start = source[..cursor].rfind('\u{a}').map_or(0, |index| index + 1);
+    let line_end = source[cursor..]
+        .find('\u{a}')
+        .map_or(source.len(), |index| cursor + index);
+    let line = source.get(line_start..line_end)?;
+    let local = cursor - line_start;
+    let prefix = parse_list_prefix(line)?;
+    if prefix.kind != ListMarkerKind::Ordered
+        || local < prefix.content_start
+        || line.get(prefix.content_start..)?.trim().is_empty()
+    {
+        return None;
+    }
+    let number = prefix.number?;
+    let delimiter = prefix.delimiter?;
+    let next_number = number.saturating_add(1);
+    let new_marker = format!("{next_number}{delimiter} ");
+    let prefix_text = &line[..prefix.marker_start];
+
+    let before = line.get(..local)?;
+    let after = line.get(local..)?;
+    let mut replacement = String::with_capacity(line.len() + new_marker.len() + 1);
+    replacement.push_str(before);
+    replacement.push('\n');
+    replacement.push_str(prefix_text);
+    replacement.push_str(&new_marker);
+    replacement.push_str(after);
+
+    let cursor_after = line_start + local + 1 + prefix.marker_start + new_marker.len();
+    let mut range_end = line_end;
+    let mut next_sibling = next_number.saturating_add(1);
+    let mut scan = line_end + 1;
+    while scan <= source.len() {
+        let end = source[scan..]
+            .find('\u{a}')
+            .map_or(source.len(), |index| scan + index);
+        let text = source.get(scan..end)?;
+        if text.trim().is_empty() {
+            // Loose lists keep the same sibling sequence across blank lines.
+            // Include a blank line only when the next non-blank line is a
+            // same-level ordered item; otherwise this is the end of the list.
+            let mut look = end + 1;
+            let mut follows_sibling = false;
+            while look <= source.len() {
+                let look_end = source[look..]
+                    .find('\u{a}')
+                    .map_or(source.len(), |index| look + index);
+                let look_text = source.get(look..look_end)?;
+                if look_text.trim().is_empty() {
+                    if look_end == source.len() {
+                        break;
+                    }
+                    look = look_end + 1;
+                    continue;
+                }
+                follows_sibling = parse_list_prefix(look_text).is_some_and(|sibling| {
+                    sibling.quote_end == prefix.quote_end
+                        && sibling.marker_start == prefix.marker_start
+                        && sibling.kind == ListMarkerKind::Ordered
+                });
+                break;
+            }
+            if !follows_sibling {
+                break;
+            }
+            replacement.push('\n');
+            replacement.push_str(text);
+            range_end = end;
+            scan = end + 1;
+            continue;
+        }
+        match parse_list_prefix(text) {
+            Some(sibling)
+                if sibling.quote_end == prefix.quote_end
+                    && sibling.marker_start == prefix.marker_start =>
+            {
+                if sibling.kind != ListMarkerKind::Ordered {
+                    break;
+                }
+                let sibling_delimiter = sibling.delimiter?;
+                replacement.push('\n');
+                replacement.push_str(text.get(..sibling.marker_start)?);
+                replacement.push_str(&format!("{next_sibling}{sibling_delimiter} "));
+                replacement.push_str(text.get(sibling.content_start..)?);
+                next_sibling = next_sibling.saturating_add(1);
+                range_end = end;
+            }
+            Some(nested)
+                if nested.quote_end == prefix.quote_end
+                    && nested.marker_start > prefix.marker_start =>
+            {
+                replacement.push('\n');
+                replacement.push_str(text);
+                range_end = end;
+            }
+            Some(_) => break,
+            None => {
+                let indent = text.len() - text.trim_start_matches([' ', '\t']).len();
+                if indent <= prefix.marker_start {
+                    break;
+                }
+                replacement.push('\n');
+                replacement.push_str(text);
+                range_end = end;
+            }
+        }
+        scan = end + 1;
+    }
+
+    Some(FormatEdit {
+        range: line_start..range_end,
+        replacement,
+        cursor_after,
+        anchor_after: cursor_after,
+    })
+}
+
+/// Renumber ordered-list siblings after an edit.
+///
+/// `source` is the document before the edit and `inserted` is the normalized
+/// replacement text. The returned edits use offsets in the **post-edit**
+/// document and replace only the marker digits. Content-only typing returns an
+/// empty list, so normal incremental editing stays untouched.
+///
+/// The first item of each contiguous same-level run defines the starting
+/// number; delimiters (`.` / `)`), indentation, quote prefixes and nested list
+/// numbering stay independent.
+pub fn renumber_ordered_lists_after_edit(
+    source: &str,
+    edit: Range<usize>,
+    inserted: &str,
+) -> Vec<ListNumberEdit> {
+    let start = edit.start.min(edit.end);
+    let end = edit.end.max(edit.start);
+    if end > source.len() || !source.is_char_boundary(start) || !source.is_char_boundary(end) {
+        return Vec::new();
+    }
+    let removed = source.get(start..end).unwrap_or_default();
+    if removed == inserted || !edit_may_change_list(source, start, end, inserted) {
+        return Vec::new();
+    }
+    // Deleting the first item resets the remaining sibling sequence to 1.
+    let removed_first_item = inserted.is_empty() && {
+        let edit_line_start = line_start(source, start);
+        ordered_list_run(source, edit_line_start)
+            .first()
+            .is_some_and(|(first_start, _)| start <= *first_start && *first_start < end)
+    };
+
+    let mut updated = String::with_capacity(source.len() + inserted.len() - removed.len());
+    updated.push_str(&source[..start]);
+    updated.push_str(inserted);
+    updated.push_str(&source[end..]);
+
+    let reset_after: Vec<usize> = if removed_first_item {
+        vec![start]
+    } else {
+        Vec::new()
+    };
+    let changed = start..start + inserted.len();
+    renumber_ordered_lists_in_ranges(&updated, std::slice::from_ref(&changed), &reset_after)
+}
+
+/// Renumber ordered lists touched by several non-overlapping post-edit ranges.
+///
+/// Used by Wysiwyg replace-all, where a single handler can change many list
+/// markers. Ranges refer to the **already edited** source; no first-item reset
+/// is inferred for this multi-range path.
+pub(crate) fn renumber_ordered_lists_after_ranges(
+    source: &str,
+    changed_ranges: &[Range<usize>],
+) -> Vec<ListNumberEdit> {
+    renumber_ordered_lists_in_ranges(source, changed_ranges, &[])
+}
+
+fn renumber_ordered_lists_in_ranges(
+    updated: &str,
+    changed_ranges: &[Range<usize>],
+    reset_after: &[usize],
+) -> Vec<ListNumberEdit> {
+    if changed_ranges.is_empty() {
+        return Vec::new();
+    }
+    let mut seeds = Vec::new();
+    for changed in changed_ranges {
+        let changed_start = changed.start.min(updated.len());
+        let changed_end = changed.end.min(updated.len());
+        let first = line_start(updated, changed_start);
+        let last = line_start(updated, changed_end);
+        let mut cursor = first;
+        loop {
+            seeds.push(cursor);
+            if cursor >= last {
+                break;
+            }
+            let end = line_end(updated, cursor);
+            if end >= updated.len() {
+                break;
+            }
+            cursor = end + 1;
+        }
+        if first > 0 {
+            seeds.push(line_start(updated, first - 1));
+        }
+        let last_end = line_end(updated, last);
+        if last_end < updated.len() {
+            seeds.push(line_start(updated, last_end + 1));
+        }
+    }
+    seeds.sort_unstable();
+    seeds.dedup();
+
+    let mut edits = BTreeMap::new();
+    for seed in seeds {
+        let items = ordered_list_run(updated, seed);
+        let Some((first_start, first_prefix)) = items.first() else {
+            continue;
+        };
+        let mut number = if reset_after.iter().any(|anchor| *first_start >= *anchor) {
+            1
+        } else {
+            first_prefix.number.unwrap_or(1)
+        };
+        for (line_start, prefix) in items {
+            let digits_start = line_start + prefix.marker_start;
+            let digits_len = prefix
+                .content_start
+                .saturating_sub(prefix.marker_start)
+                .saturating_sub(2);
+            let existing = updated
+                .get(digits_start..digits_start.saturating_add(digits_len))
+                .unwrap_or_default();
+            let replacement = number.to_string();
+            if existing != replacement {
+                edits.entry(digits_start).or_insert(ListNumberEdit {
+                    range: digits_start..digits_start.saturating_add(digits_len),
+                    replacement,
+                });
+            }
+            number = number.saturating_add(1);
+        }
+    }
+    let edits: Vec<ListNumberEdit> = edits.into_values().collect();
+    if edits.is_empty() {
+        return edits;
+    }
+    // List-like lines inside code blocks or read-only placeholders are literal
+    // content, not editable list items. Reuse the Markdown parser only when an
+    // actual number change was found, so normal list editing adds no parse.
+    let literal_ranges = literal_block_ranges(updated);
+    if literal_ranges.is_empty() {
+        return edits;
+    }
+    edits
+        .into_iter()
+        .filter(|edit| {
+            !literal_ranges
+                .iter()
+                .any(|range| range.start <= edit.range.start && edit.range.end <= range.end)
+        })
+        .collect()
+}
+
+fn literal_block_ranges(source: &str) -> Vec<Range<usize>> {
+    fn collect(blocks: &[Block], out: &mut Vec<Range<usize>>) {
+        for block in blocks {
+            match block {
+                Block::CodeBlock { range, .. }
+                | Block::Table { range, .. }
+                | Block::RawHtml { range, .. }
+                | Block::Image { range, .. } => out.push(range.clone()),
+                Block::BlockQuote { blocks, .. } => collect(blocks, out),
+                Block::List { items, .. } => {
+                    for item in items {
+                        collect(&item.blocks, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let doc = super::markdown::parse(source);
+    let mut ranges = Vec::new();
+    collect(&doc.blocks, &mut ranges);
+    ranges
+}
+
+/// A structural edit can add/remove list items or change marker digits.
+///
+/// Newlines always qualify. Otherwise only edits inside the line's block
+/// prefix (leading whitespace, quote markers, list marker) can change list
+/// numbering; typing in the item content must not trigger a list scan.
+fn edit_may_change_list(source: &str, start: usize, end: usize, inserted: &str) -> bool {
+    let removed = source.get(start..end).unwrap_or_default();
+    if removed.contains('\n') || inserted.contains('\n') {
+        return true;
+    }
+    let before_start = line_start(source, start);
+    let before_end = line_end(source, start);
+    let before = source.get(before_start..before_end).unwrap_or_default();
+    let before_local = start.saturating_sub(before_start);
+    let post_line = format!(
+        "{}{}{}",
+        before.get(..before_local).unwrap_or_default(),
+        inserted,
+        before
+            .get(end.saturating_sub(before_start)..)
+            .unwrap_or_default()
+    );
+    before_local <= line_layout(before).content_start
+        || before_local <= line_layout(&post_line).content_start
+}
+
+/// Same-level ordered siblings around a seed line, including nested children
+/// between siblings. Blank separator lines keep a loose list together.
+fn ordered_list_run(source: &str, seed_start: usize) -> Vec<(usize, ListPrefix)> {
+    let seed_end = line_end(source, seed_start);
+    let Some(base) = source
+        .get(seed_start..seed_end)
+        .and_then(innermost_list_prefix)
+        .map(|(prefix, _)| prefix)
+        .filter(|prefix| prefix.kind == ListMarkerKind::Ordered)
+    else {
+        return Vec::new();
+    };
+    let mut items = vec![(seed_start, base.clone())];
+
+    let mut crossed_blank = false;
+    let mut cursor = seed_start;
+    while cursor > 0 {
+        let previous_end = cursor - 1;
+        let previous_start = line_start(source, previous_end);
+        let line = source.get(previous_start..previous_end).unwrap_or_default();
+        if line.trim().is_empty() {
+            crossed_blank = true;
+            cursor = previous_start;
+            continue;
+        }
+        match innermost_list_prefix(line).map(|(prefix, _)| prefix) {
+            Some(prefix)
+                if prefix.kind == ListMarkerKind::Ordered && same_list_level(&prefix, &base) =>
+            {
+                crossed_blank = false;
+                items.push((previous_start, prefix));
+                cursor = previous_start;
+            }
+            Some(prefix)
+                if prefix.quote_end == base.quote_end
+                    && prefix.marker_start > base.marker_start =>
+            {
+                crossed_blank = false;
+                cursor = previous_start;
+            }
+            Some(_) => break,
+            None => {
+                let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+                if indent <= base.marker_start
+                    && (crossed_blank || content_block_prefix(line) != RowKind::Paragraph)
+                {
+                    break;
+                }
+                crossed_blank = false;
+                cursor = previous_start;
+            }
+        }
+    }
+
+    crossed_blank = false;
+    let mut cursor_end = seed_end;
+    while cursor_end < source.len() {
+        let next_start = cursor_end + 1;
+        let next_end = line_end(source, next_start);
+        let line = source.get(next_start..next_end).unwrap_or_default();
+        if line.trim().is_empty() {
+            crossed_blank = true;
+            cursor_end = next_end;
+            continue;
+        }
+        match innermost_list_prefix(line).map(|(prefix, _)| prefix) {
+            Some(prefix)
+                if prefix.kind == ListMarkerKind::Ordered && same_list_level(&prefix, &base) =>
+            {
+                crossed_blank = false;
+                items.push((next_start, prefix));
+                cursor_end = next_end;
+            }
+            Some(prefix)
+                if prefix.quote_end == base.quote_end
+                    && prefix.marker_start > base.marker_start =>
+            {
+                crossed_blank = false;
+                cursor_end = next_end;
+            }
+            Some(_) => break,
+            None => {
+                let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+                if indent <= base.marker_start
+                    && (crossed_blank || content_block_prefix(line) != RowKind::Paragraph)
+                {
+                    break;
+                }
+                crossed_blank = false;
+                cursor_end = next_end;
+            }
+        }
+    }
+
+    items.sort_by_key(|(start, _)| *start);
+    items
+}
+
+fn same_list_level(left: &ListPrefix, right: &ListPrefix) -> bool {
+    left.quote_end == right.quote_end && left.marker_start == right.marker_start
+}
+
+/// Prefix inserted when Enter continues the innermost block quote.
+///
+/// The complete quote prefix chain, including leading indentation and a quote
+/// nested inside a list, is preserved. Returns `None` for non-quote lines,
+/// empty quote lines, and a caret inside the quote marker itself.
+pub fn quote_continuation(source: &str, cursor: usize) -> Option<String> {
+    let cursor = clamp_to_char_boundary(source, cursor);
+    let line_start = source[..cursor].rfind('\u{a}').map_or(0, |index| index + 1);
+    let line_end = source[cursor..]
+        .find('\u{a}')
+        .map_or(source.len(), |index| cursor + index);
+    let line = source.get(line_start..line_end)?;
+    let local = cursor - line_start;
+    let scan = scan_block_prefix(line);
+    if scan.quote_depth == 0 || local < scan.last_quote_end {
+        return None;
+    }
+    let content = line.get(scan.last_quote_end..)?;
+    if content.trim().is_empty() || parse_list_prefix(content).is_some() {
+        // Empty quotes exit via `empty_quote_exit`; list items (including a
+        // quote nested in a list) follow the innermost block prefix.
+        return None;
+    }
+    Some(format!("\u{a}{}", &line[..scan.last_quote_end]))
+}
+
+/// Remove an empty block quote prefix when Enter is pressed.
+///
+/// A leading quote line is cleared completely (`> > ` becomes an empty line).
+/// When the quote is nested inside a list, only the quote portion is removed:
+/// `- > ` becomes `- ` so one more Enter can exit the list. Non-empty quote
+/// lines return `None` and continue through [`quote_continuation`].
+pub fn empty_quote_exit(source: &str, cursor: usize) -> Option<FormatEdit> {
+    let cursor = clamp_to_char_boundary(source, cursor);
+    let line_start = source[..cursor].rfind('\u{a}').map_or(0, |index| index + 1);
+    let line_end = source[cursor..]
+        .find('\u{a}')
+        .map_or(source.len(), |index| cursor + index);
+    let line = source.get(line_start..line_end)?;
+    let local = cursor - line_start;
+    let scan = scan_block_prefix(line);
+    if scan.quote_depth == 0
+        || local < scan.last_quote_end
+        || !line.get(scan.last_quote_end..)?.trim().is_empty()
+    {
+        return None;
+    }
+    let (range, cursor_after) = if let Some(start) = scan.first_quote_after_list {
+        let start = line_start + start;
+        (start..line_end, start)
+    } else {
+        (line_start..line_end, line_start)
+    };
+    Some(FormatEdit {
+        range,
+        replacement: String::new(),
+        cursor_after,
+        anchor_after: cursor_after,
+    })
+}
+
+/// Innermost list marker in a block-prefix chain and the marker depth.
+fn innermost_list_prefix(line: &str) -> Option<(ListPrefix, usize)> {
+    let mut offset = 0usize;
+    let mut current = parse_list_prefix(line.get(offset..)?)?;
+    let mut absolute = current.clone();
+    let mut depth = 1usize;
+    loop {
+        let content_start = offset + current.content_start;
+        let Some(next) = line.get(content_start..).and_then(parse_list_prefix) else {
+            break;
+        };
+        offset = content_start;
+        current = next;
+        depth += 1;
+        absolute = ListPrefix {
+            quote_end: offset + current.quote_end,
+            marker_start: offset + current.marker_start,
+            content_start: offset + current.content_start,
+            next_marker: current.next_marker.clone(),
+            kind: current.kind,
+            number: current.number,
+            delimiter: current.delimiter,
+        };
+    }
+    Some((absolute, depth))
+}
+
+/// Continue the innermost list marker while preserving outer list/quote
+/// prefixes. Returns the inserted text plus the list depth.
+fn innermost_list_continuation(source: &str, cursor: usize) -> Option<(String, usize)> {
+    let cursor = clamp_to_char_boundary(source, cursor);
+    let line_start = source[..cursor].rfind('\u{a}').map_or(0, |index| index + 1);
+    let line_end = source[cursor..]
+        .find('\u{a}')
+        .map_or(source.len(), |index| cursor + index);
+    let line = source.get(line_start..line_end)?;
+    let local = cursor - line_start;
+    let (prefix, depth) = innermost_list_prefix(line)?;
+    if local < prefix.content_start || line.get(prefix.content_start..)?.trim().is_empty() {
+        return None;
+    }
+    let inserted = format!(
+        "\u{a}{}{}",
+        line.get(..prefix.marker_start)?,
+        prefix.next_marker
+    );
+    Some((inserted, depth))
+}
+
+/// Inserted prefix when Enter continues the innermost list/quote block.
+///
+/// This picks the innermost prefix (for example a quote inside a list) without
+/// changing ordered-list numbering; callers that need renumbering use
+/// [`enter_edit`].
+pub fn block_continuation(source: &str, cursor: usize) -> Option<String> {
+    let cursor = clamp_to_char_boundary(source, cursor);
+    let line_start = source[..cursor].rfind('\u{a}').map_or(0, |index| index + 1);
+    let line_end = source[cursor..]
+        .find('\u{a}')
+        .map_or(source.len(), |index| cursor + index);
+    let line = source.get(line_start..line_end)?;
+    match content_block_prefix(line) {
+        RowKind::List | RowKind::ListItem => {
+            if let Some((inserted, depth)) = innermost_list_continuation(source, cursor)
+                && depth > 1
+            {
+                return Some(inserted);
+            }
+            list_continuation(source, cursor)
+        }
+        RowKind::BlockQuote => quote_continuation(source, cursor),
+        _ => None,
+    }
+}
+
+/// Full Enter edit for the current line, including ordered-list renumbering.
+///
+/// Empty list/quote exits are handled by [`empty_list_exit`] and
+/// [`empty_quote_exit`] before this function.
+pub fn enter_edit(source: &str, cursor: usize) -> Option<FormatEdit> {
+    let cursor = clamp_to_char_boundary(source, cursor);
+    let line_start = source[..cursor].rfind('\u{a}').map_or(0, |index| index + 1);
+    let line_end = source[cursor..]
+        .find('\u{a}')
+        .map_or(source.len(), |index| cursor + index);
+    let line = source.get(line_start..line_end)?;
+    if content_block_prefix(line) == RowKind::BlockQuote {
+        let inserted = quote_continuation(source, cursor)?;
+        let after = cursor + inserted.len();
+        return Some(FormatEdit {
+            range: cursor..cursor,
+            replacement: inserted,
+            cursor_after: after,
+            anchor_after: after,
+        });
+    }
+    let nested_list =
+        innermost_list_continuation(source, cursor).is_some_and(|(_, depth)| depth > 1);
+    if nested_list {
+        let inserted = block_continuation(source, cursor)?;
+        let after = cursor + inserted.len();
+        return Some(FormatEdit {
+            range: cursor..cursor,
+            replacement: inserted,
+            cursor_after: after,
+            anchor_after: after,
+        });
+    }
+    ordered_list_enter(source, cursor).or_else(|| {
+        let inserted = block_continuation(source, cursor)?;
+        let after = cursor + inserted.len();
+        Some(FormatEdit {
+            range: cursor..cursor,
+            replacement: inserted,
+            cursor_after: after,
+            anchor_after: after,
+        })
+    })
+}
+
+/// Toggle a GFM task-list checkbox at the line containing `offset`.
+///
+/// The returned edit changes only the three-byte `[ ]` / `[x]` marker; the
+/// list prefix and content stay untouched so one undo restores the original
+/// state. Callers that need to preserve the caret should ignore the edit's
+/// cursor fields and map their own selection through the controller.
+pub fn task_toggle(source: &str, offset: usize) -> Option<FormatEdit> {
+    let offset = clamp_to_char_boundary(source, offset);
+    let line_start = source[..offset].rfind('\u{a}').map_or(0, |index| index + 1);
+    let line_end = source[offset..]
+        .find('\u{a}')
+        .map_or(source.len(), |index| offset + index);
+    let line = source.get(line_start..line_end)?;
+    let prefix = parse_list_prefix(line)?;
+    let mut checkbox = prefix.content_start;
+    if let Some(slice) = line.get(prefix.marker_start..prefix.content_start)
+        && let Some(position) = slice.find('[')
+    {
+        checkbox = prefix.marker_start + position;
+    }
+    let marker = line.get(checkbox..checkbox + 3)?;
+    let replacement = match marker {
+        "[ ]" => "[x]",
+        "[x]" | "[X]" => "[ ]",
+        _ => return None,
+    };
+    let range = line_start + checkbox..line_start + checkbox + 3;
+    Some(FormatEdit {
+        range,
+        replacement: replacement.to_owned(),
+        cursor_after: offset,
+        anchor_after: offset,
+    })
+}
+
 /// Range to remove when Backspace is pressed at the start of list content.
 ///
 /// The quote prefix is kept (`> - item` becomes `> `), while indentation and
@@ -2603,31 +3562,22 @@ pub fn list_prefix_removal(source: &str, cursor: usize) -> Option<Range<usize>> 
     Some(line_start + prefix.quote_end..line_start + prefix.content_start)
 }
 
+#[derive(Debug, Clone)]
 struct ListPrefix {
     quote_end: usize,
     marker_start: usize,
     content_start: usize,
     next_marker: String,
+    kind: ListMarkerKind,
+    number: Option<u64>,
+    delimiter: Option<char>,
 }
 
 fn parse_list_prefix(line: &str) -> Option<ListPrefix> {
-    let mut position = 0usize;
-    while line
-        .get(position..)
-        .is_some_and(|rest| rest.starts_with('>'))
-    {
-        position += 1;
-        if line
-            .get(position..)
-            .is_some_and(|rest| rest.starts_with(' '))
-        {
-            position += 1;
-        }
-    }
-    let quote_end = position;
-    let rest = line.get(position..)?;
+    let quote_end = leading_quote_prefix_end(line).unwrap_or(0);
+    let rest = line.get(quote_end..)?;
     let indent_len = rest.len() - rest.trim_start_matches([' ', '\u{9}']).len();
-    let marker_start = position + indent_len;
+    let marker_start = quote_end + indent_len;
     let marker = parse_list_marker(line.get(marker_start..)?)?;
     let content_start = marker_start + marker.marker_len;
     Some(ListPrefix {
@@ -2635,6 +3585,9 @@ fn parse_list_prefix(line: &str) -> Option<ListPrefix> {
         marker_start,
         content_start,
         next_marker: marker.next_marker,
+        kind: marker.kind,
+        number: marker.number,
+        delimiter: marker.delimiter,
     })
 }
 
@@ -2643,6 +3596,8 @@ struct ListMarker {
     next_marker: String,
     kind: ListMarkerKind,
     checked: Option<bool>,
+    number: Option<u64>,
+    delimiter: Option<char>,
 }
 
 fn parse_list_marker(rest: &str) -> Option<ListMarker> {
@@ -2668,6 +3623,8 @@ fn parse_list_marker(rest: &str) -> Option<ListMarker> {
                     next_marker: format!("{bullet} [ ] "),
                     kind: ListMarkerKind::Task,
                     checked: Some(after_space.starts_with("[x]") || after_space.starts_with("[X]")),
+                    number: None,
+                    delimiter: None,
                 });
             }
             return Some(ListMarker {
@@ -2675,6 +3632,8 @@ fn parse_list_marker(rest: &str) -> Option<ListMarker> {
                 next_marker: format!("{bullet} "),
                 kind: ListMarkerKind::Unordered,
                 checked: None,
+                number: None,
+                delimiter: None,
             });
         }
     }
@@ -2693,6 +3652,8 @@ fn parse_list_marker(rest: &str) -> Option<ListMarker> {
                 next_marker: format!("{}{delimiter} ", number.saturating_add(1)),
                 kind: ListMarkerKind::Ordered,
                 checked: None,
+                number: Some(number),
+                delimiter: Some(delimiter),
             });
         }
     }
@@ -2963,6 +3924,49 @@ fn collect_inline_runs(block: &Block, out: &mut Vec<LayoutInline>) {
         | Block::RawHtml { .. }
         | Block::Image { .. } => {}
     }
+}
+
+/// Byte range of a leading YAML front-matter block (`---` ... `---`/`...`).
+///
+/// The Markdown parser intentionally has metadata blocks disabled, so without
+/// this guard the opening fence becomes a rule and following lines can become
+/// Setext headings. Wysiwyg shows the whole block as read-only literal text.
+fn front_matter_range(source: &str) -> Option<Range<usize>> {
+    let first_end = source.find('\n').unwrap_or(source.len());
+    if source.get(..first_end)?.trim() != "---" || first_end == source.len() {
+        return None;
+    }
+    let mut position = first_end + 1;
+    while position <= source.len() {
+        let end = source[position..]
+            .find('\n')
+            .map_or(source.len(), |index| position + index);
+        let line = source.get(position..end)?;
+        if matches!(line.trim(), "---" | "...") {
+            return Some(0..end);
+        }
+        if end == source.len() {
+            break;
+        }
+        position = end + 1;
+    }
+    None
+}
+
+/// Reference-style link or footnote definition (`[label]: ...`).
+///
+/// These lines are metadata rather than editable prose. Keeping them visible
+/// as read-only placeholders avoids the old fallback where every unmatched
+/// byte was treated as a hidden Markdown marker.
+fn is_reference_definition_line(text: &str) -> bool {
+    let trimmed = text.trim_start_matches([' ', '\t']);
+    let Some(rest) = trimmed.strip_prefix('[') else {
+        return false;
+    };
+    let Some(close) = rest.find("]:") else {
+        return false;
+    };
+    close > 0 && !rest[..close].trim().is_empty()
 }
 
 /// Setext underline rows contain only one repeated `=` or `-` run.
@@ -3379,7 +4383,34 @@ fn style_line(
     }
     let mut spans = split_inline_code_markers(spans, text, kind);
     unmark_trailing_whitespace_markers(&mut spans, text);
+    unmark_footnote_reference_markers(&mut spans, text);
     spans.into_boxed_slice()
+}
+
+/// Keep footnote reference syntax visible instead of treating unmatched `[`/`]`
+/// as hidden Markdown markers.
+///
+/// Footnote rendering is not implemented, but the source must not appear to
+/// lose `[^1]` on an inactive line.
+fn unmark_footnote_reference_markers(spans: &mut [StyleSpan], text: &str) {
+    let mut search = 0usize;
+    while let Some(relative) = text.get(search..).and_then(|rest| rest.find("[^")) {
+        let start = search + relative;
+        let Some(close) = text.get(start + 2..).and_then(|rest| rest.find(']')) else {
+            break;
+        };
+        if close == 0 {
+            search = start + 3;
+            continue;
+        }
+        let end = start + 2 + close + 1;
+        for span in spans.iter_mut() {
+            if span.marker && span.range.start >= start && span.range.end <= end {
+                span.marker = false;
+            }
+        }
+        search = end;
+    }
 }
 
 /// Trailing spaces are content, not hidden syntax.

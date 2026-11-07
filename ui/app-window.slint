@@ -39,17 +39,24 @@ export struct RichSpan {
     marker: bool,
 }
 
+export struct RichStrike {
+    x1: length,
+    x2: length,
+}
+
 export struct RichRow {
     text: string,
     spans: [RichSpan],
     prefix-spans: [RichSpan],
     suffix-spans: [RichSpan],
+    strike-segments: [RichStrike],
     kind: string,
     level: int,
     font-size: length,
     height: length,
     indent: length,
     quote: int,
+    quote-bars: [length],
     readonly: bool,
     show-badge: bool,
     code-block: bool,
@@ -267,6 +274,7 @@ export component AppWindow inherits Window {
     callback link-edit-confirm();
     callback link-edit-cancel();
     callback row-pointer(int, length, length, bool, bool);
+    callback task-toggle-requested(int);
     callback row-drag(int, length, length);
     callback row-hover(int, length);
     callback row-hover-exit(int);
@@ -1323,16 +1331,8 @@ export component AppWindow inherits Window {
                             background: Theme.color.selection;
                         }
 
-                        if row.quote > 0 : Rectangle {
-                            x: 8px;
-                            y: 0px;
-                            width: 3px;
-                            height: parent.height;
-                            background: Theme.color.border;
-                        }
-
-                        if row.quote > 1 : Rectangle {
-                            x: 18px;
+                        for bar in row.quote-bars : Rectangle {
+                            x: bar;
                             y: 0px;
                             width: 3px;
                             height: parent.height;
@@ -1409,7 +1409,7 @@ export component AppWindow inherits Window {
                                 font-size: row.font-size;
                                 font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
                                 font-italic: span.italic;
-                                color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
+                                color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : (span.italic ? Theme.color.text-muted : Theme.color.text))));
                                 wrap: TextWrap.no-wrap;
                                 vertical-alignment: top;
                                 horizontal-stretch: 0;
@@ -1445,7 +1445,7 @@ export component AppWindow inherits Window {
                                 font-size: row.font-size;
                                 font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
                                 font-italic: span.italic;
-                                color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
+                                color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : (span.italic ? Theme.color.text-muted : Theme.color.text))));
                                 wrap: TextWrap.no-wrap;
                                 vertical-alignment: top;
                                 horizontal-stretch: 0;
@@ -1470,7 +1470,7 @@ export component AppWindow inherits Window {
                                 font-size: row.font-size;
                                 font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
                                 font-italic: span.italic;
-                                color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
+                                color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : (span.italic ? Theme.color.text-muted : Theme.color.text))));
                                 wrap: TextWrap.no-wrap;
                                 vertical-alignment: top;
                                 horizontal-stretch: 0;
@@ -1493,13 +1493,21 @@ export component AppWindow inherits Window {
                                 font-size: row.font-size;
                                 font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
                                 font-italic: span.italic;
-                                color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
+                                color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : (span.italic ? Theme.color.text-muted : Theme.color.text))));
                                 wrap: TextWrap.no-wrap;
                                 vertical-alignment: top;
                                 horizontal-stretch: 0;
                                 vertical-stretch: 0;
                                 height: parent.height;
                             }
+                        }
+
+                        for strike in row.strike-segments : Rectangle {
+                            x: strike.x1;
+                            y: row.font-size * 0.62;
+                            width: max(0px, strike.x2 - strike.x1);
+                            height: Theme.border.width;
+                            background: Theme.color.text-disabled;
                         }
 
                         if row.show-badge : Text {
@@ -1529,7 +1537,13 @@ export component AppWindow inherits Window {
                             mouse-cursor: root.link-hover-row == index ? MouseCursor.pointer : MouseCursor.text;
                             pointer-event(event) => {
                                 if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                                    root.row-pointer(index, self.mouse-x, self.mouse-y, event.modifiers.shift, event.modifiers.control);
+                                    if (row.show-task
+                                        && self.mouse-x >= max(2px, row.indent - 16px)
+                                        && self.mouse-x <= max(2px, row.indent - 16px) + 12px) {
+                                        root.task-toggle-requested(index);
+                                    } else {
+                                        root.row-pointer(index, self.mouse-x, self.mouse-y, event.modifiers.shift, event.modifiers.control);
+                                    }
                                 } else if (event.kind == PointerEventKind.move) {
                                     if (self.pressed) {
                                         root.row-drag(index, self.mouse-x, self.mouse-y);

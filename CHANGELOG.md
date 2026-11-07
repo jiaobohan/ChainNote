@@ -8,6 +8,29 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
 
 ### Added
 
+- Wysiwyg task-list checkboxes are now clickable and toggle `[ ]` / `[x]` as one
+  undoable controller transaction; only the first visual line of a task row owns
+  the checkbox hit area.
+- Wysiwyg copy/cut now copies the painted visible text (Markdown syntax
+  markers omitted regardless of caret reveal) instead of the source bytes; Source mode still copies exact source.
+  Read-only table/image/HTML placeholders keep their literal source text.
+- Enter in a block quote continues the quote prefix (including nested `> > `);
+  Enter again on the resulting empty quote line removes the prefix and exits the
+  quote, and the find bar seeds its initial query from the same visible-text path.
+- Wysiwyg strikethrough runs now paint a 1 px line over the styled span (Slint
+  `Text` has no strikethrough property); italic runs keep `font-italic` and use a
+  muted tint when the fallback CJK font has no italic face.
+- YAML front matter and reference/footnote definition lines are shown as visible
+  read-only placeholders instead of hiding unmatched markers; inline `[^1]`
+  footnote references stay visible.
+- Ordered-list Enter inserts the next number and renumbers following sibling
+  items as one undoable edit. Structural edits elsewhere (deleting/pasting an
+  item, line joins, formatting/indent operations) also renumber the affected
+  same-level run, or reset it to 1 after deleting the first item; nested levels,
+  quote prefixes and `.`/`)` delimiters stay independent, code blocks and
+  read-only placeholders are ignored, and the renumbering is part of the same
+  undo transaction. Enter on an empty list item removes its marker and exits
+  the list while preserving a quote prefix.
 - A dismissible warning when the configured editor font is proportional. Hidden
   `Text` probes now measure a narrow `i` run alongside space/`M`, and
   `FontMetrics::looks_monospace()` compares them with the ASCII cell; Source
@@ -61,6 +84,36 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
 
 ### Fixed
 
+- Wysiwyg list/quote Enter, Backspace prefix removal and block-style commands
+  now ignore fenced/indented code rows instead of rewriting code literals; block
+  commands show a short error instead of changing the code.
+- Wysiwyg Find/Replace current and replace-all now run through the ordered-list
+  renumbering path, including one undo step; a replacement that is cancelled by
+  the automatic first-item sequence is no longer recorded as a no-op edit.
+- Deep list -> quote -> list prefixes (`- > - item`, `1. > 2. item`) now keep the
+  complete prefix chain on Enter, and nested ordered siblings renumber after the
+  insertion.
+- Block quotes with up to three leading spaces now use the same visual kind,
+  marker visibility, Enter/exit and list-renumbering rules as unindented quotes;
+  four-space indentation remains an indented code block. Quotes nested inside
+  list items render their bar/indent (keeping the list bullet) and Enter
+  continues the inner quote prefix.
+- Quote markers now follow the normal caret-near rule instead of staying
+  visible on every active quote row. With the caret in the content the prefix is
+  hidden, so the text does not shift and only the decorative bar is painted;
+  when the caret reaches the prefix (or the line is an empty quote) the `>`
+  markers replace the bar instead of duplicating it. Quote bars are generated
+  per nesting level, including three or more levels.
+- Ordered-list renumbering now follows CommonMark lazy continuation lines when
+  scanning a run, and deleting the first item resets the remaining sequence to
+  `1.`, `2.`, ... (a blank line or paragraph between separate lists still stops
+  the scan).
+- Wysiwyg block quotes now recover quote depth from the source line prefix even
+  when the parsed child block starts after `>`. Simple/nested quotes render
+  their bar and indentation, quote headings/lists/code keep their nested visual
+  kind, single-item lists get a bullet/indent, and an empty quote line reveals
+  the `>` marker instead of looking blank. The child-span/context issue also
+  affected quote continuation introduced above.
 - Modifier and named keys are no longer inserted as text when a Wysiwyg
   selection is active. Slint reports Shift/ShiftR/CapsLock as control characters
   and function keys as private-use key codes; the fallback replaced the selection
@@ -116,5 +169,12 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
   shows a dismissible warning and remains approximate in Wysiwyg; Source mode is
   still usable. Full proportional-font layout is tracked as roadmap P5 (unscheduled).
   CJK/emoji widths are measured (see W2 evidence).
+- CJK text has no separate italic face; Wysiwyg keeps `font-italic` for Latin and
+  uses a muted tint as the visible fallback for CJK. True CJK/no-italic oblique is
+  tracked as roadmap P6 (unscheduled) and must preserve advances, baseline,
+  caret/selection and IME geometry.
+- Inline images still display raw Markdown, standalone image blocks remain
+  read-only placeholders, and local image display is tracked as roadmap P7
+  (unscheduled). HTML entities are not decoded.
 - Packaging, signing, three-platform clean-environment acceptance and the Slint
   licence/third-party notice decision remain release follow-ups.

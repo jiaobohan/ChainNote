@@ -116,7 +116,16 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
   `S` 保存、`Shift+S` 另存为、`W` 关闭、`Q` 退出、
   `Shift+E` 切换 `Wysiwyg`/`Source`、`,` 打开设置
 - Wysiwyg 默认视图：光标附近显示 Markdown 标记，其余隐藏；Setext 标题的 `=`/`-` 下划线在标题行选中/光标所在时显示；
-  表格/图片/原始 HTML 只读占位，切到 Source 可编辑
+  表格/图片/原始 HTML 只读占位，切到 Source 可编辑；front matter、引用式链接/
+  脚注定义显示只读原文占位；任务复选框可点击切换；删除线绘制贯穿线，无斜体字形
+  的 CJK 用色调辅助区分；引用按嵌套层级显示竖线/缩进（支持 1–3 个前导空格和
+  列表项内引用），光标在正文时隐藏 `>`、光标到达前缀时用 `>` 替代竖线；
+  有序列表新增/删除/粘贴项后自动重排后续同级编号（删除首项重置为 1，同一撤销
+  事务，跳过代码块/只读占位），Enter 继续自动续写编号；代码块内的
+  Enter/Backspace/块级格式不会触发列表或引用前缀；查找替换也走同一重排事务；
+  深层 list→quote→list 前缀在 Enter 时保留完整链；空列表项 Enter
+  退出列表；在列表/引用中按 Enter 续写前缀，空引用行再次 Enter
+  退出引用；复制/剪切输出可见文本（不含 Markdown 语法标记）
 - 行内格式：`Primary+B/I`、`Primary+Shift+X`、`Primary+E`（兼容 ``Primary+` ``）；
   插入/编辑链接：`Primary+K`；`Primary+Click` 链接需确认后打开
 - 块级快捷键：`Primary+1…6` 标题、`Primary+Shift+8` 无序列表、
@@ -161,8 +170,12 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 数据目录写入 `panic.log`（只包含 panic 位置和消息，不记录正文）。
 
 **已知限制**：软换行按实测 glyph class（ASCII/space/CJK/emoji/ZWJ/flag/VS16）宽度计算；
-非等宽字体会显示可关闭警告，Wysiwyg 仍按等宽近似；粗体/斜体与任意 ZWJ 变体仍是近似；窗口宽度
-变化后会按视口顶部的源行/像素锚点恢复滚动位置，极端情况下可能有一行以内的偏差；
+非等宽字体会显示可关闭警告，Wysiwyg 仍按等宽近似；粗体/斜体与任意 ZWJ 变体仍是近似；
+无斜体字形的 CJK 仅用色调区分，不是真正倾斜（真正倾斜列为 roadmap P6，未排期）；
+行内图片仍显示原始 Markdown，独立图片仍是只读占位，本地图片显示列为 roadmap P7（未排期）；
+HTML 实体不还原；
+窗口宽度变化后会按视口顶部的源行/像素锚点恢复滚动位置，极端情况下可能有一行以内的偏差；
+复制/剪切只产生可见纯文本，不提供富文本/HTML 剪贴板；
 10 MB WYSIWYG 目标以进程工作集为准，测量口径见 `doc/verification.md` 7.1。
 
 ## 测试与质量门禁

@@ -1,0 +1,67 @@
+ChainNote W1 Wysiwyg interaction enhancements evidence
+Date: 2026-11-08
+Platform: Windows 11 x64
+Toolchain: rustc/cargo 1.99.1
+
+Commands
+--------
+cargo fmt --all -- --check                    PASS
+cargo clippy --all-targets --all-features -- -D warnings  PASS
+cargo test --all-targets                      PASS (30 test binaries, 0 failed; performance tests remain ignored)
+cargo build --release                         PASS
+
+Wysiwyg enhancement tests
+-------------------------
+     Running tests\wysiwyg_editing.rs (target\debug\deps\wysiwyg_editing-7db56054936b9256.exe)
+
+running 16 tests
+test core_quote_continuation_preserves_nested_prefixes_and_skips_empty_quotes ... ok
+test consecutive_typing_merges_into_one_undo ... ok
+test italic_and_strike_rendering_is_wired_in_the_ui ... ok
+test front_matter_and_reference_definitions_are_visible_readonly_placeholders ... ok
+test bold_toggle_is_one_undoable_edit_and_restores_selection ... ok
+test inline_footnote_reference_stays_visible ... ok
+test block_quotes_keep_depth_and_render_nested_blocks ... ok
+test ordered_list_enter_renumbers_following_siblings ... ok
+test formatting_round_trips_through_markdown_parse ... ok
+test link_commands_insert_and_edit_links_as_one_transaction ... ok
+test formatting_toggles_existing_markers_and_rejects_readonly_blocks ... ok
+test view_mode_switch_preserves_text_cursor_history_and_dirty_state ... ok
+test task_checkbox_hit_area_is_wired_in_the_ui ... ok
+test visible_text_omits_markdown_markers_and_preserves_placeholders ... ok
+test task_checkboxes_toggle_without_moving_the_caret ... ok
+test find_replace_does_not_edit_readonly_placeholders_in_wysiwyg ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\wysiwyg_performance.rs (target\debug\deps\wysiwyg_performance-f1e469b60ef8e9a0.exe)
+
+UI/strike unit test
+-------------------
+test ui_bridge::wysiwyg::tests::strike_segments_cover_only_the_styled_run ... ok
+
+Manual verification (Windows 11 x64, isolated APPDATA, release)
+--------------------------------------------------------------
+PASS 1. Click an unchecked task checkbox: [ ] -> [x], caret stays Ln 1 Col 1.
+       Evidence: doc/evidence/W1/task-toggle-before.png / task-toggle-after.png
+PASS 2. Ctrl+Z after the toggle: [x] -> [ ], status returns to 已保存.
+       Evidence: doc/evidence/W1/task-toggle-undo.png
+PASS 3. Select formatted text (**bold** and [link](url)) and copy:
+       clipboard = "bold and link" (no Markdown markers).
+       Evidence: doc/evidence/W1/copy-visible-text.png
+PASS 4. Quote rows draw one bar per nesting level. Caret in the content
+       hides '>' and keeps the text indent stable; caret on the prefix shows
+       '>' and hides that row's bar (no duplicate).
+       Evidence: doc/evidence/W1/quote-fix-active-nested.png /
+                 doc/evidence/W1/quote-fix-prefix-visible.png
+       (quote-fixed.png / quote-prefix-active.png are historical pre-fix shots.)
+PASS 5. Ordered list Enter renumbers following siblings: 1,2,3,4.
+       Evidence: doc/evidence/W1/ordered-list-autonumber.png
+PASS 6. Enter on an empty list item removes the marker and exits the list.
+       Evidence: doc/evidence/W1/empty-list-exit.png
+PASS 7. Italic is slanted for Latin; CJK uses a muted tint; strike-through
+       draws a line aligned with the styled span.
+       Evidence: doc/evidence/W1/italic-strike.png
+PASS 8. YAML front matter and reference/footnote definitions are visible
+       read-only placeholders with the Source-edit badge.
+       Evidence: doc/evidence/W1/metadata-placeholders.png

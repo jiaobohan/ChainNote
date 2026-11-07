@@ -1,0 +1,44 @@
+ChainNote W1 quote display / Enter fix evidence
+Date: 2026-11-08
+Platform: Windows 11 x64
+Toolchain: rustc/cargo 1.99.1
+
+Targeted tests
+--------------
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.33s
+     Running tests\wysiwyg_editing.rs (target\debug\deps\wysiwyg_editing-7db56054936b9256.exe)
+
+running 1 test
+test block_quotes_keep_depth_and_render_nested_blocks ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.28s
+     Running tests\wysiwyg_editing.rs (target\debug\deps\wysiwyg_editing-7db56054936b9256.exe)
+
+running 1 test
+test core_quote_continuation_preserves_nested_prefixes_and_skips_empty_quotes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.28s
+     Running unittests src\main.rs (target\debug\deps\chainnote-8e438bebf2875540.exe)
+
+running 1 test
+test ui_bridge::wysiwyg::tests::quote_bars_follow_depth_and_hide_when_the_prefix_is_visible ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+
+
+GUI evidence (release, isolated APPDATA)
+----------------------------------------
+doc/evidence/W1/quote-fix-active-nested.png
+  caret in the 2nd-level quote content: prefix hidden, per-level bars, no shift
+doc/evidence/W1/quote-fix-prefix-visible.png
+  caret on the prefix: '> > ' visible, that row's bars hidden (no duplicate)
+
+Enter behavior is covered by the core test: first Enter continues '> ',
+second Enter on the empty quote line removes the prefix.
+
+Full gate: cargo fmt --check, clippy -D warnings, cargo test --all-targets,
+cargo build --release all passed on this machine.

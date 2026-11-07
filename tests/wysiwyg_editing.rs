@@ -160,3 +160,601 @@ fn find_replace_does_not_edit_readonly_placeholders_in_wysiwyg() {
     assert!(controller.document().text().contains("| x | b |"));
     assert!(controller.document().text().contains("paragraph x"));
 }
+
+#[test]
+fn task_checkboxes_toggle_without_moving_the_caret() {
+    let source = "- [ ] one\n- [x] two\n\n> - [ ] quoted\n\n1. [ ] ordered\n";
+    let mut controller = controller_with(source);
+    let caret = source.find("one").unwrap() + 1;
+    controller.update_cursor(caret, caret);
+
+    assert!(controller.toggle_task_at(source.find("one").unwrap()));
+    assert_eq!(
+        controller.document().text(),
+        "- [x] one\n- [x] two\n\n> - [ ] quoted\n\n1. [ ] ordered\n"
+    );
+    assert_eq!((controller.cursor(), controller.anchor()), (caret, caret));
+
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+    assert!(controller.redo());
+    assert!(controller.document().text().starts_with("- [x] one"));
+
+    let text = controller.document().text().to_owned();
+    assert!(controller.toggle_task_at(text.find("two").unwrap()));
+    assert!(controller.document().text().contains("- [ ] two"));
+    let text = controller.document().text().to_owned();
+    assert!(controller.toggle_task_at(text.find("quoted").unwrap()));
+    assert!(controller.document().text().contains("> - [x] quoted"));
+    let text = controller.document().text().to_owned();
+    assert!(controller.toggle_task_at(text.find("ordered").unwrap()));
+    assert!(controller.document().text().contains("1. [x] ordered"));
+
+    let mut plain = controller_with("- see [x] text\n");
+    assert!(!plain.toggle_task_at(7));
+    assert_eq!(plain.document().text(), "- see [x] text\n");
+
+    let mut nested = controller_with("  - [ ] nested\n");
+    assert!(nested.toggle_task_at("  - [ ] nested".len()));
+    assert_eq!(nested.document().text(), "  - [x] nested\n");
+
+    let mut upper = controller_with("- [X] upper\n");
+    assert!(upper.toggle_task_at("- [X] upper".len()));
+    assert_eq!(upper.document().text(), "- [ ] upper\n");
+}
+
+#[test]
+fn core_quote_continuation_preserves_nested_prefixes_and_skips_empty_quotes() {
+    use chainnote::core::wysiwyg::{empty_quote_exit, quote_continuation};
+
+    assert_eq!(
+        quote_continuation("> quote", "> quote".len()),
+        Some("\n> ".to_owned())
+    );
+    assert_eq!(
+        quote_continuation("> > nested", "> > nested".len()),
+        Some("\n> > ".to_owned())
+    );
+    assert_eq!(quote_continuation("plain", 5), None);
+    assert_eq!(quote_continuation("> ", 2), None);
+    assert_eq!(quote_continuation("> quote", 0), None);
+    assert_eq!(quote_continuation("> - item", "> - item".len()), None);
+
+    // First Enter continues the quote; the second Enter on the created empty
+    // quote line exits it instead of leaving a ghost `> ` line behind.
+    let mut document = "> quote".to_owned();
+    document.push_str(&quote_continuation(&document, document.len()).unwrap());
+    assert_eq!(document, "> quote\n> ");
+    let edit = empty_quote_exit(&document, document.len()).unwrap();
+    document.replace_range(edit.range.clone(), &edit.replacement);
+    assert_eq!(document, "> quote\n");
+    assert_eq!(edit.cursor_after, "> quote\n".len());
+
+    let edit = empty_quote_exit("> ", 2).unwrap();
+    assert_eq!(edit.range, 0..2);
+    assert_eq!(edit.replacement, "");
+    assert_eq!(edit.cursor_after, 0);
+
+    let edit = empty_quote_exit("> > ", 4).unwrap();
+    assert_eq!(edit.range, 0..4);
+
+    assert!(empty_quote_exit("> quote", "> quote".len()).is_none());
+    assert!(
+        empty_quote_exit("> ", 1).is_none(),
+        "caret inside the marker"
+    );
+    assert!(empty_quote_exit("- ", 2).is_none());
+}
+
+#[test]
+fn visible_text_omits_markdown_markers_and_preserves_placeholders() {
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::WysiwygLayout;
+
+    let source = "# Title\n\n- [ ] task\n\n**bold** and [link](https://example.com)\n\n| a | b |\n| - | - |\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+
+    let end = source.find("link").unwrap() + "link".len();
+    assert_eq!(
+        layout.visible_text_for_range(source, &(0..end)),
+        "Title\n\ntask\n\nbold and link"
+    );
+    assert_eq!(layout.visible_text_for_range(source, &(end..end)), "");
+
+    let table = source.find("| a | b |").unwrap();
+    let table_end = table + "| a | b |".len();
+    assert_eq!(
+        layout.visible_text_for_range(source, &(table..table_end)),
+        "| a | b |"
+    );
+}
+
+#[test]
+fn task_checkbox_hit_area_is_wired_in_the_ui() {
+    let ui = include_str!("../ui/app-window.slint");
+    assert!(ui.contains("callback task-toggle-requested(int);"));
+    assert!(ui.contains("root.task-toggle-requested(index);"));
+    assert!(ui.contains("row.show-task"));
+}
+
+#[test]
+fn block_quotes_keep_depth_and_render_nested_blocks() {
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::{
+        RowKind, WysiwygLayout, quote_prefix_visible, visible_markers_for_caret,
+    };
+
+    let source = "> quote\n> > nested\n> > > deep\n> # heading\n> - item\n- single\n\n```\n> literal\n```\n\n> \n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let row = |text: &str| {
+        layout
+            .rows
+            .iter()
+            .find(|row| row.text == text)
+            .unwrap_or_else(|| panic!("missing row {text:?}"))
+    };
+
+    assert_eq!(row("> quote").kind, RowKind::BlockQuote);
+    assert_eq!(row("> quote").quote_depth, 1);
+    let quote = row("> quote");
+    let quote_content = quote.text.find('q').unwrap();
+    assert_eq!(
+        quote.x_at_local_visible(quote_content, &[]),
+        quote.content_x,
+        "hidden quote markers must not shift the active content"
+    );
+    assert!(
+        quote.x_at_local_visible(quote_content, &visible_markers_for_caret(quote, 0))
+            > quote.content_x,
+        "revealed markers occupy their real cells"
+    );
+    assert!(
+        visible_markers_for_caret(quote, quote.text.len()).is_empty(),
+        "caret in quote content keeps the prefix hidden so text does not shift"
+    );
+    assert!(
+        !visible_markers_for_caret(quote, 0).is_empty(),
+        "the prefix is revealed when the caret reaches it"
+    );
+    assert!(!quote_prefix_visible(
+        quote,
+        &visible_markers_for_caret(quote, quote_content)
+    ));
+    assert!(quote_prefix_visible(
+        quote,
+        &visible_markers_for_caret(quote, 0)
+    ));
+    assert_eq!(row("> > nested").quote_depth, 2);
+    assert_eq!(
+        row("> > nested").quote_bar_positions().len(),
+        2,
+        "nested quotes get one gutter bar per level"
+    );
+    assert_eq!(row("> > > deep").quote_bar_positions().len(), 3);
+    assert_eq!(row("> # heading").kind, RowKind::Heading(1));
+    assert_eq!(row("> # heading").quote_depth, 1);
+    assert_eq!(row("> - item").kind, RowKind::List);
+    assert_eq!(row("> - item").quote_depth, 1);
+    assert_eq!(row("> - item").list_depth, 1);
+    assert_eq!(row("- single").kind, RowKind::List);
+    assert_eq!(row("- single").list_depth, 1);
+    assert_eq!(row("> literal").kind, RowKind::CodeBlock);
+    assert_eq!(row("> literal").quote_depth, 0);
+
+    let empty_quote = row("> ");
+    assert_eq!(empty_quote.quote_depth, 1);
+    assert!(!visible_markers_for_caret(empty_quote, empty_quote.text.len()).is_empty());
+}
+
+#[test]
+fn ordered_list_enter_renumbers_following_siblings() {
+    use chainnote::core::wysiwyg::{empty_list_exit, ordered_list_enter};
+
+    let source = "1. one\n2. two\n3. three\n";
+    let edit = ordered_list_enter(source, "1. one".len()).unwrap();
+    let mut result = source.to_owned();
+    result.replace_range(edit.range.clone(), &edit.replacement);
+    assert_eq!(result, "1. one\n2. \n3. two\n4. three\n");
+    assert_eq!(edit.cursor_after, "1. one\n2. ".len());
+
+    let nested = "1. one\n   - nested\n2. two\n";
+    let edit = ordered_list_enter(nested, "1. one".len()).unwrap();
+    let mut result = nested.to_owned();
+    result.replace_range(edit.range.clone(), &edit.replacement);
+    assert_eq!(result, "1. one\n2. \n   - nested\n3. two\n");
+
+    let loose = "1. one\n\n2. two\n";
+    let edit = ordered_list_enter(loose, "1. one".len()).unwrap();
+    let mut result = loose.to_owned();
+    result.replace_range(edit.range.clone(), &edit.replacement);
+    assert_eq!(result, "1. one\n2. \n\n3. two\n");
+
+    let empty = source.find("2. two").unwrap();
+    assert!(ordered_list_enter(source, empty).is_none());
+
+    let edit = empty_list_exit("- \n", 2).unwrap();
+    assert_eq!(edit.range, 0..2);
+    assert_eq!(edit.replacement, "");
+    assert_eq!(edit.cursor_after, 0);
+
+    let quoted = "> 1. \n";
+    let edit = empty_list_exit(quoted, 5).unwrap();
+    let mut result = quoted.to_owned();
+    result.replace_range(edit.range.clone(), &edit.replacement);
+    assert_eq!(result, "> \n");
+    assert_eq!(edit.cursor_after, 2);
+    assert!(empty_list_exit("- item\n", 2).is_none());
+}
+
+#[test]
+fn front_matter_and_reference_definitions_are_visible_readonly_placeholders() {
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::WysiwygLayout;
+
+    let source = "---\ntitle: Demo\n---\n\n[ref]: https://example.com\n[^1]: note\n\nbody\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let row = |text: &str| {
+        layout
+            .rows
+            .iter()
+            .find(|row| row.text == text)
+            .unwrap_or_else(|| panic!("missing row {text:?}"))
+    };
+
+    for text in [
+        "---",
+        "title: Demo",
+        "[ref]: https://example.com",
+        "[^1]: note",
+    ] {
+        let info = row(text);
+        assert!(info.readonly, "{text:?} should be a readonly placeholder");
+        assert!(
+            info.spans.iter().all(|span| !span.marker),
+            "{text:?} metadata must stay visible"
+        );
+        assert!(!layout.is_editable_range(&(info.source_start..info.source_start + 1)));
+    }
+    assert!(!row("body").readonly);
+    assert!(
+        layout.is_editable_range(&(source.find("body").unwrap()..source.find("body").unwrap() + 4))
+    );
+}
+
+#[test]
+fn inline_footnote_reference_stays_visible() {
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::WysiwygLayout;
+
+    let source = "see[^1] and [ref]\n\n[^1]: note\n[ref]: https://example.com\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let row = layout
+        .rows
+        .iter()
+        .find(|row| row.text == "see[^1] and [ref]")
+        .expect("paragraph row");
+    let footnote: String = row
+        .spans
+        .iter()
+        .filter(|span| !span.marker && span.range.start >= 3 && span.range.end <= 7)
+        .map(|span| row.text[span.range.clone()].to_owned())
+        .collect();
+    assert_eq!(footnote, "[^1]");
+}
+
+#[test]
+fn italic_and_strike_rendering_is_wired_in_the_ui() {
+    let ui = include_str!("../ui/app-window.slint");
+    assert!(ui.contains("strike-segments: [RichStrike]"));
+    assert!(ui.contains("for strike in row.strike-segments"));
+    assert!(ui.contains("span.italic ? Theme.color.text-muted"));
+}
+
+#[test]
+fn ordered_lists_renumber_after_structural_edits() {
+    use chainnote::core::wysiwyg::renumber_ordered_lists_after_edit;
+
+    fn apply(source: &str, range: std::ops::Range<usize>, inserted: &str) -> String {
+        let edits = renumber_ordered_lists_after_edit(source, range.clone(), inserted);
+        let mut result = format!(
+            "{}{}{}",
+            &source[..range.start],
+            inserted,
+            &source[range.end..]
+        );
+        let mut edits = edits;
+        edits.sort_by_key(|edit| std::cmp::Reverse(edit.range.start));
+        for edit in edits {
+            result.replace_range(edit.range, &edit.replacement);
+        }
+        result
+    }
+
+    let source = "1. one\n2. two\n3. three\n";
+    let start = source.find("2. two").unwrap();
+    let end = start + "2. two\n".len();
+    assert_eq!(apply(source, start..end, ""), "1. one\n2. three\n");
+
+    let lazy = "1. a\nlazy\n2. b\n3. c\n";
+    let start = lazy.find("2. b").unwrap();
+    let end = start + "2. b\n".len();
+    assert_eq!(apply(lazy, start..end, ""), "1. a\nlazy\n2. c\n");
+
+    let first = "1. a\n2. b\n3. c\n";
+    let end = "1. a\n".len();
+    assert_eq!(apply(first, 0..end, ""), "1. b\n2. c\n");
+
+    let quoted_first = "  > 1. a\n  > 3. c\n";
+    let end = "  > 1. a\n".len();
+    assert_eq!(apply(quoted_first, 0..end, ""), "  > 1. c\n");
+
+    let starts_at_five = "5. a\n6. b\n7. c\n";
+    let end = "5. a\n".len();
+    assert_eq!(apply(starts_at_five, 0..end, ""), "1. b\n2. c\n");
+
+    let prefaced = "# heading\n2. a\n3. b\n";
+    let end = "# heading\n".len();
+    assert_eq!(apply(prefaced, 0..end, ""), "2. a\n3. b\n");
+
+    let separate = "1. a\n2. b\n\nparagraph\n\n1. c\n2. d\n";
+    let start = separate.find("1. c").unwrap();
+    let end = start + "1. c\n".len();
+    assert_eq!(
+        apply(separate, start..end, ""),
+        "1. a\n2. b\n\nparagraph\n\n1. d\n",
+        "a paragraph between lists must not merge the runs"
+    );
+
+    let source = "1. one\n2. two\n";
+    let start = source.find("2. two").unwrap();
+    assert_eq!(
+        apply(source, start..start, "1. inserted\n"),
+        "1. one\n2. inserted\n3. two\n"
+    );
+
+    let nested = "1. one\n   1. a\n   2. b\n   3. c\n2. two\n";
+    let start = nested.find("   2. b").unwrap();
+    let end = start + "   2. b\n".len();
+    assert_eq!(
+        apply(nested, start..end, ""),
+        "1. one\n   1. a\n   2. c\n2. two\n"
+    );
+
+    let delimited = "3) a\n5) b\n7) c\n";
+    let start = delimited.find("5) b").unwrap();
+    let end = start + "5) b\n".len();
+    assert_eq!(apply(delimited, start..end, ""), "3) a\n4) c\n");
+
+    // Deleting a two-digit item shrinks the following marker to one digit.
+    let wide = "9. a\n10. b\n11. c\n";
+    let start = wide.find("10. b").unwrap();
+    let end = start + "10. b\n".len();
+    assert_eq!(apply(wide, start..end, ""), "9. a\n10. c\n");
+
+    let quoted = "> 1. a\n> 3. c\n";
+    let start = quoted.find("> 3. c").unwrap() + 2;
+    assert_eq!(
+        apply(quoted, start..start, "1. b\n> "),
+        "> 1. a\n> 2. b\n> 3. c\n"
+    );
+
+    // Typing in item content must not scan or rewrite the list.
+    let content = "1. one\n2. two\n3. three\n";
+    let start = content.find("two").unwrap() + 1;
+    assert!(
+        renumber_ordered_lists_after_edit(content, start..start, "X").is_empty(),
+        "content-only typing must not trigger renumbering"
+    );
+
+    // Number-like lines inside code/read-only placeholders are literal content.
+    let code = "```\n1. one\n5. two\n```\n";
+    let start = code.find("5. two").unwrap();
+    assert!(
+        renumber_ordered_lists_after_edit(code, start..start, "X").is_empty(),
+        "code-block content must never be renumbered"
+    );
+    let html = "<pre>\n1. one\n5. two\n</pre>\n";
+    let start = html.find("5. two").unwrap();
+    assert!(
+        renumber_ordered_lists_after_edit(html, start..start, "X").is_empty(),
+        "raw HTML content must never be renumbered"
+    );
+}
+
+#[test]
+fn controller_renumbers_ordered_lists_as_one_undoable_edit() {
+    let source = "1. one\n2. two\n3. three\n";
+    let mut controller = controller_with(source);
+    let start = source.find("2. two").unwrap();
+    let end = start + "2. two\n".len();
+    let applied = controller
+        .replace_source_range_applied(start..end, "", start, start)
+        .expect("rename transaction");
+    let mut replayed = source.to_owned();
+    replayed.replace_range(applied.range.clone(), &applied.replacement);
+    assert_eq!(replayed, "1. one\n2. three\n");
+    assert_eq!(controller.document().text(), replayed);
+    assert_eq!(controller.cursor(), start);
+
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+    assert!(controller.redo());
+    assert_eq!(controller.document().text(), "1. one\n2. three\n");
+
+    let first = "1. one\n2. two\n3. three\n";
+    let mut controller = controller_with(first);
+    let end = "1. one\n".len();
+    assert!(controller.replace_source_range(0..end, "", 0, 0));
+    assert_eq!(controller.document().text(), "1. two\n2. three\n");
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), first);
+
+    let source = "1. one\n2. two\n";
+    let mut controller = controller_with(source);
+    let at = source.find("2. two").unwrap();
+    let inserted = "1. inserted\n";
+    let after = at + inserted.len();
+    assert!(controller.replace_source_range(at..at, inserted, after, after));
+    assert_eq!(
+        controller.document().text(),
+        "1. one\n2. inserted\n3. two\n"
+    );
+    assert_eq!(controller.cursor(), after);
+}
+
+#[test]
+fn leading_space_quotes_use_the_same_quote_rules() {
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::{
+        RowKind, WysiwygLayout, empty_quote_exit, enter_edit, quote_continuation,
+        quote_prefix_visible, visible_markers_for_caret,
+    };
+
+    let source = "  > quote\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let row = &layout.rows[0];
+    assert_eq!(row.kind, RowKind::BlockQuote);
+    assert_eq!(row.quote_depth, 1);
+    let caret = source.find('q').unwrap() + 1;
+    assert_eq!(quote_continuation(source, caret), Some("\n  > ".to_owned()));
+    let edit = enter_edit(source, caret).expect("quote continuation edit");
+    assert_eq!(edit.replacement, "\n  > ");
+    assert_eq!(edit.cursor_after, caret + edit.replacement.len());
+    assert!(quote_prefix_visible(
+        row,
+        &visible_markers_for_caret(row, 0)
+    ));
+
+    let toggled = chainnote::core::wysiwyg::toggle_block_style(
+        source,
+        0..0,
+        chainnote::core::wysiwyg::BlockStyle::Quote,
+    )
+    .expect("toggle leading-space quote");
+    assert_eq!(toggled.replacement, "  quote");
+
+    let edit = empty_quote_exit("  > ", 4).expect("empty indent quote exit");
+    assert_eq!(edit.range, 0..4);
+    assert_eq!(edit.cursor_after, 0);
+
+    // Four-space indentation is an indented code block, not a quote.
+    assert!(quote_continuation("    > quote", 10).is_none());
+    assert!(empty_quote_exit("    > ", 6).is_none());
+
+    let quoted = "  > 1. a\n  > 3. c\n";
+    let layout = WysiwygLayout::build(quoted, &markdown::parse(quoted));
+    assert_eq!(layout.rows[0].kind, RowKind::List);
+    assert_eq!(layout.rows[0].quote_depth, 1);
+    assert_eq!(layout.rows[0].list_depth, 1);
+    let start = quoted.find("3. c").unwrap();
+    let edit = chainnote::core::wysiwyg::renumber_ordered_lists_after_edit(
+        quoted,
+        start..start,
+        "1. b\n  > ",
+    );
+    assert_eq!(
+        edit.len(),
+        1,
+        "quoted ordered list renumbers the inserted sibling"
+    );
+}
+
+#[test]
+fn quotes_inside_list_items_render_and_continue() {
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::{
+        RowKind, WysiwygLayout, empty_quote_exit, enter_edit, quote_prefix_visible,
+        visible_markers_for_caret,
+    };
+
+    let source = "- > quote\n1. > ordered\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    for row in layout.rows.iter().take(2) {
+        assert_eq!(row.kind, RowKind::List);
+        assert_eq!(row.quote_depth, 1);
+        assert_eq!(row.list_depth, 1);
+        assert_eq!(row.content_x, 50.0);
+        assert_eq!(row.quote_bar_positions().len(), 1);
+        assert!(quote_prefix_visible(
+            row,
+            &visible_markers_for_caret(row, 0)
+        ));
+    }
+
+    let caret = source.find("quote").unwrap() + 1;
+    let edit = enter_edit(source, caret).expect("quote in list continues quote");
+    assert_eq!(edit.replacement, "\n- > ");
+    assert_eq!(edit.cursor_after, caret + edit.replacement.len());
+
+    let ordered = source.find("ordered").unwrap() + 1;
+    let edit = enter_edit(source, ordered).expect("quote in ordered list continues quote");
+    assert_eq!(edit.replacement, "\n1. > ");
+
+    let edit = empty_quote_exit("- > ", 4).expect("quote-in-list exit");
+    assert_eq!(edit.range, 2..4);
+    assert_eq!(edit.cursor_after, 2);
+    let edit = empty_quote_exit("> - > ", 6).expect("nested quote-in-list exit");
+    assert_eq!(edit.range, 4..6);
+    assert_eq!(edit.cursor_after, 4);
+}
+
+#[test]
+fn nested_list_quote_list_continuation_preserves_the_chain() {
+    use chainnote::core::wysiwyg::{block_continuation, enter_edit};
+
+    let unordered = "- > - nested item";
+    let edit = enter_edit(unordered, unordered.len()).expect("nested unordered item");
+    assert_eq!(edit.replacement, "\n- > - ");
+
+    let ordered = "1. > 2. ordered item";
+    let edit = enter_edit(ordered, ordered.len()).expect("nested ordered item");
+    assert_eq!(edit.replacement, "\n1. > 3. ");
+
+    let quote = "> - > nested item";
+    assert_eq!(
+        block_continuation(quote, quote.len()).as_deref(),
+        Some("\n> - > ")
+    );
+
+    let source = "1. > 2. a\n1. > 3. b\n";
+    let cursor = "1. > 2. a".len();
+    let edit = enter_edit(source, cursor).expect("nested ordered continuation");
+    let mut controller = controller_with(source);
+    controller.update_cursor(edit.range.start, edit.range.start);
+    assert!(controller.replace_source_range(
+        edit.range,
+        &edit.replacement,
+        edit.cursor_after,
+        edit.anchor_after
+    ));
+    assert_eq!(
+        controller.document().text(),
+        "1. > 2. a\n1. > 3. \n1. > 4. b\n"
+    );
+}
+
+#[test]
+fn find_replace_renumbers_ordered_lists() {
+    let source = "1. one\n2. two\n3. three\n";
+    let mut controller = controller_with(source);
+    controller.set_search_query("1.".to_owned(), true, false);
+    assert_eq!(controller.replace_current("5."), 1);
+    assert_eq!(controller.document().text(), "5. one\n6. two\n7. three\n");
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+
+    // Renumbering the middle marker back to the first-item sequence cancels
+    // the replacement instead of recording a no-op history entry.
+    let mut controller = controller_with(source);
+    controller.set_search_query("2.".to_owned(), true, false);
+    assert_eq!(controller.replace_current("9."), 0);
+    assert_eq!(controller.document().text(), source);
+
+    let source = "1. one\n3. three\n";
+    let mut controller = controller_with(source);
+    controller.set_search_query("1.".to_owned(), true, false);
+    assert_eq!(controller.replace_all("5."), 1);
+    assert_eq!(controller.document().text(), "5. one\n6. three\n");
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+}
