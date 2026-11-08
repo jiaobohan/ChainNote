@@ -1,10 +1,66 @@
-// ChainNote shared controls (M8.5).
+// ChainNote shared controls (M8.5, refined for the Obsidian-style shell).
 //
 // A token-driven button keeps hover/pressed/focus/disabled/checked states and
 // tooltips consistent across toolbars, banners and dialogs. It deliberately
 // uses the desktop button cursor (arrow), not a pointer.
+//
+// `AppIcon` draws a small line icon from a 24x24 viewbox path so the shell can
+// use crisp vector glyphs without bundling an icon font or image assets.
 
 import { Theme } from "theme.slint";
+
+export global Icons {
+    out property <string> new-file: "M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2zM14 2v6h6M12 12v6M9 15h6";
+    out property <string> open-file: "M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2ZM12 18v-6M9 15l3-3 3 3";
+    out property <string> folder: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z";
+    out property <string> file: "M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2zM14 2v6h6";
+    out property <string> search: "m21 21-4.3-4.3M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z";
+    out property <string> outline: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01";
+    out property <string> settings: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z";
+    out property <string> save: "M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2zM17 21v-8H7v8M7 3v5h8";
+    out property <string> undo: "M3 7v6h6M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13";
+    out property <string> redo: "M21 7v6h-6M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13";
+    out property <string> close: "M18 6 6 18M6 6l12 12";
+    out property <string> refresh: "M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6";
+    out property <string> more: "M6 11.4v1.2M12 11.4v1.2M18 11.4v1.2";
+    out property <string> format: "M4 7V4h16v3M9 20h6M12 4v16";
+    out property <string> chevron-right: "m9 18 6-6-6-6";
+    out property <string> chevron-down: "m6 9 6 6 6-6";
+    out property <string> home: "m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 22V12h6v10";
+    out property <string> link: "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71";
+    out property <string> bold: "M6 4h8a4 4 0 0 1 0 8H6zM6 12h9a4 4 0 0 1 0 8H6z";
+    out property <string> italic: "M19 4h-9M14 20H5M15 4 9 20";
+    out property <string> strike: "M16 4H9a3 3 0 0 0-2.83 4M14 12a4 4 0 0 1 0 8H6M4 12h16";
+    out property <string> code: "m16 18 6-6-6-6M8 6l-6 6 6 6";
+    out property <string> list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01";
+    out property <string> ordered-list: "M10 6h11M10 12h11M10 18h11M4 6h1v4M4 10h2M6 18H4c0-1 2-2 2-3s-1-1.5-2-1";
+    out property <string> task: "m9 11 3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11";
+    out property <string> quote: "M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1zM15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z";
+    out property <string> fence: "m10 9-3 3 3 3M14 9l3 3-3 3";
+}
+
+export component AppIcon {
+    in property <string> commands: "";
+    in property <length> icon-size: 16px;
+    in property <color> color: Theme.color.text-muted;
+    in property <length> stroke-thickness: 1.85px;
+
+    width: self.icon-size;
+    height: self.icon-size;
+
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.commands;
+        fill: transparent;
+        stroke: root.color;
+        stroke-width: root.stroke-thickness;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+}
 
 export component AppButton {
     in property <string> text;
@@ -12,6 +68,7 @@ export component AppButton {
     in property <bool> enabled: true;
     in property <bool> primary: false;
     in property <bool> danger: false;
+    in property <bool> ghost: false;
     in property <bool> checkable: false;
     in-out property <bool> checked: false;
     in property <length> button-height: Theme.metrics.control-height;
@@ -22,7 +79,7 @@ export component AppButton {
     out property <bool> pressed: self.enabled && i-touch.pressed;
     out property <bool> has-hover: i-touch.has-hover;
 
-    min-width: max(32px, i-layout.preferred-width);
+    min-width: max(28px, i-layout.preferred-width);
     min-height: self.button-height;
     horizontal-stretch: 0;
     vertical-stretch: 0;
@@ -37,14 +94,16 @@ export component AppButton {
 
     private property <color> fill:
         !root.enabled ? Theme.color.surface :
+        root.ghost ? transparent :
         root.primary ? Theme.color.accent :
         root.danger ? Theme.color.danger-background :
-        Theme.color.surface-raised;
+        Theme.color.surface;
     private property <color> stroke:
         !root.enabled ? Theme.color.border :
+        root.ghost ? transparent :
         root.primary ? Theme.color.accent :
         root.danger ? Theme.color.danger-border :
-        Theme.color.border;
+        transparent;
     private property <color> label-color:
         !root.enabled ? Theme.color.text-disabled :
         root.primary ? Theme.color.on-accent :
@@ -53,31 +112,34 @@ export component AppButton {
 
     states [
         disabled when !root.enabled : {
-            fill: Theme.color.surface;
-            stroke: Theme.color.border;
+            fill: root.ghost ? transparent : Theme.color.surface;
+            stroke: root.ghost ? transparent : Theme.color.border;
             label-color: Theme.color.text-disabled;
         }
         pressed when root.pressed : {
             fill: root.primary ? Theme.color.accent-pressed : root.danger ? Theme.color.danger-border : Theme.color.surface-muted;
-            stroke: root.primary ? Theme.color.accent-pressed : root.danger ? Theme.color.danger : Theme.color.border-strong;
+            stroke: root.ghost ? transparent : root.primary ? Theme.color.accent-pressed : root.danger ? Theme.color.danger : Theme.color.border-strong;
             label-color: root.primary ? Theme.color.on-accent : root.danger ? Theme.color.danger : Theme.color.text;
         }
         hover when i-touch.has-hover : {
-            fill: root.primary ? Theme.color.accent-hover : root.danger ? Theme.color.danger-background : Theme.color.surface;
-            stroke: root.primary ? Theme.color.accent-hover : root.danger ? Theme.color.danger : Theme.color.border-strong;
+            fill: root.primary ? Theme.color.accent-hover : root.danger ? Theme.color.danger-background : Theme.color.surface-muted;
+            stroke: root.ghost ? transparent : root.primary ? Theme.color.accent-hover : root.danger ? Theme.color.danger : Theme.color.border-strong;
         }
         checked when root.checked : {
-            fill: Theme.color.accent-subtle;
-            stroke: Theme.color.accent;
-            label-color: Theme.color.accent-hover;
+            fill: Theme.color.surface-raised;
+            stroke: Theme.color.border;
+            label-color: Theme.color.text;
         }
     ]
 
     i-background := Rectangle {
         border-radius: Theme.radius.md;
         background: root.fill;
-        border-width: Theme.border.width;
+        border-width: root.ghost ? 0px : Theme.border.width;
         border-color: root.stroke;
+        drop-shadow-color: Theme.color.shadow;
+        drop-shadow-blur: root.checked ? 4px : 0px;
+        drop-shadow-offset-y: root.checked ? 1px : 0px;
 
         animate background, border-color { duration: Theme.motion.fast; }
 
@@ -139,5 +201,217 @@ export component AppButton {
 
     if root.tooltip != "" : Tooltip {
         text: @markdown("\{root.tooltip}");
+    }
+}
+
+export component IconButton {
+    in property <string> icon: "";
+    in property <string> tooltip: "";
+    in property <bool> enabled: true;
+    in property <bool> checkable: false;
+    in-out property <bool> checked: false;
+    in property <length> button-size: Theme.metrics.icon-button-size;
+    in property <length> icon-size: 17px;
+
+    callback clicked();
+
+    out property <bool> has-focus: i-focus.has-focus;
+    out property <bool> has-hover: i-touch.has-hover;
+    out property <bool> pressed: self.enabled && i-touch.pressed;
+
+    width: self.button-size;
+    height: self.button-size;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    forward-focus: i-focus;
+
+    accessible-role: button;
+    accessible-enabled: root.enabled;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checked;
+    accessible-label: root.tooltip;
+    accessible-action-default => { i-touch.clicked(); }
+
+    private property <color> icon-color:
+        !root.enabled ? Theme.color.text-disabled :
+        root.checked ? Theme.color.text :
+        i-touch.has-hover ? Theme.color.text :
+        Theme.color.text-muted;
+
+    i-background := Rectangle {
+        border-radius: Theme.radius.md;
+        background: !root.enabled ? transparent : root.checked ? Theme.color.surface-raised : i-touch.has-hover ? Theme.color.surface-muted : transparent;
+        border-width: root.checked ? Theme.border.width : 0px;
+        border-color: Theme.color.border;
+        drop-shadow-color: Theme.color.shadow;
+        drop-shadow-blur: root.checked ? 4px : 0px;
+        drop-shadow-offset-y: root.checked ? 1px : 0px;
+
+        animate background, border-color { duration: Theme.motion.fast; }
+
+        AppIcon {
+            width: root.icon-size;
+            height: root.icon-size;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            commands: root.icon;
+            color: root.icon-color;
+        }
+    }
+
+    i-focus := FocusScope {
+        x: 0;
+        width: 0;
+        enabled: root.enabled;
+        focus-on-tab-navigation: true;
+
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                i-touch.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if root.has-focus && root.enabled : Rectangle {
+        z: 2;
+        border-radius: Theme.radius.md;
+        border-width: Theme.border.focus-width;
+        border-color: Theme.color.focus-ring;
+    }
+
+    i-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.default;
+        clicked => {
+            if (root.checkable) {
+                root.checked = !root.checked;
+            }
+            root.clicked();
+        }
+    }
+
+    if root.tooltip != "" : Tooltip {
+        text: @markdown("\{root.tooltip}");
+    }
+}
+
+// A single line in an overflow/context menu. Keeping this as a shared control
+// avoids the duplicated hover and shortcut styling in the shell.
+export component MenuItem {
+    in property <string> icon: "";
+    in property <string> text: "";
+    in property <string> shortcut: "";
+    in property <bool> enabled: true;
+
+    callback clicked();
+
+    height: Theme.metrics.control-height + 2px;
+    horizontal-stretch: 1;
+
+    accessible-role: button;
+    accessible-enabled: root.enabled;
+    accessible-label: root.text;
+
+    i-row := Rectangle {
+        border-radius: Theme.radius.sm;
+        background: !root.enabled ? transparent : i-touch.has-hover ? Theme.color.surface-muted : transparent;
+
+        HorizontalLayout {
+            cross-axis-alignment: center;
+            padding-left: Theme.space.sm;
+            padding-right: Theme.space.sm;
+            spacing: Theme.space.sm;
+
+            if root.icon != "" : AppIcon {
+                icon-size: 15px;
+                commands: root.icon;
+                color: root.enabled ? Theme.color.text-muted : Theme.color.text-disabled;
+            }
+
+            Text {
+                text: root.text;
+                color: root.enabled ? Theme.color.text : Theme.color.text-disabled;
+                font-size: Theme.font.ui-size;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+                wrap: TextWrap.no-wrap;
+            }
+
+            if root.shortcut != "" : Text {
+                text: root.shortcut;
+                color: Theme.color.text-subtle;
+                font-size: Theme.font.status-size;
+                vertical-alignment: center;
+                wrap: TextWrap.no-wrap;
+            }
+        }
+    }
+
+    i-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A compact overlay scrollbar used by the document editors. The stock
+// ScrollView bar is disabled so this thumb can sit next to the outline pane
+// instead of at the edge of the centered writing column.
+export component AppScrollBar {
+    in-out property <length> content-y: 0px;
+    in property <length> content-height: 0px;
+    in property <length> viewport-height: 0px;
+    in property <length> minimum-thumb-height: 24px;
+
+    out property <length> scroll-range: max(0px, content-height - viewport-height);
+    out property <bool> has-overflow: scroll-range > 0px;
+    out property <float> visible-ratio:
+        min(1.0, viewport-height / max(content-height, 1px));
+    out property <length> thumb-height:
+        max(minimum-thumb-height, self.height * visible-ratio);
+    out property <length> travel: max(1px, self.height - thumb-height);
+    out property <length> thumb-y:
+        !has-overflow ? 0px : clamp((0px - content-y) / scroll-range * travel, 0px, travel);
+
+    private property <bool> dragging: false;
+    private property <length> drag-offset: 0px;
+
+    visible: has-overflow;
+    width: 10px;
+
+    thumb := Rectangle {
+        x: (parent.width - 6px) / 2;
+        y: root.thumb-y;
+        width: 6px;
+        height: root.thumb-height;
+        border-radius: 3px;
+        background: track-touch.has-hover || root.dragging ? Theme.color.text-muted : Theme.color.border-strong;
+    }
+
+    track-touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: MouseCursor.default;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                if (self.mouse-y >= root.thumb-y && self.mouse-y <= root.thumb-y + root.thumb-height) {
+                    root.drag-offset = self.mouse-y - root.thumb-y;
+                } else {
+                    root.drag-offset = root.thumb-height / 2;
+                    let target-thumb-y = clamp(self.mouse-y - root.drag-offset, 0px, root.travel);
+                    root.content-y = 0px - (target-thumb-y / root.travel) * root.scroll-range;
+                }
+                root.dragging = true;
+            } else if (event.kind == PointerEventKind.move && self.pressed) {
+                root.dragging = true;
+                let target-thumb-y = clamp(self.mouse-y - root.drag-offset, 0px, root.travel);
+                root.content-y = 0px - (target-thumb-y / root.travel) * root.scroll-range;
+            } else if (event.kind == PointerEventKind.up) {
+                root.dragging = false;
+            }
+        }
     }
 }

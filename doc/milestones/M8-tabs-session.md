@@ -78,6 +78,9 @@ TabManager {
 
 > 2026-11-07：M5 分栏预览面板移除后，`preview_scroll`/`preview_visible`/
 > `preview_ratio` 已从 session DTO 删除；旧 session 字段由 serde 忽略。
+> 2026-11-08：文件侧栏和大纲可见性是窗口级控件；切换/打开/关闭标签时保留当前值，
+> 不套用目标标签的旧 `outline_visible` 快照。Session 仍保存该字段，用于启动时恢复
+> 活动标签的初始状态。
 
 - 每个标签拥有独立 `Document`/`History`，切换标签不得串历史/脏状态；
 - 标签标题来自文件名或 `Untitled`，脏状态用 `*`/圆点；

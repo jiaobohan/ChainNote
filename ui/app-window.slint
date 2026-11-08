@@ -5,8 +5,8 @@
 // `app::editor_controller`; the Slint bridge in `src/ui_bridge` owns the
 // controller and file dialogs.
 
-import { ComboBox, LineEdit, ListView, ScrollView } from "std-widgets.slint";
-import { AppButton } from "controls.slint";
+import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { AppButton, AppIcon, AppScrollBar, IconButton, Icons, MenuItem } from "controls.slint";
 import { Theme } from "theme.slint";
 
 export { Theme } from "theme.slint";
@@ -137,6 +137,13 @@ export component AppWindow inherits Window {
     in-out property <bool> can-redo: false;
     in-out property <bool> search-visible: false;
     in-out property <bool> search-replace-mode: false;
+    property <bool> compact-search:
+        max(0px, root.width - root.folder-offset - root.outline-offset) < 620px;
+    property <length> search-bar-height: root.search-visible
+        ? (root.compact-search
+            ? (root.search-replace-mode ? 112px : 76px)
+            : (root.search-replace-mode ? 76px : 40px))
+        : 0px;
     in-out property <string> search-query;
     in-out property <string> search-replacement;
     in-out property <string> search-count: "0/0";
@@ -152,7 +159,10 @@ export component AppWindow inherits Window {
     in-out property <bool> source-mode: false;
     in-out property <int> link-hover-row: -1;
     in-out property <bool> compact-toolbar: false;
-    in-out property <bool> roomy-toolbar: false;
+    // Obsidian-style chrome. The formatting bar is contextual so the default
+    // reading surface stays quiet; the overflow menu holds secondary actions.
+    in-out property <bool> format-bar-visible: false;
+    in-out property <bool> more-visible: false;
     in-out property <[RichRow]> wysiwyg-rows;
     in-out property <length> wysiwyg-content-width: 800px;
     in-out property <int> caret-row: 0;
@@ -188,7 +198,7 @@ export component AppWindow inherits Window {
     in-out property <string> folder-root-name: "";
     in-out property <string> folder-root-path: "";
     in-out property <string> folder-last-path: "";
-    property <length> folder-offset: root.folder-visible && root.folder-sidebar-visible ? root.folder-width + 5px : 0px;
+    property <length> folder-offset: Theme.metrics.rail-width + (root.folder-visible && root.folder-sidebar-visible ? root.folder-width + 5px : 0px);
     property <length> outline-offset: root.outline-visible ? root.outline-width + 5px : 0px;
 
     // M8 tabs, recent files and crash recovery.
@@ -447,182 +457,11 @@ export component AppWindow inherits Window {
     }
 
     VerticalLayout {
-        // Toolbar.
+        // Obsidian-style tab strip. The ScrollView keeps the active tab
+        // reachable when many documents are open; the extra band below the
+        // cards keeps its overlay scrollbar away from labels and close hits.
         Rectangle {
-            height: Theme.metrics.toolbar-height;
-            background: Theme.color.toolbar;
-
-            HorizontalLayout {
-                padding-left: Theme.space.md;
-                padding-right: Theme.space.md;
-                spacing: Theme.space.sm;
-                alignment: start;
-
-                AppButton {
-                    text: "New";
-                    width: 60px;
-                    tooltip: "新建文档 (Ctrl+N)";
-                    clicked => { root.new-requested(); }
-                }
-                AppButton {
-                    text: "Open";
-                    width: 60px;
-                    tooltip: "打开文档 (Ctrl+O)";
-                    clicked => { root.open-requested(); }
-                }
-                AppButton {
-                    text: "Folder";
-                    width: 64px;
-                    tooltip: "打开文件夹 (Ctrl+Shift+K)";
-                    clicked => { root.open-folder-requested(); }
-                }
-                if !root.folder-visible && root.folder-can-reopen : AppButton {
-                    text: "Reopen";
-                    width: 56px;
-                    tooltip: "重新打开上次文件夹：" + root.folder-last-path;
-                    clicked => { root.reopen-folder-requested(); }
-                }
-                if root.folder-visible : AppButton {
-                    text: root.folder-sidebar-visible ? "Hide" : "Show";
-                    width: 48px;
-                    tooltip: root.folder-sidebar-visible ? "隐藏文件夹侧边栏 (Ctrl+Shift+B)" : "显示文件夹侧边栏 (Ctrl+Shift+B)";
-                    clicked => {
-                        root.folder-sidebar-visible = !root.folder-sidebar-visible;
-                        root.focus-editor();
-                    }
-                }
-                AppButton {
-                    text: "Save";
-                    width: 60px;
-                    primary: true;
-                    tooltip: "保存文档 (Ctrl+S)";
-                    clicked => { root.save-requested(); }
-                }
-                Rectangle {
-                    width: Theme.border.width;
-                    height: Theme.space.xxxl;
-                    background: Theme.color.border;
-                }
-                if !root.compact-toolbar : AppButton {
-                    text: "Save As";
-                    width: 76px;
-                    tooltip: "另存为 (Ctrl+Shift+S)";
-                    clicked => { root.save-as-requested(); }
-                }
-                if !root.compact-toolbar : AppButton {
-                    text: "Undo";
-                    width: 60px;
-                    enabled: root.can-undo;
-                    tooltip: "撤销 (Ctrl+Z)";
-                    clicked => { root.undo-requested(); }
-                }
-                if !root.compact-toolbar : AppButton {
-                    text: "Redo";
-                    width: 60px;
-                    enabled: root.can-redo;
-                    tooltip: "重做 (Ctrl+Y)";
-                    clicked => { root.redo-requested(); }
-                }
-                if !root.compact-toolbar : Rectangle {
-                    width: Theme.border.width;
-                    height: Theme.space.xxxl;
-                    background: Theme.color.border;
-                }
-                AppButton {
-                    text: "Find";
-                    width: 56px;
-                    tooltip: "查找 (Ctrl+F)";
-                    clicked => { root.find-requested(false); }
-                }
-                if !root.compact-toolbar : AppButton {
-                    text: "Replace";
-                    width: 72px;
-                    tooltip: "查找与替换 (Ctrl+H)";
-                    clicked => { root.find-requested(true); }
-                }
-                Rectangle {
-                    width: Theme.border.width;
-                    height: Theme.space.xxxl;
-                    background: Theme.color.border;
-                }
-
-                AppButton {
-                    text: root.source-mode ? "Wysiwyg" : "Source";
-                    width: 86px;
-                    tooltip: root.source-mode ? "切换到 Wysiwyg 编辑" : "切换到 Markdown 源码";
-                    clicked => { root.mode-toggled(); }
-                }
-
-                if !root.source-mode : Rectangle {
-                    width: Theme.border.width;
-                    height: Theme.space.xxxl;
-                    background: Theme.color.border;
-                }
-
-                if !root.source-mode : AppButton {
-                    text: "B";
-                    width: 32px;
-                    tooltip: "加粗 (Ctrl+B)";
-                    clicked => { root.format-requested("bold"); }
-                }
-                if !root.source-mode : AppButton {
-                    text: "I";
-                    width: 32px;
-                    tooltip: "斜体 (Ctrl+I)";
-                    clicked => { root.format-requested("italic"); }
-                }
-                if !root.source-mode : AppButton {
-                    text: "S";
-                    width: 32px;
-                    tooltip: "删除线 (Ctrl+Shift+X)";
-                    clicked => { root.format-requested("strike"); }
-                }
-                if !root.source-mode : AppButton {
-                    text: "`";
-                    width: 32px;
-                    tooltip: "行内代码 (Ctrl+E)";
-                    clicked => { root.format-requested("code"); }
-                }
-                if !root.source-mode : AppButton {
-                    text: "Link";
-                    width: 50px;
-                    tooltip: "插入或编辑链接";
-                    clicked => { root.link-edit-requested(); }
-                }
-
-                Rectangle {
-                    width: Theme.border.width;
-                    height: Theme.space.xxxl;
-                    background: Theme.color.border;
-                }
-
-                AppButton {
-                    text: "设置";
-                    width: 60px;
-                    tooltip: "设置 (Ctrl+,)";
-                    clicked => { root.settings-open-requested(); }
-                }
-
-                Rectangle {
-                    horizontal-stretch: 1;
-                    background: transparent;
-                }
-
-                if root.roomy-toolbar : Text {
-                    text: root.source-mode ? "Markdown Source" : "Wysiwyg · 活动行显示标记";
-                    color: Theme.color.text-muted;
-                    font-size: Theme.font.status-size;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-            }
-        }
-
-        // M8 tab strip. The ListView-free horizontal ScrollView keeps the
-        // active tab reachable when many documents are open. The ScrollView
-        // height includes a dedicated band below the 32 px tab cards so its
-        // 14 px overlay scrollbar never covers tab text or close-button hits.
-        Rectangle {
+            horizontal-stretch: 1;
             height: Theme.metrics.tab-strip-height;
             background: Theme.color.surface;
             border-color: Theme.color.border;
@@ -630,8 +469,8 @@ export component AppWindow inherits Window {
 
             HorizontalLayout {
                 padding-left: Theme.space.sm;
-                padding-right: Theme.space.sm;
-                spacing: Theme.space.sm;
+                padding-right: Theme.space.xs;
+                spacing: Theme.space.xs;
                 cross-axis-alignment: start;
 
                 tabs-view := ScrollView {
@@ -652,14 +491,26 @@ export component AppWindow inherits Window {
                                 width: Theme.metrics.tab-width;
                                 height: Theme.metrics.tab-height;
                                 opacity: root.tab-dragging && root.tab-drag-index == index ? 0.65 : 1;
-                                background: root.tab-dragging && root.tab-drag-index == index ? Theme.color.accent-subtle : (tab.active ? Theme.color.surface-raised : (tab-touch.has-hover ? Theme.color.surface : Theme.color.surface-muted));
-                                border-width: Theme.border.width;
-                                border-color: root.tab-dragging && root.tab-drag-target == index ? Theme.color.accent : (tab.active ? Theme.color.text-subtle : Theme.color.border);
+                                background: root.tab-dragging && root.tab-drag-index == index ? Theme.color.surface-muted : (tab.active ? Theme.color.surface-raised : (tab-touch.has-hover ? Theme.color.surface-muted : transparent));
+                                border-width: tab.active ? Theme.border.width : 0px;
+                                border-color: tab.active ? Theme.color.border : transparent;
                                 border-radius: Theme.radius.md;
+                                drop-shadow-color: Theme.color.shadow;
+                                drop-shadow-blur: tab.active ? 4px : 0px;
+                                drop-shadow-offset-y: tab.active ? 1px : 0px;
+
+                                if tab.dirty : Rectangle {
+                                    x: 12px;
+                                    y: (parent.height - 5px) / 2;
+                                    width: 5px;
+                                    height: 5px;
+                                    border-radius: 2.5px;
+                                    background: Theme.color.accent;
+                                }
 
                                 Text {
-                                    x: 8px;
-                                    width: parent.width - 34px;
+                                    x: tab.dirty ? 23px : 12px;
+                                    width: max(8px, parent.width - (tab.dirty ? 54px : 44px));
                                     height: parent.height;
                                     text: tab.title;
                                     color: tab.active ? Theme.color.text : Theme.color.text-muted;
@@ -670,7 +521,7 @@ export component AppWindow inherits Window {
                                 }
 
                                 tab-touch := TouchArea {
-                                    width: parent.width - 28px;
+                                    width: max(0px, parent.width - 28px);
                                     height: parent.height;
                                     accessible-role: button;
                                     accessible-label: tab.title;
@@ -719,11 +570,11 @@ export component AppWindow inherits Window {
                                 }
 
                                 Text {
-                                    x: parent.width - 22px;
-                                    width: 18px;
+                                    x: parent.width - 21px;
+                                    width: 16px;
                                     height: parent.height;
                                     text: "×";
-                                    color: close-tab.has-hover ? Theme.color.danger : Theme.color.text-muted;
+                                    color: close-tab.has-hover ? Theme.color.danger : (tab.active ? Theme.color.text-muted : Theme.color.text-subtle);
                                     font-size: Theme.font.body-size;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
@@ -733,68 +584,82 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                AppButton {
-                    text: "+";
-                    width: 32px;
-                    tooltip: "新建标签 (Ctrl+T)";
-                    clicked => { root.new-requested(); }
-                }
-
-                Text {
-                    text: "Recent";
-                    width: 44px;
-                    height: Theme.metrics.control-height;
-                    color: Theme.color.text-muted;
-                    font-size: Theme.font.status-size;
-                    vertical-alignment: center;
-                }
-
                 Rectangle {
-                    width: 156px;
-                    height: Theme.metrics.control-height;
+                    width: Theme.metrics.control-height;
+                    height: Theme.metrics.tab-height;
                     background: transparent;
 
-                    ComboBox {
-                        width: parent.width;
-                        height: parent.height;
-                        model: root.recent-files;
-                        current-index <=> root.recent-index;
-                        selected => { root.recent-selected(root.recent-index); }
+                    IconButton {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        icon: Icons.new-file;
+                        tooltip: "新建标签 (Ctrl+T)";
+                        button-size: Theme.metrics.control-height;
+                        clicked => { root.new-requested(); }
                     }
-
-                    if root.recent-index >= 0 && root.recent-index < root.recent-files.length : Tooltip {
-                        text: @markdown("\{root.recent-files[root.recent-index]}");
-                    }
-                }
-
-                if root.recent-files.length > 0 : AppButton {
-                    text: "×";
-                    width: 32px;
-                    tooltip: "清除最近文件";
-                    clicked => { root.recent-clear-requested(); }
                 }
             }
         }
 
-        // M7 block formatting row. It stays available in both Wysiwyg and
-        // Source mode; the bridge applies one undoable transaction.
+        // Breadcrumb and primary document actions. This replaces the old
+        // text-button toolbar with a single quiet row.
         Rectangle {
-            height: Theme.metrics.block-toolbar-height;
-            background: Theme.color.surface;
+            width: 100%;
+            height: Theme.metrics.breadcrumb-height;
+            background: Theme.color.surface-raised;
             border-color: Theme.color.border;
             border-width: Theme.border.width;
 
             HorizontalLayout {
-                padding-left: Theme.space.md;
-                padding-right: Theme.space.md;
+                cross-axis-alignment: center;
+                width: parent.width;
+                padding-left: Theme.space.lg;
+                padding-right: Theme.space.sm;
                 spacing: Theme.space.xs;
-                alignment: start;
 
-                AppButton {
-                    text: root.outline-visible ? "Hide outline" : "Outline";
-                    width: 96px;
-                    tooltip: root.outline-visible ? "隐藏大纲" : "显示大纲";
-                    clicked => { root.outline-visible = !root.outline-visible; }
+                AppIcon {
+                    icon-size: 14px;
+                    commands: Icons.file;
+                    color: Theme.color.text-subtle;
+                }
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.status-path;
+                    color: Theme.color.text-muted;
+                    font-size: Theme.font.caption-size;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    wrap: TextWrap.no-wrap;
+                }
+
+                if root.status-dirty == "已修改" : Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.color.accent;
+
+                    Tooltip {
+                        text: @markdown("有未保存的修改");
+                    }
+                }
+
+                IconButton {
+                    icon: Icons.undo;
+                    tooltip: "撤销 (Ctrl+Z)";
+                    enabled: root.can-undo;
+                    clicked => { root.undo-requested(); }
+                }
+                IconButton {
+                    icon: Icons.redo;
+                    tooltip: "重做 (Ctrl+Y)";
+                    enabled: root.can-redo;
+                    clicked => { root.redo-requested(); }
+                }
+                IconButton {
+                    icon: Icons.save;
+                    tooltip: "保存文档 (Ctrl+S)";
+                    clicked => { root.save-requested(); }
                 }
 
                 Rectangle {
@@ -803,76 +668,178 @@ export component AppWindow inherits Window {
                     background: Theme.color.border;
                 }
 
+                IconButton {
+                    icon: Icons.format;
+                    tooltip: root.format-bar-visible ? "隐藏格式工具栏" : "显示格式工具栏";
+                    checkable: true;
+                    checked <=> root.format-bar-visible;
+                }
+
+                AppButton {
+                    text: root.source-mode
+                        ? (root.compact-toolbar ? "Src" : "Source")
+                        : (root.compact-toolbar ? "Wys" : "Wysiwyg");
+                    ghost: true;
+                    width: root.compact-toolbar ? 46px : 78px;
+                    button-height: Theme.metrics.icon-button-size;
+                    tooltip: root.source-mode ? "切换到 Wysiwyg 编辑" : "切换到 Markdown 源码";
+                    clicked => { root.mode-toggled(); }
+                }
+
+                IconButton {
+                    icon: Icons.more;
+                    tooltip: "更多操作";
+                    checkable: true;
+                    checked <=> root.more-visible;
+                }
+            }
+        }
+
+        // Contextual formatting bar. It mirrors Obsidian's quiet command
+        // surfaces: no permanent second toolbar, one click to reveal.
+        if root.format-bar-visible : Rectangle {
+            horizontal-stretch: 1;
+            height: Theme.metrics.block-toolbar-height;
+            background: Theme.color.surface-raised;
+            border-color: Theme.color.border;
+            border-width: Theme.border.width;
+
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                padding-left: Theme.space.md;
+                padding-right: Theme.space.xs;
+                spacing: 2px;
+                alignment: start;
+
+                if !root.source-mode : IconButton {
+                    button-size: Theme.metrics.control-height - 2px;
+                    icon-size: 15px;
+                    icon: Icons.bold;
+                    tooltip: "加粗 (Ctrl+B)";
+                    clicked => { root.format-requested("bold"); }
+                }
+                if !root.source-mode : IconButton {
+                    button-size: Theme.metrics.control-height - 2px;
+                    icon-size: 15px;
+                    icon: Icons.italic;
+                    tooltip: "斜体 (Ctrl+I)";
+                    clicked => { root.format-requested("italic"); }
+                }
+                if !root.source-mode : IconButton {
+                    button-size: Theme.metrics.control-height - 2px;
+                    icon-size: 15px;
+                    icon: Icons.strike;
+                    tooltip: "删除线 (Ctrl+Shift+X)";
+                    clicked => { root.format-requested("strike"); }
+                }
+                if !root.source-mode : IconButton {
+                    button-size: Theme.metrics.control-height - 2px;
+                    icon-size: 15px;
+                    icon: Icons.code;
+                    tooltip: "行内代码 (Ctrl+E)";
+                    clicked => { root.format-requested("code"); }
+                }
+                if !root.source-mode : IconButton {
+                    button-size: Theme.metrics.control-height - 2px;
+                    icon-size: 15px;
+                    icon: Icons.link;
+                    tooltip: "插入或编辑链接";
+                    clicked => { root.link-edit-requested(); }
+                }
+
+                Rectangle {
+                    width: Theme.border.width;
+                    height: Theme.space.lg;
+                    background: Theme.color.border;
+                }
+
                 AppButton {
                     text: "H1";
-                    width: 40px;
+                    ghost: true;
+                    width: 28px;
+                    button-height: Theme.metrics.control-height - 4px;
                     tooltip: "一级标题";
                     clicked => { root.block-format-requested("h1"); }
                 }
                 AppButton {
                     text: "H2";
-                    width: 40px;
+                    ghost: true;
+                    width: 28px;
+                    button-height: Theme.metrics.control-height - 4px;
                     tooltip: "二级标题";
                     clicked => { root.block-format-requested("h2"); }
                 }
                 AppButton {
                     text: "H3";
-                    width: 40px;
+                    ghost: true;
+                    width: 28px;
+                    button-height: Theme.metrics.control-height - 4px;
                     tooltip: "三级标题";
                     clicked => { root.block-format-requested("h3"); }
                 }
                 AppButton {
                     text: "H4";
-                    width: 40px;
+                    ghost: true;
+                    width: 28px;
+                    button-height: Theme.metrics.control-height - 4px;
                     tooltip: "四级标题";
                     clicked => { root.block-format-requested("h4"); }
                 }
                 AppButton {
                     text: "H5";
-                    width: 40px;
+                    ghost: true;
+                    width: 28px;
+                    button-height: Theme.metrics.control-height - 4px;
                     tooltip: "五级标题";
                     clicked => { root.block-format-requested("h5"); }
                 }
                 AppButton {
                     text: "H6";
-                    width: 40px;
+                    ghost: true;
+                    width: 28px;
+                    button-height: Theme.metrics.control-height - 4px;
                     tooltip: "六级标题";
                     clicked => { root.block-format-requested("h6"); }
                 }
 
                 Rectangle {
                     width: Theme.border.width;
-                    height: Theme.space.xxl;
+                    height: Theme.space.lg;
                     background: Theme.color.border;
                 }
 
-                AppButton {
-                    text: "•";
-                    width: 32px;
+                IconButton {
+                    button-size: Theme.metrics.control-height - 2px;
+                    icon-size: 15px;
+                    icon: Icons.list;
                     tooltip: "无序列表";
                     clicked => { root.block-format-requested("ul"); }
                 }
-                AppButton {
-                    text: "1.";
-                    width: 36px;
+                IconButton {
+                    button-size: Theme.metrics.control-height - 2px;
+                    icon-size: 15px;
+                    icon: Icons.ordered-list;
                     tooltip: "有序列表";
                     clicked => { root.block-format-requested("ol"); }
                 }
-                AppButton {
-                    text: "☑";
-                    width: 40px;
+                IconButton {
+                    button-size: Theme.metrics.control-height - 2px;
+                    icon-size: 15px;
+                    icon: Icons.task;
                     tooltip: "任务列表";
                     clicked => { root.block-format-requested("task"); }
                 }
-                AppButton {
-                    text: ">";
-                    width: 32px;
+                IconButton {
+                    button-size: Theme.metrics.control-height - 2px;
+                    icon-size: 15px;
+                    icon: Icons.quote;
                     tooltip: "引用";
                     clicked => { root.block-format-requested("quote"); }
                 }
-                AppButton {
-                    text: "Fence";
-                    width: 60px;
+                IconButton {
+                    button-size: Theme.metrics.control-height - 2px;
+                    icon-size: 15px;
+                    icon: Icons.fence;
                     tooltip: "代码块";
                     clicked => { root.block-format-requested("fence"); }
                 }
@@ -880,6 +847,14 @@ export component AppWindow inherits Window {
                 Rectangle {
                     horizontal-stretch: 1;
                     background: transparent;
+                }
+
+                IconButton {
+                    button-size: Theme.metrics.control-height - 2px;
+                    icon-size: 14px;
+                    icon: Icons.close;
+                    tooltip: "隐藏格式工具栏";
+                    clicked => { root.format-bar-visible = false; }
                 }
             }
         }
@@ -892,6 +867,7 @@ export component AppWindow inherits Window {
             border-width: Theme.border.width;
 
             HorizontalLayout {
+                cross-axis-alignment: center;
                 padding-left: Theme.space.ms;
                 padding-right: Theme.space.sm;
                 spacing: Theme.space.md;
@@ -936,6 +912,7 @@ export component AppWindow inherits Window {
             border-width: Theme.border.width;
 
             HorizontalLayout {
+                cross-axis-alignment: center;
                 padding-left: Theme.space.ms;
                 padding-right: Theme.space.sm;
                 spacing: Theme.space.md;
@@ -969,6 +946,7 @@ export component AppWindow inherits Window {
             border-width: Theme.border.width;
 
             HorizontalLayout {
+                cross-axis-alignment: center;
                 padding-left: Theme.space.ms;
                 padding-right: Theme.space.sm;
                 spacing: Theme.space.md;
@@ -992,135 +970,6 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Find/replace bar (M4). It sits above the source editor and never
-        // blocks editing; Escape or the close button returns focus to the editor.
-        Rectangle {
-            visible: root.search-visible;
-            height: root.search-visible ? (root.search-replace-mode ? 76px : 40px) : 0px;
-            background: Theme.color.surface;
-            border-color: Theme.color.border;
-            border-width: Theme.border.width;
-
-            VerticalLayout {
-                padding-left: Theme.space.md;
-                padding-right: Theme.space.md;
-                padding-top: Theme.space.xs;
-                padding-bottom: Theme.space.xs;
-                spacing: Theme.space.xs;
-
-                HorizontalLayout {
-                    spacing: Theme.space.sm;
-                    alignment: start;
-
-                    search-input := LineEdit {
-                        width: 260px;
-                        height: Theme.metrics.input-height;
-                        placeholder-text: "查找";
-                        accessible-label: "查找";
-                        text <=> root.search-query;
-                        edited(text) => { root.search-query-changed(text); }
-                        key-pressed(event) => {
-                            if (event.text == Key.Insert && event.modifiers.control && !event.modifiers.shift) {
-                                search-input.copy();
-                                accept
-                            } else if (event.text == Key.Insert && event.modifiers.shift && !event.modifiers.control) {
-                                search-input.paste();
-                                accept
-                            } else if (root.search-key-pressed(event.text, event.modifiers.control, event.modifiers.shift)) {
-                                accept
-                            } else {
-                                reject
-                            }
-                        }
-                    }
-                    AppButton {
-                        text: "Aa";
-                        width: 42px;
-                        checkable: true;
-                        checked <=> root.search-case-sensitive;
-                        tooltip: "区分大小写";
-                        clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
-                    }
-                    AppButton {
-                        text: "W";
-                        width: 38px;
-                        checkable: true;
-                        checked <=> root.search-whole-word;
-                        tooltip: "全词匹配";
-                        clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
-                    }
-                    Text {
-                        text: root.search-count;
-                        color: Theme.color.status-text;
-                        font-size: Theme.font.caption-size;
-                        vertical-alignment: center;
-                        min-width: 56px;
-                    }
-                    AppButton {
-                        text: "上一个";
-                        width: 62px;
-                        tooltip: "上一个匹配 (Shift+Enter)";
-                        clicked => { root.search-next-requested(true); }
-                    }
-                    AppButton {
-                        text: "下一个";
-                        width: 62px;
-                        tooltip: "下一个匹配 (Enter)";
-                        clicked => { root.search-next-requested(false); }
-                    }
-
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        background: transparent;
-                    }
-
-                    AppButton {
-                        text: "×";
-                        width: 32px;
-                        tooltip: "关闭查找";
-                        clicked => { root.search-close-requested(); }
-                    }
-                }
-
-                if root.search-replace-mode : HorizontalLayout {
-                    spacing: Theme.space.sm;
-                    alignment: start;
-
-                    replace-input := LineEdit {
-                        width: 260px;
-                        height: Theme.metrics.input-height;
-                        placeholder-text: "替换为";
-                        accessible-label: "替换为";
-                        text <=> root.search-replacement;
-                        key-pressed(event) => {
-                            if (event.text == Key.Insert && event.modifiers.control && !event.modifiers.shift) {
-                                replace-input.copy();
-                                accept
-                            } else if (event.text == Key.Insert && event.modifiers.shift && !event.modifiers.control) {
-                                replace-input.paste();
-                                accept
-                            } else if (root.replace-key-pressed(event.text, event.modifiers.control, event.modifiers.shift)) {
-                                accept
-                            } else {
-                                reject
-                            }
-                        }
-                    }
-                    AppButton {
-                        text: "替换";
-                        width: 58px;
-                        tooltip: "替换当前匹配";
-                        clicked => { root.replace-current-requested(); }
-                    }
-                    AppButton {
-                        text: "全部替换";
-                        width: 80px;
-                        tooltip: "替换全部匹配";
-                        clicked => { root.replace-all-requested(); }
-                    }
-                }
-            }
-        }
 
         // Editor area. The controller owns the full document; the text
         // control only contains the current line window.
@@ -1128,15 +977,273 @@ export component AppWindow inherits Window {
             vertical-stretch: 1;
             background: Theme.color.background;
 
+            // Find/replace panel. It belongs to the center editor region only:
+            // opening/closing it resizes the text viewport, never the activity
+            // rail, folder tree, outline or their drag handles.
+            Rectangle {
+                x: root.folder-offset;
+                y: 0;
+                width: max(0px, root.width - root.folder-offset - root.outline-offset);
+                height: root.search-bar-height;
+                visible: root.search-visible;
+                background: Theme.color.surface;
+                border-color: Theme.color.border;
+                border-width: Theme.border.width;
+
+                VerticalLayout {
+                    padding-left: Theme.space.md;
+                    padding-right: Theme.space.md;
+                    padding-top: Theme.space.xs;
+                    padding-bottom: Theme.space.xs;
+                    spacing: Theme.space.xs;
+
+                    HorizontalLayout {
+                        cross-axis-alignment: center;
+                        spacing: Theme.space.sm;
+                        alignment: start;
+
+                        search-input := LineEdit {
+                            width: root.compact-search ? max(80px, parent.width - 44px) : 260px;
+                            height: Theme.metrics.input-height;
+                            placeholder-text: "查找";
+                            accessible-label: "查找";
+                            text <=> root.search-query;
+                            edited(text) => { root.search-query-changed(text); }
+                            key-pressed(event) => {
+                                if (event.text == Key.Insert && event.modifiers.control && !event.modifiers.shift) {
+                                    search-input.copy();
+                                    accept
+                                } else if (event.text == Key.Insert && event.modifiers.shift && !event.modifiers.control) {
+                                    search-input.paste();
+                                    accept
+                                } else if (root.search-key-pressed(event.text, event.modifiers.control, event.modifiers.shift)) {
+                                    accept
+                                } else {
+                                    reject
+                                }
+                            }
+                        }
+                        if !root.compact-search : AppButton {
+                            text: "Aa";
+                            width: 42px;
+                            checkable: true;
+                            checked <=> root.search-case-sensitive;
+                            tooltip: "区分大小写";
+                            clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
+                        }
+                        if !root.compact-search : AppButton {
+                            text: "W";
+                            width: 38px;
+                            checkable: true;
+                            checked <=> root.search-whole-word;
+                            tooltip: "全词匹配";
+                            clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
+                        }
+                        if !root.compact-search : Text {
+                            text: root.search-count;
+                            color: Theme.color.status-text;
+                            font-size: Theme.font.caption-size;
+                            vertical-alignment: center;
+                            min-width: 56px;
+                        }
+                        if !root.compact-search : AppButton {
+                            text: "上一个";
+                            width: 62px;
+                            tooltip: "上一个匹配 (Shift+Enter)";
+                            clicked => { root.search-next-requested(true); }
+                        }
+                        if !root.compact-search : AppButton {
+                            text: "下一个";
+                            width: 62px;
+                            tooltip: "下一个匹配 (Enter)";
+                            clicked => { root.search-next-requested(false); }
+                        }
+
+
+                        AppButton {
+                            text: "×";
+                            width: 32px;
+                            tooltip: "关闭查找";
+                            clicked => { root.search-close-requested(); }
+                        }
+                    }
+
+                    // At narrow editor widths the full search toolbar cannot fit
+                    // beside the input; keep every action available on a second
+                    // compact row instead of clipping it or covering a sidebar.
+                    if root.compact-search : HorizontalLayout {
+                        cross-axis-alignment: center;
+                        spacing: Theme.space.sm;
+                        alignment: start;
+
+                        AppButton {
+                            text: "Aa";
+                            width: 42px;
+                            checkable: true;
+                            checked <=> root.search-case-sensitive;
+                            tooltip: "区分大小写";
+                            clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
+                        }
+                        AppButton {
+                            text: "W";
+                            width: 38px;
+                            checkable: true;
+                            checked <=> root.search-whole-word;
+                            tooltip: "全词匹配";
+                            clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
+                        }
+                        Text {
+                            text: root.search-count;
+                            color: Theme.color.status-text;
+                            font-size: Theme.font.caption-size;
+                            vertical-alignment: center;
+                            min-width: 56px;
+                        }
+                        AppButton {
+                            text: "↑";
+                            width: 32px;
+                            tooltip: "上一个匹配 (Shift+Enter)";
+                            clicked => { root.search-next-requested(true); }
+                        }
+                        AppButton {
+                            text: "↓";
+                            width: 32px;
+                            tooltip: "下一个匹配 (Enter)";
+                            clicked => { root.search-next-requested(false); }
+                        }
+                    }
+
+                    if root.search-replace-mode : HorizontalLayout {
+                        cross-axis-alignment: center;
+                        spacing: Theme.space.sm;
+                        alignment: start;
+
+                        replace-input := LineEdit {
+                            width: root.compact-search ? max(80px, parent.width - 150px) : 260px;
+                            height: Theme.metrics.input-height;
+                            placeholder-text: "替换为";
+                            accessible-label: "替换为";
+                            text <=> root.search-replacement;
+                            key-pressed(event) => {
+                                if (event.text == Key.Insert && event.modifiers.control && !event.modifiers.shift) {
+                                    replace-input.copy();
+                                    accept
+                                } else if (event.text == Key.Insert && event.modifiers.shift && !event.modifiers.control) {
+                                    replace-input.paste();
+                                    accept
+                                } else if (root.replace-key-pressed(event.text, event.modifiers.control, event.modifiers.shift)) {
+                                    accept
+                                } else {
+                                    reject
+                                }
+                            }
+                        }
+                        AppButton {
+                            text: "替换";
+                            width: 58px;
+                            tooltip: "替换当前匹配";
+                            clicked => { root.replace-current-requested(); }
+                        }
+                        AppButton {
+                            text: "全部替换";
+                            width: 80px;
+                            tooltip: "替换全部匹配";
+                            clicked => { root.replace-all-requested(); }
+                        }
+                    }
+                }
+            }
+            // Obsidian-style activity rail. It stays visible at every window
+            // width and keeps the primary navigation one click away.
+            activity-rail := Rectangle {
+                x: 0;
+                y: 0;
+                width: Theme.metrics.rail-width;
+                height: parent.height;
+                background: Theme.color.surface;
+                border-color: Theme.color.border;
+                border-width: Theme.border.width;
+
+                IconButton {
+                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
+                    y: (Theme.metrics.panel-header-height - Theme.metrics.icon-button-size) / 2;
+                    icon: Icons.new-file;
+                    tooltip: "新建文档 (Ctrl+N)";
+                    clicked => { root.new-requested(); }
+                }
+                IconButton {
+                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
+                    y: 41px;
+                    icon: Icons.open-file;
+                    tooltip: "打开文档 (Ctrl+O)";
+                    clicked => { root.open-requested(); }
+                }
+                IconButton {
+                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
+                    y: 77px;
+                    icon: Icons.folder;
+                    checked: root.folder-visible && root.folder-sidebar-visible;
+                    tooltip: !root.folder-visible
+                        ? "打开文件夹 (Ctrl+Shift+K)"
+                        : (root.folder-sidebar-visible ? "隐藏文件侧边栏 (Ctrl+Shift+B)" : "显示文件侧边栏 (Ctrl+Shift+B)");
+                    clicked => {
+                        if (root.folder-visible) {
+                            root.folder-sidebar-visible = !root.folder-sidebar-visible;
+                            root.focus-editor();
+                        } else {
+                            root.open-folder-requested();
+                        }
+                    }
+                }
+                IconButton {
+                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
+                    y: 117px;
+                    icon: Icons.search;
+                    checked: root.search-visible;
+                    tooltip: root.search-visible ? "关闭查找" : "查找 (Ctrl+F)";
+                    clicked => {
+                        if (root.search-visible) {
+                            root.search-close-requested();
+                        } else {
+                            root.find-requested(false);
+                        }
+                    }
+                }
+                IconButton {
+                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
+                    y: 153px;
+                    icon: Icons.outline;
+                    checked: root.outline-visible;
+                    tooltip: root.outline-visible ? "隐藏大纲" : "显示大纲";
+                    clicked => { root.outline-visible = !root.outline-visible; }
+                }
+
+                if root.folder-can-reopen && !root.folder-visible : IconButton {
+                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
+                    y: parent.height - 74px;
+                    icon: Icons.refresh;
+                    tooltip: "重新打开上次文件夹：" + root.folder-last-path;
+                    clicked => { root.reopen-folder-requested(); }
+                }
+
+                IconButton {
+                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
+                    y: parent.height - 38px;
+                    icon: Icons.settings;
+                    tooltip: "设置 (Ctrl+,)";
+                    clicked => { root.settings-open-requested(); }
+                }
+            }
+
             // M10 workspace folder sidebar. It lives on the left, while the
             // existing outline keeps its resizable place on the right.
             folder-pane := Rectangle {
-                x: 0;
+                x: Theme.metrics.rail-width;
                 y: 0;
                 width: root.folder-visible && root.folder-sidebar-visible ? root.folder-width : 0px;
                 height: parent.height;
                 visible: root.folder-visible && root.folder-sidebar-visible;
-                background: Theme.color.surface-alt;
+                background: Theme.color.surface;
                 border-color: Theme.color.border;
                 border-width: Theme.border.width;
                 clip: true;
@@ -1147,9 +1254,17 @@ export component AppWindow inherits Window {
                         background: Theme.color.surface;
 
                         HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 4px;
-                            spacing: 4px;
+                            cross-axis-alignment: center;
+                            width: parent.width;
+                            padding-left: 14px;
+                            padding-right: Theme.space.xs;
+                            spacing: Theme.space.xs;
+
+                            AppIcon {
+                                icon-size: 14px;
+                                commands: Icons.home;
+                                color: Theme.color.text-muted;
+                            }
 
                             Text {
                                 text: root.folder-root-name;
@@ -1161,15 +1276,17 @@ export component AppWindow inherits Window {
                                 wrap: TextWrap.no-wrap;
                                 horizontal-stretch: 1;
                             }
-                            AppButton {
-                                text: "↻";
-                                width: 30px;
+                            IconButton {
+                                button-size: 24px;
+                                icon-size: 14px;
+                                icon: Icons.refresh;
                                 tooltip: "刷新文件夹";
                                 clicked => { root.folder-refresh-requested(); }
                             }
-                            AppButton {
-                                text: "×";
-                                width: 28px;
+                            IconButton {
+                                button-size: 24px;
+                                icon-size: 14px;
+                                icon: Icons.close;
                                 tooltip: "关闭文件夹";
                                 clicked => { root.folder-close-requested(); }
                             }
@@ -1181,7 +1298,7 @@ export component AppWindow inherits Window {
                     }
 
                     if root.folder-items.length == 0 : Rectangle {
-                        height: 64px;
+                        height: 72px;
                         background: transparent;
 
                         Text {
@@ -1200,31 +1317,44 @@ export component AppWindow inherits Window {
                     folder-view := ListView {
                         vertical-stretch: 1;
                         for entry[index] in root.folder-items : Rectangle {
-                            height: Theme.metrics.control-height;
-                            background: entry.active ? Theme.color.accent-subtle : (folder-row-touch.has-hover ? Theme.color.surface : transparent);
+                            x: 6px;
+                            width: max(0px, folder-view.visible-width - 12px);
+                            height: Theme.metrics.tree-row-height;
+                            border-radius: Theme.radius.md;
+                            background: entry.active ? Theme.color.surface-raised : (folder-row-touch.has-hover ? Theme.color.surface-muted : transparent);
+                            border-width: entry.active ? Theme.border.width : 0px;
+                            border-color: Theme.color.border;
+                            drop-shadow-color: Theme.color.shadow;
+                            drop-shadow-blur: entry.active ? 6px : 0px;
+                            drop-shadow-offset-y: entry.active ? 1px : 0px;
 
-                            // Match the M7 outline's 16 px disclosure column and
-                            // 12 px per-level indent so hierarchy reads the same
-                            // on both sides of the editor.
-                            Text {
+                            // The chevron occupies the conventional 16 px
+                            // disclosure column; the folder/file glyph follows
+                            // it and the label starts after the glyph.
+                            if entry.is-dir : AppIcon {
                                 x: 8px + entry.depth * 12px;
-                                width: 16px;
-                                height: parent.height;
-                                text: entry.is-dir ? (entry.expanded ? "−" : "+") : "";
-                                color: Theme.color.text-muted;
-                                font-size: Theme.font.ui-size;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                                y: (parent.height - self.height) / 2;
+                                icon-size: 13px;
+                                commands: entry.expanded ? Icons.chevron-down : Icons.chevron-right;
+                                color: Theme.color.text-subtle;
+                            }
+
+                            AppIcon {
+                                x: 26px + entry.depth * 12px;
+                                y: (parent.height - self.height) / 2;
+                                icon-size: 14px;
+                                commands: entry.is-dir ? Icons.folder : Icons.file;
+                                color: entry.active ? Theme.color.text : Theme.color.text-muted;
                             }
 
                             Text {
-                                x: 26px + entry.depth * 12px;
-                                width: max(20px, folder-view.visible-width - self.x - 8px);
+                                x: 44px + entry.depth * 12px;
+                                width: max(20px, parent.width - self.x - 8px);
                                 height: parent.height;
                                 text: entry.name;
-                                color: entry.active ? Theme.color.accent-hover : Theme.color.text;
+                                color: Theme.color.text;
                                 font-size: Theme.font.caption-size;
-                                font-weight: entry.is-dir ? 600 : 400;
+                                font-weight: entry.is-dir ? 500 : 400;
                                 vertical-alignment: center;
                                 overflow: elide;
                                 wrap: TextWrap.no-wrap;
@@ -1246,6 +1376,7 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+
                 }
             }
 
@@ -1255,7 +1386,7 @@ export component AppWindow inherits Window {
                 width: 5px;
                 height: parent.height;
                 visible: root.folder-visible && root.folder-sidebar-visible;
-                background: folder-drag-area.has-hover ? Theme.color.accent-muted : Theme.color.surface-muted;
+                background: folder-drag-area.has-hover ? Theme.color.accent-muted : transparent;
 
                 folder-drag-area := TouchArea {
                     width: parent.width;
@@ -1280,15 +1411,13 @@ export component AppWindow inherits Window {
 
             // M7 collapsible outline. Clicking an entry only moves the
             // caret; it never edits the document or creates history.
-            // The outline lives on the right; the left content edge stays free
-            // for the future project-structure pane.
             outline-pane := Rectangle {
                 x: root.width - root.outline-width;
                 y: 0;
                 width: root.outline-visible ? root.outline-width : 0px;
                 height: parent.height;
                 visible: root.outline-visible;
-                background: Theme.color.surface-alt;
+                background: Theme.color.surface;
                 border-color: Theme.color.border;
                 border-width: Theme.border.width;
                 clip: true;
@@ -1298,18 +1427,40 @@ export component AppWindow inherits Window {
                         height: Theme.metrics.panel-header-height;
                         background: Theme.color.surface;
 
-                        Text {
-                            x: 10px;
-                            text: "大纲";
-                            color: Theme.color.text-muted;
-                            font-size: Theme.font.caption-size;
-                            font-weight: 600;
-                            vertical-alignment: center;
+                        HorizontalLayout {
+                            cross-axis-alignment: center;
+                            width: parent.width;
+                            padding-left: 14px;
+                            padding-right: Theme.space.xs;
+                            spacing: Theme.space.xs;
+
+                            AppIcon {
+                                icon-size: 14px;
+                                commands: Icons.outline;
+                                color: Theme.color.text-muted;
+                            }
+
+                            Text {
+                                text: "大纲";
+                                color: Theme.color.text;
+                                font-size: Theme.font.caption-size;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+
+                            IconButton {
+                                button-size: 24px;
+                                icon-size: 14px;
+                                icon: Icons.close;
+                                tooltip: "隐藏大纲";
+                                clicked => { root.outline-visible = false; }
+                            }
                         }
                     }
 
                     if root.outline-items.length == 0 : Rectangle {
-                        height: 56px;
+                        height: 64px;
                         background: transparent;
 
                         Text {
@@ -1328,25 +1479,30 @@ export component AppWindow inherits Window {
                     outline-view := ListView {
                         vertical-stretch: 1;
                         for entry in root.outline-items : Rectangle {
-                            height: Theme.metrics.control-height;
-                            background: entry.source-index == root.outline-active-index ? Theme.color.accent-subtle : (outline-row-touch.has-hover ? Theme.color.surface : transparent);
+                            x: 6px;
+                            width: max(0px, outline-view.visible-width - 12px);
+                            height: Theme.metrics.tree-row-height;
+                            border-radius: Theme.radius.md;
+                            background: entry.source-index == root.outline-active-index ? Theme.color.surface-raised : (outline-row-touch.has-hover ? Theme.color.surface-muted : transparent);
+                            border-width: entry.source-index == root.outline-active-index ? Theme.border.width : 0px;
+                            border-color: Theme.color.border;
+                            drop-shadow-color: Theme.color.shadow;
+                            drop-shadow-blur: entry.source-index == root.outline-active-index ? 6px : 0px;
+                            drop-shadow-offset-y: entry.source-index == root.outline-active-index ? 1px : 0px;
 
-                            if entry.has-children : Text {
+                            if entry.has-children : AppIcon {
                                 x: 8px + (entry.level - 1) * 12px;
-                                width: 16px;
-                                height: parent.height;
-                                text: entry.collapsed ? "+" : "−";
-                                color: Theme.color.text-muted;
-                                font-size: Theme.font.ui-size;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                                y: (parent.height - self.height) / 2;
+                                icon-size: 13px;
+                                commands: entry.collapsed ? Icons.chevron-right : Icons.chevron-down;
+                                color: Theme.color.text-subtle;
                             }
 
                             Text {
                                 x: 26px + (entry.level - 1) * 12px;
-                                width: max(20px, outline-view.visible-width - self.x - 8px);
+                                width: max(20px, parent.width - self.x - 8px);
                                 text: entry.text;
-                                color: entry.source-index == root.outline-active-index ? Theme.color.accent-hover : Theme.color.text;
+                                color: entry.source-index == root.outline-active-index ? Theme.color.text : Theme.color.text-muted;
                                 font-size: Theme.font.caption-size;
                                 font-weight: entry.level <= 2 ? 600 : 400;
                                 vertical-alignment: center;
@@ -1371,6 +1527,7 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+
                 }
             }
 
@@ -1380,7 +1537,7 @@ export component AppWindow inherits Window {
                 width: 5px;
                 height: parent.height;
                 visible: root.outline-visible;
-                background: outline-drag-area.has-hover ? Theme.color.accent-muted : Theme.color.surface-muted;
+                background: outline-drag-area.has-hover ? Theme.color.accent-muted : transparent;
 
                 outline-drag-area := TouchArea {
                     width: parent.width;
@@ -1404,15 +1561,18 @@ export component AppWindow inherits Window {
 
             editor-pane := Rectangle {
                 x: root.folder-offset;
-                y: 0;
+                y: root.search-bar-height;
                 width: max(0px, root.width - root.folder-offset - root.outline-offset);
-                height: parent.height;
+                height: max(0px, parent.height - root.search-bar-height);
                 visible: root.source-mode;
-                background: Theme.color.surface-raised;
+                background: Theme.color.editor-background;
                 clip: true;
 
                 VerticalLayout {
-                    padding: Theme.space.md;
+                    padding-left: 28px;
+                    padding-right: 28px;
+                    padding-top: 18px;
+                    padding-bottom: 10px;
                     spacing: 0;
 
                     Rectangle {
@@ -1426,10 +1586,12 @@ export component AppWindow inherits Window {
                             height: parent.height;
                             content-width: Theme.word-wrap ? scroll.visible-width : max(scroll.visible-width, editor.preferred-width);
                             content-height: editor.preferred-height;
+                            vertical-scrollbar-policy: ScrollBarPolicy.always-off;
 
                         editor := TextInput {
                             accessible-label: "Markdown 源码编辑区";
-                            width: Theme.word-wrap ? scroll.visible-width : max(scroll.visible-width, editor.preferred-width);
+                            x: Theme.word-wrap ? max(0px, (scroll.visible-width - self.width) / 2) : 0px;
+                            width: Theme.word-wrap ? max(1px, min(scroll.visible-width - 96px, 860px)) : max(scroll.visible-width, editor.preferred-width);
                             // Native PageUp/PageDown use page-height; TextInput's
                             // default is 0, which makes those keys no-ops.
                             page-height: scroll.visible-height;
@@ -1472,6 +1634,18 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
+
+                // Keep the document scrollbar adjacent to the outline pane
+                // instead of at the padded source viewport edge.
+                AppScrollBar {
+                    x: parent.width - 12px;
+                    y: 4px;
+                    width: 10px;
+                    height: max(1px, parent.height - 8px);
+                    content-y <=> scroll.content-y;
+                    content-height: scroll.content-height;
+                    viewport-height: scroll.visible-height;
+                }
             }
 
             // W1 Wysiwyg pane. It uses the same Markdown source as Source mode;
@@ -1479,11 +1653,11 @@ export component AppWindow inherits Window {
             // TextInput handles IME composition for the current line.
             wysiwyg-pane := Rectangle {
                 x: root.folder-offset;
-                y: 0;
+                y: root.search-bar-height;
                 width: max(0px, root.width - root.folder-offset - root.outline-offset);
-                height: parent.height;
+                height: max(0px, parent.height - root.search-bar-height);
                 visible: !root.source-mode;
-                background: Theme.color.surface-raised;
+                background: Theme.color.editor-background;
                 clip: true;
 
                 hidden := TextInput {
@@ -1492,7 +1666,7 @@ export component AppWindow inherits Window {
                     // keyboard focus on the next key press; a few pixels of
                     // drift at the end of a variable-height ListView must not
                     // make arrows/Enter stop working.
-                    x: clamp(root.caret-x - root.hidden-offset, 0px, max(0px, parent.width - root.hidden-width));
+                    x: clamp(editor-view.x + root.caret-x - root.hidden-offset, 0px, max(0px, parent.width - root.hidden-width));
                     y: clamp(root.caret-y + editor-view.content-y, 0px, max(0px, editor-view.height - root.hidden-height));
                     width: max(2px, root.hidden-width);
                     height: max(2px, root.hidden-height);
@@ -1519,11 +1693,14 @@ export component AppWindow inherits Window {
                 }
 
                 editor-view := ListView {
-                    x: 0;
+                    // A centered, readable writing column (Obsidian's measure)
+                    // while the outer pane keeps the full-height background.
+                    x: (parent.width - self.width) / 2;
                     y: 0;
-                    width: parent.width;
+                    width: max(1px, min(parent.width - 48px, 860px));
                     height: parent.height;
                     content-width: max(self.visible-width, root.wysiwyg-content-width);
+                    vertical-scrollbar-policy: ScrollBarPolicy.always-off;
 
                     changed width => { root.wysiwyg-resized(self.width); }
 
@@ -1777,32 +1954,65 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                AppScrollBar {
+                    x: parent.width - 12px;
+                    y: 4px;
+                    width: 10px;
+                    height: max(1px, parent.height - 8px);
+                    content-y <=> editor-view.content-y;
+                    content-height: editor-view.content-height;
+                    viewport-height: editor-view.visible-height;
+                }
             }
         }
 
         // Status bar.
         Rectangle {
+            horizontal-stretch: 1;
             height: Theme.metrics.status-height;
-            background: Theme.color.status;
+            background: Theme.color.surface;
+            border-color: Theme.color.border;
+            border-width: Theme.border.width;
 
             HorizontalLayout {
-                padding-left: Theme.space.md;
-                padding-right: Theme.space.md;
-                spacing: Theme.space.ml;
+                cross-axis-alignment: center;
+                padding-left: Theme.space.ms;
+                padding-right: Theme.space.ms;
+                spacing: Theme.space.lg;
 
                 Rectangle {
                     horizontal-stretch: 1;
                     background: transparent;
 
-                    Text {
-                        text: root.status-path;
-                        color: Theme.color.status-text;
-                        font-size: Theme.font.status-size;
-                        vertical-alignment: center;
-                        overflow: elide;
-                        wrap: TextWrap.no-wrap;
-                        width: parent.width;
+                    HorizontalLayout {
+                        cross-axis-alignment: center;
+                        spacing: Theme.space.sm;
+
+                        Rectangle {
+                            width: 6px;
+                            height: 6px;
+                            border-radius: 3px;
+                            background: root.status-dirty == "已修改" ? Theme.color.danger : Theme.color.accent-muted;
+                        }
+
+                        Text {
+                            text: root.status-dirty;
+                            color: root.status-dirty == "已修改" ? Theme.color.danger : Theme.color.status-text;
+                            font-size: Theme.font.status-size;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: root.status-path;
+                            color: Theme.color.text-subtle;
+                            font-size: Theme.font.status-size;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            wrap: TextWrap.no-wrap;
+                            horizontal-stretch: 1;
+                        }
                     }
+
                     Tooltip {
                         text: @markdown("\{root.status-path}");
                     }
@@ -1834,21 +2044,165 @@ export component AppWindow inherits Window {
                 }
                 Text {
                     text: root.status-encoding;
-                    color: Theme.color.status-text;
+                    color: Theme.color.text-subtle;
                     font-size: Theme.font.status-size;
                     vertical-alignment: center;
                 }
                 Text {
                     text: root.status-line-ending;
-                    color: Theme.color.status-text;
+                    color: Theme.color.text-subtle;
                     font-size: Theme.font.status-size;
                     vertical-alignment: center;
                 }
+            }
+        }
+    }
+
+    // Obsidian-style overflow menu. It keeps secondary actions (Save As,
+    // replace, workspace, recent files, settings) out of the permanent chrome.
+    if root.more-visible : Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+        z: 60;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            mouse-cursor: MouseCursor.default;
+            clicked => { root.more-visible = false; }
+        }
+
+        more-menu := Rectangle {
+            // Anchor to the more button in the full-width header, not to the
+            // center column. When the outline is open the button sits above the
+            // outline pane, so the menu must open there as a normal dropdown.
+            x: max(Theme.space.md, root.width - self.width - Theme.space.sm);
+            y: Theme.metrics.tab-strip-height + Theme.metrics.breadcrumb-height + 2px;
+            width: 266px;
+            height: more-content.preferred-height + 2 * Theme.space.sm;
+            background: Theme.color.surface-raised;
+            border-radius: Theme.radius.lg;
+            border-width: Theme.border.width;
+            border-color: Theme.color.border;
+            drop-shadow-color: Theme.color.overlay;
+            drop-shadow-blur: 18px;
+            drop-shadow-offset-y: 4px;
+
+            more-content := VerticalLayout {
+                padding: Theme.space.sm;
+                spacing: 1px;
+
+                MenuItem {
+                    icon: Icons.save;
+                    text: "另存为…";
+                    shortcut: "Ctrl+Shift+S";
+                    clicked => {
+                        root.more-visible = false;
+                        root.save-as-requested();
+                    }
+                }
+                MenuItem {
+                    icon: Icons.search;
+                    text: "查找与替换";
+                    shortcut: "Ctrl+H";
+                    clicked => {
+                        root.more-visible = false;
+                        root.find-requested(true);
+                    }
+                }
+                MenuItem {
+                    icon: Icons.folder;
+                    text: "打开文件夹…";
+                    shortcut: "Ctrl+Shift+K";
+                    clicked => {
+                        root.more-visible = false;
+                        root.open-folder-requested();
+                    }
+                }
+                if root.folder-can-reopen : MenuItem {
+                    icon: Icons.refresh;
+                    text: "重新打开上次文件夹";
+                    clicked => {
+                        root.more-visible = false;
+                        root.reopen-folder-requested();
+                    }
+                }
+
+                Rectangle {
+                    height: Theme.border.width;
+                    background: Theme.color.border;
+                }
+
                 Text {
-                    text: root.status-dirty;
-                    color: root.status-dirty == "已修改" ? Theme.color.danger : Theme.color.status-text;
+                    height: 24px;
+                    text: "最近文件";
+                    color: Theme.color.text-subtle;
                     font-size: Theme.font.status-size;
                     vertical-alignment: center;
+                    horizontal-alignment: left;
+                    wrap: TextWrap.no-wrap;
+                }
+
+                if root.recent-files.length == 0 : Text {
+                    height: 28px;
+                    text: "暂无最近文件";
+                    color: Theme.color.text-subtle;
+                    font-size: Theme.font.caption-size;
+                    vertical-alignment: center;
+                    horizontal-alignment: left;
+                    wrap: TextWrap.no-wrap;
+                }
+
+                if root.recent-files.length > 0 : ScrollView {
+                    height: min(154px, root.recent-files.length * (Theme.metrics.control-height + 2px));
+                    vertical-stretch: 0;
+
+                    VerticalLayout {
+                        for recent[index] in root.recent-files : MenuItem {
+                            text: root.recent-files[index];
+                            icon: Icons.file;
+                            clicked => {
+                                root.more-visible = false;
+                                root.recent-selected(index);
+                            }
+                        }
+                    }
+                }
+
+                if root.recent-files.length > 0 : MenuItem {
+                    icon: Icons.close;
+                    text: "清除最近文件";
+                    clicked => {
+                        root.more-visible = false;
+                        root.recent-clear-requested();
+                    }
+                }
+
+                Rectangle {
+                    height: Theme.border.width;
+                    background: Theme.color.border;
+                }
+
+                MenuItem {
+                    icon: Icons.close;
+                    text: "关闭当前标签";
+                    shortcut: "Ctrl+W";
+                    clicked => {
+                        root.more-visible = false;
+                        root.close-requested();
+                    }
+                }
+                MenuItem {
+                    icon: Icons.settings;
+                    text: "设置";
+                    shortcut: "Ctrl+,";
+                    clicked => {
+                        root.more-visible = false;
+                        root.settings-open-requested();
+                    }
                 }
             }
         }
@@ -2345,6 +2699,7 @@ export component AppWindow inherits Window {
                         color: Theme.color.text-muted;
                     }
                     HorizontalLayout {
+                        cross-axis-alignment: center;
                         spacing: Theme.space.sm;
                         light-theme-button := AppButton {
                             text: "浅色";
@@ -2605,12 +2960,10 @@ export component AppWindow inherits Window {
 
     changed width => {
         root.compact-toolbar = self.width < 1120px;
-        root.roomy-toolbar = self.width >= 1200px;
     }
 
     init => {
         root.compact-toolbar = root.width < 1120px;
-        root.roomy-toolbar = root.width >= 1200px;
         if (root.source-mode) {
             editor.focus();
         } else {

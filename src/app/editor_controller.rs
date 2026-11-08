@@ -216,6 +216,12 @@ impl EditorController {
         format!("{} — ChainNote", self.display_title())
     }
 
+    /// Tab label without the dirty marker. The UI renders the dirty state as
+    /// its own dot next to the title, matching the Obsidian-style tab strip.
+    pub fn tab_title(&self) -> String {
+        self.display_name()
+    }
+
     /// Tab/window title without the application suffix, including the dirty
     /// marker.
     pub fn display_title(&self) -> String {

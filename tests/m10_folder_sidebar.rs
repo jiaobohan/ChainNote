@@ -137,13 +137,15 @@ fn folder_sidebar_ui_hooks_stay_wired() {
 #[test]
 fn folder_rows_follow_the_outline_metrics() {
     // Keep the left tree visually aligned with the right outline: same row
-    // height, disclosure column and 12 px per-level indent.
+    // height, 12 px per-level indent, chevron disclosure column and folder/file
+    // glyphs. The active row is a raised white card, not a flat accent fill.
     for needle in [
-        "height: Theme.metrics.control-height;",
+        "height: Theme.metrics.tree-row-height;",
         "x: 8px + entry.depth * 12px;",
-        "width: 16px;",
         "x: 26px + entry.depth * 12px;",
-        "entry.expanded ? \"−\" : \"+\"",
+        "Icons.chevron-down : Icons.chevron-right",
+        "entry.is-dir ? Icons.folder : Icons.file",
+        "entry.active ? Theme.color.surface-raised",
     ] {
         assert!(
             WINDOW.contains(needle),

@@ -55,6 +55,7 @@ impl Drop for ReadOnlyGuard {
 fn new_controller_is_untitled_and_clean() {
     let controller = EditorController::new();
     assert_eq!(controller.title(), "Untitled — ChainNote");
+    assert_eq!(controller.tab_title(), "Untitled");
     assert_eq!(controller.window_text(), "");
     assert!(!controller.is_dirty());
 
@@ -75,6 +76,8 @@ fn editing_marks_dirty_and_same_text_does_not_bump_revision() {
     assert!(controller.is_dirty());
     assert_eq!(controller.status().char_count, 8);
     assert_eq!(controller.title(), "* Untitled — ChainNote");
+    // The tab strip renders dirty as a dot, so its label never carries `* `.
+    assert_eq!(controller.tab_title(), "Untitled");
 
     let revision = controller.document().revision();
     assert!(!controller.on_text_edited("hello 世界".to_owned()));
@@ -96,6 +99,7 @@ fn untitled_save_requires_a_path_then_save_as_clears_dirty() {
     assert!(!controller.is_dirty());
     assert_eq!(controller.path(), Some(target.as_path()));
     assert_eq!(controller.title(), "note.md — ChainNote");
+    assert_eq!(controller.tab_title(), "note.md");
     assert_eq!(controller.status().path_label, target.display().to_string());
 }
 

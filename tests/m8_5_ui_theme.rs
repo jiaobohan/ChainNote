@@ -118,8 +118,8 @@ fn cursor_matrix_is_present() {
 #[test]
 fn tab_strip_reserves_space_below_cards_for_the_horizontal_scrollbar() {
     // Slint ScrollView draws its 14 px scrollbar over the bottom of the
-    // viewport. Keep the tab cards (32 px) above a dedicated band so the bar
-    // never covers tab text, close buttons or drag hit areas.
+    // viewport. Keep the tab cards above a dedicated band so the bar never
+    // covers tab text, close buttons or drag hit areas.
     assert!(
         THEME.contains("tab-strip-height: 50px,"),
         "tab strip must reserve a scrollbar band"

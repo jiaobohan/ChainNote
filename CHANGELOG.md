@@ -11,9 +11,9 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
 - Workspace folder sidebar (M10): **Folder**/`Primary+Shift+K` opens a local folder,
   the left pane lists directories and every visible file (regardless of extension)
   lazily, and clicking a file opens it as UTF-8 text in a tab (or activates the
-  existing tab). The rows reuse the outline's 32 px height, 16 px disclosure column,
-  12 px per-level indent and `+`/`−` markers; switching tabs reveals and expands the
-  active file's ancestor folders. Closing the folder keeps the last root behind a
+  existing tab). The rows reuse the outline's 30 px height, chevron disclosure,
+  folder/file glyphs and 12 px per-level indent; switching tabs reveals and expands
+  the active file's ancestor folders, and the active row is a white raised card. Closing the folder keeps the last root behind a
   **Reopen** toolbar button that also survives a restart. Includes active-file
   highlight, manual refresh, close/hide, drag-to-resize, and session persistence for
   the root, last folder and sidebar visibility. Hidden entries and symlinks are
@@ -69,6 +69,20 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
 
 ### Changed
 
+- The application shell now follows an Obsidian-inspired layout: a persistent
+  activity rail, quieter document tabs, a breadcrumb/action row, a contextual
+  formatting bar hidden by default, an overflow menu for secondary commands and
+  recent files, and a centered ~860 px writing column for both Wysiwyg and
+  Source. The light/dark palettes were retuned (white canvas, low-contrast grey
+  chrome, violet accent); a `shadow` token drives the new neutral white raised
+  cards for active tabs, sidebar rows, rail buttons and format toggles, replacing
+  the earlier purple fills. The folder sidebar uses chevron/folder/file glyphs
+  and white raised cards; non-interactive logo/footer pills, the duplicate folder
+  new-file action and the sidebar quick-search row were removed, and header
+  icons/titles now share the tree's icon columns. The rail find button toggles
+  the find bar open/closed. Tab labels render dirtiness as
+  a separate dot; the `* ` marker stays in the window title only. Evidence:
+  `doc/evidence/UI-obsidian-refresh/`.
 - Wysiwyg plain-text typing/deletion now updates only the edited row and
   notifies the affected Slint rows. It no longer reparses Markdown, rebuilds the
   whole `WysiwygLayout`, or resets the `ListView` model on every keystroke.
@@ -94,6 +108,32 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
 
 ### Fixed
 
+- The overflow menu is now anchored under the top-right `⋯` button regardless
+  of outline visibility. It previously subtracted the outline width and opened
+  over the middle of the editor when the outline was visible; it now behaves as
+  a normal right-aligned dropdown and overlays the outline pane without moving
+  it.
+- The find/replace panel is now confined to the center editor region instead of
+  being a full-width row in the root layout. Opening or closing find, or
+  switching it to replace mode, only resizes the text viewport; the activity
+  rail, folder tree, outline and their drag handles keep their exact position.
+  Below a 620 px center width the search actions wrap onto a second compact row
+  (replace mode uses three rows), so controls are not clipped or overlaid on a
+  sidebar at 800 px.
+- The Wysiwyg and Source vertical scrollbars now sit at the editor pane's
+  right edge next to the outline instead of at the centered document column.
+  The stock ScrollView/ListView vertical bars are hidden and replaced by the
+  draggable `AppScrollBar` overlay (track click, thumb drag, wheel and keyboard
+  scrolling stay in sync; the bar hides when content fits).
+- Tab switches, new tabs and tab close/open now preserve the current folder
+  sidebar and outline visibility. Per-tab session snapshots are still kept for
+  startup compatibility, but they no longer flip the window-level rail buttons
+  or close a sidebar when switching to a tab that was saved with it hidden.
+- Fixed-size icons and labels in the breadcrumb row, folder/outline headers,
+  formatting bar, find bar, status bar and menu items now share a centered
+  cross-axis baseline instead of top-aligning against taller text rows. Header
+  icons also share the folder-tree chevron/title columns, and the tab `+` button
+  is centered against the tab cards.
 - The tab strip now reserves a dedicated 18 px band below its 32 px cards for
   the Slint horizontal scrollbar. Previously the overlay bar covered the lower
   part of tab cards, so bottom-area clicks could grab the scrollbar instead of

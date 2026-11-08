@@ -1338,7 +1338,7 @@ fn handle_close_step(ui: &AppWindow, shared: &Shared, step: CloseStep) -> bool {
     cleanup_clean_tab_snapshots(shared);
     match step {
         CloseStep::Prompt(_) => {
-            load_active_tab(ui, shared);
+            load_active_tab_keep_layout(ui, shared);
             show_unsaved(ui, shared, PendingAction::Close);
             false
         }
@@ -1355,7 +1355,7 @@ fn handle_close_step(ui: &AppWindow, shared: &Shared, step: CloseStep) -> bool {
             match scope {
                 CloseScope::Tab(id) => {
                     let _ = recovery::delete_for_tab(id.value());
-                    load_active_tab(ui, shared);
+                    load_active_tab_keep_layout(ui, shared);
                     refresh_ui_status(ui, shared);
                     ui.invoke_focus_editor();
                     false
@@ -1688,6 +1688,18 @@ fn normalize_scroll(value: f32) -> f32 {
     }
 }
 
+/// Reload the active tab without letting its per-tab layout snapshot change
+/// the window-level sidebar controls. Folder and outline visibility are
+/// toggles owned by the shell; switching, opening or closing a tab must keep
+/// their rail buttons in the same state.
+fn load_active_tab_keep_layout(ui: &AppWindow, shared: &Shared) {
+    let outline_visible = ui.get_outline_visible();
+    let folder_sidebar_visible = ui.get_folder_sidebar_visible();
+    load_active_tab(ui, shared);
+    ui.set_outline_visible(outline_visible);
+    ui.set_folder_sidebar_visible(folder_sidebar_visible);
+}
+
 fn new_tab(ui: &AppWindow, shared: &Shared) {
     if shared.tabs.borrow().is_closing() {
         return;
@@ -1696,7 +1708,7 @@ fn new_tab(ui: &AppWindow, shared: &Shared) {
     shared.tabs.borrow_mut().new_tab();
     reset_search_ui(ui, shared);
     ui.set_notice_suppressed(false);
-    load_active_tab(ui, shared);
+    load_active_tab_keep_layout(ui, shared);
     refresh_recent(ui, shared);
     ui.invoke_focus_editor();
 }
@@ -1717,7 +1729,7 @@ fn select_tab(ui: &AppWindow, shared: &Shared, index: i32) {
     }
     reset_search_ui(ui, shared);
     ui.set_notice_suppressed(false);
-    load_active_tab(ui, shared);
+    load_active_tab_keep_layout(ui, shared);
     ui.invoke_focus_editor();
 }
 
@@ -1734,7 +1746,7 @@ fn switch_tab(ui: &AppWindow, shared: &Shared, backwards: bool) {
     if changed {
         reset_search_ui(ui, shared);
         ui.set_notice_suppressed(false);
-        load_active_tab(ui, shared);
+        load_active_tab_keep_layout(ui, shared);
         ui.invoke_focus_editor();
     }
 }
@@ -1796,7 +1808,7 @@ fn open_recent(ui: &AppWindow, shared: &Shared, index: i32) {
         Ok(_) => {
             reset_search_ui(ui, shared);
             ui.set_notice_suppressed(false);
-            load_active_tab(ui, shared);
+            load_active_tab_keep_layout(ui, shared);
             refresh_recent(ui, shared);
             ui.invoke_focus_editor();
         }
@@ -1847,7 +1859,7 @@ fn open_path(ui: &AppWindow, shared: &Shared, path: &Path) {
         Ok(_) => {
             reset_search_ui(ui, shared);
             ui.set_notice_suppressed(false);
-            load_active_tab(ui, shared);
+            load_active_tab_keep_layout(ui, shared);
             refresh_recent(ui, shared);
             ui.invoke_focus_editor();
         }
@@ -2496,7 +2508,7 @@ fn refresh_tabs(ui: &AppWindow, shared: &Shared) {
         .enumerate()
         .map(|(index, tab)| TabEntry {
             index: index as i32,
-            title: tab.title().into(),
+            title: tab.controller().tab_title().into(),
             dirty: tab.controller().is_dirty(),
             active: index == active,
         })
@@ -2702,7 +2714,7 @@ fn open_folder_file(ui: &AppWindow, shared: &Shared, path: &Path) {
         Ok(_) => {
             reset_search_ui(ui, shared);
             ui.set_notice_suppressed(false);
-            load_active_tab(ui, shared);
+            load_active_tab_keep_layout(ui, shared);
             refresh_recent(ui, shared);
             ui.invoke_focus_editor();
         }
@@ -2947,7 +2959,7 @@ fn restore_recovery(ui: &AppWindow, shared: &Shared, index: i32) {
             remove_recovery_entry(ui, shared, index);
             reset_search_ui(ui, shared);
             ui.set_notice_suppressed(false);
-            load_active_tab(ui, shared);
+            load_active_tab_keep_layout(ui, shared);
             refresh_recent(ui, shared);
             schedule_recovery(ui, shared);
             ui.invoke_focus_editor();

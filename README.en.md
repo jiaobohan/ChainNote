@@ -41,6 +41,15 @@ Current implementation status:
   proptest invariants and settings fault drills. Evidence: `doc/evidence/M9/`.
   Packaging, CI and three-platform release acceptance are deferred per the
   2026-11-06 scope change.
+- **Obsidian-style UI refresh (2026-11-08)**: persistent activity rail, quieter
+  tabs, breadcrumb/action row, contextual formatting bar, overflow menu, centered
+  writing column and retuned light/dark palettes; the sidebar uses folder/file
+  glyphs and white raised selection cards, while active tabs, rail buttons and
+  format toggles use the same neutral raised treatment. The rail find button
+  toggles the find bar open/closed, the find/replace panel only occupies the
+  center editor region, the editor scrollbar sits next to the outline pane, and
+  dirty tabs use a dot. Evidence:
+  `doc/evidence/UI-obsidian-refresh/`.
 - **M10** folder sidebar is implemented and awaits Windows GUI acceptance:
   **Folder**/`Primary+Shift+K` opens a local folder; the left pane lazily lists
   all visible files (not just Markdown/TXT) using the outline's row height,
