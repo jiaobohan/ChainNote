@@ -117,7 +117,8 @@ Block {
     CodeBlock { language, text, range }
     BlockQuote { blocks, range }
     List { ordered, start, tight, items, range }
-    Table { alignments, header, rows, range }
+    Table { alignments, header: [TableCell], rows: [[TableCell]], range }
+    TableCell { runs, range }   // range 为单元格填充源范围（W3）
     Rule { range }
     RawHtml { text, range }
 }

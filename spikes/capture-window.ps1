@@ -9,7 +9,9 @@ param(
     [double]$SettleSeconds = 1.5,
     [string]$KeysToSend = "",
     [int]$Width = 0,
-    [int]$Height = 0
+    [int]$Height = 0,
+    [int]$HoverX = -1,
+    [int]$HoverY = -1
 )
 
 $ErrorActionPreference = "Stop"
@@ -44,6 +46,9 @@ public static class WindowCaptureNative {
 
     [DllImport("user32.dll")]
     public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll")]
+    public static extern bool SetCursorPos(int x, int y);
 }
 "@
 
@@ -103,6 +108,12 @@ try {
         Add-Type -AssemblyName System.Windows.Forms
         [System.Windows.Forms.SendKeys]::SendWait($KeysToSend)
         Start-Sleep -Milliseconds 800
+    }
+    if ($HoverX -ge 0 -and $HoverY -ge 0) {
+        $rect = New-Object WindowCaptureNative+RECT
+        [void][WindowCaptureNative]::GetWindowRect($handle, [ref]$rect)
+        [void][WindowCaptureNative]::SetCursorPos($rect.Left + $HoverX, $rect.Top + $HoverY)
+        Start-Sleep -Milliseconds 3000
     }
 
     $rect = New-Object WindowCaptureNative+RECT

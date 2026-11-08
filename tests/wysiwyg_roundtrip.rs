@@ -127,7 +127,7 @@ fn invalid_source_ranges_are_noops() {
 }
 
 #[test]
-fn readonly_layout_blocks_table_html_and_image_edits() {
+fn readonly_layout_blocks_table_chrome_html_and_image_edits() {
     let (_directory, target, controller) = open_fixture("kitchen-sink.md");
     let source = controller.document().text().to_owned();
     let layout = layout(&controller);
@@ -140,6 +140,9 @@ fn readonly_layout_blocks_table_html_and_image_edits() {
         );
         assert!(!layout.is_editable_range(&(offset..offset + 1)));
     }
+    let cell = source.find("左对齐").unwrap();
+    assert!(layout.is_editable_range(&(cell..cell + "左对齐".len())));
+    assert!(!layout.is_readonly_at(cell));
     assert_eq!(controller.document().text(), source);
     assert!(!controller.is_dirty());
     assert_eq!(controller.document().path(), Some(target.as_path()));

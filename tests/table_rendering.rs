@@ -1,0 +1,530 @@
+//! Table rendering and quick row/column insertion tests.
+
+use chainnote::app::editor_controller::EditorController;
+use chainnote::core::markdown::{self, Block, TableGrid, TableRowKind, insert_column, insert_row};
+use chainnote::core::wysiwyg::{FontMetrics, InlineStyle, RowKind, WysiwygLayout, enter_edit};
+
+fn find_table(blocks: &[Block]) -> Option<&Block> {
+    for block in blocks {
+        match block {
+            Block::Table { .. } => return Some(block),
+            Block::BlockQuote { blocks, .. } => {
+                if let Some(table) = find_table(blocks) {
+                    return Some(table);
+                }
+            }
+            Block::List { items, .. } => {
+                for item in items {
+                    if let Some(table) = find_table(&item.blocks) {
+                        return Some(table);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn parse_grid(source: &str) -> TableGrid {
+    let doc = markdown::parse(source);
+    let table = find_table(&doc.blocks).expect("table block");
+    TableGrid::from_block(source, table).expect("table grid")
+}
+
+fn apply_edit(source: &str, edit: &chainnote::core::markdown::TableEdit) -> String {
+    let mut text = source.to_owned();
+    text.replace_range(edit.range.clone(), &edit.replacement);
+    text
+}
+
+fn controller_with(text: &str) -> EditorController {
+    let mut controller = EditorController::new();
+    let end = text.len();
+    assert!(controller.on_full_text_edited_with_cursor(text.to_owned(), end, end));
+    controller
+}
+
+#[test]
+fn enter_after_a_header_creates_a_table_as_one_undoable_edit() {
+    let source = "| a | b |";
+    let mut controller = controller_with(source);
+    let edit = enter_edit(source, source.len()).expect("table header edit");
+    controller.update_cursor(edit.range.start, edit.range.start);
+    assert!(controller.replace_source_range(
+        edit.range,
+        &edit.replacement,
+        edit.cursor_after,
+        edit.anchor_after,
+    ));
+
+    let edited = "| a | b |\n| --- | --- |\n|  |  |";
+    assert_eq!(controller.document().text(), edited);
+    let layout = WysiwygLayout::build(edited, &markdown::parse(edited));
+    assert_eq!(layout.rows[0].table.as_ref().unwrap().cells().len(), 2);
+    assert!(layout.rows[2].table.is_some());
+    assert_eq!(controller.cursor(), edit.cursor_after);
+
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+}
+
+#[test]
+fn layout_attaches_grid_geometry_to_table_rows() {
+    let source = "| Left | Center | Right |\n| :--- | :---: | ---: |\n| a | **b** | `c\\|d` |\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let table_rows: Vec<_> = layout
+        .rows
+        .iter()
+        .filter(|row| row.table.is_some())
+        .collect();
+    assert_eq!(table_rows.len(), 3);
+    assert!(table_rows.iter().all(|row| row.readonly));
+    assert_eq!(layout.rows[3].kind, RowKind::Blank);
+
+    let header = layout.rows[0].table.as_ref().expect("header grid");
+    assert_eq!(header.kind(), TableRowKind::Header);
+    assert_eq!(header.cells().len(), 3);
+    assert_eq!(header.cells()[0].text, "Left");
+    assert_eq!(header.widths.len(), 3);
+    assert!(header.total_width > 0.0);
+
+    let delimiter = layout.rows[1].table.as_ref().expect("delimiter grid");
+    assert_eq!(delimiter.kind(), TableRowKind::Delimiter);
+    assert_eq!(layout.rows[1].line_height, 1.0);
+
+    let body = layout.rows[2].table.as_ref().expect("body grid");
+    assert_eq!(body.kind(), TableRowKind::Body);
+    assert_eq!(body.cells()[1].text, "b");
+    assert!(body.cells()[1].runs[0].bold);
+    assert_eq!(body.cells()[2].text, "c|d");
+
+    assert!(!layout.is_editable_range(&(0..1)));
+    let cell = source.find("Left").unwrap();
+    assert!(layout.is_editable_range(&(cell..cell + "Left".len())));
+    assert!(layout.ui_content_width() >= header.total_width);
+}
+
+#[test]
+fn wide_table_keeps_horizontal_content_width_when_word_wrap_is_on() {
+    let source =
+        "| first column | second column | third column |\n| --- | --- | --- |\n| a | b | c |\n";
+    let layout = WysiwygLayout::build_with_font_wrap(
+        source,
+        &markdown::parse(source),
+        1.0,
+        FontMetrics::default(),
+        Some(120.0),
+    );
+    let table_width = layout.rows[0]
+        .table
+        .as_ref()
+        .expect("table grid")
+        .total_width;
+    assert!(layout.ui_content_width() > table_width);
+    assert_eq!(
+        layout.rows[0].line_count(),
+        1,
+        "table cells do not soft-wrap"
+    );
+}
+
+#[test]
+fn quick_add_row_and_column_are_single_undoable_controller_edits() {
+    let source = "| Left | Center |\n| :--- | :---: |\n| a | b |\n";
+    let mut controller = controller_with(source);
+    let grid = parse_grid(source);
+
+    let row_edit = insert_row(source, &grid, 2).expect("row edit");
+    assert!(controller.replace_source_range(
+        row_edit.range,
+        &row_edit.replacement,
+        row_edit.cursor,
+        row_edit.anchor
+    ));
+    let after_row = controller.document().text().to_owned();
+    assert_eq!(
+        after_row,
+        "| Left | Center |\n| :--- | :---: |\n| a | b |\n|  |  |\n"
+    );
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+
+    let grid = parse_grid(source);
+    let column_edit = insert_column(source, &grid, 1).expect("column edit");
+    assert!(controller.replace_source_range(
+        column_edit.range,
+        &column_edit.replacement,
+        column_edit.cursor,
+        column_edit.anchor
+    ));
+    let after_column = controller.document().text().to_owned();
+    assert_eq!(
+        after_column,
+        "| Left | Center |  |\n| :--- | :---: | --- |\n| a | b |  |\n"
+    );
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+}
+
+#[test]
+fn add_column_preserves_quote_prefix_and_alignment() {
+    let source = "> | Left | Center |\n> | :--- | :---: |\n> | a | b |\n";
+    let grid = parse_grid(source);
+    let edit = insert_column(source, &grid, 0).expect("column edit");
+    let edited = apply_edit(source, &edit);
+    assert_eq!(
+        edited,
+        "> | Left |  | Center |\n> | :--- | --- | :---: |\n> | a |  | b |\n"
+    );
+    let reparsed = parse_grid(&edited);
+    assert_eq!(reparsed.column_count, 3);
+    assert_eq!(reparsed.rows[0].cells[1].text, "");
+    assert_eq!(
+        reparsed.rows[0].cells[2].alignment,
+        markdown::TableAlignment::Center
+    );
+}
+
+#[test]
+fn adding_a_row_rebuilds_the_table_with_the_new_physical_line() {
+    let source = "| a | b |\n| - | - |\n| 1 | 2 |\n";
+    let mut controller = controller_with(source);
+    let grid = parse_grid(source);
+    let edit = insert_row(source, &grid, 0).expect("row edit");
+    assert!(controller.replace_source_range(
+        edit.range,
+        &edit.replacement,
+        edit.cursor,
+        edit.anchor
+    ));
+    let edited = controller.document().text().to_owned();
+    let layout = WysiwygLayout::build(&edited, &markdown::parse(&edited));
+    let table_rows: Vec<_> = layout
+        .rows
+        .iter()
+        .filter(|row| row.table.is_some())
+        .collect();
+    assert_eq!(table_rows.len(), 4);
+    assert_eq!(
+        table_rows[2].table.as_ref().expect("new body row").kind(),
+        TableRowKind::Body
+    );
+    assert_eq!(
+        table_rows[2].table.as_ref().expect("new body row").cells()[0].text,
+        ""
+    );
+    assert_eq!(
+        table_rows[3]
+            .table
+            .as_ref()
+            .expect("original body row")
+            .cells()[0]
+            .text,
+        "1"
+    );
+}
+
+#[test]
+fn table_actions_are_wired_in_the_ui() {
+    let ui = include_str!("../ui/app-window.slint");
+    assert!(ui.contains("callback table-add-row-requested(int);"));
+    assert!(ui.contains("callback table-add-column-requested(int);"));
+    assert!(ui.contains("callback table-delete-row-at-cursor-requested();"));
+    assert!(ui.contains("callback table-delete-column-at-cursor-requested();"));
+    assert!(ui.contains("root.table-add-row-requested(index);"));
+    assert!(ui.contains("root.table-add-column-requested(index);"));
+    assert!(ui.contains("for cell[index] in row.table-cells"));
+    assert!(ui.contains("table-action-center"));
+    assert!(ui.contains("table-action-y"));
+    assert!(ui.contains("HoverAction"));
+    assert!(ui.contains("在右侧新增列"));
+    assert!(ui.contains("在下方新增行"));
+    assert!(!ui.contains("删除此行"), "edge row delete button removed");
+    assert!(
+        !ui.contains("删除此列"),
+        "edge column delete button removed"
+    );
+    assert!(ui.contains("删除当前行"));
+    assert!(ui.contains("删除当前列"));
+    assert!(ui.contains("table-delete-row-enabled"));
+    assert!(ui.contains("table-delete-column-enabled"));
+    assert!(ui.contains("Ctrl+Shift+Backspace"));
+    assert!(ui.contains("Ctrl+Shift+Delete"));
+    assert!(ui.contains("cell.active"));
+    assert!(ui.contains("cell.prefix-spans"));
+    assert!(ui.contains("cell.sel-visible"));
+    assert!(ui.contains("cell-preedit-text"));
+    assert!(
+        ui.contains("font-weight: span.bold ? 600 : 400;"),
+        "table headers use the body font weight unless the Markdown span is bold"
+    );
+}
+
+#[test]
+fn remove_row_and_column_are_single_undoable_controller_edits() {
+    let source = "| a | b |\n| - | - |\n| 1 | 2 |\n| 3 | 4 |\n";
+    let mut controller = controller_with(source);
+    let grid = parse_grid(source);
+
+    let row_edit = markdown::remove_row(source, &grid, 2).expect("row edit");
+    assert!(controller.replace_source_range(
+        row_edit.range,
+        &row_edit.replacement,
+        row_edit.cursor,
+        row_edit.anchor
+    ));
+    assert_eq!(
+        controller.document().text(),
+        "| a | b |\n| - | - |\n| 3 | 4 |\n"
+    );
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+
+    let column_edit = markdown::remove_column(source, &grid, 1).expect("column edit");
+    assert!(controller.replace_source_range(
+        column_edit.range,
+        &column_edit.replacement,
+        column_edit.cursor,
+        column_edit.anchor
+    ));
+    assert_eq!(
+        controller.document().text(),
+        "| a |\n| --- |\n| 1 |\n| 3 |\n"
+    );
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+}
+
+#[test]
+fn clear_cell_rectangle_is_one_undoable_controller_edit() {
+    let source = "| a | b |
+| - | - |
+| 1 | 2 |
+| 3 | 4 |
+";
+    let mut controller = controller_with(source);
+    let grid = parse_grid(source);
+    let one = source.find('1').unwrap();
+    let four = source.find('4').unwrap();
+    let selection = grid
+        .cell_selection(&(one..four + 1))
+        .expect("cell selection");
+    let edit = markdown::clear_cells(source, &grid, &selection).expect("clear");
+
+    assert!(controller.replace_source_range(
+        edit.range,
+        &edit.replacement,
+        edit.cursor,
+        edit.anchor
+    ));
+    assert_eq!(
+        controller.document().text(),
+        "| a | b |
+| - | - |
+|  |  |
+|  |  |
+"
+    );
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+}
+
+#[test]
+fn full_row_and_column_selection_edits_are_single_undoable_transactions() {
+    let source = "| a | b | c |
+| - | - | - |
+| 1 | 2 | 3 |
+| 4 | 5 | 6 |
+";
+    let mut controller = controller_with(source);
+    let grid = parse_grid(source);
+
+    let rows = markdown::remove_rows(source, &grid, 2..4).expect("row block");
+    assert!(controller.replace_source_range(
+        rows.range,
+        &rows.replacement,
+        rows.cursor,
+        rows.anchor
+    ));
+    assert_eq!(
+        controller.document().text(),
+        "| a | b | c |
+| - | - | - |
+"
+    );
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+
+    let columns = markdown::remove_columns(source, &grid, 1..3).expect("column block");
+    assert!(controller.replace_source_range(
+        columns.range,
+        &columns.replacement,
+        columns.cursor,
+        columns.anchor
+    ));
+    assert_eq!(
+        controller.document().text(),
+        "| a |
+| --- |
+| 1 |
+| 4 |
+"
+    );
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+
+    let header = markdown::remove_full_rows(source, &grid, 0..1).expect("header removal");
+    assert!(controller.replace_source_range(
+        header.range,
+        &header.replacement,
+        header.cursor,
+        header.anchor
+    ));
+    assert_eq!(
+        controller.document().text(),
+        "| 1 | 2 | 3 |
+| - | - | - |
+| 4 | 5 | 6 |
+"
+    );
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+
+    let table = markdown::remove_table(source, &grid).expect("table removal");
+    assert!(controller.replace_source_range(
+        table.range,
+        &table.replacement,
+        table.cursor,
+        table.anchor
+    ));
+    assert_eq!(controller.document().text(), "");
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+}
+
+#[test]
+fn list_table_header_and_body_share_the_same_indent() {
+    let source = "- | a | b |
+  | --- | --- |
+  | 1 | 2 |
+";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let table_rows: Vec<_> = layout
+        .rows
+        .iter()
+        .filter(|row| row.table.is_some())
+        .collect();
+    assert_eq!(table_rows.len(), 3);
+    assert!(table_rows[0].list_depth > 0);
+    assert!(
+        table_rows
+            .iter()
+            .all(|row| row.content_x == table_rows[0].content_x)
+    );
+}
+
+#[test]
+fn nested_table_fixture_renders_quote_and_list_tables() {
+    let source = include_str!("../fixtures/markdown/table-nested.md");
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let table_rows: Vec<_> = layout
+        .rows
+        .iter()
+        .filter(|row| row.table.is_some())
+        .collect();
+    assert_eq!(table_rows.len(), 6);
+    assert!(table_rows.iter().any(|row| row.quote_depth > 0));
+    assert!(table_rows.iter().any(|row| row.list_depth > 0));
+    let quote_rows: Vec<_> = table_rows
+        .iter()
+        .filter(|row| row.quote_depth > 0)
+        .collect();
+    assert!(
+        quote_rows
+            .iter()
+            .all(|row| row.content_x == quote_rows[0].content_x)
+    );
+    let list_rows: Vec<_> = table_rows.iter().filter(|row| row.list_depth > 0).collect();
+    assert!(
+        list_rows
+            .iter()
+            .all(|row| row.content_x == list_rows[0].content_x)
+    );
+}
+
+#[test]
+fn table_add_row_control_uses_the_blank_line_or_last_row_fallback() {
+    let source = "| a | b |
+| - | - |
+| 1 | 2 |
+
+next
+";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let table_rows: Vec<_> = layout
+        .rows
+        .iter()
+        .filter(|row| row.table.is_some())
+        .collect();
+    assert_eq!(table_rows.len(), 3);
+    assert!(!table_rows[2].table_add_row);
+    assert!(layout.rows[3].table_after.is_some());
+
+    let eof = "| a | b |
+| - | - |
+| 1 | 2 |";
+    let layout = WysiwygLayout::build(eof, &markdown::parse(eof));
+    let last = layout
+        .rows
+        .iter()
+        .rev()
+        .find(|row| row.table.is_some())
+        .expect("last table row");
+    assert!(last.table_add_row);
+
+    let header_only = "| a | b |
+| - | - |";
+    let layout = WysiwygLayout::build(header_only, &markdown::parse(header_only));
+    let header = layout
+        .rows
+        .iter()
+        .find(|row| row.table.is_some())
+        .expect("header row");
+    assert!(header.table_add_row);
+}
+
+#[test]
+fn table_cell_edits_and_formatting_share_controller_history() {
+    let source = "| a | b |
+| - | - |
+| 1 | 2 |
+";
+    let mut controller = controller_with(source);
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    controller.set_wysiwyg_readonly_ranges(layout.readonly_ranges());
+    let a = source.find('a').unwrap();
+    controller.update_cursor(a + 1, a);
+    assert!(controller.toggle_inline_style(InlineStyle::Bold));
+    assert_eq!(
+        controller.document().text(),
+        "| **a** | b |
+| - | - |
+| 1 | 2 |
+"
+    );
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+
+    controller.update_cursor(a + 1, a + 1);
+    assert!(controller.replace_source_range(a..a + 1, "X", a + 1, a + 1));
+    assert_eq!(
+        controller.document().text(),
+        "| X | b |
+| - | - |
+| 1 | 2 |
+"
+    );
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+}

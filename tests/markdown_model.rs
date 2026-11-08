@@ -40,11 +40,11 @@ fn walk_inline_blocks(
                 }
                 Block::Table { header, rows, .. } => {
                     for cell in header {
-                        f(cell);
+                        f(&cell.runs);
                     }
                     for row in rows {
                         for cell in row {
-                            f(cell);
+                            f(&cell.runs);
                         }
                     }
                 }

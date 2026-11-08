@@ -6,12 +6,18 @@
 
 mod model;
 mod parse;
+mod table;
 
 pub use model::{
-    Block, ListItem, MarkdownDoc, StyledRun, TableAlignment, is_allowed_link, plain_text,
-    styled_markdown,
+    Block, ListItem, MarkdownDoc, StyledRun, TableAlignment, TableCell, is_allowed_link,
+    plain_text, styled_markdown,
 };
 pub use parse::parse;
+pub use table::{
+    TableCellInfo, TableCellSelection, TableEdit, TableGrid, TableRow, TableRowKind, clear_cells,
+    escape_cell_text, insert_column, insert_row, remove_column, remove_columns, remove_full_rows,
+    remove_row, remove_rows, remove_table,
+};
 
 use pulldown_cmark::Options;
 
@@ -180,9 +186,9 @@ mod tests {
         };
         assert_eq!(alignments, &[TableAlignment::Left, TableAlignment::Right]);
         assert_eq!(header.len(), 2);
-        assert_eq!(plain_text(&header[0]), "a");
+        assert_eq!(plain_text(&header[0].runs), "a");
         assert_eq!(rows.len(), 1);
-        assert_eq!(plain_text(&rows[0][1]), "2");
+        assert_eq!(plain_text(&rows[0][1].runs), "2");
     }
 
     #[test]
@@ -243,13 +249,15 @@ mod tests {
                     }
                     Block::Table { header, rows, .. } => {
                         for cell in header {
-                            for run in cell {
+                            check(source, &cell.range);
+                            for run in &cell.runs {
                                 check(source, &run.range);
                             }
                         }
                         for row in rows {
                             for cell in row {
-                                for run in cell {
+                                check(source, &cell.range);
+                                for run in &cell.runs {
                                     check(source, &run.range);
                                 }
                             }

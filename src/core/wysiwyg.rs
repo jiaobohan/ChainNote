@@ -10,7 +10,7 @@
 //! responsible for converting [`Row`] values into Slint DTOs and for choosing
 //! the active/inactive marker visibility.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 
@@ -18,7 +18,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthChar;
 
 use super::document::LineIndex;
-use super::markdown::{Block, MarkdownDoc, StyledRun};
+use super::markdown::{Block, MarkdownDoc, StyledRun, TableAlignment, TableGrid, TableRowKind};
 
 /// Horizontal padding inside the editor content area.
 pub const PADDING_X: f32 = 18.0;
@@ -39,6 +39,14 @@ pub const LIST_INDENT: f32 = 18.0;
 const QUOTE_BAR_STEP: f32 = QUOTE_INDENT;
 /// Left inset of the first quote bar in the content area (design pixels).
 const QUOTE_BAR_INSET: f32 = 8.0;
+/// Horizontal padding inside one rendered table cell (design pixels).
+const TABLE_CELL_PADDING_X: f32 = 8.0;
+/// Minimum rendered table column width (design pixels).
+const TABLE_MIN_COLUMN_WIDTH: f32 = 54.0;
+/// Space reserved after a table for the right-edge add-column control.
+const TABLE_ACTION_WIDTH: f32 = 32.0;
+/// Height of the alignment/delimiter line between a table header and body.
+const TABLE_DELIMITER_HEIGHT: f32 = 1.0;
 
 /// Font-derived advance widths for the editor font, in em units.
 ///
@@ -261,6 +269,41 @@ pub struct CaretPosition {
     pub column: f32,
 }
 
+/// Render metadata for one physical row of a GFM table.
+///
+/// `grid` is shared by every row in the same table; `row` indexes the physical
+/// header/delimiter/body line and `widths` holds the measured column widths.
+#[derive(Debug, Clone)]
+pub struct TableRowInfo {
+    pub grid: Arc<TableGrid>,
+    pub row: usize,
+    pub widths: Arc<[f32]>,
+    pub total_width: f32,
+}
+
+/// Geometry for the hover "add row" control on the blank line after a table.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TableAfterInfo {
+    pub indent: f32,
+    pub width: f32,
+}
+
+impl TableRowInfo {
+    pub fn kind(&self) -> TableRowKind {
+        self.grid
+            .rows
+            .get(self.row)
+            .map_or(TableRowKind::Body, |row| row.kind)
+    }
+
+    pub fn cells(&self) -> &[super::markdown::TableCellInfo] {
+        self.grid
+            .rows
+            .get(self.row)
+            .map_or(&[], |row| row.cells.as_slice())
+    }
+}
+
 /// A source line ready for rich rendering.
 #[derive(Debug, Clone)]
 pub struct Row {
@@ -296,6 +339,13 @@ pub struct Row {
     pub content_x: f32,
     /// Whether this row is the underline of a Setext heading.
     pub setext_underline: bool,
+    /// Table renderer metadata; `None` for ordinary source lines.
+    pub table: Option<TableRowInfo>,
+    /// Geometry for the "add row" control on the blank line after a table.
+    pub table_after: Option<TableAfterInfo>,
+    /// Fallback "add row" control on the last table row when no blank line
+    /// follows the table (EOF or a directly adjacent block).
+    pub table_add_row: bool,
     pub spans: Box<[StyleSpan]>,
 }
 
@@ -308,6 +358,530 @@ impl Row {
     /// Font advances used for this row's CJK/emoji/space geometry.
     pub fn metrics(&self) -> FontMetrics {
         self.metrics
+    }
+
+    fn table_grid_row(&self) -> Option<&super::markdown::TableRow> {
+        let info = self.table.as_ref()?;
+        info.grid.rows.get(info.row)
+    }
+
+    /// Row-local byte range of one table cell's trimmed content.
+    pub fn table_cell_content_local(&self, index: usize) -> Option<Range<usize>> {
+        let cell = self.table_grid_row()?.cells.get(index)?;
+        let start = cell
+            .content
+            .start
+            .saturating_sub(self.source_start)
+            .min(self.text.len());
+        let end = cell
+            .content
+            .end
+            .saturating_sub(self.source_start)
+            .min(self.text.len())
+            .max(start);
+        Some(start..end)
+    }
+
+    /// Raw Markdown text of one table cell (padding and pipes excluded).
+    pub fn table_cell_raw_text(&self, index: usize) -> Option<&str> {
+        let range = self.table_cell_content_local(index)?;
+        self.text.get(range)
+    }
+
+    /// Table cell and cell-local byte offset for a document offset.
+    ///
+    /// Offsets in padding or pipes snap to the nearest cell boundary so a
+    /// pointer click never leaves the caret on table chrome. Trailing padding
+    /// belongs to the cell it follows: a caret after a space typed at the end
+    /// of a cell must stay in that cell instead of jumping to the next one.
+    pub fn table_cell_at_offset(&self, offset: usize) -> Option<(usize, usize)> {
+        let row = self.table_grid_row()?;
+        if row.kind == TableRowKind::Delimiter {
+            return None;
+        }
+        // Prefer the padded cell range so a caret between the trimmed content
+        // and the closing pipe keeps the cell it visually follows.
+        if let Some((index, cell)) = row
+            .cells
+            .iter()
+            .enumerate()
+            .find(|(_, cell)| cell.range.start <= offset && offset <= cell.range.end)
+        {
+            let len = cell.content.end.saturating_sub(cell.content.start);
+            let local = offset.saturating_sub(cell.content.start).min(len);
+            return Some((index, local));
+        }
+        let mut fallback = None;
+        for (index, cell) in row.cells.iter().enumerate() {
+            let start = cell.content.start;
+            let end = cell.content.end;
+            if offset <= start {
+                return Some((index, 0));
+            }
+            if offset <= end {
+                return Some((index, offset - start));
+            }
+            fallback = Some((index, end - start));
+        }
+        fallback
+    }
+
+    /// Table cell and padded cell-local byte offset for a caret position.
+    ///
+    /// Unlike [`Self::table_cell_at_offset`], the returned offset is relative
+    /// to the padded cell range and is not clamped to the trimmed content, so
+    /// callers can keep a caret that sits after a typed trailing space inside
+    /// the cell's hidden input text.
+    pub fn table_cell_at_offset_for_caret(&self, offset: usize) -> Option<(usize, usize)> {
+        let row = self.table_grid_row()?;
+        if row.kind == TableRowKind::Delimiter {
+            return None;
+        }
+        row.cells
+            .iter()
+            .enumerate()
+            .find(|(_, cell)| cell.range.start <= offset && offset <= cell.range.end)
+            .map(|(index, cell)| (index, offset - cell.range.start))
+    }
+
+    /// Raw Markdown of one table cell including the padding the parser trims.
+    pub fn table_cell_padded_text(&self, index: usize) -> Option<&str> {
+        let cell = self.table_grid_row()?.cells.get(index)?;
+        let start = cell
+            .range
+            .start
+            .saturating_sub(self.source_start)
+            .min(self.text.len());
+        let end = cell
+            .range
+            .end
+            .saturating_sub(self.source_start)
+            .min(self.text.len())
+            .max(start);
+        self.text.get(start..end)
+    }
+
+    /// Row-local range of the hidden input text for a caret in a table cell.
+    ///
+    /// The range starts at the trimmed content. A caret inside the trailing
+    /// padding extends it up to the caret, so a space typed at the end of the
+    /// cell is kept in the input while padding that existed before the edit
+    /// stays out of it (otherwise the next character would turn the original
+    /// padding into extra spaces).
+    pub fn table_cell_input_local(&self, index: usize, offset: usize) -> Option<Range<usize>> {
+        let cell = self.table_grid_row()?.cells.get(index)?;
+        let content = self.table_cell_content_local(index)?;
+        let padded_end = cell
+            .range
+            .end
+            .saturating_sub(self.source_start)
+            .min(self.text.len());
+        let end = offset
+            .saturating_sub(self.source_start)
+            .clamp(content.end, padded_end);
+        Some(content.start..end)
+    }
+
+    /// Exact table-cell containment; padding/pipes return `None`.
+    pub fn table_cell_at_offset_exact(&self, offset: usize) -> Option<(usize, usize)> {
+        let row = self.table_grid_row()?;
+        if row.kind == TableRowKind::Delimiter {
+            return None;
+        }
+        row.cells
+            .iter()
+            .enumerate()
+            .find(|(_, cell)| cell.content.start <= offset && offset <= cell.content.end)
+            .map(|(index, cell)| (index, offset - cell.content.start))
+    }
+
+    /// Table cell and cell-local byte offset for a content-space x position.
+    pub fn table_cell_at_x(&self, x: f32) -> Option<(usize, usize)> {
+        let info = self.table.as_ref()?;
+        let row = self.table_grid_row()?;
+        if row.kind == TableRowKind::Delimiter {
+            return None;
+        }
+        let mut cell_x = self.content_x;
+        for (index, _) in row.cells.iter().enumerate() {
+            let width = info.widths.get(index).copied().unwrap_or(0.0);
+            if x < cell_x + width || index + 1 == row.cells.len() {
+                let raw = self.table_cell_raw_text(index)?;
+                let alignment = self.table_cell_alignment_offset(index)?;
+                let inner = (x - cell_x - TABLE_CELL_PADDING_X - alignment).max(0.0);
+                let local = local_at_column(raw, inner / self.char_width(), &self.metrics);
+                return Some((index, local));
+            }
+            cell_x += width;
+        }
+        None
+    }
+
+    /// Table cell index containing a content-space x position.
+    pub fn table_cell_index_at_x(&self, x: f32) -> Option<usize> {
+        let info = self.table.as_ref()?;
+        let mut cell_x = self.content_x;
+        for index in 0..info.widths.len() {
+            let width = info.widths.get(index).copied().unwrap_or(0.0);
+            if x < cell_x + width || index + 1 == info.widths.len() {
+                return Some(index);
+            }
+            cell_x += width;
+        }
+        None
+    }
+
+    fn table_cell_visible_text_width(&self, index: usize) -> Option<f32> {
+        let info = self.table.as_ref()?;
+        let cell = info.grid.rows.get(info.row)?.cells.get(index)?;
+        Some(columns_of(&cell.text, &self.metrics) * self.char_width())
+    }
+
+    fn table_cell_visible_alignment_offset(&self, index: usize) -> Option<f32> {
+        let info = self.table.as_ref()?;
+        let row = self.table_grid_row()?;
+        let cell = row.cells.get(index)?;
+        let width = info.widths.get(index).copied().unwrap_or(0.0);
+        let inner = (width - TABLE_CELL_PADDING_X * 2.0).max(0.0);
+        let text_width = self.table_cell_visible_text_width(index)?;
+        let offset = match cell.alignment {
+            TableAlignment::Center => (inner - text_width) * 0.5,
+            TableAlignment::Right => inner - text_width,
+            TableAlignment::None | TableAlignment::Left => 0.0,
+        };
+        Some(offset.max(0.0))
+    }
+
+    /// Map a visible-text byte offset inside a cell to the raw source offset.
+    ///
+    /// Markers are skipped so clicking the painted `a` in `**a**` lands after
+    /// the opening `**`, not between the two asterisks.
+    pub fn table_cell_raw_offset_for_visible(
+        &self,
+        index: usize,
+        visible_local: usize,
+    ) -> Option<usize> {
+        let cell = self.table_grid_row()?.cells.get(index)?;
+        let content = self.table_cell_content_local(index)?;
+        let mut visible = 0usize;
+        let mut last_end = cell.content.start;
+        let mut has_non_marker = false;
+        for span in &self.spans {
+            if span.marker {
+                continue;
+            }
+            let start = span.range.start.max(content.start);
+            let end = span.range.end.min(content.end);
+            if start >= end {
+                continue;
+            }
+            has_non_marker = true;
+            let len = end - start;
+            if visible_local <= visible + len {
+                let offset = (visible_local - visible).min(len);
+                return Some(self.source_start + start + offset);
+            }
+            visible += len;
+            last_end = self.source_start + end;
+        }
+        Some(if has_non_marker {
+            last_end
+        } else {
+            cell.content.start
+        })
+    }
+
+    /// Cell-local raw offset for a click using the inactive rich-text geometry.
+    pub fn table_cell_at_x_visible(&self, index: usize, x: f32) -> Option<(usize, usize)> {
+        let info = self.table.as_ref()?;
+        let cell = info.grid.rows.get(info.row)?.cells.get(index)?;
+        let cell_x = self.table_cell_x(index)?;
+        let alignment = self.table_cell_visible_alignment_offset(index)?;
+        let inner_x = (x - cell_x - TABLE_CELL_PADDING_X - alignment).max(0.0);
+        let visible_local = local_at_column(&cell.text, inner_x / self.char_width(), &self.metrics);
+        let raw = self.table_cell_raw_offset_for_visible(index, visible_local)?;
+        Some((index, raw.saturating_sub(cell.content.start)))
+    }
+
+    /// First editable raw offset after any leading Markdown markers.
+    pub fn table_cell_editable_start(&self, index: usize) -> Option<usize> {
+        let content = self.table_cell_content_local(index)?;
+        for span in &self.spans {
+            if !span.marker && span.range.start >= content.start && span.range.start < content.end {
+                return Some(self.source_start + span.range.start);
+            }
+        }
+        Some(self.source_start + content.start)
+    }
+
+    /// Last editable raw offset before any trailing Markdown markers.
+    pub fn table_cell_editable_end(&self, index: usize) -> Option<usize> {
+        let content = self.table_cell_content_local(index)?;
+        let mut end = None;
+        for span in &self.spans {
+            if !span.marker && span.range.start >= content.start && span.range.end <= content.end {
+                end = Some(self.source_start + span.range.end);
+            }
+        }
+        Some(end.unwrap_or(self.source_start + content.end))
+    }
+
+    /// Snap a cell-local offset out of hidden/revealed marker runs.
+    pub fn table_cell_snap_editable_local(&self, index: usize, local: usize) -> Option<usize> {
+        let content = self.table_cell_content_local(index)?;
+        let raw_len = content.end.saturating_sub(content.start);
+        let local = local.min(raw_len);
+        if local == 0
+            && let Some(start) = self.table_cell_editable_start(index)
+        {
+            return Some(start.saturating_sub(self.source_start + content.start));
+        }
+        if local == raw_len
+            && let Some(end) = self.table_cell_editable_end(index)
+        {
+            return Some(end.saturating_sub(self.source_start + content.start));
+        }
+        let global = self.source_start + content.start + local;
+        for span in &self.spans {
+            if !span.marker {
+                continue;
+            }
+            let start = span.range.start.max(content.start);
+            let end = span.range.end.min(content.end);
+            if start < global && global < end {
+                let has_before = self.spans.iter().any(|other| {
+                    !other.marker
+                        && other.range.start >= content.start
+                        && other.range.end <= content.end
+                        && other.range.end <= start
+                });
+                let has_after = self.spans.iter().any(|other| {
+                    !other.marker
+                        && other.range.start >= content.start
+                        && other.range.end <= content.end
+                        && other.range.start >= end
+                });
+                let target = if has_after && !has_before {
+                    end
+                } else if (has_before && !has_after) || global - start <= end - global {
+                    start
+                } else {
+                    end
+                };
+                return Some(target.saturating_sub(self.source_start + content.start));
+            }
+        }
+        Some(local)
+    }
+
+    /// Left edge of one table cell in content-space pixels.
+    pub fn table_cell_x(&self, index: usize) -> Option<f32> {
+        let info = self.table.as_ref()?;
+        if index >= info.widths.len() {
+            return None;
+        }
+        Some(self.content_x + info.widths.iter().take(index).sum::<f32>())
+    }
+
+    fn table_cell_text_width(&self, index: usize) -> Option<f32> {
+        let raw = self.table_cell_raw_text(index)?;
+        Some(columns_of(raw, &self.metrics) * self.char_width())
+    }
+
+    /// Horizontal offset of the cell's text group caused by column alignment.
+    pub fn table_cell_alignment_offset(&self, index: usize) -> Option<f32> {
+        let info = self.table.as_ref()?;
+        let row = self.table_grid_row()?;
+        let cell = row.cells.get(index)?;
+        let width = info.widths.get(index).copied().unwrap_or(0.0);
+        let inner = (width - TABLE_CELL_PADDING_X * 2.0).max(0.0);
+        let text_width = self.table_cell_text_width(index)?;
+        let offset = match cell.alignment {
+            TableAlignment::Center => (inner - text_width) * 0.5,
+            TableAlignment::Right => inner - text_width,
+            TableAlignment::None | TableAlignment::Left => 0.0,
+        };
+        Some(offset.max(0.0))
+    }
+
+    /// X position of a cell-local byte offset relative to the cell rectangle.
+    pub fn table_cell_relative_x(&self, index: usize, local: usize) -> Option<f32> {
+        let raw = self.table_cell_raw_text(index)?;
+        let local = clamp_to_char_boundary(raw, local.min(raw.len()));
+        let prefix = raw.get(..local)?;
+        Some(
+            TABLE_CELL_PADDING_X
+                + self.table_cell_alignment_offset(index)?
+                + columns_of(prefix, &self.metrics) * self.char_width(),
+        )
+    }
+
+    /// X position of a padded cell-local byte offset relative to the cell.
+    ///
+    /// `local` uses the same origin as [`Self::table_cell_relative_x`] (the
+    /// trimmed content start) but may extend past the content into the
+    /// trailing padding, so a space typed at the end of a cell moves the caret
+    /// by its width instead of staying at the last content byte. Leading
+    /// padding stays excluded so the caret matches the painted cell text.
+    pub fn table_cell_relative_x_padded(&self, index: usize, local: usize) -> Option<f32> {
+        let cell = self.table_grid_row()?.cells.get(index)?;
+        let content = self.table_cell_content_local(index)?;
+        let max_local = cell.range.end.saturating_sub(cell.content.start);
+        let local = local.min(max_local);
+        let end = clamp_to_char_boundary(
+            &self.text,
+            content.start.saturating_add(local).min(self.text.len()),
+        );
+        let prefix = self.text.get(content.start..end)?;
+        Some(
+            TABLE_CELL_PADDING_X
+                + self.table_cell_alignment_offset(index)?
+                + columns_of(prefix, &self.metrics) * self.char_width(),
+        )
+    }
+
+    /// Global x position of a cell-local byte offset.
+    pub fn table_cell_caret_x(&self, index: usize, local: usize) -> Option<f32> {
+        Some(self.table_cell_x(index)? + self.table_cell_relative_x(index, local)?)
+    }
+
+    /// Cell-aware caret motion inside a table row.
+    pub fn table_move_caret(&self, offset: usize, motion: CaretMotion) -> Option<usize> {
+        let row = self.table_grid_row()?;
+        if row.kind == TableRowKind::Delimiter {
+            return None;
+        }
+        let (cell_index, padded_local) = self.table_cell_at_offset_for_caret(offset)?;
+        let cell = row.cells.get(cell_index)?;
+        let raw = self.table_cell_raw_text(cell_index)?;
+        let padded = self.table_cell_padded_text(cell_index)?;
+        let start = cell.content.start;
+        let content_offset = cell.content.start.saturating_sub(cell.range.start);
+        let content_len = cell.content.end.saturating_sub(cell.content.start);
+        let padded_local = clamp_to_char_boundary(padded, padded_local.min(padded.len()));
+        if padded_local > content_offset + content_len {
+            // The caret sits in spaces typed after the trimmed content. Keep
+            // them editable: Backspace removes them and Left walks over them
+            // instead of jumping into the next cell.
+            return match motion {
+                CaretMotion::Left => {
+                    Some(cell.range.start + previous_grapheme(padded, padded_local))
+                }
+                CaretMotion::WordLeft => {
+                    let target = word_left(padded, padded_local).max(content_offset);
+                    let local = target.saturating_sub(content_offset).min(content_len);
+                    let target = content_offset
+                        + self
+                            .table_cell_snap_editable_local(cell_index, local)
+                            .unwrap_or(local);
+                    Some(cell.range.start + target)
+                }
+                CaretMotion::Right | CaretMotion::WordRight | CaretMotion::LineEnd => Some(offset),
+                CaretMotion::LineStart => self.table_cell_editable_start(cell_index),
+                CaretMotion::Up | CaretMotion::Down => {
+                    let local = self
+                        .table_cell_snap_editable_local(cell_index, content_len)
+                        .unwrap_or(content_len);
+                    self.table_vertical_caret(cell_index, local, motion == CaretMotion::Up)
+                }
+                CaretMotion::DocStart | CaretMotion::DocEnd => None,
+            };
+        }
+        let local = padded_local.saturating_sub(content_offset).min(content_len);
+        let local = self.table_cell_snap_editable_local(cell_index, local)?;
+        let local = clamp_to_char_boundary(raw, local.min(raw.len()));
+        let editable_start = self
+            .table_cell_editable_start(cell_index)?
+            .saturating_sub(start);
+        let editable_end = self
+            .table_cell_editable_end(cell_index)?
+            .saturating_sub(start);
+        let target = match motion {
+            CaretMotion::Left => previous_grapheme(raw, local).max(editable_start),
+            CaretMotion::Right => next_grapheme(raw, local).min(editable_end),
+            CaretMotion::WordLeft => word_left(raw, local).max(editable_start),
+            CaretMotion::WordRight => word_right(raw, local).min(editable_end),
+            CaretMotion::LineStart => editable_start,
+            CaretMotion::LineEnd => editable_end,
+            CaretMotion::Up => return self.table_vertical_caret(cell_index, local, true),
+            CaretMotion::Down => return self.table_vertical_caret(cell_index, local, false),
+            CaretMotion::DocStart | CaretMotion::DocEnd => return None,
+        };
+        let target = self
+            .table_cell_snap_editable_local(cell_index, target)
+            .unwrap_or(target);
+        Some(start + target)
+    }
+
+    fn table_vertical_caret(&self, cell_index: usize, local: usize, up: bool) -> Option<usize> {
+        let info = self.table.as_ref()?;
+        let rows = &info.grid.rows;
+        let mut target = info.row;
+        loop {
+            if up {
+                if target == 0 {
+                    return None;
+                }
+                target -= 1;
+            } else {
+                target += 1;
+                if target >= rows.len() {
+                    return None;
+                }
+            }
+            if rows[target].kind != TableRowKind::Delimiter {
+                break;
+            }
+        }
+        let target_row = rows.get(target)?;
+        let index = cell_index.min(target_row.cells.len().saturating_sub(1));
+        let target_cell = target_row.cells.get(index)?;
+        let current_raw = self.table_cell_raw_text(cell_index)?;
+        let column = columns_of(&current_raw[..local], &self.metrics);
+        let target_local = local_at_column(&target_cell.raw_text, column, &self.metrics);
+        Some(target_cell.content.start + target_local)
+    }
+
+    /// Next/previous table cell content start, skipping the delimiter row.
+    pub fn table_next_cell(&self, offset: usize, forward: bool) -> Option<usize> {
+        let info = self.table.as_ref()?;
+        let rows = &info.grid.rows;
+        let (cell_index, _) = self.table_cell_at_offset(offset)?;
+        let mut target_row = info.row;
+        let mut target_cell = cell_index;
+        if forward {
+            if cell_index + 1 < rows.get(target_row)?.cells.len() {
+                target_cell += 1;
+            } else {
+                loop {
+                    target_row += 1;
+                    if target_row >= rows.len() {
+                        return None;
+                    }
+                    if rows[target_row].kind != TableRowKind::Delimiter {
+                        break;
+                    }
+                }
+                target_cell = 0;
+            }
+        } else if cell_index > 0 {
+            target_cell -= 1;
+        } else {
+            loop {
+                if target_row == 0 {
+                    return None;
+                }
+                target_row -= 1;
+                if rows[target_row].kind != TableRowKind::Delimiter {
+                    break;
+                }
+            }
+            target_cell = rows[target_row].cells.len().saturating_sub(1);
+        }
+        rows.get(target_row)?
+            .cells
+            .get(target_cell)
+            .map(|cell| cell.content.start)
     }
 
     /// X positions of the decorative quote bars for this row.
@@ -754,6 +1328,9 @@ pub struct WysiwygLayout {
     wrap_width: Option<f32>,
     /// Right padding in pixels (scaled from `PADDING_X`).
     right_padding: f32,
+    /// Widest table extent; used for horizontal scrolling while word wrap is
+    /// enabled (ordinary wrapped text must not create a horizontal scrollbar).
+    table_content_width: f32,
     source_len: usize,
 }
 
@@ -795,7 +1372,7 @@ impl WysiwygLayout {
         metrics: FontMetrics,
         wrap_width: Option<f32>,
     ) -> Self {
-        let (block_spans, inline_runs) = layout_parts(doc);
+        let (block_spans, inline_runs) = layout_parts(source, doc);
         Self::from_parts(
             source,
             block_spans,
@@ -830,7 +1407,7 @@ impl WysiwygLayout {
         metrics: FontMetrics,
         wrap_width: Option<f32>,
     ) -> Self {
-        let (block_spans, inline_runs) = layout_parts(&doc);
+        let (block_spans, inline_runs) = layout_parts(source, &doc);
         drop(doc);
         Self::from_parts(
             source,
@@ -859,12 +1436,19 @@ impl WysiwygLayout {
         let line_index = LineIndex::new(source);
         let line_starts = line_index.line_starts().to_vec();
 
-        let mut rows = Vec::with_capacity(line_starts.len());
+        let mut rows: Vec<Row> = Vec::with_capacity(line_starts.len());
         let mut active: Vec<usize> = Vec::new();
         let mut span_cursor = 0usize;
         let mut top = 0.0f32;
         let mut visual_start = 0usize;
         let mut content_width = PADDING_X * 2.0 * font_scale;
+        let mut table_content_width = 0.0f32;
+        let mut table_widths: HashMap<usize, (Arc<[f32]>, f32)> = HashMap::new();
+        let tables: Vec<(Range<usize>, Arc<TableGrid>)> = block_spans
+            .iter()
+            .filter_map(|span| span.table.clone().map(|grid| (span.range.clone(), grid)))
+            .collect();
+        let mut table_cursor = 0usize;
         let mut previous: Option<BlockSpan> = None;
         let wrap_width = wrap_width.filter(|width| width.is_finite() && *width > 1.0);
         let right_padding = PADDING_X * font_scale;
@@ -895,6 +1479,7 @@ impl WysiwygLayout {
                     quote: 0,
                     list: 0,
                     readonly: false,
+                    table: None,
                 });
             previous = Some(context.clone());
 
@@ -902,7 +1487,7 @@ impl WysiwygLayout {
             let literal_placeholder = front_matter.as_ref().is_some_and(|range| start < range.end)
                 || is_reference_definition_line(&text);
             let line_prefix = content_block_prefix(&text);
-            let kind = if literal_placeholder {
+            let mut kind = if literal_placeholder {
                 // Front matter and reference/footnote definitions are metadata,
                 // not the paragraph/heading the Markdown parser may see. Keep
                 // them visible and read-only instead of hiding unmatched marker
@@ -948,6 +1533,55 @@ impl WysiwygLayout {
             } else {
                 context.kind
             };
+            while table_cursor < tables.len() && tables[table_cursor].0.end <= start {
+                table_cursor += 1;
+            }
+            let table = tables
+                .get(table_cursor)
+                .filter(|(range, _)| range.start <= end && range.end > start)
+                .map(|(_, grid)| grid.clone());
+            let table_info = table.as_ref().and_then(|grid| {
+                let row = grid.row_for_line_start(start)?;
+                let (widths, total_width) = table_widths
+                    .entry(grid.range.start)
+                    .or_insert_with(|| measure_table_widths(grid, font_scale, metrics))
+                    .clone();
+                Some(TableRowInfo {
+                    grid: grid.clone(),
+                    row,
+                    widths,
+                    total_width,
+                })
+            });
+            let table_after = rows.last().and_then(|previous| {
+                let info = previous.table.as_ref()?;
+                if info.row + 1 < info.grid.rows.len() {
+                    return None;
+                }
+                if !(text.trim().is_empty() || empty_quote_content(&text)) {
+                    return None;
+                }
+                Some(TableAfterInfo {
+                    indent: previous.content_x,
+                    width: info.total_width,
+                })
+            });
+            // The parser only produces table syntax once it has a complete
+            // header + delimiter pair. A line that merely starts with `|`
+            // (for example the first pipe typed into a blank line) must stay
+            // ordinary editable prose instead of becoming a read-only table
+            // placeholder. The parsed table range also includes its final
+            // newline, so the empty line after it remains prose.
+            if table_info.is_none() && kind == RowKind::Table {
+                kind = if text.trim().is_empty() {
+                    RowKind::Blank
+                } else {
+                    match context.kind {
+                        RowKind::BlockQuote | RowKind::List | RowKind::ListItem => context.kind,
+                        _ => RowKind::Paragraph,
+                    }
+                };
+            }
             let line_quote = if matches!(
                 context.kind,
                 RowKind::CodeBlock | RowKind::Table | RowKind::RawHtml | RowKind::Image
@@ -957,9 +1591,15 @@ impl WysiwygLayout {
             } else {
                 quote_depth_of_line(&text)
             };
-            let (font_size, line_height) = row_metrics(kind);
+            let (font_size, mut line_height) = row_metrics(kind);
             let font_size = font_size * font_scale;
-            let line_height = line_height * font_scale;
+            line_height *= font_scale;
+            if table_info
+                .as_ref()
+                .is_some_and(|info| info.kind() == TableRowKind::Delimiter)
+            {
+                line_height = TABLE_DELIMITER_HEIGHT * font_scale;
+            }
             // A blank separator line is not rendered with list/quote
             // indentation. This lets Backspace remove an empty list marker and
             // leave a true left-margin blank line instead of an indented ghost.
@@ -969,7 +1609,7 @@ impl WysiwygLayout {
                 let list_depth = if context.list == 0
                     && matches!(
                         kind,
-                        RowKind::List | RowKind::ListItem | RowKind::BlockQuote
+                        RowKind::List | RowKind::ListItem | RowKind::BlockQuote | RowKind::Table
                     )
                     && parse_list_prefix(&text).is_some()
                 {
@@ -984,8 +1624,23 @@ impl WysiwygLayout {
                     * font_scale;
             let setext_underline =
                 matches!(kind, RowKind::Heading(_)) && is_setext_underline(&text);
-            let readonly = context.readonly || kind.is_readonly() || literal_placeholder;
-            let spans = style_line(&text, kind, readonly, start, &inline_runs);
+            // `previous` can still point at a closed table/image/HTML span
+            // for the line after it. Only inherit read-only when this line is
+            // actually inside that span.
+            let readonly = if kind == RowKind::Blank && table_info.is_none() {
+                false
+            } else {
+                (context.readonly && context.range.contains(&start))
+                    || kind.is_readonly()
+                    || literal_placeholder
+            };
+            let spans = style_line(
+                &text,
+                kind,
+                readonly && kind != RowKind::Table,
+                start,
+                &inline_runs,
+            );
             let raw_columns = columns_of(&text, &metrics);
             let mut row = Row {
                 source_start: start,
@@ -1011,13 +1666,45 @@ impl WysiwygLayout {
                 visual_start,
                 content_x,
                 setext_underline,
+                table: table_info,
+                table_after,
+                table_add_row: false,
                 spans,
             };
             row.apply_wrap(wrap_width, right_padding);
-            content_width = content_width.max(row.content_x + row.text_width() + right_padding);
+            let right = row_right_edge(&row, right_padding);
+            content_width = content_width.max(right);
+            if row.table.is_some() {
+                table_content_width = table_content_width.max(right);
+            }
             top += row.height;
             visual_start += row.line_count();
             rows.push(row);
+        }
+
+        for index in 0..rows.len() {
+            let Some(info) = rows[index].table.as_ref() else {
+                continue;
+            };
+            if info.row + 1 < info.grid.rows.len() {
+                continue;
+            }
+            let has_blank_after = rows
+                .get(index + 1)
+                .is_some_and(|next| next.table_after.is_some());
+            if has_blank_after {
+                continue;
+            }
+            // A header-only table's delimiter row is only 1 px tall; put the
+            // fallback control on the header row instead.
+            let target = if info.kind() == TableRowKind::Delimiter {
+                index.saturating_sub(1)
+            } else {
+                index
+            };
+            if rows.get(target).is_some_and(|row| row.table.is_some()) {
+                rows[target].table_add_row = true;
+            }
         }
 
         Self {
@@ -1026,6 +1713,7 @@ impl WysiwygLayout {
             content_width,
             wrap_width,
             right_padding,
+            table_content_width,
             source_len: source.len(),
         }
     }
@@ -1033,6 +1721,19 @@ impl WysiwygLayout {
     /// Active wrap width, if soft wrapping is enabled.
     pub fn wrap_width(&self) -> Option<f32> {
         self.wrap_width
+    }
+
+    /// Content width the Slint viewport should expose.
+    ///
+    /// Wrapped prose must not create a horizontal scrollbar, but a table wider
+    /// than the writing column still needs one. `table_content_width` is the
+    /// widest table extent (including its row/column buttons).
+    pub fn ui_content_width(&self) -> f32 {
+        if self.wrap_width.is_some() {
+            self.table_content_width
+        } else {
+            self.content_width
+        }
     }
 
     /// Recompute soft wrapping for a new viewport width without re-parsing the
@@ -1139,7 +1840,7 @@ impl WysiwygLayout {
 
         let old_visual_count = row.line_count();
         let old_height = row.height;
-        let old_row_width = row.content_x + row.text_width() + self.right_padding;
+        let old_row_width = row_right_edge(row, self.right_padding);
         let removed = local.end - local.start;
         let byte_delta = replacement.len() as isize - removed as isize;
 
@@ -1151,7 +1852,7 @@ impl WysiwygLayout {
         row.apply_wrap(self.wrap_width, self.right_padding);
         let new_visual_count = row.line_count();
         let new_height = row.height;
-        let new_row_width = row.content_x + row.text_width() + self.right_padding;
+        let new_row_width = row_right_edge(row, self.right_padding);
         let visual_delta = new_visual_count as isize - old_visual_count as isize;
         let height_delta = new_height - old_height;
 
@@ -1172,7 +1873,7 @@ impl WysiwygLayout {
             self.content_width = self
                 .rows
                 .iter()
-                .map(|row| row.content_x + row.text_width() + self.right_padding)
+                .map(|row| row_right_edge(row, self.right_padding))
                 .fold(self.right_padding * 2.0, f32::max);
         }
 
@@ -1195,19 +1896,46 @@ impl WysiwygLayout {
     pub fn readonly_ranges(&self) -> Vec<Range<usize>> {
         let mut ranges: Vec<Range<usize>> = Vec::new();
         for row in &self.rows {
-            if !row.readonly {
+            if row.table.is_some() {
+                let Some(info) = row.table.as_ref() else {
+                    continue;
+                };
+                let Some(table_row) = info.grid.rows.get(info.row) else {
+                    push_readonly_range(
+                        &mut ranges,
+                        row.source_start..row.source_end.saturating_add(1),
+                    );
+                    continue;
+                };
+                if table_row.kind == TableRowKind::Delimiter {
+                    push_readonly_range(
+                        &mut ranges,
+                        row.source_start..row.source_end.saturating_add(1),
+                    );
+                    continue;
+                }
+                let mut cursor = row.source_start;
+                for cell in &table_row.cells {
+                    // Padding stays editable so a caret after a typed trailing
+                    // space can delete/format that space; pipes and prefixes
+                    // remain read-only table chrome.
+                    let start = cell.range.start.clamp(row.source_start, row.source_end);
+                    let end = cell.range.end.clamp(row.source_start, row.source_end);
+                    if cursor < start {
+                        push_readonly_range(&mut ranges, cursor..start);
+                    }
+                    cursor = cursor.max(end);
+                }
+                if cursor <= row.source_end {
+                    push_readonly_range(&mut ranges, cursor..row.source_end.saturating_add(1));
+                }
                 continue;
             }
-            // Include the newline/end position so a caret at the end of a
-            // readonly line still maps to the placeholder row; the next line
-            // start is `end` and stays outside the half-open range.
-            let end = row.source_end.saturating_add(1).max(row.source_start);
-            if let Some(last) = ranges.last_mut()
-                && last.end >= row.source_start
-            {
-                last.end = last.end.max(end);
-            } else {
-                ranges.push(row.source_start..end);
+            if row.readonly {
+                push_readonly_range(
+                    &mut ranges,
+                    row.source_start..row.source_end.saturating_add(1),
+                );
             }
         }
         ranges
@@ -1236,7 +1964,17 @@ impl WysiwygLayout {
                 .saturating_sub(row.source_start)
                 .min(row.text.len());
             if local_start < local_end {
-                row.push_visible_text(&mut output, local_start..local_end);
+                if row.table.is_some() {
+                    // Rendered table cells expose raw Markdown while editing,
+                    // and existing table copy behaviour keeps the source bytes.
+                    if let Some(text) =
+                        source.get(row.source_start + local_start..row.source_start + local_end)
+                    {
+                        output.push_str(text);
+                    }
+                } else {
+                    row.push_visible_text(&mut output, local_start..local_end);
+                }
             }
             // Preserve selected newlines between source rows. A selection that
             // ends exactly at the row end does not include its newline.
@@ -1528,19 +2266,60 @@ impl WysiwygLayout {
             return false;
         }
         if range.is_empty() {
-            let row = self.row_for_offset(range.start);
-            return !self.rows[row].readonly;
+            let row = &self.rows[self.row_for_offset(range.start)];
+            if let Some(info) = row.table.as_ref() {
+                let Some(table_row) = info.grid.rows.get(info.row) else {
+                    return false;
+                };
+                if table_row.kind == TableRowKind::Delimiter {
+                    return false;
+                }
+                // The padded range keeps a caret that follows a typed
+                // trailing space editable.
+                return table_row
+                    .cells
+                    .iter()
+                    .any(|cell| cell.range.start <= range.start && range.start <= cell.range.end);
+            }
+            return !row.readonly;
         }
         let first = self.row_for_offset(range.start);
         let last = self.row_for_offset(range.end.saturating_sub(1));
+        if first == last
+            && let Some(info) = self.rows[first].table.as_ref()
+        {
+            let Some(table_row) = info.grid.rows.get(info.row) else {
+                return false;
+            };
+            if table_row.kind == TableRowKind::Delimiter {
+                return false;
+            }
+            return table_row
+                .cells
+                .iter()
+                .any(|cell| cell.range.start <= range.start && range.end <= cell.range.end);
+        }
         !self.rows[first..=last].iter().any(|row| row.readonly)
     }
 
     /// Whether the row at a source offset is read-only.
     pub fn is_readonly_at(&self, offset: usize) -> bool {
-        self.rows
-            .get(self.row_for_offset(offset))
-            .is_some_and(|row| row.readonly)
+        let Some(row) = self.rows.get(self.row_for_offset(offset)) else {
+            return false;
+        };
+        if let Some(info) = row.table.as_ref() {
+            let Some(table_row) = info.grid.rows.get(info.row) else {
+                return true;
+            };
+            if table_row.kind == TableRowKind::Delimiter {
+                return true;
+            }
+            return !table_row
+                .cells
+                .iter()
+                .any(|cell| cell.range.start <= offset && offset <= cell.range.end);
+        }
+        row.readonly
     }
 
     /// Link destination at a source offset, if that offset is inside a link run.
@@ -1556,6 +2335,14 @@ impl WysiwygLayout {
     /// Move a caret by one logical operation.
     pub fn move_caret(&self, source: &str, offset: usize, motion: CaretMotion) -> usize {
         let offset = clamp_to_char_boundary(source, offset);
+        let row = self.row_for_offset(offset);
+        if let Some(next) = self
+            .rows
+            .get(row)
+            .and_then(|row| row.table_move_caret(offset, motion))
+        {
+            return next;
+        }
         match motion {
             CaretMotion::Left => previous_grapheme(source, offset),
             CaretMotion::Right => next_grapheme(source, offset),
@@ -1567,8 +2354,7 @@ impl WysiwygLayout {
                 };
                 if position.line > 0 {
                     self.offset_for_line_col(position.row, position.line - 1, position.column)
-                } else if position.row > 0 {
-                    let previous = position.row - 1;
+                } else if let Some(previous) = self.previous_non_delimiter_row(position.row) {
                     let line = self.rows[previous].line_count().saturating_sub(1);
                     self.offset_for_line_col(previous, line, position.column)
                 } else {
@@ -1581,8 +2367,8 @@ impl WysiwygLayout {
                 };
                 if position.line + 1 < self.rows[position.row].line_count() {
                     self.offset_for_line_col(position.row, position.line + 1, position.column)
-                } else if position.row + 1 < self.rows.len() {
-                    self.offset_for_line_col(position.row + 1, 0, position.column)
+                } else if let Some(next) = self.next_non_delimiter_row(position.row) {
+                    self.offset_for_line_col(next, 0, position.column)
                 } else {
                     offset
                 }
@@ -1598,6 +2384,79 @@ impl WysiwygLayout {
             CaretMotion::DocStart => 0,
             CaretMotion::DocEnd => source.len(),
         }
+    }
+
+    /// First editable raw offset of the table cell containing `offset`.
+    pub fn table_editable_start_at(&self, offset: usize) -> usize {
+        let row = &self.rows[self.row_for_offset(offset)];
+        if let Some((cell, _)) = row.table_cell_at_offset(offset)
+            && let Some(start) = row.table_cell_editable_start(cell)
+        {
+            return start;
+        }
+        offset
+    }
+
+    /// Snap an offset in a table cell out of marker runs for vertical navigation.
+    pub fn table_snap_editable_offset(&self, offset: usize) -> usize {
+        let row = &self.rows[self.row_for_offset(offset)];
+        let Some(info) = row.table.as_ref() else {
+            return offset;
+        };
+        let Some((cell, padded_local)) = row.table_cell_at_offset_for_caret(offset) else {
+            return offset;
+        };
+        let Some(table_cell) = info
+            .grid
+            .rows
+            .get(info.row)
+            .and_then(|table_row| table_row.cells.get(cell))
+        else {
+            return offset;
+        };
+        let content_offset = table_cell
+            .content
+            .start
+            .saturating_sub(table_cell.range.start);
+        let content_len = table_cell
+            .content
+            .end
+            .saturating_sub(table_cell.content.start);
+        if padded_local > content_offset + content_len {
+            // A paste after a typed trailing space belongs at the caret, not
+            // back at the trimmed content end.
+            return offset;
+        }
+        let local = padded_local.saturating_sub(content_offset).min(content_len);
+        let Some(local) = row.table_cell_snap_editable_local(cell, local) else {
+            return offset;
+        };
+        table_cell.content.start + local
+    }
+
+    fn previous_non_delimiter_row(&self, row: usize) -> Option<usize> {
+        let mut previous = row.checked_sub(1)?;
+        while self.rows.get(previous).is_some_and(|row| {
+            row.table
+                .as_ref()
+                .is_some_and(|info| info.kind() == TableRowKind::Delimiter)
+        }) {
+            previous = previous.checked_sub(1)?;
+        }
+        Some(previous)
+    }
+
+    fn next_non_delimiter_row(&self, row: usize) -> Option<usize> {
+        let mut next = row + 1;
+        while next < self.rows.len()
+            && self.rows[next]
+                .table
+                .as_ref()
+                .is_some_and(|info| info.kind() == TableRowKind::Delimiter)
+        {
+            next += 1;
+        }
+        (next < self.rows.len()).then_some(next)
     }
 
     /// Rows intersecting a content-space viewport, used by performance tests
@@ -3414,6 +4273,110 @@ fn innermost_list_prefix(line: &str) -> Option<(ListPrefix, usize)> {
     Some((absolute, depth))
 }
 
+/// Start a GFM table when Enter is pressed at the end of a completed header
+/// row that the parser has not turned into a table yet.
+///
+/// The edit inserts the missing delimiter row and one empty body row in a
+/// single transaction, then places the caret in the first body cell. The
+/// generated table is parsed before it is returned so an invalid or
+/// code-block-like header falls back to a normal newline.
+fn table_header_enter(source: &str, cursor: usize) -> Option<FormatEdit> {
+    let line_start = source[..cursor].rfind('\u{a}').map_or(0, |index| index + 1);
+    let line_end = source[cursor..]
+        .find('\u{a}')
+        .map_or(source.len(), |index| cursor + index);
+    let line = source.get(line_start..line_end)?;
+    if cursor != line_end || content_block_prefix(line) != RowKind::Table {
+        return None;
+    }
+
+    let pipe_start = line.find('|')?;
+    let prefix = line.get(..pipe_start)?;
+    let columns = table_header_column_count(line.get(pipe_start..)?)?;
+    // A list item's first table line starts with its list marker; continuation
+    // lines use spaces so the delimiter/body rows stay inside that item.
+    let continuation: String = prefix
+        .chars()
+        .map(|character| match character {
+            '>' | ' ' | '\t' => character,
+            _ => ' ',
+        })
+        .collect();
+    let delimiter = format!("{continuation}| {} |", vec!["---"; columns].join(" | "));
+    let body = format!("{continuation}|{}", "  |".repeat(columns));
+    let inserted = format!("\n{delimiter}\n{body}");
+
+    // Preserve the parser as the single source of truth for table syntax.
+    // If the generated rows do not form a table (for example a four-space
+    // indented code line), Enter keeps its normal newline behaviour.
+    let candidate = format!("{line}{inserted}");
+    let parsed = super::markdown::parse(&candidate);
+    if !contains_table_with_columns(&parsed.blocks, columns) {
+        return None;
+    }
+
+    let body_line_start = 2 + delimiter.len();
+    let cursor_after = cursor + body_line_start + continuation.len() + 2;
+    Some(FormatEdit {
+        range: cursor..cursor,
+        replacement: inserted,
+        cursor_after,
+        anchor_after: cursor_after,
+    })
+}
+
+/// Number of GFM columns in an unparsed header row.
+///
+/// Pipes inside inline code still separate GFM cells, while `\|` stays literal.
+/// A row with no actual cell text does not become a table.
+fn table_header_column_count(header: &str) -> Option<usize> {
+    let trimmed = header.trim_end_matches([' ', '\t']);
+    if !trimmed.starts_with('|') {
+        return None;
+    }
+    let mut pipes = Vec::new();
+    let mut backslashes = 0usize;
+    for (index, character) in trimmed.char_indices() {
+        match character {
+            '\\' => backslashes += 1,
+            '|' => {
+                if backslashes.is_multiple_of(2) {
+                    pipes.push(index);
+                }
+                backslashes = 0;
+            }
+            _ => backslashes = 0,
+        }
+    }
+    let leading = pipes.first() == Some(&0);
+    let trailing = pipes
+        .last()
+        .is_some_and(|position| *position + 1 == trimmed.len());
+    let columns = pipes.len() + 1 - leading as usize - trailing as usize;
+    if columns == 0 {
+        return None;
+    }
+    let inner = trimmed.strip_prefix('|').unwrap_or(trimmed);
+    let inner = inner.strip_suffix('|').unwrap_or(inner);
+    if inner.trim_matches([' ', '\t', '|']).is_empty() {
+        return None;
+    }
+    Some(columns)
+}
+
+fn contains_table_with_columns(blocks: &[Block], columns: usize) -> bool {
+    blocks.iter().any(|block| match block {
+        Block::Table { header, rows, .. } => {
+            header.len() == columns && rows.len() == 1 && rows[0].len() == columns
+        }
+        Block::BlockQuote { blocks, .. } => contains_table_with_columns(blocks, columns),
+        Block::List { items, .. } => items
+            .iter()
+            .any(|item| contains_table_with_columns(&item.blocks, columns)),
+        _ => false,
+    })
+}
+
 /// Continue the innermost list marker while preserving outer list/quote
 /// prefixes. Returns the inserted text plus the list depth.
 fn innermost_list_continuation(source: &str, cursor: usize) -> Option<(String, usize)> {
@@ -3473,6 +4436,9 @@ pub fn enter_edit(source: &str, cursor: usize) -> Option<FormatEdit> {
         .find('\u{a}')
         .map_or(source.len(), |index| cursor + index);
     let line = source.get(line_start..line_end)?;
+    if let Some(edit) = table_header_enter(source, cursor) {
+        return Some(edit);
+    }
     if content_block_prefix(line) == RowKind::BlockQuote {
         let inserted = quote_continuation(source, cursor)?;
         let after = cursor + inserted.len();
@@ -3740,8 +4706,15 @@ fn collect_styled_runs(block: &Block, out: &mut Vec<StyledRun>) {
                 }
             }
         }
+        Block::Table { header, rows, .. } => {
+            out.extend(header.iter().flat_map(|cell| cell.runs.iter().cloned()));
+            for row in rows {
+                for cell in row {
+                    out.extend(cell.runs.iter().cloned());
+                }
+            }
+        }
         Block::CodeBlock { .. }
-        | Block::Table { .. }
         | Block::Rule { .. }
         | Block::RawHtml { .. }
         | Block::Image { .. } => {}
@@ -3788,10 +4761,10 @@ impl From<&StyledRun> for LayoutInline {
     }
 }
 
-fn layout_parts(doc: &MarkdownDoc) -> (Vec<BlockSpan>, Vec<LayoutInline>) {
+fn layout_parts(source: &str, doc: &MarkdownDoc) -> (Vec<BlockSpan>, Vec<LayoutInline>) {
     let mut block_spans = Vec::new();
     for block in &doc.blocks {
-        collect_block_spans(block, 0, 0, &mut block_spans);
+        collect_block_spans(source, block, 0, 0, &mut block_spans);
     }
     block_spans.sort_by_key(|span| (span.range.start, std::cmp::Reverse(span.range.end)));
 
@@ -3812,9 +4785,16 @@ struct BlockSpan {
     quote: usize,
     list: usize,
     readonly: bool,
+    table: Option<Arc<TableGrid>>,
 }
 
-fn collect_block_spans(block: &Block, quote: usize, list: usize, out: &mut Vec<BlockSpan>) {
+fn collect_block_spans(
+    source: &str,
+    block: &Block,
+    quote: usize,
+    list: usize,
+    out: &mut Vec<BlockSpan>,
+) {
     match block {
         Block::Heading { level, range, .. } => out.push(BlockSpan {
             range: range.clone(),
@@ -3822,6 +4802,7 @@ fn collect_block_spans(block: &Block, quote: usize, list: usize, out: &mut Vec<B
             quote,
             list,
             readonly: false,
+            table: None,
         }),
         Block::Paragraph { range, .. } => out.push(BlockSpan {
             range: range.clone(),
@@ -3829,6 +4810,7 @@ fn collect_block_spans(block: &Block, quote: usize, list: usize, out: &mut Vec<B
             quote,
             list,
             readonly: false,
+            table: None,
         }),
         Block::CodeBlock { range, .. } => out.push(BlockSpan {
             range: range.clone(),
@@ -3836,6 +4818,7 @@ fn collect_block_spans(block: &Block, quote: usize, list: usize, out: &mut Vec<B
             quote,
             list,
             readonly: false,
+            table: None,
         }),
         Block::BlockQuote { blocks, range } => {
             out.push(BlockSpan {
@@ -3844,9 +4827,10 @@ fn collect_block_spans(block: &Block, quote: usize, list: usize, out: &mut Vec<B
                 quote,
                 list,
                 readonly: false,
+                table: None,
             });
             for child in blocks {
-                collect_block_spans(child, quote + 1, list, out);
+                collect_block_spans(source, child, quote + 1, list, out);
             }
         }
         Block::List { items, range, .. } => {
@@ -3856,6 +4840,7 @@ fn collect_block_spans(block: &Block, quote: usize, list: usize, out: &mut Vec<B
                 quote,
                 list,
                 readonly: false,
+                table: None,
             });
             for item in items {
                 out.push(BlockSpan {
@@ -3864,9 +4849,10 @@ fn collect_block_spans(block: &Block, quote: usize, list: usize, out: &mut Vec<B
                     quote,
                     list: list + 1,
                     readonly: false,
+                    table: None,
                 });
                 for child in &item.blocks {
-                    collect_block_spans(child, quote, list + 1, out);
+                    collect_block_spans(source, child, quote, list + 1, out);
                 }
             }
         }
@@ -3876,6 +4862,7 @@ fn collect_block_spans(block: &Block, quote: usize, list: usize, out: &mut Vec<B
             quote,
             list,
             readonly: true,
+            table: TableGrid::from_block(source, block).map(Arc::new),
         }),
         Block::Rule { range } => out.push(BlockSpan {
             range: range.clone(),
@@ -3883,6 +4870,7 @@ fn collect_block_spans(block: &Block, quote: usize, list: usize, out: &mut Vec<B
             quote,
             list,
             readonly: false,
+            table: None,
         }),
         Block::RawHtml { range, .. } => out.push(BlockSpan {
             range: range.clone(),
@@ -3890,6 +4878,7 @@ fn collect_block_spans(block: &Block, quote: usize, list: usize, out: &mut Vec<B
             quote,
             list,
             readonly: true,
+            table: None,
         }),
         Block::Image { range, .. } => out.push(BlockSpan {
             range: range.clone(),
@@ -3897,6 +4886,7 @@ fn collect_block_spans(block: &Block, quote: usize, list: usize, out: &mut Vec<B
             quote,
             list,
             readonly: true,
+            table: None,
         }),
     }
 }
@@ -3918,8 +4908,19 @@ fn collect_inline_runs(block: &Block, out: &mut Vec<LayoutInline>) {
                 }
             }
         }
+        Block::Table { header, rows, .. } => {
+            out.extend(
+                header
+                    .iter()
+                    .flat_map(|cell| cell.runs.iter().map(LayoutInline::from)),
+            );
+            for row in rows {
+                for cell in row {
+                    out.extend(cell.runs.iter().map(LayoutInline::from));
+                }
+            }
+        }
         Block::CodeBlock { .. }
-        | Block::Table { .. }
         | Block::Rule { .. }
         | Block::RawHtml { .. }
         | Block::Image { .. } => {}
@@ -4133,6 +5134,10 @@ fn block_prefix_changed(old_text: &str, new_text: &str, old_kind: RowKind) -> bo
 fn prefix_matches_row(old_kind: RowKind, prefix: RowKind) -> bool {
     match (old_kind, prefix) {
         (RowKind::Paragraph, RowKind::Paragraph) => true,
+        // A paragraph that starts with an incomplete table pipe keeps the
+        // same prefix while ordinary text is appended. There is no grid yet,
+        // so editing it cannot change table structure.
+        (RowKind::Paragraph, RowKind::Table) => true,
         // Setext heading content and heading text after quote/list prefixes do
         // not start with `#`, but they are still Heading rows.
         (RowKind::Heading(_), RowKind::Paragraph) => true,
@@ -4257,6 +5262,56 @@ fn spans_cover_text(spans: &[StyleSpan], text_len: usize) -> bool {
     cursor == text_len
 }
 
+fn push_readonly_range(ranges: &mut Vec<Range<usize>>, range: Range<usize>) {
+    if range.start >= range.end {
+        return;
+    }
+    if let Some(last) = ranges.last_mut()
+        && last.end >= range.start
+    {
+        last.end = last.end.max(range.end);
+    } else {
+        ranges.push(range);
+    }
+}
+
+/// Right edge of a row's rendered content, including table action controls.
+fn row_right_edge(row: &Row, right_padding: f32) -> f32 {
+    if let Some(info) = row.table.as_ref() {
+        row.content_x + info.total_width + TABLE_ACTION_WIDTH + right_padding
+    } else {
+        row.content_x + row.text_width() + right_padding
+    }
+}
+
+/// Measure natural column widths for one table.
+///
+/// Each cell contributes its raw Markdown advance plus symmetric padding; the
+/// column takes the widest cell. Measuring raw text keeps the active cell's
+/// revealed markers from clipping, and rendered cell text is never wrapped, so
+/// the table can exceed the writing column and use horizontal scrolling.
+fn measure_table_widths(
+    grid: &TableGrid,
+    font_scale: f32,
+    metrics: FontMetrics,
+) -> (Arc<[f32]>, f32) {
+    let (font_size, _) = row_metrics(RowKind::Table);
+    let char_width = font_size * font_scale * metrics.cell;
+    let padding = TABLE_CELL_PADDING_X * 2.0;
+    let mut widths = vec![TABLE_MIN_COLUMN_WIDTH * font_scale; grid.column_count];
+    for row in &grid.rows {
+        for (column, cell) in row.cells.iter().enumerate() {
+            if column >= widths.len() {
+                continue;
+            }
+            let width = columns_of(&cell.raw_text, &metrics) * char_width + padding;
+            widths[column] = widths[column].max(width);
+        }
+    }
+    let total = widths.iter().sum();
+    (Arc::from(widths), total)
+}
+
 fn row_metrics(kind: RowKind) -> (f32, f32) {
     match kind {
         RowKind::Heading(1) => (28.0, 42.0),
@@ -4266,7 +5321,8 @@ fn row_metrics(kind: RowKind) -> (f32, f32) {
         RowKind::Heading(5) => (15.0, 23.0),
         RowKind::Heading(_) => (14.0, 22.0),
         RowKind::CodeBlock => (13.0, 19.0),
-        RowKind::Table | RowKind::Image | RowKind::RawHtml => (13.0, 20.0),
+        RowKind::Table => (14.0, 30.0),
+        RowKind::Image | RowKind::RawHtml => (13.0, 20.0),
         RowKind::Rule => (12.0, 18.0),
         RowKind::Paragraph
         | RowKind::List
@@ -5308,6 +6364,218 @@ mod tests {
     }
 
     #[test]
+    fn incomplete_table_prefix_is_an_editable_paragraph() {
+        let source = "|";
+        let layout = layout(source);
+        assert_eq!(layout.rows[0].kind, RowKind::Paragraph);
+        assert!(!layout.rows[0].readonly);
+        assert!(layout.readonly_ranges().is_empty());
+        assert!(layout.is_editable_range(&(0..1)));
+        assert!(layout.is_editable_range(&(1..1)));
+    }
+
+    #[test]
+    fn incomplete_table_prefix_after_a_table_is_not_readonly() {
+        let source = "| a |\n| - |\n\n|\n";
+        let layout = layout(source);
+        let pipe = source.rfind('|').unwrap();
+        let row = &layout.rows[layout.row_for_offset(pipe)];
+        assert_eq!(row.kind, RowKind::Paragraph);
+        assert!(!row.readonly);
+        assert!(layout.is_editable_range(&(pipe..pipe)));
+        assert!(
+            !layout
+                .readonly_ranges()
+                .iter()
+                .any(|range| range.contains(&pipe))
+        );
+    }
+
+    #[test]
+    fn table_cell_editing_geometry_and_navigation() {
+        let source = "| a | b |
+| - | - |
+| 1 | 2 |
+";
+        let layout = layout(source);
+        let header = &layout.rows[0];
+        let a = source.find('a').unwrap();
+        let b = source.find('b').unwrap();
+        let one = source.find('1').unwrap();
+        let two = source.find('2').unwrap();
+
+        assert_eq!(header.table_cell_at_offset(a), Some((0, 0)));
+        assert_eq!(header.table_cell_at_offset(b), Some((1, 0)));
+        assert_eq!(header.table_cell_at_x(header.content_x + 8.0).unwrap().0, 0);
+        assert_eq!(
+            header.table_cell_caret_x(0, 0),
+            Some(header.content_x + 8.0)
+        );
+        assert_eq!(header.table_cell_raw_text(0), Some("a"));
+        assert_eq!(
+            header.table_cell_relative_x_padded(0, 1),
+            header.table_cell_relative_x(0, 1),
+            "leading cell padding must not shift the caret"
+        );
+
+        assert_eq!(layout.move_caret(source, a, CaretMotion::Right), a + 1);
+        assert_eq!(layout.move_caret(source, a + 1, CaretMotion::Right), a + 1);
+        assert_eq!(layout.move_caret(source, a + 1, CaretMotion::Left), a);
+        assert_eq!(layout.move_caret(source, a, CaretMotion::LineStart), a);
+        assert_eq!(layout.move_caret(source, a, CaretMotion::LineEnd), a + 1);
+
+        assert_eq!(layout.move_caret(source, one, CaretMotion::Up), a);
+        assert_eq!(layout.move_caret(source, a, CaretMotion::Down), one);
+        assert_eq!(layout.move_caret(source, b, CaretMotion::Down), two);
+
+        assert_eq!(header.table_next_cell(a, true), Some(b));
+        assert_eq!(header.table_next_cell(b, true), Some(one));
+        assert_eq!(layout.rows[2].table_next_cell(one, true), Some(two));
+        assert_eq!(layout.rows[2].table_next_cell(two, true), None);
+        assert_eq!(layout.rows[2].table_next_cell(one, false), Some(b));
+
+        assert!(layout.is_editable_range(&(a..a + 1)));
+        assert!(!layout.is_editable_range(&(0..1)));
+        assert!(!layout.is_editable_range(
+            &(source.find("| - |").unwrap()..source.find("| - |").unwrap() + 1)
+        ));
+        assert!(!layout.is_readonly_at(a));
+        assert!(layout.is_readonly_at(0));
+    }
+
+    #[test]
+    fn trailing_space_in_a_table_cell_stays_editable() {
+        // The parser trims cell padding, so the caret after a space typed at
+        // the end of "a" sits between the content and the closing pipe. It
+        // must stay in cell 0: the caret has to remain visible and the next
+        // keystroke must land after the typed space instead of being
+        // swallowed as padding.
+        let source = "| a  | b |
+| - | - |
+| 1 | 2 |
+";
+        let layout = layout(source);
+        let header = &layout.rows[0];
+        let a = source.find('a').unwrap();
+        let typed_space = a + 1;
+        let caret = typed_space + 1;
+
+        assert_eq!(header.table_cell_at_offset_for_caret(caret), Some((0, 3)));
+        assert_eq!(header.table_cell_at_offset(caret), Some((0, 1)));
+        assert_eq!(header.table_cell_padded_text(0), Some(" a  "));
+        let input = header.table_cell_input_local(0, caret).expect("cell input");
+        assert_eq!(&header.text[input.clone()], "a ");
+        assert_eq!(
+            header.source_start + input.start,
+            a,
+            "hidden input starts at the trimmed content"
+        );
+
+        assert!(
+            header.table_cell_relative_x_padded(0, 2) > header.table_cell_relative_x_padded(0, 1),
+            "the caret must advance over the typed space"
+        );
+        assert!(layout.is_editable_range(&(caret..caret)));
+        assert!(layout.is_editable_range(&(typed_space..caret)));
+        assert_eq!(
+            layout.move_caret(source, caret, CaretMotion::Left),
+            typed_space
+        );
+        assert_eq!(layout.move_caret(source, caret, CaretMotion::Right), caret);
+        assert_eq!(layout.table_snap_editable_offset(caret), caret);
+        assert_eq!(
+            header.table_next_cell(caret, true),
+            Some(source.find('b').unwrap())
+        );
+
+        // Typing the next character after the space keeps it as cell content
+        // and leaves the table's original padding untouched.
+        let (range, replacement) = line_diff("a ", "a b").expect("insert b");
+        assert_eq!(range, 2..2);
+        assert_eq!(replacement, "b");
+        let mut typed = source.to_owned();
+        let at = header.source_start + input.start + range.start;
+        typed.replace_range(at..at, &replacement);
+        assert!(typed.starts_with("| a b | b |"), "{typed:?}");
+        let reparsed = WysiwygLayout::build(&typed, &markdown::parse(&typed));
+        assert_eq!(
+            reparsed.rows[0].table.as_ref().unwrap().cells()[0].text,
+            "a b"
+        );
+    }
+
+    #[test]
+    fn table_cell_visible_click_skips_markers() {
+        let source = "| **a** | b |
+| - | - |
+| 1 | 2 |
+";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        let raw = row.table_cell_raw_text(0).unwrap();
+        let start = row.content_x + 8.0;
+        let (cell, local) = row.table_cell_at_x_visible(0, start).unwrap();
+        assert_eq!(cell, 0);
+        assert_eq!(&raw[local..], "a**");
+        let end = start + row.char_width();
+        let (_, local) = row.table_cell_at_x_visible(0, end).unwrap();
+        assert_eq!(&raw[local..], "**");
+        assert_eq!(row.table_cell_editable_start(0), Some(row.source_start + 4));
+        assert_eq!(row.table_cell_editable_end(0), Some(row.source_start + 5));
+        let start = row.source_start + 4;
+        let end = row.source_start + 5;
+        assert_eq!(
+            layout.move_caret(source, start, CaretMotion::LineStart),
+            start
+        );
+        assert_eq!(layout.move_caret(source, start, CaretMotion::Left), start);
+        assert_eq!(layout.move_caret(source, end, CaretMotion::LineEnd), end);
+        assert_eq!(layout.move_caret(source, end, CaretMotion::Right), end);
+    }
+
+    #[test]
+    fn table_cell_marker_snap_is_scoped_to_the_cell() {
+        let source = "| a | **b** |
+| - | - |
+| 1 | 2 |
+";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        let content_start = row.table_cell_content_local(1).unwrap().start;
+        let start = row.table_cell_editable_start(1).unwrap() - row.source_start - content_start;
+        let end = row.table_cell_editable_end(1).unwrap() - row.source_start - content_start;
+        assert_eq!(start, 2);
+        assert_eq!(end, 3);
+        assert_eq!(row.table_cell_snap_editable_local(1, 1), Some(start));
+        assert_eq!(row.table_cell_snap_editable_local(1, 4), Some(end));
+    }
+
+    #[test]
+    fn table_cell_raw_text_and_links_are_available_for_editing() {
+        let source = "| **a** | `b` |
+| - | - |
+| [link](https://example.com) | 2 |
+";
+        let layout = layout(source);
+        let header = &layout.rows[0];
+        assert_eq!(header.table_cell_raw_text(0), Some("**a**"));
+        assert_eq!(header.table_cell_raw_text(1), Some("`b`"));
+        assert!(
+            header
+                .spans
+                .iter()
+                .any(|span| { span.marker && header.text[span.range.clone()].contains("**") })
+        );
+        assert_eq!(
+            layout.visible_text_for_range(source, &(0..header.source_end)),
+            "| **a** | `b` |"
+        );
+        let link = source.find("link").unwrap();
+        assert_eq!(layout.link_at(link), Some("https://example.com"));
+        assert!(layout.is_editable_range(&(link..link + "link".len())));
+    }
+
+    #[test]
     fn bold_toggle_wraps_selection_and_removes_existing_markers() {
         let source = "hello world";
         let edit = toggle_inline_style(source, 6..11, InlineStyle::Bold).unwrap();
@@ -5479,6 +6747,75 @@ mod tests {
         assert_eq!(list_prefix_removal("> - item", 4), Some(2..4));
         assert!(list_prefix_removal("- item", 0).is_none());
         assert!(list_prefix_removal("plain", 1).is_none());
+    }
+
+    #[test]
+    fn enter_on_a_completed_header_starts_a_table() {
+        let source = "| a | b |";
+        let edit = enter_edit(source, source.len()).expect("table header enter edit");
+        assert_eq!(edit.range, source.len()..source.len());
+        assert_eq!(edit.replacement, "\n| --- | --- |\n|  |  |");
+        let edited = format!("{source}{}", edit.replacement);
+        assert_eq!(edited, "| a | b |\n| --- | --- |\n|  |  |");
+        assert_eq!(
+            edit.cursor_after,
+            edited.rfind("|  |  |").unwrap() + 2,
+            "caret starts inside the first body cell"
+        );
+        let layout = layout(&edited);
+        let header = layout.rows[0].table.as_ref().expect("parsed header grid");
+        assert_eq!(header.cells().len(), 2);
+        assert!(layout.rows[2].table.is_some());
+
+        let no_trailing_pipe = "| a | b";
+        let edit = enter_edit(no_trailing_pipe, no_trailing_pipe.len()).expect("header edit");
+        assert_eq!(edit.replacement, "\n| --- | --- |\n|  |  |");
+
+        let escaped = r"| a \| b | c |";
+        let edit = enter_edit(escaped, escaped.len()).expect("escaped pipe header edit");
+        assert_eq!(edit.replacement, "\n| --- | --- |\n|  |  |");
+    }
+
+    #[test]
+    fn table_header_enter_keeps_quote_and_list_continuation_prefixes() {
+        let quoted = "> | a | b";
+        let edit = enter_edit(quoted, quoted.len()).expect("quoted header edit");
+        assert_eq!(edit.replacement, "\n> | --- | --- |\n> |  |  |");
+        let edited = format!("{quoted}{}", edit.replacement);
+        let quoted_layout = layout(&edited);
+        assert!(
+            quoted_layout
+                .rows
+                .iter()
+                .any(|row| row.table.is_some() && row.quote_depth == 1)
+        );
+
+        let listed = "- | a | b |";
+        let edit = enter_edit(listed, listed.len()).expect("list header edit");
+        assert_eq!(edit.replacement, "\n  | --- | --- |\n  |  |  |");
+        let edited = format!("{listed}{}", edit.replacement);
+        assert!(layout(&edited).rows.iter().any(|row| row.table.is_some()));
+
+        let nested = "> - | a | b |";
+        let edit = enter_edit(nested, nested.len()).expect("nested header edit");
+        assert_eq!(edit.replacement, "\n>   | --- | --- |\n>   |  |  |");
+        let edited = format!("{nested}{}", edit.replacement);
+        assert!(layout(&edited).rows.iter().any(|row| row.table.is_some()));
+    }
+
+    #[test]
+    fn table_header_enter_requires_complete_header_text() {
+        assert!(enter_edit("|", 1).is_none());
+        assert!(enter_edit("| |", 3).is_none());
+        assert!(enter_edit("plain | a |", "plain | a |".len()).is_none());
+        assert!(
+            enter_edit("| a |", 2).is_none(),
+            "only the end of the header row starts a table"
+        );
+        assert!(
+            enter_edit("    | a | b |", "    | a | b |".len()).is_none(),
+            "four-space indentation remains a code block"
+        );
     }
 
     #[test]
@@ -6040,6 +7377,11 @@ Sub
     }
 
     #[test]
+    fn local_edit_on_incomplete_table_prefix_matches_full_rebuild() {
+        apply_local("|\n", 1..1, "a");
+    }
+
+    #[test]
     fn local_edit_with_wrapping_matches_full_rebuild() {
         let source = "one two three four five six seven eight nine ten\ntail\n";
         let width = width_for_columns(10.0);
@@ -6164,13 +7506,21 @@ Sub
     }
 
     #[test]
-    fn readonly_ranges_merge_adjacent_rows() {
+    fn readonly_ranges_exclude_table_cell_content() {
         let source = "| a | b |\n| - | - |\n| 1 | 2 |\n\ntext\n\n![x](y.png)\n";
         let layout = layout(source);
         let ranges = layout.readonly_ranges();
-        assert_eq!(ranges.len(), 2);
-        assert!(ranges[0].contains(&0));
-        assert!(ranges[1].start > ranges[0].end);
+        let covered = |offset: usize| ranges.iter().any(|range| range.contains(&offset));
+        let a = source.find('a').unwrap();
+        assert!(covered(0));
+        assert!(!covered(a));
+        assert!(!covered(a - 1), "leading cell padding stays editable");
+        assert!(!covered(a + 1), "trailing cell padding stays editable");
+        assert!(covered(a + 2), "the cell pipe stays read-only");
+        assert!(!covered(source.find('b').unwrap()));
+        assert!(covered(source.find("| - |").unwrap()));
+        assert!(!covered(source.find("text").unwrap()));
+        assert!(covered(source.find("![x]").unwrap()));
     }
 
     #[test]

@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Parser, Tag, TagEnd};
 
-use super::model::{Block, ListItem, MarkdownDoc, StyledRun, TableAlignment, is_allowed_link};
+use super::model::{
+    Block, ListItem, MarkdownDoc, StyledRun, TableAlignment, TableCell, is_allowed_link,
+};
 
 /// Parse Markdown with the v0.1 CommonMark + GFM subset.
 ///
@@ -66,9 +68,9 @@ struct RawBuild {
 struct TableBuild {
     start: usize,
     alignments: Vec<TableAlignment>,
-    header: Vec<Vec<StyledRun>>,
-    rows: Vec<Vec<Vec<StyledRun>>>,
-    current_row: Vec<Vec<StyledRun>>,
+    header: Vec<TableCell>,
+    rows: Vec<Vec<TableCell>>,
+    current_row: Vec<TableCell>,
     in_head: bool,
 }
 
@@ -374,7 +376,10 @@ impl<'a> Builder<'a> {
             }
             TagEnd::TableCell => {
                 if let (Some(table), Some(inline)) = (self.table.as_mut(), self.inline.take()) {
-                    table.current_row.push(inline.runs);
+                    table.current_row.push(TableCell {
+                        runs: inline.runs,
+                        range: inline.start..range.end.max(inline.start),
+                    });
                 }
             }
             TagEnd::Emphasis => {

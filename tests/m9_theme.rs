@@ -78,7 +78,7 @@ fn assert_contrast(palette: &BTreeMap<String, String>, fg: &str, bg: &str, minim
 fn light_and_dark_palettes_define_the_same_tokens() {
     let light = palette("global ThemeLight", "global ThemeDark");
     let dark = palette("global ThemeDark", "export global Theme");
-    assert_eq!(light.len(), 40, "light palette looks incomplete");
+    assert_eq!(light.len(), 42, "light palette looks incomplete");
     assert_eq!(
         light.keys().collect::<Vec<_>>(),
         dark.keys().collect::<Vec<_>>(),

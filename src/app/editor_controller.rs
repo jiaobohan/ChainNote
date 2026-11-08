@@ -1649,7 +1649,7 @@ mod tests {
 
     #[test]
     fn readonly_cache_includes_line_end_and_excludes_next_line_start() {
-        let source = "text\n| a | b |\n| - | - |\n| 1 | 2 |\nnext\n";
+        let source = "text\n\n![x](y.png)\n\nnext\n";
         let layout = wysiwyg::WysiwygLayout::build(source, &markdown::parse(source));
         let readonly = layout.readonly_ranges();
         assert_eq!(readonly.len(), 1);
@@ -1670,5 +1670,38 @@ mod tests {
             "the line before a readonly block must stay editable"
         );
         assert!(!controller.wysiwyg_range_editable(&(block.start..block.start + 1)));
+    }
+
+    #[test]
+    fn incomplete_table_prefix_is_not_in_the_readonly_cache() {
+        let source = "|";
+        let layout = wysiwyg::WysiwygLayout::build(source, &markdown::parse(source));
+        let mut controller =
+            EditorController::from_document(Document::from_text(source.to_owned()));
+        controller.set_wysiwyg_readonly_ranges(layout.readonly_ranges());
+
+        assert!(controller.wysiwyg_range_editable(&(1..1)));
+        assert!(controller.wysiwyg_range_editable(&(0..1)));
+        assert!(controller.error_message().is_none());
+    }
+
+    #[test]
+    fn table_cell_padding_stays_editable_after_a_typed_space() {
+        let source = "| a  | b |
+| - | - |
+| 1 | 2 |
+";
+        let layout = wysiwyg::WysiwygLayout::build(source, &markdown::parse(source));
+        let mut controller =
+            EditorController::from_document(Document::from_text(source.to_owned()));
+        controller.set_wysiwyg_readonly_ranges(layout.readonly_ranges());
+        let typed_space = source.find('a').unwrap() + 1;
+        let caret = typed_space + 1;
+
+        assert!(controller.wysiwyg_range_editable(&(caret..caret)));
+        assert!(
+            controller.wysiwyg_range_editable(&(typed_space..caret)),
+            "backspace over the typed trailing space must be allowed"
+        );
     }
 }

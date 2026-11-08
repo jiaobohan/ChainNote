@@ -21,7 +21,7 @@ use chainnote::core::wysiwyg::{
     WysiwygLayout,
 };
 
-use crate::{AppWindow, RichRow, RichSpan, RichStrike};
+use crate::{AppWindow, RichRow, RichSpan, RichStrike, RichTableCell};
 
 use super::Shared;
 
@@ -345,13 +345,7 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool) {
         .borrow()
         .layout
         .as_ref()
-        .map_or(0.0, |layout| {
-            if layout.wrap_width().is_some() {
-                0.0
-            } else {
-                layout.content_width
-            }
-        });
+        .map_or(0.0, |layout| layout.ui_content_width());
     ui.set_wysiwyg_content_width(content_width);
     ui.set_source_mode(mode == ViewMode::Source);
     if let Some(anchor) = scroll_anchor {
@@ -541,11 +535,7 @@ pub(crate) fn rewrap(ui: &AppWindow, shared: &Shared, wrap_width: Option<f32>) {
     state
         .rows_model
         .reset(layout.clone(), selection, (caret_row, caret_local));
-    let content_width = if layout.wrap_width().is_some() {
-        0.0
-    } else {
-        layout.content_width
-    };
+    let content_width = layout.ui_content_width();
     state.layout = Some(layout);
     drop(state);
     ui.set_wysiwyg_content_width(content_width);
@@ -631,6 +621,11 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
             controller.selection(),
         )
     };
+    // Table delete menu items are only meaningful for a caret inside a table.
+    // Clear them before the early returns; the Wysiwyg path sets the real
+    // state after the layout lookup below.
+    ui.set_table_delete_row_enabled(false);
+    ui.set_table_delete_column_enabled(false);
     if mode == ViewMode::Source {
         return;
     }
@@ -651,6 +646,7 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         height,
         font_size,
         caret_row,
+        caret_visible,
     ) = {
         let state = shared.wysiwyg.borrow();
         let Some(layout) = state.layout.as_ref() else {
@@ -668,41 +664,118 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         let visual_line = row.visual_line(line);
         let local_cursor = position.local;
         let local_anchor = anchor.clamp(row.source_start, row.source_end) - row.source_start;
-        let line_text = row
-            .text
-            .get(visual_line.start..visual_line.end)
-            .unwrap_or_default()
-            .to_owned();
-        let line_cursor = local_cursor.saturating_sub(visual_line.start);
-        let line_anchor = local_anchor
-            .clamp(visual_line.start, visual_line.end)
-            .saturating_sub(visual_line.start);
-        let visible = wysiwyg::visible_markers_for_caret(row, local_cursor);
         let caret_height = row.font_size * 1.2;
-        let caret_x = row.x_at_local_in_line_visible(local_cursor, line, &visible);
-        // Keep `caret-y` in the same virtual space as `ListView.content-y`.
-        // Each visual line is its own ListView row, so the visual index is the
-        // row anchor and the line offset is zero.
         let visual = row.visual_start + line;
         let caret_row_top = listview_row_height(ui, layout) * visual as f32;
-        let caret_y = caret_row_top + (row.line_height - caret_height) * 0.5;
-        (
-            visual,
-            caret_x,
-            caret_y,
-            caret_row_top,
-            caret_height,
-            line_text,
-            line_cursor,
-            line_anchor,
-            local_cursor,
-            row.readonly,
-            row.column_in_line(local_cursor) * row.char_width(),
-            row.column_in_line(visual_line.end) * row.char_width() + 240.0,
-            row.line_height,
-            row.font_size,
-            caret_row,
-        )
+
+        let table_cell = row
+            .table
+            .as_ref()
+            .filter(|info| info.kind() != markdown::TableRowKind::Delimiter)
+            .and_then(|info| {
+                let input = table_cell_input(row, cursor)?;
+                let cell = info.grid.rows.get(info.row)?.cells.get(input.cell)?;
+                Some((input, cell))
+            });
+        if let Some((input, cell)) = table_cell {
+            let cell_index = input.cell;
+            let line_text = row
+                .text
+                .get(input.range.clone())
+                .unwrap_or_default()
+                .to_owned();
+            let content_len = cell.content.end.saturating_sub(cell.content.start);
+            let raw_cursor = cursor.saturating_sub(cell.content.start).min(content_len);
+            let raw_anchor = anchor.saturating_sub(cell.content.start).min(content_len);
+            let snapped_cursor = row
+                .table_cell_snap_editable_local(cell_index, raw_cursor)
+                .unwrap_or(raw_cursor);
+            let snapped_anchor = row
+                .table_cell_snap_editable_local(cell_index, raw_anchor)
+                .unwrap_or(raw_anchor);
+            // The hidden input keeps a trailing space typed at the end of the
+            // cell, so the next character lands after it instead of being
+            // swallowed by the parser's padding trim.
+            let line_cursor = if cursor > cell.content.end {
+                input.cursor
+            } else {
+                snapped_cursor
+            };
+            let line_anchor = if anchor > cell.content.end {
+                anchor.saturating_sub(input.start).min(line_text.len())
+            } else {
+                snapped_anchor
+            };
+            let display_local =
+                cell.content.start.saturating_sub(row.source_start) + snapped_cursor;
+            // The row model needs the raw caret inside trailing padding so the
+            // IME preedit is anchored after the spaces the user just typed.
+            let row_caret_local = if cursor > cell.content.end {
+                local_cursor
+            } else {
+                display_local
+            };
+            let start_x = row.table_cell_relative_x(cell_index, 0).unwrap_or(0.0);
+            // Measure the caret against the padded text so a space typed at
+            // the end of the cell visibly advances the caret.
+            let caret_relative = row
+                .table_cell_relative_x_padded(cell_index, line_cursor)
+                .unwrap_or(start_x);
+            let end_relative = row
+                .table_cell_relative_x_padded(cell_index, line_text.len())
+                .unwrap_or(start_x);
+            let caret_x = row.table_cell_x(cell_index).unwrap_or(row.content_x) + caret_relative;
+            let caret_y = caret_row_top + (row.line_height - caret_height) * 0.5;
+            (
+                visual,
+                caret_x,
+                caret_y,
+                caret_row_top,
+                caret_height,
+                line_text,
+                line_cursor,
+                line_anchor,
+                row_caret_local,
+                false,
+                caret_relative - start_x,
+                end_relative - start_x + 240.0,
+                row.line_height,
+                row.font_size,
+                caret_row,
+                true,
+            )
+        } else {
+            let line_text = row
+                .text
+                .get(visual_line.start..visual_line.end)
+                .unwrap_or_default()
+                .to_owned();
+            let line_cursor = local_cursor.saturating_sub(visual_line.start);
+            let line_anchor = local_anchor
+                .clamp(visual_line.start, visual_line.end)
+                .saturating_sub(visual_line.start);
+            let visible = wysiwyg::visible_markers_for_caret(row, local_cursor);
+            let caret_x = row.x_at_local_in_line_visible(local_cursor, line, &visible);
+            let caret_y = caret_row_top + (row.line_height - caret_height) * 0.5;
+            (
+                visual,
+                caret_x,
+                caret_y,
+                caret_row_top,
+                caret_height,
+                line_text,
+                line_cursor,
+                line_anchor,
+                local_cursor,
+                row.readonly,
+                row.column_in_line(local_cursor) * row.char_width(),
+                row.column_in_line(visual_line.end) * row.char_width() + 240.0,
+                row.line_height,
+                row.font_size,
+                caret_row,
+                row.table.is_none(),
+            )
+        }
     };
 
     shared
@@ -716,7 +789,7 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
     ui.set_caret_y(caret_y);
     ui.set_caret_row_top(caret_row_top);
     ui.set_caret_height(caret_height);
-    ui.set_caret_visible(true);
+    ui.set_caret_visible(caret_visible);
     ui.invoke_ensure_caret_visible(caret_y, caret_height);
     ui.invoke_sync_hidden(
         line_text.as_str().into(),
@@ -729,6 +802,40 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         font_size,
     );
     super::refresh_outline_active(ui, shared);
+    refresh_table_delete_actions(ui, shared);
+}
+
+fn refresh_table_delete_actions(ui: &AppWindow, shared: &Shared) {
+    let (row_enabled, column_enabled) = {
+        let controller = shared.tabs.borrow();
+        if controller.view_mode() != ViewMode::Wysiwyg {
+            (false, false)
+        } else {
+            let cursor = controller.cursor();
+            let state = shared.wysiwyg.borrow();
+            state.layout.as_ref().map_or((false, false), |layout| {
+                table_delete_actions_at(layout, cursor)
+            })
+        }
+    };
+    ui.set_table_delete_row_enabled(row_enabled);
+    ui.set_table_delete_column_enabled(column_enabled);
+}
+
+/// Whether the caret row/column offers the table delete menu commands.
+fn table_delete_actions_at(layout: &WysiwygLayout, cursor: usize) -> (bool, bool) {
+    if layout.rows.is_empty() {
+        return (false, false);
+    }
+    let row = &layout.rows[layout.row_for_offset(cursor)];
+    let Some(info) = row.table.as_ref() else {
+        return (false, false);
+    };
+    let in_cell = row.table_cell_at_offset(cursor).is_some();
+    (
+        in_cell && info.kind() == markdown::TableRowKind::Body,
+        in_cell && info.kind() != markdown::TableRowKind::Delimiter && info.grid.column_count > 1,
+    )
 }
 
 /// Update only the rows whose selection geometry changed.
@@ -766,6 +873,18 @@ pub(crate) fn handle_key(
             super::switch_tab(ui, shared, shift);
             return true;
         }
+        // Ctrl+Shift+Backspace/Delete remove the whole table row/column. A
+        // non-table caret falls through to the normal handling below.
+        if shift && (text == "\u{8}" || text == "\u{7f}") {
+            let handled = if text == "\u{8}" {
+                delete_table_row_at_cursor(ui, shared)
+            } else {
+                delete_table_column_at_cursor(ui, shared)
+            };
+            if handled {
+                return true;
+            }
+        }
         let lowered = text.to_lowercase();
         if let Some(style) = super::block_shortcut(&lowered, shift) {
             super::apply_block_style(ui, shared, style);
@@ -789,6 +908,9 @@ pub(crate) fn handle_key(
                 return true;
             }
             "a" => {
+                if select_table_at_cursor(ui, shared) {
+                    return true;
+                }
                 let end = shared.tabs.borrow().document().text().len();
                 shared.tabs.borrow_mut().update_cursor(end, 0);
                 finish_selection(ui, shared);
@@ -923,7 +1045,9 @@ pub(crate) fn handle_key(
             true
         }
         "\u{a}" => {
-            insert_newline(ui, shared);
+            if !table_enter(ui, shared) {
+                insert_newline(ui, shared);
+            }
             true
         }
         "\u{1b}" => {
@@ -933,7 +1057,9 @@ pub(crate) fn handle_key(
             true
         }
         "\u{9}" => {
-            super::apply_indent(ui, shared, shift);
+            if !move_table_cell(ui, shared, !shift) {
+                super::apply_indent(ui, shared, shift);
+            }
             true
         }
         "\u{F702}" => move_or_select(ui, shared, CaretMotion::Left, shift),
@@ -988,8 +1114,25 @@ pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) 
     if mode != ViewMode::Wysiwyg || ui.get_suppress_input() {
         return;
     }
+    if !selection.is_empty() {
+        let table_rectangle = {
+            let state = shared.wysiwyg.borrow();
+            state.layout.as_ref().is_some_and(|layout| {
+                layout
+                    .rows
+                    .get(layout.row_for_offset(selection.start))
+                    .and_then(|row| row.table.as_ref())
+                    .and_then(|info| info.grid.cell_selection(&selection))
+                    .is_some()
+            })
+        };
+        if table_rectangle {
+            sync_caret(ui, shared);
+            return;
+        }
+    }
 
-    let (line_start, line_text, readonly) = {
+    let (line_start, line_text, readonly, table_cell) = {
         let state = shared.wysiwyg.borrow();
         let Some(layout) = state.layout.as_ref() else {
             return;
@@ -998,15 +1141,33 @@ pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) 
             return;
         };
         let row = &layout.rows[position.row];
-        let visual = row.visual_line(position.line);
-        (
-            row.source_start + visual.start,
-            row.text
-                .get(visual.start..visual.end)
-                .unwrap_or_default()
-                .to_owned(),
-            row.readonly,
-        )
+        let table_values = if row
+            .table
+            .as_ref()
+            .is_some_and(|info| info.kind() != markdown::TableRowKind::Delimiter)
+            && let Some(input) = table_cell_input(row, row.source_start + position.local)
+        {
+            Some((
+                input.start,
+                row.text.get(input.range).unwrap_or_default().to_owned(),
+                false,
+                true,
+            ))
+        } else {
+            None
+        };
+        table_values.unwrap_or_else(|| {
+            let visual = row.visual_line(position.line);
+            (
+                row.source_start + visual.start,
+                row.text
+                    .get(visual.start..visual.end)
+                    .unwrap_or_default()
+                    .to_owned(),
+                row.readonly,
+                false,
+            )
+        })
     };
     if readonly {
         sync_caret(ui, shared);
@@ -1014,6 +1175,25 @@ pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) 
     }
     if line_text == text {
         sync_caret(ui, shared);
+        return;
+    }
+
+    if table_cell {
+        let sanitized = markdown::escape_cell_text(text);
+        if sanitized == line_text {
+            sync_caret(ui, shared);
+            return;
+        }
+        let hidden_cursor = clamp_to_char_boundary(text, ui.get_hidden_cursor().max(0) as usize);
+        let hidden_anchor = clamp_to_char_boundary(text, ui.get_hidden_anchor().max(0) as usize);
+        let cursor_after = line_start + markdown::escape_cell_text(&text[..hidden_cursor]).len();
+        let anchor_after = line_start + markdown::escape_cell_text(&text[..hidden_anchor]).len();
+        let Some((local_range, replacement)) = wysiwyg::line_diff(&line_text, &sanitized) else {
+            sync_caret(ui, shared);
+            return;
+        };
+        let range = line_start + local_range.start..line_start + local_range.end;
+        apply_range(ui, shared, range, &replacement, cursor_after, anchor_after);
         return;
     }
 
@@ -1123,6 +1303,369 @@ pub(crate) fn toggle_task_at_visual(ui: &AppWindow, shared: &Shared, visual: i32
     ui.invoke_focus_hidden();
 }
 
+/// Quick "add row" from a rendered table row.
+pub(crate) fn add_table_row(ui: &AppWindow, shared: &Shared, visual: i32) {
+    if shared.tabs.borrow().is_closing() || shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
+        return;
+    }
+    let visual = visual.max(0) as usize;
+    let source = shared.tabs.borrow().document().text().to_owned();
+    let line_start = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        let Some((row, _)) = layout.row_for_visual(visual) else {
+            return;
+        };
+        if layout.rows[row].table.is_none() {
+            return;
+        }
+        layout.rows[row].source_start
+    };
+    let edit = table_grid_for_line(&source, line_start).and_then(|grid| {
+        let row = grid.row_for_line_start(line_start)?;
+        markdown::insert_row(&source, &grid, row)
+    });
+    if let Some(edit) = edit {
+        apply_table_edit(ui, shared, edit);
+    }
+}
+
+/// Quick "add column" from a rendered table header.
+pub(crate) fn add_table_column(ui: &AppWindow, shared: &Shared, visual: i32) {
+    if shared.tabs.borrow().is_closing() || shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
+        return;
+    }
+    let visual = visual.max(0) as usize;
+    let source = shared.tabs.borrow().document().text().to_owned();
+    let line_start = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        let Some((row, _)) = layout.row_for_visual(visual) else {
+            return;
+        };
+        if layout.rows[row].table.is_none() {
+            return;
+        }
+        layout.rows[row].source_start
+    };
+    let edit = table_grid_for_line(&source, line_start).and_then(|grid| {
+        markdown::insert_column(&source, &grid, grid.column_count.saturating_sub(1))
+    });
+    if let Some(edit) = edit {
+        apply_table_edit(ui, shared, edit);
+    }
+}
+
+/// Delete the table row containing the caret (`Ctrl+Shift+Backspace`).
+pub(crate) fn delete_table_row_at_cursor(ui: &AppWindow, shared: &Shared) -> bool {
+    if shared.tabs.borrow().is_closing() || shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
+        return false;
+    }
+    let cursor = shared.tabs.borrow().cursor();
+    let line_start = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return false;
+        };
+        if layout.rows.is_empty() {
+            return false;
+        }
+        let row = &layout.rows[layout.row_for_offset(cursor)];
+        if row.table.is_none() {
+            return false;
+        }
+        row.source_start
+    };
+    delete_table_row_at_line(ui, shared, line_start)
+}
+
+fn delete_table_row_at_line(ui: &AppWindow, shared: &Shared, line_start: usize) -> bool {
+    let source = shared.tabs.borrow().document().text().to_owned();
+    let Some(grid) = table_grid_for_line(&source, line_start) else {
+        return false;
+    };
+    let Some(row) = grid.row_for_line_start(line_start) else {
+        return false;
+    };
+    match markdown::remove_row(&source, &grid, row) {
+        Some(edit) => {
+            apply_table_edit(ui, shared, edit);
+            true
+        }
+        None => {
+            table_error(
+                ui,
+                shared,
+                "表头行/分隔行不能删除；请删除表体行，或切换到 Source 模式。",
+            );
+            true
+        }
+    }
+}
+
+/// Delete the table column containing the caret (`Ctrl+Shift+Delete`).
+pub(crate) fn delete_table_column_at_cursor(ui: &AppWindow, shared: &Shared) -> bool {
+    if shared.tabs.borrow().is_closing() || shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
+        return false;
+    }
+    let cursor = shared.tabs.borrow().cursor();
+    let (line_start, column) = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return false;
+        };
+        if layout.rows.is_empty() {
+            return false;
+        }
+        let row = &layout.rows[layout.row_for_offset(cursor)];
+        let Some(info) = row.table.as_ref() else {
+            return false;
+        };
+        if info.kind() == markdown::TableRowKind::Delimiter {
+            return false;
+        }
+        let Some((column, _)) = row.table_cell_at_offset(cursor) else {
+            return false;
+        };
+        (row.source_start, column)
+    };
+    delete_table_column_at_line(ui, shared, line_start, column)
+}
+
+fn delete_table_column_at_line(
+    ui: &AppWindow,
+    shared: &Shared,
+    line_start: usize,
+    column: usize,
+) -> bool {
+    let source = shared.tabs.borrow().document().text().to_owned();
+    let Some(grid) = table_grid_for_line(&source, line_start) else {
+        return false;
+    };
+    if column >= grid.column_count {
+        return false;
+    }
+    match markdown::remove_column(&source, &grid, column) {
+        Some(edit) => {
+            apply_table_edit(ui, shared, edit);
+            true
+        }
+        None => {
+            table_error(
+                ui,
+                shared,
+                "表格至少保留一列；请切换到 Source 模式删除整张表。",
+            );
+            true
+        }
+    }
+}
+
+fn table_error(ui: &AppWindow, shared: &Shared, message: &str) {
+    shared.tabs.borrow_mut().set_error(message.to_owned());
+    super::refresh_ui_status(ui, shared);
+    ui.invoke_focus_editor();
+}
+
+/// How Delete should interpret a rectangular table-cell selection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TableSelectionDelete {
+    /// Partial rectangle: clear the selected cell contents.
+    Clear,
+    /// Full-width row selection: remove those rows structurally. A selected
+    /// header row promotes the next body row; all rows remove the table.
+    Rows(Range<usize>),
+    /// Full-column selection: remove those columns structurally.
+    Columns(Range<usize>),
+    /// The whole table is selected: remove the table block.
+    Table,
+}
+
+fn table_selection_delete_mode(
+    grid: &markdown::TableGrid,
+    selection: &markdown::TableCellSelection,
+) -> TableSelectionDelete {
+    let all_columns = selection.columns.start == 0 && selection.columns.end == grid.column_count;
+    let all_rows = selection.rows.start == 0 && selection.rows.end == grid.rows.len();
+    if all_columns && all_rows {
+        return TableSelectionDelete::Table;
+    }
+    if all_columns {
+        return TableSelectionDelete::Rows(selection.rows.clone());
+    }
+    if all_rows && selection.columns.len() < grid.column_count {
+        return TableSelectionDelete::Columns(selection.columns.clone());
+    }
+    TableSelectionDelete::Clear
+}
+
+/// Delete a rectangular table-cell selection.
+///
+/// Full body rows or full columns remove the corresponding table structure;
+/// every other rectangle only clears the selected cell contents. Returns true
+/// when the selection was recognized as a table rectangle (even if every
+/// selected cell was empty).
+fn delete_table_cell_selection(ui: &AppWindow, shared: &Shared, selection: &Range<usize>) -> bool {
+    if selection.is_empty() {
+        return false;
+    }
+    let (source, line_start) = {
+        let controller = shared.tabs.borrow();
+        let source = controller.document().text().to_owned();
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return false;
+        };
+        if layout.rows.is_empty() {
+            return false;
+        }
+        let row = &layout.rows[layout.row_for_offset(selection.start)];
+        if row.table.is_none() {
+            return false;
+        }
+        (source, row.source_start)
+    };
+    let Some(grid) = table_grid_for_line(&source, line_start) else {
+        return false;
+    };
+    let Some(cell_selection) = grid.cell_selection(selection) else {
+        return false;
+    };
+    let edit = match table_selection_delete_mode(&grid, &cell_selection) {
+        TableSelectionDelete::Rows(rows) => markdown::remove_full_rows(&source, &grid, rows)
+            .or_else(|| markdown::clear_cells(&source, &grid, &cell_selection)),
+        TableSelectionDelete::Columns(columns) => markdown::remove_columns(&source, &grid, columns)
+            .or_else(|| markdown::clear_cells(&source, &grid, &cell_selection)),
+        TableSelectionDelete::Table => markdown::remove_table(&source, &grid)
+            .or_else(|| markdown::clear_cells(&source, &grid, &cell_selection)),
+        TableSelectionDelete::Clear => markdown::clear_cells(&source, &grid, &cell_selection),
+    };
+    if let Some(edit) = edit {
+        apply_table_edit(ui, shared, edit);
+    } else {
+        sync_caret(ui, shared);
+        super::refresh_ui_status(ui, shared);
+    }
+    true
+}
+
+/// Select every cell of the table containing the caret.
+///
+/// Returns false when the caret is outside a table or the table is already
+/// fully selected, so a second Ctrl+A falls through to document select-all.
+fn select_table_at_cursor(ui: &AppWindow, shared: &Shared) -> bool {
+    let (cursor, selection) = {
+        let controller = shared.tabs.borrow();
+        (controller.cursor(), controller.selection())
+    };
+    let (start, end) = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return false;
+        };
+        let Some(position) = layout.caret_position(cursor) else {
+            return false;
+        };
+        let row = &layout.rows[position.row];
+        let Some(info) = row.table.as_ref() else {
+            return false;
+        };
+        if info.kind() == markdown::TableRowKind::Delimiter {
+            return false;
+        }
+        if row.table_cell_at_offset(cursor).is_none() {
+            return false;
+        }
+        let Some(first) = info
+            .grid
+            .rows
+            .iter()
+            .find(|row| row.kind != markdown::TableRowKind::Delimiter)
+            .and_then(|row| row.cells.first())
+        else {
+            return false;
+        };
+        let Some(last) = info
+            .grid
+            .rows
+            .iter()
+            .rev()
+            .find(|row| row.kind != markdown::TableRowKind::Delimiter)
+            .and_then(|row| row.cells.last())
+        else {
+            return false;
+        };
+        (first.content.start, last.content.end)
+    };
+    if start >= end || selection == (start..end) {
+        return false;
+    }
+    shared.tabs.borrow_mut().update_cursor(end, start);
+    finish_selection(ui, shared);
+    true
+}
+
+/// Rebuild the current table grid from the live source before a quick edit.
+///
+/// The incremental typing fast path shifts row offsets without rewriting the
+/// table grid's absolute cell ranges. Re-parsing on the (rare) table button
+/// click keeps row/column insertion byte-exact after edits elsewhere.
+fn table_grid_for_line(source: &str, line_start: usize) -> Option<markdown::TableGrid> {
+    fn walk(
+        blocks: &[markdown::Block],
+        source: &str,
+        line_start: usize,
+    ) -> Option<markdown::TableGrid> {
+        for block in blocks {
+            match block {
+                markdown::Block::Table { .. } => {
+                    if let Some(grid) = markdown::TableGrid::from_block(source, block)
+                        && grid.row_for_line_start(line_start).is_some()
+                    {
+                        return Some(grid);
+                    }
+                }
+                markdown::Block::BlockQuote { blocks, .. } => {
+                    if let Some(grid) = walk(blocks, source, line_start) {
+                        return Some(grid);
+                    }
+                }
+                markdown::Block::List { items, .. } => {
+                    for item in items {
+                        if let Some(grid) = walk(&item.blocks, source, line_start) {
+                            return Some(grid);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    let doc = markdown::parse(source);
+    walk(&doc.blocks, source, line_start)
+}
+
+fn apply_table_edit(ui: &AppWindow, shared: &Shared, edit: markdown::TableEdit) {
+    let applied = shared.tabs.borrow_mut().replace_source_range_applied(
+        edit.range,
+        &edit.replacement,
+        edit.cursor,
+        edit.anchor,
+    );
+    if applied.is_some() {
+        shared.tabs.borrow_mut().dismiss_error();
+        super::after_edit(ui, shared);
+    } else {
+        sync_caret(ui, shared);
+        super::refresh_ui_status(ui, shared);
+    }
+}
+
 /// Dragging extends the selection from the existing anchor.
 pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32, y: f32) {
     let row = row.max(0) as usize;
@@ -1182,10 +1725,10 @@ pub(crate) fn handle_row_double_click(ui: &AppWindow, shared: &Shared, row: i32,
     let Some((offset, _)) = row_offset_at(shared, row, x) else {
         return;
     };
-    let (start, end) = {
+    let (start, end) = table_word_range(shared, offset).unwrap_or_else(|| {
         let controller = shared.tabs.borrow();
         word_range(controller.document().text(), offset)
-    };
+    });
     shared.tabs.borrow_mut().update_cursor(end, start);
     finish_selection(ui, shared);
     ui.invoke_focus_hidden();
@@ -1199,6 +1742,34 @@ fn row_offset_at(shared: &Shared, visual: usize, x: f32) -> Option<(usize, bool)
     let layout = state.layout.as_ref()?;
     let (row, line) = layout.row_for_visual(visual)?;
     let info = &layout.rows[row];
+    if let Some(table) = info.table.as_ref() {
+        if table.kind() == markdown::TableRowKind::Delimiter {
+            return None;
+        }
+        let clicked_index = info.table_cell_index_at_x(x)?;
+        let active_index = {
+            let tabs = shared.tabs.borrow();
+            layout.caret_position(tabs.cursor()).and_then(|position| {
+                (position.row == row)
+                    .then(|| {
+                        info.table_cell_at_offset(info.source_start + position.local)
+                            .map(|(cell, _)| cell)
+                    })
+                    .flatten()
+            })
+        };
+        let (cell_index, local) = if active_index == Some(clicked_index) {
+            let (cell_index, local) = info.table_cell_at_x(x)?;
+            let local = info
+                .table_cell_snap_editable_local(cell_index, local)
+                .unwrap_or(local);
+            (cell_index, local)
+        } else {
+            info.table_cell_at_x_visible(clicked_index, x)?
+        };
+        let cell = table.grid.rows.get(table.row)?.cells.get(cell_index)?;
+        return Some((cell.content.start + local, false));
+    }
     let tabs = shared.tabs.borrow();
     let cursor = tabs.cursor();
     let position = layout.caret_position(cursor)?;
@@ -1209,6 +1780,23 @@ fn row_offset_at(shared: &Shared, visual: usize, x: f32) -> Option<(usize, bool)
         layout.offset_for_line_visible_x(row, line, x, &visible),
         info.readonly,
     ))
+}
+
+/// Word range inside a table cell, relative to the document.
+fn table_word_range(shared: &Shared, offset: usize) -> Option<(usize, usize)> {
+    let state = shared.wysiwyg.borrow();
+    let layout = state.layout.as_ref()?;
+    let row = &layout.rows[layout.row_for_offset(offset)];
+    let info = row.table.as_ref()?;
+    if info.kind() == markdown::TableRowKind::Delimiter {
+        return None;
+    }
+    let (cell_index, local) = row.table_cell_at_offset(offset)?;
+    let cell = info.grid.rows.get(info.row)?.cells.get(cell_index)?;
+    let raw = row.table_cell_raw_text(cell_index)?;
+    let local = local.min(raw.len());
+    let (start, end) = word_range(raw, local);
+    Some((cell.content.start + start, cell.content.start + end))
 }
 
 /// Toolbar/shortcut inline formatting.
@@ -1322,6 +1910,121 @@ fn selection_editable(shared: &Shared) -> bool {
         .layout
         .as_ref()
         .is_some_and(|layout| layout.is_editable_range(&selection))
+}
+
+/// Hidden-input text and cell geometry for a caret in a table cell.
+struct TableCellInput {
+    cell: usize,
+    /// Document offset where the hidden text starts (trimmed content start).
+    start: usize,
+    /// Row-local byte range of the hidden text.
+    range: Range<usize>,
+    /// Caret offset relative to `range.start`.
+    cursor: usize,
+}
+
+/// Hidden input line for the table cell at a document caret offset.
+///
+/// The hidden text is the trimmed cell content plus any spaces the user just
+/// typed at the end of the cell. Existing padding stays out of it, so typing
+/// after a trailing space turns that space into normal content instead of
+/// adding the table's original padding spaces to the cell text.
+fn table_cell_input(row: &LayoutRow, cursor: usize) -> Option<TableCellInput> {
+    let (cell, _) = row.table_cell_at_offset_for_caret(cursor)?;
+    let range = row.table_cell_input_local(cell, cursor)?;
+    let start = row.source_start + range.start;
+    let cursor = cursor.saturating_sub(start).min(range.len());
+    Some(TableCellInput {
+        cell,
+        start,
+        range,
+        cursor,
+    })
+}
+
+/// Padded editable range of the table cell at a source offset.
+fn table_cell_context(layout: &WysiwygLayout, offset: usize) -> Option<Range<usize>> {
+    let row = layout.rows.get(layout.row_for_offset(offset))?;
+    let info = row.table.as_ref()?;
+    if info.kind() == markdown::TableRowKind::Delimiter {
+        return None;
+    }
+    let (cell_index, _) = row.table_cell_at_offset_for_caret(offset)?;
+    let cell = info.grid.rows.get(info.row)?.cells.get(cell_index)?;
+    Some(cell.range.clone())
+}
+
+/// Whether the caret is on any physical table row (including the delimiter).
+fn cursor_in_table_row(shared: &Shared) -> bool {
+    let cursor = shared.tabs.borrow().cursor();
+    let state = shared.wysiwyg.borrow();
+    state.layout.as_ref().is_some_and(|layout| {
+        layout
+            .rows
+            .get(layout.row_for_offset(cursor))
+            .is_some_and(|row| row.table.is_some())
+    })
+}
+
+/// Whether the caret is inside an editable table cell.
+fn cursor_in_table_cell(shared: &Shared) -> bool {
+    let cursor = shared.tabs.borrow().cursor();
+    let state = shared.wysiwyg.borrow();
+    state
+        .layout
+        .as_ref()
+        .is_some_and(|layout| table_cell_context(layout, cursor).is_some())
+}
+
+/// Whether the current selection/caret touches a table row.
+pub(crate) fn selection_in_table(shared: &Shared) -> bool {
+    let (selection, cursor) = {
+        let controller = shared.tabs.borrow();
+        (controller.selection(), controller.cursor())
+    };
+    let state = shared.wysiwyg.borrow();
+    let Some(layout) = state.layout.as_ref() else {
+        return false;
+    };
+    if selection.is_empty() {
+        return layout
+            .rows
+            .get(layout.row_for_offset(cursor))
+            .is_some_and(|row| row.table.is_some());
+    }
+    let first = layout.row_for_offset(selection.start);
+    let last = layout.row_for_offset(selection.end.saturating_sub(1));
+    layout.rows[first..=last]
+        .iter()
+        .any(|row| row.table.is_some())
+}
+
+fn move_table_cell(ui: &AppWindow, shared: &Shared, forward: bool) -> bool {
+    if !cursor_in_table_row(shared) {
+        return false;
+    }
+    let cursor = shared.tabs.borrow().cursor();
+    let next = {
+        let state = shared.wysiwyg.borrow();
+        state.layout.as_ref().and_then(|layout| {
+            layout.rows[layout.row_for_offset(cursor)].table_next_cell(cursor, forward)
+        })
+    };
+    if let Some(next) = next {
+        shared.tabs.borrow_mut().update_cursor(next, next);
+        finish_selection(ui, shared);
+    }
+    true
+}
+
+fn table_enter(ui: &AppWindow, shared: &Shared) -> bool {
+    if !cursor_in_table_row(shared) {
+        return false;
+    }
+    if cursor_in_table_cell(shared) {
+        move_or_select(ui, shared, CaretMotion::Down, false);
+    }
+    true
 }
 
 fn undo(ui: &AppWindow, shared: &Shared) {
@@ -1456,6 +2159,49 @@ pub(crate) fn selection_touches_code_block(shared: &Shared) -> bool {
 }
 
 fn delete_backward(ui: &AppWindow, shared: &Shared) {
+    let selection = shared.tabs.borrow().selection();
+    if !selection.is_empty() && delete_table_cell_selection(ui, shared, &selection) {
+        return;
+    }
+    let (in_table, table_range) = {
+        let controller = shared.tabs.borrow();
+        let source = controller.document().text();
+        let selection = controller.selection();
+        let cursor = controller.cursor();
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        if !layout
+            .rows
+            .get(layout.row_for_offset(cursor))
+            .is_some_and(|row| row.table.is_some())
+        {
+            (false, None)
+        } else if let Some(cell_range) = table_cell_context(layout, cursor) {
+            if !selection.is_empty() {
+                (
+                    true,
+                    layout.is_editable_range(&selection).then_some(selection),
+                )
+            } else if cursor < cell_range.start || cursor > cell_range.end {
+                (true, None)
+            } else {
+                let previous = layout.move_caret(source, cursor, CaretMotion::Left);
+                (true, (previous < cursor).then_some(previous..cursor))
+            }
+        } else {
+            (true, None)
+        }
+    };
+    if in_table {
+        if let Some(range) = table_range {
+            let after = range.start;
+            apply_range(ui, shared, range, "", after, after);
+        }
+        return;
+    }
+
     let range = {
         let controller = shared.tabs.borrow();
         let source = controller.document().text();
@@ -1486,6 +2232,49 @@ fn delete_backward(ui: &AppWindow, shared: &Shared) {
 }
 
 fn delete_forward(ui: &AppWindow, shared: &Shared) {
+    let selection = shared.tabs.borrow().selection();
+    if !selection.is_empty() && delete_table_cell_selection(ui, shared, &selection) {
+        return;
+    }
+    let (in_table, table_range) = {
+        let controller = shared.tabs.borrow();
+        let source = controller.document().text();
+        let selection = controller.selection();
+        let cursor = controller.cursor();
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        if !layout
+            .rows
+            .get(layout.row_for_offset(cursor))
+            .is_some_and(|row| row.table.is_some())
+        {
+            (false, None)
+        } else if let Some(cell_range) = table_cell_context(layout, cursor) {
+            if !selection.is_empty() {
+                (
+                    true,
+                    layout.is_editable_range(&selection).then_some(selection),
+                )
+            } else if cursor < cell_range.start || cursor > cell_range.end {
+                (true, None)
+            } else {
+                let next = layout.move_caret(source, cursor, CaretMotion::Right);
+                (true, (next > cursor).then_some(cursor..next))
+            }
+        } else {
+            (true, None)
+        }
+    };
+    if in_table {
+        if let Some(range) = table_range {
+            let after = range.start;
+            apply_range(ui, shared, range, "", after, after);
+        }
+        return;
+    }
+
     let range = {
         let controller = shared.tabs.borrow();
         let source = controller.document().text();
@@ -1511,9 +2300,54 @@ fn delete_forward(ui: &AppWindow, shared: &Shared) {
 }
 
 fn insert_text(ui: &AppWindow, shared: &Shared, text: &str) {
-    let selection = shared.tabs.borrow().selection();
+    let (selection, cursor) = {
+        let controller = shared.tabs.borrow();
+        (controller.selection(), controller.cursor())
+    };
+    let (in_table_row, table_cell, selection_editable) = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        let in_table_row = layout
+            .rows
+            .get(layout.row_for_offset(cursor))
+            .is_some_and(|row| row.table.is_some());
+        (
+            in_table_row,
+            table_cell_context(layout, cursor),
+            layout.is_editable_range(&selection),
+        )
+    };
+    if let Some(cell_range) = table_cell {
+        let sanitized = markdown::escape_cell_text(text);
+        if sanitized.is_empty() {
+            return;
+        }
+        let range = if selection.is_empty() {
+            let at = {
+                let state = shared.wysiwyg.borrow();
+                state
+                    .layout
+                    .as_ref()
+                    .map_or(cursor, |layout| layout.table_snap_editable_offset(cursor))
+            };
+            let at = at.clamp(cell_range.start, cell_range.end);
+            at..at
+        } else if selection_editable {
+            selection
+        } else {
+            return;
+        };
+        let cursor_after = range.start + sanitized.len();
+        apply_range(ui, shared, range, &sanitized, cursor_after, cursor_after);
+        return;
+    }
+    if in_table_row {
+        return;
+    }
+
     let range = if selection.is_empty() {
-        let cursor = shared.tabs.borrow().cursor();
         cursor..cursor
     } else {
         selection
@@ -1523,6 +2357,12 @@ fn insert_text(ui: &AppWindow, shared: &Shared, text: &str) {
 }
 
 fn insert_newline(ui: &AppWindow, shared: &Shared) {
+    if cursor_in_table_row(shared) {
+        if cursor_in_table_cell(shared) {
+            move_or_select(ui, shared, CaretMotion::Down, false);
+        }
+        return;
+    }
     let code_context = {
         let selection = shared.tabs.borrow().selection();
         if selection.is_empty() {
@@ -1687,11 +2527,7 @@ fn try_apply_local_edit(
     let caret_position = layout
         .caret_position(caret)
         .map_or((0, 0), |position| (position.row, position.local));
-    let content_width = if layout.wrap_width().is_some() {
-        0.0
-    } else {
-        layout.content_width
-    };
+    let content_width = layout.ui_content_width();
     state.rows_model.update_layout(layout.clone());
     state.rows_model.notify_local_edit(
         edit,
@@ -1769,13 +2605,16 @@ fn copy(ui: &AppWindow, shared: &Shared) {
 }
 
 fn cut(ui: &AppWindow, shared: &Shared) {
-    if shared.tabs.borrow().selection().is_empty() {
+    let selection = shared.tabs.borrow().selection();
+    if selection.is_empty() {
         return;
     }
     copy(ui, shared);
-    let range = shared.tabs.borrow().selection();
-    let cursor = range.start;
-    apply_range(ui, shared, range, "", cursor, cursor);
+    if delete_table_cell_selection(ui, shared, &selection) {
+        return;
+    }
+    let cursor = selection.start;
+    apply_range(ui, shared, selection, "", cursor, cursor);
 }
 
 fn paste(ui: &AppWindow, shared: &Shared) {
@@ -1856,7 +2695,6 @@ fn build_row(
         .selection_segments_for_row_visible(index, selection, &visible_markers)
         .into_iter()
         .find(|segment| segment.line == line_index);
-    let strike_segments = strike_segments_for_line(row, line_index, &visible_markers);
     let quote_bars = quote_bars_for_row(row, &visible_markers);
     let first_line = line_index == 0;
     let task = task_state(&row.text);
@@ -1864,10 +2702,50 @@ fn build_row(
         && matches!(row.kind, RowKind::List | RowKind::ListItem)
         && leading_block_marker_visible(row, &visible_markers);
     let bullet = if first_line && !raw_prefix_visible {
-        list_bullet(&row.text, row.kind, task)
+        if row.kind == RowKind::Table
+            && row.list_depth > 0
+            && row
+                .table
+                .as_ref()
+                .is_some_and(|info| info.kind() == markdown::TableRowKind::Header)
+        {
+            // A table can be the first block of a list item; the source list
+            // marker is hidden by the table renderer, so keep one bullet or
+            // ordered number on the header row (not on every physical row).
+            list_bullet(&row.text, RowKind::List, None)
+        } else {
+            list_bullet(&row.text, row.kind, task)
+        }
     } else {
         String::new()
     };
+    let table = row.table.as_ref();
+    let strike_segments = if table.is_some() {
+        Vec::new()
+    } else {
+        strike_segments_for_line(row, line_index, &visible_markers)
+    };
+    let table_cells = table_cells_for_row(row, index, selection, caret_row, caret_local);
+    // One add-column control, vertically centered on the table's right edge.
+    // Pick the middle non-delimiter row: header-only tables use the header,
+    // otherwise the middle body row (or the first of the two middle rows).
+    let (table_action_center, table_action_y) = table.map_or((false, 0.0), |info| {
+        let grid_rows = &info.grid.rows;
+        if grid_rows.is_empty() {
+            return (false, 0.0);
+        }
+        let center_grid_row = if grid_rows.len() <= 2 {
+            0
+        } else {
+            (grid_rows.len() - 1) / 2 + 1
+        };
+        let first_index = layout.row_for_offset(grid_rows[0].range.start);
+        let center_index = first_index + center_grid_row;
+        if index != center_index {
+            return (false, 0.0);
+        }
+        (true, ((row.line_height - 24.0) * 0.5).max(0.0))
+    });
     RichRow {
         text: row.text.as_str().into(),
         spans: ModelRc::new(VecModel::from(spans)),
@@ -1882,17 +2760,164 @@ fn build_row(
         quote: row.quote_depth as i32,
         quote_bars: ModelRc::new(VecModel::from(quote_bars)),
         readonly: row.readonly,
-        show_badge: first_line && row.readonly && (index == 0 || !layout.rows[index - 1].readonly),
+        show_badge: first_line
+            && row.readonly
+            && table.is_none()
+            && (index == 0 || !layout.rows[index - 1].readonly),
         code_block: row.kind == RowKind::CodeBlock,
         bullet: bullet.into(),
         task: task.is_some() && first_line,
         task_checked: task == Some(true),
-        show_task: first_line && task.is_some() && !raw_prefix_visible,
+        show_task: first_line && task.is_some() && !raw_prefix_visible && table.is_none(),
         sel_x1: geometry.map_or(0.0, |value| value.x1),
         sel_x2: geometry.map_or(0.0, |value| value.x2),
-        sel_visible: geometry.is_some(),
+        sel_visible: geometry.is_some() && table.is_none(),
         source_start: row.source_start as i32,
+        table: table.is_some(),
+        table_header: table.is_some_and(|info| info.kind() == markdown::TableRowKind::Header),
+        table_delimiter: table.is_some_and(|info| info.kind() == markdown::TableRowKind::Delimiter),
+        table_width: table.map_or(0.0, |info| info.total_width),
+        table_cells: ModelRc::new(VecModel::from(table_cells)),
+        table_action_center,
+        table_action_y,
+        table_after: row.table_after.is_some(),
+        table_after_indent: row.table_after.map_or(0.0, |info| info.indent),
+        table_after_width: row.table_after.map_or(0.0, |info| info.width),
+        table_add_row: row.table_add_row,
     }
+}
+
+fn table_cells_for_row(
+    row: &LayoutRow,
+    index: usize,
+    selection: &Range<usize>,
+    caret_row: usize,
+    caret_local: usize,
+) -> Vec<RichTableCell> {
+    let Some(info) = row.table.as_ref() else {
+        return Vec::new();
+    };
+    if info.kind() == markdown::TableRowKind::Delimiter {
+        return Vec::new();
+    }
+    let marker_ranges = all_marker_ranges(row);
+    let table_selection = info.grid.cell_selection(selection);
+    let active_cell = if index == caret_row {
+        row.table_cell_at_offset(row.source_start + caret_local)
+            .map(|(cell, _)| cell)
+    } else {
+        None
+    };
+    info.cells()
+        .iter()
+        .enumerate()
+        .map(|(column, cell)| {
+            let active = active_cell == Some(column);
+            let in_rectangle = table_selection.as_ref().is_some_and(|table_selection| {
+                table_selection.rows.contains(&info.row)
+                    && table_selection.columns.contains(&column)
+            });
+            let content_local = row.table_cell_content_local(column).unwrap_or(0..0);
+            let spans = if active {
+                ui_spans_for_range(row, content_local.clone(), &marker_ranges)
+            } else {
+                rich_spans_from_runs(&cell.runs)
+            };
+            let (prefix_spans, suffix_spans) = if active {
+                // Include spaces typed after the content in the preedit
+                // prefix so the IME box stays anchored at the visible caret.
+                let padded_end = cell
+                    .range
+                    .end
+                    .saturating_sub(row.source_start)
+                    .min(row.text.len());
+                let local_caret = caret_local
+                    .min(row.text.len())
+                    .clamp(content_local.start, padded_end);
+                (
+                    ui_spans_for_range(row, content_local.start..local_caret, &marker_ranges),
+                    if local_caret < content_local.end {
+                        ui_spans_for_range(row, local_caret..content_local.end, &marker_ranges)
+                    } else {
+                        Vec::new()
+                    },
+                )
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let selected = if table_selection.is_some() {
+                in_rectangle
+            } else {
+                active && !selection.is_empty()
+            };
+            let selection = if selected {
+                if in_rectangle {
+                    Some((0.0, info.widths.get(column).copied().unwrap_or(0.0)))
+                } else {
+                    let content_len = content_local.len();
+                    let max_local = cell.range.end.saturating_sub(cell.content.start);
+                    let start = selection
+                        .start
+                        .max(cell.content.start)
+                        .saturating_sub(cell.content.start)
+                        .min(max_local);
+                    let end = selection
+                        .end
+                        .min(cell.range.end)
+                        .saturating_sub(cell.content.start)
+                        .min(max_local);
+                    let snap = |local: usize| {
+                        if local <= content_len {
+                            row.table_cell_snap_editable_local(column, local)
+                                .unwrap_or(local)
+                        } else {
+                            local
+                        }
+                    };
+                    let start = snap(start);
+                    let end = snap(end);
+                    (start < end).then(|| {
+                        (
+                            row.table_cell_relative_x_padded(column, start)
+                                .unwrap_or(0.0),
+                            row.table_cell_relative_x_padded(column, end).unwrap_or(0.0),
+                        )
+                    })
+                }
+            } else {
+                None
+            };
+            RichTableCell {
+                spans: ModelRc::new(VecModel::from(spans)),
+                prefix_spans: ModelRc::new(VecModel::from(prefix_spans)),
+                suffix_spans: ModelRc::new(VecModel::from(suffix_spans)),
+                width: info.widths.get(column).copied().unwrap_or(0.0),
+                alignment: match cell.alignment {
+                    markdown::TableAlignment::Center => 1,
+                    markdown::TableAlignment::Right => 2,
+                    markdown::TableAlignment::None | markdown::TableAlignment::Left => 0,
+                },
+                active,
+                sel_x1: selection.map_or(0.0, |value| value.0),
+                sel_x2: selection.map_or(0.0, |value| value.1),
+                sel_visible: selection.is_some(),
+            }
+        })
+        .collect()
+}
+
+fn rich_spans_from_runs(runs: &[markdown::StyledRun]) -> Vec<RichSpan> {
+    runs.iter()
+        .map(|run| RichSpan {
+            text: run.text.as_str().into(),
+            bold: run.bold,
+            italic: run.italic,
+            strike: run.strikethrough,
+            code: run.code,
+            link: run.link.is_some(),
+            marker: false,
+        })
+        .collect()
 }
 
 fn visible_markers_for_row(
@@ -2131,6 +3156,354 @@ mod tests {
         model.update(0..0, (2, 0), &[]);
         let body = model.row_data(2).expect("body row");
         assert!(body.text.contains("粗体"));
+    }
+
+    #[test]
+    fn table_rows_expose_rendered_cells_without_raw_pipes() {
+        let source = "| Left | Center |
+| :--- | :---: |
+| a | **b** |
+";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+
+        let header = build_row(&layout, 0, 0, &(0..0), 0, 0);
+        assert!(header.table);
+        assert!(header.table_header);
+        assert!(!header.show_badge);
+        assert!(!header.sel_visible);
+        let cells: Vec<_> = header.table_cells.iter().collect();
+        assert_eq!(cells.len(), 2);
+        let first: Vec<_> = cells[0].spans.iter().collect();
+        assert_eq!(first[0].text.as_str(), "Left");
+        assert_eq!(cells[0].alignment, 0);
+        assert_eq!(cells[1].alignment, 1);
+        assert_eq!(
+            header.table_width,
+            layout.rows[0].table.as_ref().unwrap().total_width
+        );
+
+        let body = build_row(&layout, 2, 0, &(0..0), 0, 0);
+        assert!(body.table);
+        assert!(!body.table_header);
+        let cells: Vec<_> = body.table_cells.iter().collect();
+        let bold: Vec<_> = cells[1].spans.iter().collect();
+        assert!(
+            bold.iter()
+                .any(|span| span.bold && span.text.as_str() == "b")
+        );
+        assert!(
+            cells
+                .iter()
+                .flat_map(|cell| cell.spans.iter())
+                .all(|span| !span.marker)
+        );
+
+        let delimiter = build_row(&layout, 1, 0, &(0..0), 0, 0);
+        assert!(delimiter.table);
+        assert!(delimiter.table_delimiter);
+        assert_eq!(delimiter.table_cells.iter().count(), 0);
+    }
+
+    #[test]
+    fn table_cell_editing_exposes_active_raw_spans_and_selection() {
+        let source = "| **a** | b |
+| - | - |
+| 1 | 2 |
+";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let row = &layout.rows[0];
+        let a = source.find('a').unwrap();
+        let caret_local = a + 1 - row.source_start;
+        let rich = build_row(&layout, 0, 0, &(a..a + 1), 0, caret_local);
+        let cells: Vec<_> = rich.table_cells.iter().collect();
+        assert_eq!(cells.len(), 2);
+        assert!(cells[0].active);
+        assert!(!cells[1].active);
+        assert!(cells[0].sel_visible);
+        assert!(cells[0].sel_x2 > cells[0].sel_x1);
+        let active_text: String = cells[0]
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(active_text, "**a**");
+        assert!(cells[0].spans.iter().any(|span| span.marker));
+        let prefix: String = cells[0]
+            .prefix_spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        let suffix: String = cells[0]
+            .suffix_spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(format!("{prefix}{suffix}"), "**a**");
+        let inactive_text: String = cells[1]
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(inactive_text, "b");
+        assert!(cells[1].spans.iter().all(|span| !span.marker));
+    }
+
+    #[test]
+    fn table_selection_delete_mode_promotes_full_rows_and_columns() {
+        let source = "| a | b | c |
+| - | - | - |
+| 1 | 2 | 3 |
+| 4 | 5 | 6 |
+";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let grid = &layout.rows[0].table.as_ref().expect("table grid").grid;
+
+        assert_eq!(
+            table_selection_delete_mode(
+                grid,
+                &markdown::TableCellSelection {
+                    rows: 2..3,
+                    columns: 0..3,
+                },
+            ),
+            TableSelectionDelete::Rows(2..3),
+            "a full body row removes the row"
+        );
+        assert_eq!(
+            table_selection_delete_mode(
+                grid,
+                &markdown::TableCellSelection {
+                    rows: 2..4,
+                    columns: 0..3,
+                },
+            ),
+            TableSelectionDelete::Rows(2..4),
+            "multiple full body rows remove the rows"
+        );
+        assert_eq!(
+            table_selection_delete_mode(
+                grid,
+                &markdown::TableCellSelection {
+                    rows: 0..4,
+                    columns: 1..2,
+                },
+            ),
+            TableSelectionDelete::Columns(1..2),
+            "a full column removes the column"
+        );
+        assert_eq!(
+            table_selection_delete_mode(
+                grid,
+                &markdown::TableCellSelection {
+                    rows: 2..4,
+                    columns: 0..2,
+                },
+            ),
+            TableSelectionDelete::Clear,
+            "a partial rectangle only clears contents"
+        );
+        assert_eq!(
+            table_selection_delete_mode(
+                grid,
+                &markdown::TableCellSelection {
+                    rows: 0..1,
+                    columns: 0..3,
+                },
+            ),
+            TableSelectionDelete::Rows(0..1),
+            "the header row promotes the next body row"
+        );
+        assert_eq!(
+            table_selection_delete_mode(
+                grid,
+                &markdown::TableCellSelection {
+                    rows: 0..3,
+                    columns: 0..3,
+                },
+            ),
+            TableSelectionDelete::Rows(0..3),
+            "header plus body rows promote the next remaining row"
+        );
+        assert_eq!(
+            table_selection_delete_mode(
+                grid,
+                &markdown::TableCellSelection {
+                    rows: 0..4,
+                    columns: 0..3,
+                },
+            ),
+            TableSelectionDelete::Table,
+            "the whole table selection removes the table"
+        );
+    }
+
+    #[test]
+    fn table_rectangle_selection_highlights_every_selected_cell() {
+        let source = "| a | b |
+| - | - |
+| 1 | 2 |
+| 3 | 4 |
+";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let one = source.find('1').unwrap();
+        let four = source.find('4').unwrap();
+        let selection = one..four + 1;
+        let caret_local = one - layout.rows[2].source_start;
+
+        let row2 = build_row(&layout, 2, 0, &selection, 2, caret_local);
+        let cells: Vec<_> = row2.table_cells.iter().collect();
+        assert!(cells[0].sel_visible);
+        assert!(cells[1].sel_visible);
+        assert_eq!(cells[0].sel_x1, 0.0);
+        assert!((cells[0].sel_x2 - cells[0].width).abs() < 0.01);
+
+        let row3 = build_row(&layout, 3, 0, &selection, 2, caret_local);
+        let cells: Vec<_> = row3.table_cells.iter().collect();
+        assert!(cells[0].sel_visible);
+        assert!(cells[1].sel_visible);
+
+        let header = build_row(&layout, 0, 0, &selection, 2, caret_local);
+        assert!(header.table_cells.iter().all(|cell| !cell.sel_visible));
+
+        // A normal text selection inside one cell keeps the partial
+        // active-cell highlight instead of selecting the whole cell.
+        let single = build_row(&layout, 2, 0, &(one..one + 1), 2, caret_local);
+        let cells: Vec<_> = single.table_cells.iter().collect();
+        assert!(cells[0].sel_visible);
+        assert!(!cells[1].sel_visible);
+        assert!(cells[0].sel_x1 > 0.0);
+    }
+
+    #[test]
+    fn table_cell_hidden_input_keeps_a_typed_trailing_space() {
+        let source = "| a  | b |
+| - | - |
+| 1 | 2 |
+";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let row = &layout.rows[0];
+        let a = source.find('a').unwrap();
+        let caret = a + 2;
+        let input = table_cell_input(row, caret).expect("cell input");
+        assert_eq!(input.cell, 0);
+        assert_eq!(input.start, a);
+        assert_eq!(&row.text[input.range.clone()], "a ");
+        assert_eq!(input.cursor, 2);
+
+        // The hidden input text and caret must insert after the typed space,
+        // before the table's original padding.
+        let (range, replacement) = wysiwyg::line_diff("a ", "a b").expect("insert b");
+        assert_eq!(range, 2..2);
+        assert_eq!(replacement, "b");
+        let mut typed = source.to_owned();
+        let at = input.start + range.start;
+        typed.replace_range(at..at, &replacement);
+        assert!(typed.starts_with("| a b | b |"), "{typed:?}");
+
+        // The row model keeps cell 0 active while the caret is in its padding
+        // so the caret and the IME preedit stay visible.
+        let rich = build_row(&layout, 0, 0, &(0..0), 0, caret - row.source_start);
+        let cells: Vec<_> = rich.table_cells.iter().collect();
+        assert!(cells[0].active);
+        let prefix: String = cells[0]
+            .prefix_spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        let suffix: String = cells[0]
+            .suffix_spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        // The preedit prefix includes the typed space so the IME box is
+        // anchored at the caret; the normal active spans stay content-only so
+        // the table alignment does not shift while the user types.
+        assert_eq!(format!("{prefix}{suffix}"), "a ");
+        let spans: String = cells[0]
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(spans, "a");
+    }
+
+    #[test]
+    fn table_delete_actions_follow_the_caret_row_and_column_count() {
+        let source = "| a | b |
+| - | - |
+| 1 | 2 |
+";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let a = source.find('a').unwrap();
+        let one = source.find('1').unwrap();
+        let delimiter = source.find("| - |").unwrap();
+        assert_eq!(table_delete_actions_at(&layout, a), (false, true));
+        assert_eq!(table_delete_actions_at(&layout, one), (true, true));
+        assert_eq!(table_delete_actions_at(&layout, delimiter), (false, false));
+        assert_eq!(
+            table_delete_actions_at(&layout, source.len()),
+            (false, false)
+        );
+
+        let single = "| a |
+| - |
+| 1 |
+";
+        let single_layout = WysiwygLayout::build(single, &markdown::parse(single));
+        let single_one = single.find('1').unwrap();
+        assert_eq!(
+            table_delete_actions_at(&single_layout, single_one),
+            (true, false),
+            "the last column cannot be deleted"
+        );
+    }
+
+    #[test]
+    fn table_add_column_control_is_centered_on_one_row() {
+        let source = "| a | b |
+| - | - |
+| 1 | 2 |
+| 3 | 4 |
+";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let centers: Vec<bool> = (0..4)
+            .map(|index| build_row(&layout, index, 0, &(0..0), 0, 0).table_action_center)
+            .collect();
+        assert_eq!(centers, vec![false, false, true, false]);
+        let center = build_row(&layout, 2, 0, &(0..0), 0, 0);
+        assert!(center.table_action_y > 0.0);
+
+        // A header-only table has no body row, so the header hosts the control.
+        let header_only = "| a | b |
+| - | - |
+";
+        let header_layout = WysiwygLayout::build(header_only, &markdown::parse(header_only));
+        assert!(build_row(&header_layout, 0, 0, &(0..0), 0, 0).table_action_center);
+        assert!(!build_row(&header_layout, 1, 0, &(0..0), 0, 0).table_action_center);
+    }
+
+    #[test]
+    fn table_grid_lookup_uses_the_live_source_line() {
+        let source = "prefix
+
+| a | b |
+| - | - |
+| 1 | 2 |
+";
+        let line_start = source.find("| a").unwrap();
+        let grid = table_grid_for_line(source, line_start).expect("table grid");
+        assert_eq!(grid.column_count, 2);
+        assert_eq!(grid.row_for_line_start(line_start), Some(0));
+
+        let shifted = "a longer prefix
+
+| a | b |
+| - | - |
+| 1 | 2 |
+";
+        let line_start = shifted.find("| a").unwrap();
+        let grid = table_grid_for_line(shifted, line_start).expect("shifted grid");
+        assert_eq!(grid.row_for_line_start(line_start), Some(0));
     }
 
     #[test]

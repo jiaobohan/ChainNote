@@ -141,13 +141,19 @@ fn consecutive_typing_merges_into_one_undo() {
 }
 
 #[test]
-fn find_replace_does_not_edit_readonly_placeholders_in_wysiwyg() {
-    let source = "| a | b |\n| - | - |\n| 1 | 2 |\n\nparagraph a\n";
+fn find_replace_edits_table_cells_and_skips_readonly_placeholders() {
+    let source = "| a | b |\n| - | - |\n| 1 | 2 |\n\nparagraph a\n\n![x](y.png)\n";
     let mut controller = controller_with(source);
-    controller.set_search_query("a".to_owned(), false, false);
-    assert_eq!(controller.replace_current("x"), 0);
-    assert_eq!(controller.replace_all("x"), 0);
-    assert_eq!(controller.document().text(), source);
+    controller.set_search_query("a".to_owned(), false, true);
+    assert_eq!(controller.replace_current("x"), 1);
+    assert_eq!(controller.replace_all("x"), 1);
+    assert_eq!(
+        controller.document().text(),
+        "| x | b |\n| - | - |\n| 1 | 2 |\n\nparagraph x\n\n![x](y.png)\n"
+    );
+
+    controller.set_search_query("y".to_owned(), false, false);
+    assert_eq!(controller.replace_current("z"), 0);
     assert!(
         controller
             .error_message()
@@ -155,10 +161,9 @@ fn find_replace_does_not_edit_readonly_placeholders_in_wysiwyg() {
     );
 
     assert!(controller.set_view_mode(ViewMode::Source));
-    controller.set_search_query("a".to_owned(), false, true);
-    assert!(controller.replace_all("x") > 0);
-    assert!(controller.document().text().contains("| x | b |"));
-    assert!(controller.document().text().contains("paragraph x"));
+    controller.set_search_query("y".to_owned(), false, true);
+    assert!(controller.replace_all("z") > 0);
+    assert!(controller.document().text().contains("![x](z.png)"));
 }
 
 #[test]

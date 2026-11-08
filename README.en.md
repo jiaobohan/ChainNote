@@ -19,12 +19,20 @@ Current implementation status:
   `doc/evidence/M5.5/`.
 - **W1 WYSIWYG MVP** is complete and accepted: per-page `Wysiwyg`/`Source`
   switching, caret-near marker visibility, formatting/link transactions, read-only
-  table/image/HTML placeholders, hidden IME input bridge, search, undo and 1 MB
+  image/HTML placeholders, hidden IME input bridge, search, undo and 1 MB
   performance path. Automated gates, Windows GUI smoke and real Microsoft Pinyin
   verification pass. Later Wysiwyg interaction enhancements add clickable task
   checkboxes, visible-text copy/cut, quote continuation/exit and per-level quote bars.
   See `doc/evidence/W1/`;
   M7 navigation/formatting is also complete and accepted.
+- **W3 Wysiwyg table rendering** is implemented (pending acceptance): GFM tables
+  render as a light grid with a transparent header, 30 px rows, alignment and
+  inline styles. Hovering the right edge shows `+` (add column) and hovering the
+  blank line below shows `+` (add row); both are one undoable transaction and
+  preserve quote/list prefixes. Cells are directly editable in Wysiwyg with
+  caret/selection/IME, Tab/Enter/arrow navigation and automatic `|` escaping;
+  Source still edits the raw Markdown.
+  See `doc/evidence/W3-table-rendering/`.
 - **M8** tabs, recent files and session/crash recovery are complete: independent
   per-tab document/history/cursor/mode/scroll, tab strip and shortcuts, recent
   files, atomic session restore, dirty-tab recovery snapshots with restore/discard
@@ -127,7 +135,9 @@ bold/italic runs remain approximate in Wysiwyg. CJK text without an italic face
 uses a muted tint rather than a true oblique; true CJK oblique is tracked as
 roadmap P6 (unscheduled). Inline images stay as raw Markdown, standalone image
 blocks remain read-only placeholders, and local image display is tracked as
-roadmap P7 (unscheduled). HTML entities are not decoded. Wysiwyg copy/cut returns visible plain text
+roadmap P7 (unscheduled). GFM tables render as a grid with quick row/column
+insertion, and cells are editable in Wysiwyg; Source still edits raw Markdown.
+HTML entities are not decoded. Wysiwyg copy/cut returns visible plain text
 without Markdown syntax markers; rich/HTML clipboard output is not implemented.
 
 ## Tests and quality gates

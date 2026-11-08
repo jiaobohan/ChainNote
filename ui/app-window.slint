@@ -6,7 +6,7 @@
 // controller and file dialogs.
 
 import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
-import { AppButton, AppIcon, AppScrollBar, IconButton, Icons, MenuItem } from "controls.slint";
+import { AppButton, AppIcon, AppScrollBar, HoverAction, IconButton, Icons, MenuItem } from "controls.slint";
 import { Theme } from "theme.slint";
 
 export { Theme } from "theme.slint";
@@ -44,6 +44,19 @@ export struct RichStrike {
     x2: length,
 }
 
+// One rendered GFM table cell. `alignment` is 0 = left, 1 = center, 2 = right.
+export struct RichTableCell {
+    spans: [RichSpan],
+    prefix-spans: [RichSpan],
+    suffix-spans: [RichSpan],
+    width: length,
+    alignment: int,
+    active: bool,
+    sel-x1: length,
+    sel-x2: length,
+    sel-visible: bool,
+}
+
 export struct RichRow {
     text: string,
     spans: [RichSpan],
@@ -68,6 +81,17 @@ export struct RichRow {
     sel-x2: length,
     sel-visible: bool,
     source-start: int,
+    table: bool,
+    table-header: bool,
+    table-delimiter: bool,
+    table-width: length,
+    table-cells: [RichTableCell],
+    table-action-center: bool,
+    table-action-y: length,
+    table-after: bool,
+    table-after-indent: length,
+    table-after-width: length,
+    table-add-row: bool,
 }
 
 // M7 outline entry. Source ranges stay in Rust; the UI only displays level/text.
@@ -180,6 +204,8 @@ export component AppWindow inherits Window {
     out property <int> hidden-cursor: hidden.cursor-position-byte-offset;
     out property <int> hidden-anchor: hidden.anchor-position-byte-offset;
     out property <bool> hidden-focused: hidden.has-focus;
+    in-out property <bool> table-delete-row-enabled: false;
+    in-out property <bool> table-delete-column-enabled: false;
     in-out property <bool> link-edit-visible: false;
     in-out property <string> link-edit-text;
     in-out property <string> link-edit-url;
@@ -320,6 +346,10 @@ export component AppWindow inherits Window {
     callback row-hover-exit(int);
     callback row-release();
     callback row-double-clicked(int, length);
+    callback table-add-row-requested(int);
+    callback table-add-column-requested(int);
+    callback table-delete-row-at-cursor-requested();
+    callback table-delete-column-at-cursor-requested();
     callback editor-key(string, bool, bool, bool) -> bool;
     callback hidden-edited(string);
     callback sync-hidden(string, int, int, bool, length, length, length, length);
@@ -1707,7 +1737,7 @@ export component AppWindow inherits Window {
                     for row[index] in root.wysiwyg-rows : Rectangle {
                         width: max(editor-view.visible-width, root.wysiwyg-content-width);
                         height: row.height;
-                        background: row.readonly ? Theme.color.readonly-background : (row.code-block ? Theme.color.code-background : (row.quote > 0 ? Theme.color.surface-alt : transparent));
+                        background: row.table ? Theme.color.editor-background : (row.readonly ? Theme.color.readonly-background : (row.code-block ? Theme.color.code-background : (row.quote > 0 ? Theme.color.surface-alt : transparent)));
 
                         if row.sel-visible
                             && hidden.preedit-text == ""
@@ -1727,12 +1757,174 @@ export component AppWindow inherits Window {
                             background: Theme.color.border;
                         }
 
-                        if row.readonly : Rectangle {
+                        if row.readonly && !row.table : Rectangle {
                             x: 0px;
                             y: 0px;
                             width: 3px;
                             height: parent.height;
                             background: Theme.color.warning;
+                        }
+
+                        if row.table && !row.table-delimiter : Rectangle {
+                            x: row.indent;
+                            y: 0px;
+                            width: max(1px, row.table-width);
+                            height: parent.height;
+                            background: transparent;
+
+                            if row.table-header : Rectangle {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width;
+                                height: Theme.border.width;
+                                background: Theme.color.border;
+                            }
+
+                            HorizontalLayout {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width;
+                                height: parent.height;
+                                spacing: 0px;
+                                alignment: start;
+
+                                for cell[index] in row.table-cells : Rectangle {
+                                    width: cell.width;
+                                    height: parent.height;
+                                    background: transparent;
+                                    clip: true;
+
+                                    if cell.sel-visible
+                                        && hidden.preedit-text == ""
+                                        && root.preedit-preview == "" : Rectangle {
+                                        x: cell.sel-x1;
+                                        y: 2px;
+                                        width: max(0px, cell.sel-x2 - cell.sel-x1);
+                                        height: parent.height - 4px;
+                                        background: Theme.color.selection;
+                                    }
+
+                                    if cell.active
+                                        && (hidden.preedit-text != "" || root.preedit-preview != "") : HorizontalLayout {
+                                        x: 0px;
+                                        y: 0px;
+                                        width: parent.width;
+                                        height: parent.height;
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 0px;
+                                        alignment: cell.alignment == 1 ? center : (cell.alignment == 2 ? end : start);
+
+                                        for span in cell.prefix-spans : Text {
+                                            text: span.text;
+                                            font-family: Theme.font.editor-family;
+                                            font-size: row.font-size;
+                                            font-weight: span.bold ? 600 : 400;
+                                            font-italic: span.italic;
+                                            color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
+                                            wrap: TextWrap.no-wrap;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 0;
+                                            vertical-stretch: 0;
+                                            height: parent.height;
+                                        }
+
+                                        Rectangle {
+                                            y: 0px;
+                                            width: max(2px, cell-preedit-text.preferred-width);
+                                            height: parent.height;
+                                            background: Theme.color.preedit-background;
+                                            border-radius: Theme.radius.xs;
+                                            clip: true;
+
+                                            cell-preedit-text := Text {
+                                                x: 0px;
+                                                text: root.preedit-preview != "" ? root.preedit-preview : hidden.preedit-text;
+                                                font-family: Theme.font.editor-family;
+                                                font-size: row.font-size;
+                                                color: Theme.color.text;
+                                                vertical-alignment: center;
+                                                wrap: TextWrap.no-wrap;
+                                                horizontal-stretch: 0;
+                                                vertical-stretch: 0;
+                                                height: parent.height;
+                                            }
+                                        }
+
+                                        for span in cell.suffix-spans : Text {
+                                            text: span.text;
+                                            font-family: Theme.font.editor-family;
+                                            font-size: row.font-size;
+                                            font-weight: span.bold ? 600 : 400;
+                                            font-italic: span.italic;
+                                            color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
+                                            wrap: TextWrap.no-wrap;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 0;
+                                            vertical-stretch: 0;
+                                            height: parent.height;
+                                        }
+                                    }
+
+                                    if !(cell.active
+                                        && (hidden.preedit-text != "" || root.preedit-preview != "")) : HorizontalLayout {
+                                        x: 0px;
+                                        y: 0px;
+                                        width: parent.width;
+                                        height: parent.height;
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 0px;
+                                        alignment: cell.alignment == 1 ? center : (cell.alignment == 2 ? end : start);
+
+                                        for span in cell.spans : Text {
+                                            text: span.text;
+                                            font-family: Theme.font.editor-family;
+                                            font-size: row.font-size;
+                                            font-weight: span.bold ? 600 : 400;
+                                            font-italic: span.italic;
+                                            color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
+                                            wrap: TextWrap.no-wrap;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 0;
+                                            vertical-stretch: 0;
+                                            height: parent.height;
+                                        }
+                                    }
+
+                                    if index == 0 : Rectangle {
+                                        x: 0px;
+                                        y: 0px;
+                                        width: Theme.border.width;
+                                        height: parent.height;
+                                        background: Theme.color.border;
+                                    }
+
+                                    Rectangle {
+                                        x: parent.width - Theme.border.width;
+                                        y: 0px;
+                                        width: Theme.border.width;
+                                        height: parent.height;
+                                        background: Theme.color.border;
+                                    }
+
+                                    if !row.table-header : Rectangle {
+                                        x: 0px;
+                                        y: parent.height - Theme.border.width;
+                                        width: parent.width;
+                                        height: Theme.border.width;
+                                        background: Theme.color.border;
+                                    }
+                                }
+                            }
+                        }
+
+                        if row.table-delimiter : Rectangle {
+                            x: row.indent;
+                            y: 0px;
+                            width: max(1px, row.table-width);
+                            height: Theme.border.width;
+                            background: Theme.color.border;
                         }
 
                         if row.bullet != "" : Text {
@@ -1783,6 +1975,7 @@ export component AppWindow inherits Window {
                         // Fonts with much larger fallback metric differences can
                         // still shift; see roadmap P5.
                         if index == root.caret-row
+                            && !row.table
                             && (hidden.preedit-text != "" || root.preedit-preview != "") : HorizontalLayout {
                             x: row.indent;
                             y: row.font-size * 0.15;
@@ -1843,6 +2036,7 @@ export component AppWindow inherits Window {
                         }
 
                         if index == root.caret-row
+                            && !row.table
                             && hidden.preedit-text == ""
                             && root.preedit-preview == "" : HorizontalLayout {
                             x: row.indent;
@@ -1867,7 +2061,7 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        if index != root.caret-row && row.kind != "rule" : HorizontalLayout {
+                        if index != root.caret-row && row.kind != "rule" && !row.table : HorizontalLayout {
                             x: row.indent;
                             y: row.font-size * 0.15;
                             width: parent.width - row.indent;
@@ -1951,6 +2145,37 @@ export component AppWindow inherits Window {
                                 root.row-double-clicked(index, self.mouse-x);
                             }
                         }
+
+                        // One add-column button, vertically centered on the
+                        // table's right edge. The bridge picks the middle
+                        // non-delimiter row and the y offset inside it.
+                        if row.table-action-center : HoverAction {
+                            x: row.indent + row.table-width;
+                            y: row.table-action-y;
+                            width: 24px;
+                            height: 24px;
+                            tooltip: "在右侧新增列";
+                            clicked => { root.table-add-column-requested(index); }
+                        }
+
+                        if row.table-after : HoverAction {
+                            x: row.table-after-indent;
+                            y: 0px;
+                            width: max(1px, row.table-after-width);
+                            height: parent.height;
+                            tooltip: "在下方新增行";
+                            clicked => { root.table-add-row-requested(index - 1); }
+                        }
+
+                        if row.table-add-row : HoverAction {
+                            x: row.indent;
+                            y: max(0px, parent.height - 18px);
+                            width: max(1px, row.table-width);
+                            height: 18px;
+                            tooltip: "在下方新增行";
+                            clicked => { root.table-add-row-requested(index); }
+                        }
+
                     }
                 }
 
@@ -2111,6 +2336,26 @@ export component AppWindow inherits Window {
                     clicked => {
                         root.more-visible = false;
                         root.find-requested(true);
+                    }
+                }
+                MenuItem {
+                    icon: Icons.minus;
+                    text: "删除当前行";
+                    shortcut: "Ctrl+Shift+Backspace";
+                    enabled: root.table-delete-row-enabled;
+                    clicked => {
+                        root.more-visible = false;
+                        root.table-delete-row-at-cursor-requested();
+                    }
+                }
+                MenuItem {
+                    icon: Icons.minus;
+                    text: "删除当前列";
+                    shortcut: "Ctrl+Shift+Delete";
+                    enabled: root.table-delete-column-enabled;
+                    clicked => {
+                        root.more-visible = false;
+                        root.table-delete-column-at-cursor-requested();
                     }
                 }
                 MenuItem {

@@ -1,13 +1,55 @@
 # Changelog
 
 All notable changes to ChainNote are recorded here. The project is pre-1.0; the
-version below describes the M9 code-hardening and W2 soft-wrap scope. Packaging and
-three-platform release acceptance are deferred (2026-11-06 scope change).
+version below describes the M9 code-hardening, W2 soft-wrap and W3 table-rendering
+scope. Packaging and three-platform release acceptance are deferred (2026-11-06
+scope change).
 
 ## [Unreleased] — M9 code hardening + W2 soft wrap (2026-11-06)
 
 ### Added
 
+- Wysiwyg GFM table rendering (W3): tables now render as a light grid with a
+  transparent header, 30 px rows, a thin delimiter line, per-column
+  left/center/right alignment, and inline bold/italic/strikethrough/code/link
+  styling. The table chrome stays quiet until hovered: the table's right edge
+  shows a single vertically centered **+** for adding a column (tooltip
+  “在右侧新增列”), and the table's bottom shows a single horizontally centered
+  **+** for adding a row (tooltip “在下方新增行”). Edge **−** delete buttons are
+  removed; row/column deletion is available from the `⋯` menu, the
+  `Ctrl+Shift+Backspace` / `Ctrl+Shift+Delete` shortcuts, or a full-row/full-column
+  box selection. The header row, delimiter row and last remaining column are
+  protected. The add controls use a shared `HoverAction` edge component and dark
+  `tooltip-background`/`tooltip-text` tokens. Additions and deletions are each
+  one undoable controller transaction preserving quote/list prefixes, the
+  delimiter alignment row, and untouched Markdown bytes. Wide tables use the editor's horizontal scroll while
+  word wrap is on; ordinary wrapped prose does not. Table cells are directly
+  editable in Wysiwyg: click a cell to place the caret, type/select/IME, use
+  Tab/Shift+Tab between cells, Enter to move down and Up/Down across body rows.
+  The active cell reveals raw Markdown markers; clicking painted text skips
+  marker runs so `**bold**`, inline code and links stay intact. Typed/pasted `|`
+  is escaped and newlines are flattened. Inline formatting, links, find/replace,
+  undo and save use the existing controller history; Source still edits the raw
+  Markdown. Table clicks no longer show the read-only placeholder badge/error
+  strip. Pressing Enter at the end of an unparsed header row now inserts the GFM
+  delimiter and an empty body row as one undoable edit, placing the caret in the
+  first body cell; quote/list prefixes are preserved. See
+  `doc/milestones/W3-table-rendering.md`.
+- Wysiwyg table cells support rectangular marquee selection: drag across cells or
+  Shift+click to extend, and every selected cell gets a full-cell highlight.
+  `Delete`/`Backspace` clears a partial rectangle's cell contents, while a
+  rectangle covering all columns of rows removes those rows, a rectangle
+  covering all non-delimiter rows of columns removes those columns, and a
+  rectangle covering the whole table removes the table block. Removing a
+  selected header row promotes the next body row to header. These are one
+  undoable controller transaction preserving pipes, padding, the alignment row,
+  quote/list prefixes and unselected bytes. The delimiter row and the last
+  remaining column cannot be removed structurally; a full-row/full-column
+  selection there falls back to clearing contents. In a table cell, `Ctrl+A`
+  selects the whole table (a second `Ctrl+A` falls back to document select-all);
+  `Ctrl+X` copies first and then deletes. A normal text selection inside one
+  cell keeps the existing partial highlight. Cross-cell typing/paste remains out
+  of scope.
 - Workspace folder sidebar (M10): **Folder**/`Primary+Shift+K` opens a local folder,
   the left pane lists directories and every visible file (regardless of extension)
   lazily, and clicking a file opens it as UTF-8 text in a tab (or activates the
@@ -23,7 +65,8 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
   the checkbox hit area.
 - Wysiwyg copy/cut now copies the painted visible text (Markdown syntax
   markers omitted regardless of caret reveal) instead of the source bytes; Source mode still copies exact source.
-  Read-only table/image/HTML placeholders keep their literal source text.
+  Read-only image/HTML placeholders keep their literal source text; rendered
+  table selections still copy the source table bytes.
 - Enter in a block quote continues the quote prefix (including nested `> > `);
   Enter again on the resulting empty quote line removes the prefix and exits the
   quote, and the find bar seeds its initial query from the same visible-text path.
@@ -69,6 +112,10 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
 
 ### Changed
 
+- Wysiwyg table header cells now use the body text weight instead of a forced
+  600 weight. Explicit Markdown bold inside a header cell stays bold; the header
+  is still distinguished by the top border and the delimiter line. This keeps
+  the table header font consistent with ordinary table text.
 - The application shell now follows an Obsidian-inspired layout: a persistent
   activity rail, quieter document tabs, a breadcrumb/action row, a contextual
   formatting bar hidden by default, an overflow menu for secondary commands and
@@ -108,6 +155,12 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
 
 ### Fixed
 
+- A line that only starts with `|` no longer becomes a read-only table
+  placeholder. Wysiwyg now treats incomplete pipes (for example the first `|`
+  typed into a blank line, or a lone pipe after a table) as ordinary editable
+  prose; only a table that the Markdown parser actually completed gets table
+  rows, grid rendering and read-only table chrome. Appending plain text to such
+  a line also stays on the incremental layout path.
 - The overflow menu is now anchored under the top-right `⋯` button regardless
   of outline visibility. It previously subtracted the outline width and opened
   over the middle of the editor when the outline was visible; it now behaves as
@@ -207,6 +260,15 @@ three-platform release acceptance are deferred (2026-11-06 scope change).
 - Wysiwyg span and preedit `Text` elements use the row height as their layout
   box, keeping mixed CJK/Latin span baselines stable across commits/deletes.
 - Removed the remaining production `expect` calls in Wysiwyg marker handling.
+- Typing a space at the end of a Wysiwyg table cell no longer hides the caret or
+  swallows the next keystroke. The parser trims trailing cell padding, so the
+  caret used to fall outside the cell content: the caret geometry disappeared and
+  the next edit was rejected as table chrome. Padding now belongs to the cell for
+  caret/edit geometry (the caret visibly advances over each typed space,
+  Backspace removes the typed space, Tab still moves one cell, paste lands at the
+  caret), while the hidden IME input
+  keeps only the spaces typed after the content — not the table's original
+  padding — so the next character turns the space into normal cell text.
 - Settings/recovery/session failures degrade to defaults or a warning instead of
   blocking startup.
 

@@ -47,8 +47,8 @@ pub enum Block {
     },
     Table {
         alignments: Vec<TableAlignment>,
-        header: Vec<Vec<StyledRun>>,
-        rows: Vec<Vec<Vec<StyledRun>>>,
+        header: Vec<TableCell>,
+        rows: Vec<Vec<TableCell>>,
         range: Range<usize>,
     },
     Rule {
@@ -63,6 +63,18 @@ pub enum Block {
         alt: String,
         range: Range<usize>,
     },
+}
+
+/// One table cell with its padded source range.
+///
+/// `range` spans the cell content between the surrounding pipes, including the
+/// GFM padding spaces. The WYSIWYG table renderer trims those spaces for
+/// display; table editing uses the padded range to insert cells without
+/// reformatting untouched columns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableCell {
+    pub runs: Vec<StyledRun>,
+    pub range: Range<usize>,
 }
 
 /// One list item. `task` is `Some` only for task-list items.
@@ -233,11 +245,11 @@ fn write_block(out: &mut String, block: &Block, depth: usize) {
     }
 }
 
-fn write_cells(out: &mut String, cells: &[Vec<StyledRun>], depth: usize) {
+fn write_cells(out: &mut String, cells: &[TableCell], depth: usize) {
     let indent = "  ".repeat(depth);
     for (index, cell) in cells.iter().enumerate() {
         let _ = writeln!(out, "{indent}cell[{index}]");
-        write_runs(out, cell, depth + 1);
+        write_runs(out, &cell.runs, depth + 1);
     }
 }
 

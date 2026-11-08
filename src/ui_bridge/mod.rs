@@ -1102,6 +1102,46 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
+    ui.on_table_add_row_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |row| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::add_table_row(&ui, &shared, row);
+            }
+        }
+    });
+
+    ui.on_table_add_column_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |row| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::add_table_column(&ui, &shared, row);
+            }
+        }
+    });
+
+    ui.on_table_delete_row_at_cursor_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::delete_table_row_at_cursor(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_table_delete_column_at_cursor_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::delete_table_column_at_cursor(&ui, &shared);
+            }
+        }
+    });
+
     ui.on_editor_key({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -2455,6 +2495,16 @@ pub(crate) fn block_shortcut(text: &str, shift: bool) -> Option<BlockStyle> {
 }
 
 pub(crate) fn apply_block_style(ui: &AppWindow, shared: &Shared, style: BlockStyle) {
+    if shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg && wysiwyg::selection_in_table(shared)
+    {
+        shared
+            .tabs
+            .borrow_mut()
+            .set_error("表格单元格内不能应用块级格式；请用 Tab 在单元格间移动，或切换到 Source。");
+        refresh_ui_status(ui, shared);
+        ui.invoke_focus_editor();
+        return;
+    }
     if shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg
         && wysiwyg::selection_touches_code_block(shared)
     {
@@ -2476,6 +2526,16 @@ pub(crate) fn apply_block_style(ui: &AppWindow, shared: &Shared, style: BlockSty
 }
 
 pub(crate) fn apply_indent(ui: &AppWindow, shared: &Shared, outdent: bool) {
+    if shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg && wysiwyg::selection_in_table(shared)
+    {
+        shared
+            .tabs
+            .borrow_mut()
+            .set_error("表格单元格内不能缩进；请用 Tab 在单元格间移动。");
+        refresh_ui_status(ui, shared);
+        ui.invoke_focus_editor();
+        return;
+    }
     let changed = shared.tabs.borrow_mut().indent_selection(outdent);
     if changed {
         after_edit(ui, shared);

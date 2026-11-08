@@ -159,13 +159,13 @@ fn push_blocks(blocks: &[Block], out: &mut String) {
             }
             Block::Table { header, rows, .. } => {
                 for cell in header {
-                    push_runs(cell, out);
+                    push_runs(&cell.runs, out);
                     out.push(' ');
                 }
                 out.push('\n');
                 for row in rows {
                     for cell in row {
-                        push_runs(cell, out);
+                        push_runs(&cell.runs, out);
                         out.push(' ');
                     }
                     out.push('\n');

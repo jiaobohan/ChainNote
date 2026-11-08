@@ -23,6 +23,8 @@ export global Icons {
     out property <string> close: "M18 6 6 18M6 6l12 12";
     out property <string> refresh: "M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6";
     out property <string> more: "M6 11.4v1.2M12 11.4v1.2M18 11.4v1.2";
+    out property <string> plus: "M12 5v14M5 12h14";
+    out property <string> minus: "M5 12h14";
     out property <string> format: "M4 7V4h16v3M9 20h6M12 4v16";
     out property <string> chevron-right: "m9 18 6-6-6-6";
     out property <string> chevron-down: "m6 9 6 6 6-6";
@@ -200,7 +202,23 @@ export component AppButton {
     }
 
     if root.tooltip != "" : Tooltip {
-        text: @markdown("\{root.tooltip}");
+        Rectangle {
+            width: tooltip-text.preferred-width + 20px;
+            height: 28px;
+            border-radius: 8px;
+            background: Theme.color.tooltip-background;
+
+            tooltip-text := Text {
+                x: 10px;
+                width: self.preferred-width;
+                height: parent.height;
+                text: root.tooltip;
+                color: Theme.color.tooltip-text;
+                font-size: Theme.font.small-size;
+                vertical-alignment: center;
+                wrap: TextWrap.no-wrap;
+            }
+        }
     }
 }
 
@@ -293,7 +311,74 @@ export component IconButton {
     }
 
     if root.tooltip != "" : Tooltip {
-        text: @markdown("\{root.tooltip}");
+        Rectangle {
+            width: tooltip-text.preferred-width + 20px;
+            height: 28px;
+            border-radius: 8px;
+            background: Theme.color.tooltip-background;
+
+            tooltip-text := Text {
+                x: 10px;
+                width: self.preferred-width;
+                height: parent.height;
+                text: root.tooltip;
+                color: Theme.color.tooltip-text;
+                font-size: Theme.font.small-size;
+                vertical-alignment: center;
+                wrap: TextWrap.no-wrap;
+            }
+        }
+    }
+}
+
+// A transparent edge control used by rendered tables. The icon only appears
+// while the strip itself is hovered, keeping the table chrome quiet otherwise.
+// Table edges use it for the two add-row/add-column buttons.
+export component HoverAction {
+    in property <string> tooltip: "";
+    in property <length> icon-size: 14px;
+
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.tooltip;
+
+    i-touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+
+    if i-touch.has-hover : AppIcon {
+        width: root.icon-size;
+        height: root.icon-size;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon-size: root.icon-size;
+        stroke-thickness: 1.5px;
+        commands: Icons.plus;
+        color: Theme.color.text-muted;
+    }
+
+    if root.tooltip != "" : Tooltip {
+        Rectangle {
+            width: tooltip-text.preferred-width + 20px;
+            height: 28px;
+            border-radius: 8px;
+            background: Theme.color.tooltip-background;
+
+            tooltip-text := Text {
+                x: 10px;
+                width: self.preferred-width;
+                height: parent.height;
+                text: root.tooltip;
+                color: Theme.color.tooltip-text;
+                font-size: Theme.font.small-size;
+                vertical-alignment: center;
+                wrap: TextWrap.no-wrap;
+            }
+        }
     }
 }
 

@@ -26,7 +26,7 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   标记弱化、选择/撤销/剪贴板/查找、只读占位与 Markdown 往返；项目所有者已完成
   真实微软拼音手工复核，证据见 `doc/evidence/M5.5/`。
 - **W1 WYSIWYG MVP（已完成）**：主应用已集成每页 `Wysiwyg`/`Source` 切换、
-  光标附近显示/其余隐藏标记、格式化/链接事务、表格/图片/HTML 只读占位、
+  光标附近显示/其余隐藏标记、格式化/链接事务、图片/HTML 只读占位、
   隐藏 IME 输入桥、查找/替换/撤销/剪贴板与 1 MB 性能路径；自动化门禁、Windows
   GUI 冒烟与项目所有者真实微软拼音复核均通过。证据见 `doc/evidence/W1/`。
 - **M7 导航与写作辅助（已完成并验收通过）**：大纲面板/跳转/当前章节、
@@ -51,6 +51,12 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
 - **W2 Wysiwyg 软换行（实现完成，待真实 IME 复核）**：按编辑区宽度软换行，
   光标/选区/IME/大纲仍按源字节定位；关闭自动换行恢复单行横向滚动；证据见
   `doc/evidence/W2/`。
+- **W3 Wysiwyg 表格渲染（实现完成，待验收）**：GFM 表格按表头/分隔行/表体渲染为
+  网格，保留列对齐、行内样式与宽表横向滚动；悬停右侧边缘 `+` 增列、悬停下方
+  空白行 `+` 增行，一次撤销事务并保留引用/列表前缀；单元格可在 Wysiwyg 内直接
+  输入/选择/IME 编辑，`|` 自动转义，Tab/Enter/箭头导航；Source 仍可编辑原始
+  Markdown。证据见
+  `doc/evidence/W3-table-rendering/`。
 - **M8.5 UI 打磨与鼠标光标（已完成）**：新增 `ui/theme.slint`/`ui/controls.slint`，
   统一颜色/字体/间距/控件高度与 hover/pressed/focus/disabled 状态；落实鼠标光标矩阵
   （I-beam、Pointer、Grab/Grabbing、ColResize、默认箭头），补充标签拖拽重排；
@@ -128,7 +134,10 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
   `S` 保存、`Shift+S` 另存为、`W` 关闭、`Q` 退出、
   `Shift+E` 切换 `Wysiwyg`/`Source`、`,` 打开设置
 - Wysiwyg 默认视图：光标附近显示 Markdown 标记，其余隐藏；Setext 标题的 `=`/`-` 下划线在标题行选中/光标所在时显示；
-  表格/图片/原始 HTML 只读占位，切到 Source 可编辑；front matter、引用式链接/
+  表格以浅灰网格渲染（表头/分隔行/表体、列对齐、行内样式），默认隐藏操作按钮；
+  悬停右侧边缘 `+` 增列、悬停下方空白行 `+` 增行（一次撤销事务，保留引用/列表前缀）；
+  单元格可在 Wysiwyg 内直接编辑（活动单元格显示原始标记，点击可见文字跳过标记），
+  支持光标/选区/IME/Tab/Enter/箭头与 `|` 转义；图片/原始 HTML 只读占位；front matter、引用式链接/
   脚注定义显示只读原文占位；任务复选框可点击切换；删除线绘制贯穿线，无斜体字形
   的 CJK 用色调辅助区分；引用按嵌套层级显示竖线/缩进（支持 1–3 个前导空格和
   列表项内引用），光标在正文时隐藏 `>`、光标到达前缀时用 `>` 替代竖线；
