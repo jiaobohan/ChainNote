@@ -59,7 +59,9 @@ Current implementation status:
   dirty tabs use a dot. Evidence:
   `doc/evidence/UI-obsidian-refresh/`.
 - **M10** folder sidebar is implemented and awaits Windows GUI acceptance:
-  **Folder**/`Primary+Shift+K` opens a local folder; the left pane lazily lists
+  the rail's **Open Folder** button (or `Primary+Shift+K`) opens a local folder,
+  while the separate **File Structure** button toggles the left pane and stays
+  disabled until a folder is open; the left pane lazily lists
   all visible files (not just Markdown/TXT) using the outline's row height,
   disclosure column, indentation and `+`/`−` markers. Clicking a file opens it as
   UTF-8 text or activates its tab; the active file is highlighted and its ancestor

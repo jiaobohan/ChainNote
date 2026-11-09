@@ -113,6 +113,11 @@ scope change).
 
 ### Changed
 
+- The activity rail now separates **Open Folder** from **File Structure**: the
+  former always opens the system folder picker, while the latter only toggles
+  the file sidebar and stays disabled until a folder is open. This removes the
+  previous combined button that opened a folder when none was open and toggled
+  the sidebar otherwise.
 - Wysiwyg table header cells now use the body text weight instead of a forced
   600 weight. Explicit Markdown bold inside a header cell stays bold; the header
   is still distinguished by the top border and the delimiter line. This keeps
@@ -156,6 +161,10 @@ scope change).
 
 ### Fixed
 
+- Native open/save dialogs now use the main window as their owner and a shared
+  gate allows only one dialog at a time. Previously, clicking **Open Folder**
+  again while the folder picker was open could stack another dialog behind the
+  main window, making the application look frozen.
 - Button and table-edge tooltips are now drawn by one window-level surface
   instead of Slint's cursor-anchored `Tooltip`: the activity-rail buttons open
   their tooltip to the right, toolbar/dialog buttons below, table add-column

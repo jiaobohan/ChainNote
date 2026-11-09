@@ -4,7 +4,9 @@
 //! wrapper means the UI bridge never depends on a specific dialog crate.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use rfd::FileDialog;
 use thiserror::Error;
 
@@ -17,9 +19,65 @@ pub enum DialogError {
     Failed(String),
 }
 
-/// Ask the user for a file to open. `None` means the dialog was cancelled.
-pub fn open_file() -> Result<Option<PathBuf>, DialogError> {
-    Ok(FileDialog::new()
+/// A native window that owns the dialog.
+///
+/// The blanket implementation accepts Slint's window handle (or any other
+/// `raw-window-handle` 0.6 provider) without making this module depend on Slint.
+pub trait DialogParent: HasWindowHandle + HasDisplayHandle {}
+
+impl<T: HasWindowHandle + HasDisplayHandle + ?Sized> DialogParent for T {}
+
+/// Only one native dialog may run at a time.
+///
+/// `rfd`'s synchronous dialogs run a nested event loop, so the application can
+/// dispatch another dialog request while the first one is still open. That
+/// used to stack dialogs behind the main window and look like a freeze.
+struct DialogGate(AtomicBool);
+
+impl DialogGate {
+    const fn new() -> Self {
+        Self(AtomicBool::new(false))
+    }
+
+    fn try_acquire(&self) -> Option<DialogGuard<'_>> {
+        self.0
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| DialogGuard { gate: self })
+    }
+}
+
+struct DialogGuard<'a> {
+    gate: &'a DialogGate,
+}
+
+impl Drop for DialogGuard<'_> {
+    fn drop(&mut self) {
+        self.gate.0.store(false, Ordering::Release);
+    }
+}
+
+static DIALOG_GATE: DialogGate = DialogGate::new();
+
+fn active_dialog() -> Option<DialogGuard<'static>> {
+    DIALOG_GATE.try_acquire()
+}
+
+fn dialog(parent: Option<&dyn DialogParent>) -> FileDialog {
+    let dialog = FileDialog::new();
+    match parent {
+        Some(parent) => dialog.set_parent(parent),
+        None => dialog,
+    }
+}
+
+/// Ask the user for a file to open. `None` means the dialog was cancelled or
+/// another native dialog is already active.
+pub fn open_file(parent: Option<&dyn DialogParent>) -> Result<Option<PathBuf>, DialogError> {
+    let Some(_active) = active_dialog() else {
+        return Ok(None);
+    };
+    Ok(dialog(parent)
         .set_title("Open Markdown file")
         .add_filter(
             "Markdown (*.md;*.markdown;*.mdown)",
@@ -31,14 +89,24 @@ pub fn open_file() -> Result<Option<PathBuf>, DialogError> {
 }
 
 /// Ask the user for a folder to open as the workspace sidebar root.
-/// `None` means the dialog was cancelled.
-pub fn open_folder() -> Result<Option<PathBuf>, DialogError> {
-    Ok(FileDialog::new().set_title("Open folder").pick_folder())
+/// `None` means the dialog was cancelled or another native dialog is active.
+pub fn open_folder(parent: Option<&dyn DialogParent>) -> Result<Option<PathBuf>, DialogError> {
+    let Some(_active) = active_dialog() else {
+        return Ok(None);
+    };
+    Ok(dialog(parent).set_title("Open folder").pick_folder())
 }
 
-/// Ask the user for a save path. `None` means the dialog was cancelled.
-pub fn save_file(default_name: &str) -> Result<Option<PathBuf>, DialogError> {
-    Ok(FileDialog::new()
+/// Ask the user for a save path. `None` means the dialog was cancelled or
+/// another native dialog is already active.
+pub fn save_file(
+    default_name: &str,
+    parent: Option<&dyn DialogParent>,
+) -> Result<Option<PathBuf>, DialogError> {
+    let Some(_active) = active_dialog() else {
+        return Ok(None);
+    };
+    Ok(dialog(parent)
         .set_title("Save Markdown file")
         .add_filter(
             "Markdown (*.md;*.markdown;*.mdown)",
@@ -48,4 +116,18 @@ pub fn save_file(default_name: &str) -> Result<Option<PathBuf>, DialogError> {
         .add_filter("All files (*.*)", &["*"])
         .set_file_name(default_name)
         .save_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DialogGate;
+
+    #[test]
+    fn only_one_native_dialog_can_be_active() {
+        let gate = DialogGate::new();
+        let first = gate.try_acquire().expect("first dialog should acquire");
+        assert!(gate.try_acquire().is_none());
+        drop(first);
+        assert!(gate.try_acquire().is_some());
+    }
 }

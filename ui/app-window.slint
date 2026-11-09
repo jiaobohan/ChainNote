@@ -1223,24 +1223,29 @@ export component AppWindow inherits Window {
                 IconButton {
                     x: (parent.width - Theme.metrics.icon-button-size) / 2;
                     y: 77px;
-                    icon: Icons.folder;
-                    checked: root.folder-visible && root.folder-sidebar-visible;
-                    tooltip: !root.folder-visible
-                        ? "打开文件夹 (Ctrl+Shift+K)"
-                        : (root.folder-sidebar-visible ? "隐藏文件侧边栏 (Ctrl+Shift+B)" : "显示文件侧边栏 (Ctrl+Shift+B)");
+                    icon: Icons.folder-open;
+                    tooltip: "打开文件夹 (Ctrl+Shift+K)";
                     tooltip-placement: TooltipPlacement.right;
-                    clicked => {
-                        if (root.folder-visible) {
-                            root.folder-sidebar-visible = !root.folder-sidebar-visible;
-                            root.focus-editor();
-                        } else {
-                            root.open-folder-requested();
-                        }
-                    }
+                    clicked => { root.open-folder-requested(); }
                 }
                 IconButton {
                     x: (parent.width - Theme.metrics.icon-button-size) / 2;
                     y: 117px;
+                    icon: Icons.file-tree;
+                    enabled: root.folder-visible;
+                    checked: root.folder-visible && root.folder-sidebar-visible;
+                    tooltip: !root.folder-visible
+                        ? "打开文件夹后可显示文件结构"
+                        : (root.folder-sidebar-visible ? "隐藏文件结构 (Ctrl+Shift+B)" : "显示文件结构 (Ctrl+Shift+B)");
+                    tooltip-placement: TooltipPlacement.right;
+                    clicked => {
+                        root.folder-sidebar-visible = !root.folder-sidebar-visible;
+                        root.focus-editor();
+                    }
+                }
+                IconButton {
+                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
+                    y: 153px;
                     icon: Icons.search;
                     checked: root.search-visible;
                     tooltip: root.search-visible ? "关闭查找" : "查找 (Ctrl+F)";
@@ -1255,7 +1260,7 @@ export component AppWindow inherits Window {
                 }
                 IconButton {
                     x: (parent.width - Theme.metrics.icon-button-size) / 2;
-                    y: 153px;
+                    y: 189px;
                     icon: Icons.outline;
                     checked: root.outline-visible;
                     tooltip: root.outline-visible ? "隐藏大纲" : "显示大纲";

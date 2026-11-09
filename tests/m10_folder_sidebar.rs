@@ -126,6 +126,11 @@ fn folder_sidebar_ui_hooks_stay_wired() {
         "folder-refresh-requested",
         "folder-close-requested",
         "folder-width",
+        "icon: Icons.folder-open;",
+        "tooltip: \"打开文件夹 (Ctrl+Shift+K)\";",
+        "icon: Icons.file-tree;",
+        "显示文件结构 (Ctrl+Shift+B)",
+        "打开文件夹后可显示文件结构",
     ] {
         assert!(
             WINDOW.contains(needle),

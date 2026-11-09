@@ -1873,15 +1873,18 @@ pub(crate) fn request_action(ui: &AppWindow, shared: &Shared, action: PendingAct
 fn perform_action(ui: &AppWindow, shared: &Shared, action: PendingAction) {
     match action {
         PendingAction::New => new_tab(ui, shared),
-        PendingAction::Open => match file_dialog::open_file() {
-            Ok(Some(path)) => open_path(ui, shared, &path),
-            Ok(None) => ui.invoke_focus_editor(),
-            Err(error) => {
-                shared.tabs.borrow_mut().set_error(error.to_string());
-                ui.invoke_focus_editor();
-                refresh_ui_status(ui, shared);
+        PendingAction::Open => {
+            let window_handle = ui.window().window_handle();
+            match file_dialog::open_file(Some(&window_handle)) {
+                Ok(Some(path)) => open_path(ui, shared, &path),
+                Ok(None) => ui.invoke_focus_editor(),
+                Err(error) => {
+                    shared.tabs.borrow_mut().set_error(error.to_string());
+                    ui.invoke_focus_editor();
+                    refresh_ui_status(ui, shared);
+                }
             }
-        },
+        }
         PendingAction::Close => {
             let id = shared.tabs.borrow().active_id();
             request_close_tab_id(ui, shared, id);
@@ -1954,7 +1957,8 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
 
 fn choose_save_path(ui: &AppWindow, shared: &Shared) -> Option<PathBuf> {
     let default_name = shared.tabs.borrow().save_default_name();
-    match file_dialog::save_file(&default_name) {
+    let window_handle = ui.window().window_handle();
+    match file_dialog::save_file(&default_name, Some(&window_handle)) {
         Ok(path) => path,
         Err(error) => {
             shared.tabs.borrow_mut().set_error(error.to_string());
@@ -2643,7 +2647,8 @@ fn choose_workspace_folder(ui: &AppWindow, shared: &Shared) {
     if shared.tabs.borrow().is_closing() {
         return;
     }
-    match file_dialog::open_folder() {
+    let window_handle = ui.window().window_handle();
+    match file_dialog::open_folder(Some(&window_handle)) {
         Ok(Some(path)) => open_workspace_folder(ui, shared, &path),
         Ok(None) => ui.invoke_focus_editor(),
         Err(error) => {
