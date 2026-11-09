@@ -156,6 +156,17 @@ scope change).
 
 ### Fixed
 
+- Button and table-edge tooltips are now drawn by one window-level surface
+  instead of Slint's cursor-anchored `Tooltip`: the activity-rail buttons open
+  their tooltip to the right, toolbar/dialog buttons below, table add-column
+  strips to the left
+  and add-row strips above the pointer. Tooltips therefore no longer sit under
+  the mouse cursor, and long text wraps and is clamped inside the window
+  instead of being clipped at the right/bottom edge. The shared
+  `AppButton`/`IconButton`/`HoverAction` components use the same 500 ms delay
+  and styling.
+- Tab cards no longer show a redundant title tooltip; the title is already
+  visible on the tab, and the old tooltip could be covered by the pointer.
 - Table add-row/add-column strips now clear their hover state as soon as the
   strip is clicked. Previously the old strip could remain visible over the
   rebuilt table until the pointer was moved back onto the new button and away

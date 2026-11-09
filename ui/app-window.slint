@@ -6,7 +6,7 @@
 // controller and file dialogs.
 
 import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
-import { AppButton, AppIcon, AppScrollBar, HoverAction, IconButton, Icons, MenuItem } from "controls.slint";
+import { AppButton, AppIcon, AppScrollBar, HoverAction, IconButton, Icons, MenuItem, TooltipAnchor, TooltipOverlay, TooltipPlacement } from "controls.slint";
 import { Theme } from "theme.slint";
 
 export { Theme } from "theme.slint";
@@ -599,10 +599,6 @@ export component AppWindow inherits Window {
                                             root.tab-drag-target = -1;
                                         }
                                     }
-                                }
-
-                                if !root.tab-dragging : Tooltip {
-                                    text: @markdown("\{tab.title}");
                                 }
 
                                 close-tab := TouchArea {
@@ -1213,6 +1209,7 @@ export component AppWindow inherits Window {
                     y: (Theme.metrics.panel-header-height - Theme.metrics.icon-button-size) / 2;
                     icon: Icons.new-file;
                     tooltip: "新建文档 (Ctrl+N)";
+                    tooltip-placement: TooltipPlacement.right;
                     clicked => { root.new-requested(); }
                 }
                 IconButton {
@@ -1220,6 +1217,7 @@ export component AppWindow inherits Window {
                     y: 41px;
                     icon: Icons.open-file;
                     tooltip: "打开文档 (Ctrl+O)";
+                    tooltip-placement: TooltipPlacement.right;
                     clicked => { root.open-requested(); }
                 }
                 IconButton {
@@ -1230,6 +1228,7 @@ export component AppWindow inherits Window {
                     tooltip: !root.folder-visible
                         ? "打开文件夹 (Ctrl+Shift+K)"
                         : (root.folder-sidebar-visible ? "隐藏文件侧边栏 (Ctrl+Shift+B)" : "显示文件侧边栏 (Ctrl+Shift+B)");
+                    tooltip-placement: TooltipPlacement.right;
                     clicked => {
                         if (root.folder-visible) {
                             root.folder-sidebar-visible = !root.folder-sidebar-visible;
@@ -1245,6 +1244,7 @@ export component AppWindow inherits Window {
                     icon: Icons.search;
                     checked: root.search-visible;
                     tooltip: root.search-visible ? "关闭查找" : "查找 (Ctrl+F)";
+                    tooltip-placement: TooltipPlacement.right;
                     clicked => {
                         if (root.search-visible) {
                             root.search-close-requested();
@@ -1259,6 +1259,7 @@ export component AppWindow inherits Window {
                     icon: Icons.outline;
                     checked: root.outline-visible;
                     tooltip: root.outline-visible ? "隐藏大纲" : "显示大纲";
+                    tooltip-placement: TooltipPlacement.right;
                     clicked => { root.outline-visible = !root.outline-visible; }
                 }
 
@@ -1267,6 +1268,7 @@ export component AppWindow inherits Window {
                     y: parent.height - 74px;
                     icon: Icons.refresh;
                     tooltip: "重新打开上次文件夹：" + root.folder-last-path;
+                    tooltip-placement: TooltipPlacement.right;
                     clicked => { root.reopen-folder-requested(); }
                 }
 
@@ -1275,6 +1277,7 @@ export component AppWindow inherits Window {
                     y: parent.height - 38px;
                     icon: Icons.settings;
                     tooltip: "设置 (Ctrl+,)";
+                    tooltip-placement: TooltipPlacement.right;
                     clicked => { root.settings-open-requested(); }
                 }
             }
@@ -2209,6 +2212,8 @@ export component AppWindow inherits Window {
                             height: parent.height;
                             show-icon: false;
                             tooltip: "在右侧新增列";
+                            tooltip-placement: TooltipPlacement.left;
+                            tooltip-anchor: TooltipAnchor.pointer;
                             changed has-hover => {
                                 if (self.has-hover) {
                                     root.table-column-hover-table = row.table-action-table;
@@ -2240,6 +2245,8 @@ export component AppWindow inherits Window {
                             width: max(1px, row.table-after-width);
                             height: 16px;
                             tooltip: "在下方新增行";
+                            tooltip-placement: TooltipPlacement.above;
+                            tooltip-anchor: TooltipAnchor.pointer;
                             changed has-hover => { root.table-row-hover = self.has-hover; }
                             clicked => {
                                 root.reset-table-add-hover();
@@ -2253,6 +2260,8 @@ export component AppWindow inherits Window {
                             width: max(1px, row.table-width);
                             height: 16px;
                             tooltip: "在下方新增行";
+                            tooltip-placement: TooltipPlacement.above;
+                            tooltip-anchor: TooltipAnchor.pointer;
                             changed has-hover => { root.table-row-hover = self.has-hover; }
                             clicked => {
                                 root.reset-table-add-hover();
@@ -3171,6 +3180,17 @@ export component AppWindow inherits Window {
                 border-color: Theme.color.focus-ring;
             }
         }
+    }
+
+    // One window-level tooltip surface. It stays above dialogs so buttons in
+    // the settings/unsaved/link dialogs still get tooltips, and it is clamped
+    // inside the window so long or edge-adjacent tooltips stay complete.
+    TooltipOverlay {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        z: 200;
     }
 
     // Bridge helpers.
