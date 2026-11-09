@@ -87,7 +87,9 @@ export struct RichRow {
     table-width: length,
     table-cells: [RichTableCell],
     table-action-center: bool,
+    table-action-table: int,
     table-action-y: length,
+    table-action-height: length,
     table-after: bool,
     table-after-indent: length,
     table-after-width: length,
@@ -206,6 +208,9 @@ export component AppWindow inherits Window {
     out property <bool> hidden-focused: hidden.has-focus;
     in-out property <bool> table-delete-row-enabled: false;
     in-out property <bool> table-delete-column-enabled: false;
+    private property <int> table-column-hover-table: -1;
+    private property <int> table-column-hover-segment: -1;
+    private property <bool> table-row-hover: false;
     in-out property <bool> link-edit-visible: false;
     in-out property <string> link-edit-text;
     in-out property <string> link-edit-url;
@@ -348,6 +353,15 @@ export component AppWindow inherits Window {
     callback row-double-clicked(int, length);
     callback table-add-row-requested(int);
     callback table-add-column-requested(int);
+
+    // A click starts a layout rebuild while the pointer is still over the old
+    // strip. Clear the hover state so the old strip cannot linger until the
+    // next mouse move.
+    function reset-table-add-hover() {
+        root.table-column-hover-table = -1;
+        root.table-column-hover-segment = -1;
+        root.table-row-hover = false;
+    }
     callback table-delete-row-at-cursor-requested();
     callback table-delete-column-at-cursor-requested();
     callback editor-key(string, bool, bool, bool) -> bool;
@@ -2146,34 +2160,104 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        // One add-column button, vertically centered on the
-                        // table's right edge. The bridge picks the middle
-                        // non-delimiter row and the y offset inside it.
-                        if row.table-action-center : HoverAction {
+                        // One add-column strip spans the table's full height.
+                        // Per-row hover targets make the whole edge interactive;
+                        // only the centered + is shown at the table midpoint.
+                        if row.table-action-center && root.table-column-hover-table == row.table-action-table : Rectangle {
                             x: row.indent + row.table-width;
                             y: row.table-action-y;
-                            width: 24px;
-                            height: 24px;
+                            width: 16px;
+                            height: row.table-action-height;
+                            background: Theme.color.editor-background;
+
+                            Rectangle {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width;
+                                height: Theme.border.width;
+                                background: Theme.color.border;
+                            }
+                            Rectangle {
+                                x: 0px;
+                                y: parent.height - Theme.border.width;
+                                width: parent.width;
+                                height: Theme.border.width;
+                                background: Theme.color.border;
+                            }
+                            Rectangle {
+                                x: parent.width - Theme.border.width;
+                                y: 0px;
+                                width: Theme.border.width;
+                                height: parent.height;
+                                background: Theme.color.border;
+                            }
+
+                            AppIcon {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                icon-size: 14px;
+                                stroke-thickness: 1.5px;
+                                commands: Icons.plus;
+                                color: Theme.color.text-subtle;
+                            }
+                        }
+
+                        if row.table : HoverAction {
+                            x: row.indent + row.table-width;
+                            y: 0px;
+                            width: 16px;
+                            height: parent.height;
+                            show-icon: false;
                             tooltip: "在右侧新增列";
-                            clicked => { root.table-add-column-requested(index); }
+                            changed has-hover => {
+                                if (self.has-hover) {
+                                    root.table-column-hover-table = row.table-action-table;
+                                    root.table-column-hover-segment = index;
+                                } else if (root.table-column-hover-segment == index) {
+                                    root.table-column-hover-table = -1;
+                                    root.table-column-hover-segment = -1;
+                                }
+                            }
+                            clicked => {
+                                root.reset-table-add-hover();
+                                root.table-add-column-requested(index);
+                            }
+                        }
+
+                        if row.table-after && root.table-row-hover : Rectangle {
+                            x: row.table-after-indent;
+                            y: 0px;
+                            width: max(1px, row.table-after-width);
+                            height: 16px;
+                            background: Theme.color.editor-background;
+                            border-width: Theme.border.width;
+                            border-color: Theme.color.border;
                         }
 
                         if row.table-after : HoverAction {
                             x: row.table-after-indent;
                             y: 0px;
                             width: max(1px, row.table-after-width);
-                            height: parent.height;
+                            height: 16px;
                             tooltip: "在下方新增行";
-                            clicked => { root.table-add-row-requested(index - 1); }
+                            changed has-hover => { root.table-row-hover = self.has-hover; }
+                            clicked => {
+                                root.reset-table-add-hover();
+                                root.table-add-row-requested(index - 1);
+                            }
                         }
 
                         if row.table-add-row : HoverAction {
                             x: row.indent;
-                            y: max(0px, parent.height - 18px);
+                            y: max(0px, parent.height - 16px);
                             width: max(1px, row.table-width);
-                            height: 18px;
+                            height: 16px;
                             tooltip: "在下方新增行";
-                            clicked => { root.table-add-row-requested(index); }
+                            changed has-hover => { root.table-row-hover = self.has-hover; }
+                            clicked => {
+                                root.reset-table-add-hover();
+                                root.table-add-row-requested(index);
+                            }
                         }
 
                     }

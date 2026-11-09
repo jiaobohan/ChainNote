@@ -7,6 +7,8 @@
   单元格 Wysiwyg 内联编辑（光标/选区/IME/Tab/Enter/行内格式/管道转义）；Source 仍可编辑原始 Markdown
 - 补充（2026-11-08）：增加整行/整列删除（`⋯` 菜单、快捷键、框选结构删除）与
   矩形框选清空/结构删除；表头行、分隔行和仅剩一列时受保护
+- 补充（2026-11-09）：新增行/列样式按参考图改为 16 px 操作条带与居中 `+`；
+  右侧条带纵向贯穿整表，下方条带水平铺满表格，两者默认隐藏、悬停显示
 
 ## 1. 自动化门禁
 
@@ -89,8 +91,8 @@
   token（浅/深色各 42 个颜色 token）。
 - `src/ui_bridge/wysiwyg.rs` 单元测试
   - `table_rows_expose_rendered_cells_without_raw_pipes`（含列表表格只给表头一个项目符号）
-  - `table_add_column_control_is_centered_on_one_row`（右侧只有一个垂直居中增列
-    按钮；表头-only 表格放在表头行）
+  - `table_add_column_action_spans_the_table`（新增列条带纵向贯穿整张表，锚定
+    最后一行表体；表头-only 表格锚定表头行）
   - `table_delete_actions_follow_the_caret_row_and_column_count`（菜单启用状态：
     表头只开列删除、表体开行/列删除、分隔行/非表格关闭、单列表格不开列删除）
   - `table_rectangle_selection_highlights_every_selected_cell`（矩形内所有格整格高亮，
@@ -107,9 +109,9 @@
 
 | 截图 | 内容 |
 | --- | --- |
-| [`table-render.png`](table-render.png) | `fixtures/markdown/tables.md`：浅灰网格、透明表头、30 px 行高、表头/对齐、行内代码、转义管道、emoji、宽表；默认不显示操作按钮 |
-| [`table-hover-column.png`](table-hover-column.png) | 悬停表格右侧中部：出现灰色 `+` 与深色圆角 tooltip “在右侧新增列”（只有一个垂直居中按钮） |
-| [`table-hover-row.png`](table-hover-row.png) | 悬停表格下方空白行：出现水平居中 `+`（tooltip “在下方新增行”，只有一个） |
+| [`table-render.png`](table-render.png) | `fixtures/markdown/tables.md`：浅灰网格、透明表头、30 px 行高、表头/对齐、行内代码、转义管道、emoji、宽表；默认不显示操作条带 |
+| [`table-hover-column.png`](table-hover-column.png) | 悬停表格右侧中部：出现 16 px 宽、纵向贯穿表格的新增列条带，`+` 位于表格垂直中点；tooltip “在右侧新增列” |
+| [`table-hover-row.png`](table-hover-row.png) | 悬停表格下方空白行：出现 16 px 高、水平铺满表格的新增行条带与居中 `+`；tooltip “在下方新增行” |
 | [`table-add-row.png`](table-add-row.png) | 点击下方 `+`，空表体行追加到表格末尾；`Ctrl+S` 保存后文件新增 `|  |  |  |  |` |
 | [`table-add-column.png`](table-add-column.png) | 点击表格右侧居中 `+`，末尾新增空列，分隔行同步新增 `---` |
 | [`table-delete-header-protected.png`](table-delete-header-protected.png) | 光标在表头行时按 `Ctrl+Shift+Backspace`（菜单/快捷键入口）：显示“表头行/分隔行不能删除”，文件不变；表头整行框选删除见 `table-header-promote.png` |
@@ -130,7 +132,8 @@
 表格边缘只保留右侧/下方各一个居中 `+`；删除行/列通过 `⋯` 菜单、
 `Ctrl+Shift+Backspace` / `Ctrl+Shift+Delete` 或框选结构删除完成。GUI 冒烟还验证了：
 
-- 表格右侧只有一个垂直居中 `+`，下方只有一个水平居中 `+`；表体行/表头不显示
+- 表格右侧悬停时出现一条纵向贯穿表格的 16 px 条带与垂直居中 `+`，下方悬停时
+  出现一条水平铺满表格的 16 px 条带与水平居中 `+`；表体行/表头不显示
   边缘 `−` 删除按钮；
 - `Ctrl+Shift+Backspace` / `Ctrl+Shift+Delete` 作用于光标所在行/列，保存结果与
   菜单删除一致；
@@ -152,10 +155,10 @@ GUI 冒烟结论：
   保存后为 `|  x|  |`（空单元格的表格 padding 被保留），表格重新解析为两列；
 - 表头不再强制 600 字重；表头内的 `**粗体**` 仍按 Markdown 语义加粗，表头与表体
   仍通过顶部边框/分隔行区分；
-- 默认不显示操作按钮；表格右侧只有一个垂直居中“在右侧新增列” `+`，表格下方
-  只有一个水平居中“在下方新增行” `+`，均使用深色圆角 tooltip；表体行/表头
-  不显示边缘 `−` 删除按钮；
-- 右侧/下方 `+` 均可点击；
+- 默认不显示操作条带；悬停时表格右侧出现 16 px 宽、纵向贯穿表格的新增列条带，
+  中央只有一个 `+`；表格下方出现 16 px 高、水平铺满表格的新增行条带，中央
+  只有一个 `+`；均使用深色圆角 tooltip；表体行/表头不显示边缘 `−` 删除按钮；
+- 右侧/下方 `+` 均可点击；点击后操作条带立即消失，不需要把鼠标移回旧按钮再移开；
 - 增行/增列/删除表体行/删除列/框选清空后状态栏变为“已修改”，`Ctrl+S` 保存的
   Markdown 可重新解析；
 - `Ctrl+Z` 一次可撤销增列（保存后文件与原始 `fixtures/markdown/tables.md` 完全一致）；
@@ -179,4 +182,6 @@ GUI 冒烟结论：
 - 任务列表项内的表格只显示项目符号，任务标记仍在 Source 编辑。
 - 查找命中会滚动到表格并激活对应单元格；框选矩形会整格高亮所有选中单元格。
 - 列宽拖动、合并单元格、对齐菜单不在 W3 范围；hover/菜单的表头行删除仍受保护，整表删除用框选全表或切到 Source。
+- 新增行/列条带的 tooltip 使用 Slint 内置 Tooltip；表格后方内容较近时可能
+  遮住一部分下方内容，不影响条带点击与增行/增列结果。
 - 宽表在自动换行开启时使用编辑区横向滚动；表格不参与软换行。

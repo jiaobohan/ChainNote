@@ -38,7 +38,7 @@ W1 WYSIWYG MVP 已完成并验收通过：每页 `Wysiwyg`/`Source` 切换、光
 性能路径；自动化、Windows GUI 冒烟与项目所有者真实微软拼音复核均通过。证据见
 [`evidence/W1/`](evidence/W1/README.md)。
 W3 Wysiwyg 表格渲染实现完成、待验收：GFM 表格按表头/分隔行/表体渲染为浅灰网格，
-透明表头、30 px 行高；悬停右侧 `+` 增列、悬停下方空白行 `+` 增行，一次撤销事务
+透明表头、30 px 行高；悬停右侧 16 px 条带中的 `+` 增列、悬停下方 16 px 条带中的 `+` 增行，一次撤销事务
 并保留引用/列表前缀；单元格可在 Wysiwyg 内直接编辑（光标/选区/IME/Tab/Enter/
 箭头、`|` 转义、行内格式/链接/撤销/保存），Source 仍可编辑原始 Markdown。证据见
 [`evidence/W3-table-rendering/`](evidence/W3-table-rendering/README.md)。

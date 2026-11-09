@@ -19,7 +19,7 @@
 | M5.5 | [WYSIWYG 架构与可行性](milestones/M5.5-wysiwyg-feasibility.md) | 自定义富文本架构 + Windows 编辑原型；验证 IME/选择/撤销/往返 | M5 | v0.2 决策门 | 已完成 |
 | W1 | [WYSIWYG MVP](milestones/W1-wysiwyg-mvp.md) | 自定义富文本编辑、每页 Wysiwyg/Source 切换、Markdown 往返 | M5.5 | v0.2 | 已完成 |
 | W2 | [Wysiwyg 软换行](milestones/W2-wysiwyg-word-wrap.md) | 按视口宽度软换行；光标/选区/IME/大纲仍字节精确；可关闭回单行横向滚动 | W1, M9 设置/宽度 | v1.0 | 待验收 |
-| W3 | [Wysiwyg 表格渲染](milestones/W3-table-rendering.md) | GFM 浅灰网格；单元格内联编辑/光标/选区/IME；表格右侧/下方各一个居中 `+`；删除通过菜单/快捷键/框选；框选清空/整行或整列结构删除/表头提升/整表删除/Ctrl+A 整表选择 | W1, W2 | v1.0 | 待验收 |
+| W3 | [Wysiwyg 表格渲染](milestones/W3-table-rendering.md) | GFM 浅灰网格；单元格内联编辑/光标/选区/IME；表格右侧/下方各一条 16 px 操作条带与居中 `+`；删除通过菜单/快捷键/框选；框选清空/整行或整列结构删除/表头提升/整表删除/Ctrl+A 整表选择 | W1, W2 | v1.0 | 待验收 |
 | M6 | [Markdown 源码语法高亮](milestones/M6-syntax-highlighting.md) | 增量高亮（已取消，保留 G5 记录） | M2, M3, M5 | 已取消 | 已取消 |
 | M7 | [导航与写作辅助](milestones/M7-navigation-formatting.md) | 大纲跳转、格式化快捷键、字数统计（按 WYSIWYG 模型） | W1 | v0.2 | 已完成 |
 | M8 | [多标签与会话恢复](milestones/M8-tabs-session.md) | 多标签、最近文件、会话/崩溃恢复 | M4, M7 | v1.0 | 已完成 |
@@ -197,7 +197,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 - 2026-11-08：**新增 W3 Wysiwyg 表格渲染（实现完成，待验收）**。GFM 表格按
   表头/分隔行/表体渲染为浅灰网格，透明表头、30 px 行高，保留列对齐与行内样式；
-  表格右侧垂直居中 `+` 增列、下方水平居中 `+` 增行，边缘不显示 `−` 删除按钮，通过一次控制器事务完成，保留引用/列表前缀与
+  表格右侧 16 px 条带居中 `+` 增列、下方 16 px 条带居中 `+` 增行，边缘不显示 `−` 删除按钮，通过一次控制器事务完成，保留引用/列表前缀与
   Markdown 字节；单元格可直接在 Wysiwyg 内编辑（活动格显示原始标记、点击可见文字
   跳过标记、Tab/Enter/箭头导航、`|` 转义、行内格式/链接/查找替换/撤销/保存），
   跨格选区支持复制；部分框选 `Delete` 清空内容，整行/整列框选删除结构，表头整行提升下一表体行，整表框选或表格内 `Ctrl+A` 选中整表后删除整表；宽表在自动换行下仍可横向滚动。

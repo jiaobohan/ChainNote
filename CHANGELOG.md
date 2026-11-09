@@ -12,11 +12,12 @@ scope change).
 - Wysiwyg GFM table rendering (W3): tables now render as a light grid with a
   transparent header, 30 px rows, a thin delimiter line, per-column
   left/center/right alignment, and inline bold/italic/strikethrough/code/link
-  styling. The table chrome stays quiet until hovered: the table's right edge
-  shows a single vertically centered **+** for adding a column (tooltip
-  “在右侧新增列”), and the table's bottom shows a single horizontally centered
-  **+** for adding a row (tooltip “在下方新增行”). Edge **−** delete buttons are
-  removed; row/column deletion is available from the `⋯` menu, the
+  styling. The table chrome stays quiet until hovered: a 16 px strip appears
+  along the table's right edge, spanning the full table height with a vertically
+  centered **+** for adding a column (tooltip “在右侧新增列”); a 16 px strip
+  appears below the table with a horizontally centered **+** for adding a row
+  (tooltip “在下方新增行”). Edge **−** delete buttons are removed; row/column
+  deletion is available from the `⋯` menu, the
   `Ctrl+Shift+Backspace` / `Ctrl+Shift+Delete` shortcuts, or a full-row/full-column
   box selection. The header row, delimiter row and last remaining column are
   protected. The add controls use a shared `HoverAction` edge component and dark
@@ -155,6 +156,10 @@ scope change).
 
 ### Fixed
 
+- Table add-row/add-column strips now clear their hover state as soon as the
+  strip is clicked. Previously the old strip could remain visible over the
+  rebuilt table until the pointer was moved back onto the new button and away
+  again, because Slint had not emitted another hover-exit event.
 - A line that only starts with `|` no longer becomes a read-only table
   placeholder. Wysiwyg now treats incomplete pipes (for example the first `|`
   typed into a blank line, or a lone pipe after a table) as ordinary editable

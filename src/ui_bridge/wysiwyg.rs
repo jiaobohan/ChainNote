@@ -2726,26 +2726,33 @@ fn build_row(
         strike_segments_for_line(row, line_index, &visible_markers)
     };
     let table_cells = table_cells_for_row(row, index, selection, caret_row, caret_local);
-    // One add-column control, vertically centered on the table's right edge.
-    // Pick the middle non-delimiter row: header-only tables use the header,
-    // otherwise the middle body row (or the first of the two middle rows).
-    let (table_action_center, table_action_y) = table.map_or((false, 0.0), |info| {
-        let grid_rows = &info.grid.rows;
-        if grid_rows.is_empty() {
-            return (false, 0.0);
-        }
-        let center_grid_row = if grid_rows.len() <= 2 {
-            0
-        } else {
-            (grid_rows.len() - 1) / 2 + 1
-        };
-        let first_index = layout.row_for_offset(grid_rows[0].range.start);
-        let center_index = first_index + center_grid_row;
-        if index != center_index {
-            return (false, 0.0);
-        }
-        (true, ((row.line_height - 24.0) * 0.5).max(0.0))
-    });
+    // One add-column action spans the whole table. Anchor it to the last
+    // non-delimiter row so it paints after the other table rows; negative y
+    // reaches the table top and the + icon sits at the true table midpoint.
+    let (table_action_table, table_action_center, table_action_y, table_action_height) = table
+        .map_or((-1, false, 0.0, 0.0), |info| {
+            let table_id = info.grid.range.start as i32;
+            let mut total_height = 0.0f32;
+            let mut anchor = None;
+            for grid_row in &info.grid.rows {
+                let row_index = layout.row_for_offset(grid_row.range.start);
+                let height = layout
+                    .rows
+                    .get(row_index)
+                    .map_or(0.0, |layout_row| layout_row.line_height);
+                if grid_row.kind != markdown::TableRowKind::Delimiter {
+                    anchor = Some((row_index, total_height));
+                }
+                total_height += height;
+            }
+            let Some((anchor_index, anchor_top)) = anchor else {
+                return (table_id, false, 0.0, total_height);
+            };
+            if index != anchor_index {
+                return (table_id, false, 0.0, total_height);
+            }
+            (table_id, true, -anchor_top, total_height)
+        });
     RichRow {
         text: row.text.as_str().into(),
         spans: ModelRc::new(VecModel::from(spans)),
@@ -2779,7 +2786,9 @@ fn build_row(
         table_width: table.map_or(0.0, |info| info.total_width),
         table_cells: ModelRc::new(VecModel::from(table_cells)),
         table_action_center,
+        table_action_table,
         table_action_y,
+        table_action_height,
         table_after: row.table_after.is_some(),
         table_after_indent: row.table_after.map_or(0.0, |info| info.indent),
         table_after_width: row.table_after.map_or(0.0, |info| info.width),
@@ -3459,7 +3468,7 @@ mod tests {
     }
 
     #[test]
-    fn table_add_column_control_is_centered_on_one_row() {
+    fn table_add_column_action_spans_the_table() {
         let source = "| a | b |
 | - | - |
 | 1 | 2 |
@@ -3469,16 +3478,24 @@ mod tests {
         let centers: Vec<bool> = (0..4)
             .map(|index| build_row(&layout, index, 0, &(0..0), 0, 0).table_action_center)
             .collect();
-        assert_eq!(centers, vec![false, false, true, false]);
-        let center = build_row(&layout, 2, 0, &(0..0), 0, 0);
-        assert!(center.table_action_y > 0.0);
+        assert_eq!(centers, vec![false, false, false, true]);
+        let anchor = build_row(&layout, 3, 0, &(0..0), 0, 0);
+        assert!(anchor.table_action_y < 0.0);
+        assert!((anchor.table_action_height - 91.0).abs() < 0.01);
+        let header_row = build_row(&layout, 0, 0, &(0..0), 0, 0);
+        assert_eq!(header_row.table_action_table, anchor.table_action_table);
+        assert!((header_row.table_action_height - 91.0).abs() < 0.01);
+        assert!(!header_row.table_action_center);
 
-        // A header-only table has no body row, so the header hosts the control.
+        // A header-only table anchors the action on the header row.
         let header_only = "| a | b |
 | - | - |
 ";
         let header_layout = WysiwygLayout::build(header_only, &markdown::parse(header_only));
-        assert!(build_row(&header_layout, 0, 0, &(0..0), 0, 0).table_action_center);
+        let header = build_row(&header_layout, 0, 0, &(0..0), 0, 0);
+        assert!(header.table_action_center);
+        assert!((header.table_action_y - 0.0).abs() < 0.01);
+        assert!((header.table_action_height - 31.0).abs() < 0.01);
         assert!(!build_row(&header_layout, 1, 0, &(0..0), 0, 0).table_action_center);
     }
 

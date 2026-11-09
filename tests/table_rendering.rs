@@ -236,7 +236,18 @@ fn table_actions_are_wired_in_the_ui() {
     assert!(ui.contains("root.table-add-column-requested(index);"));
     assert!(ui.contains("for cell[index] in row.table-cells"));
     assert!(ui.contains("table-action-center"));
+    assert!(ui.contains("table-action-table"));
     assert!(ui.contains("table-action-y"));
+    assert!(ui.contains("table-action-height"));
+    assert!(ui.contains("table-column-hover"));
+    assert!(ui.contains("table-row-hover"));
+    assert!(ui.contains("show-icon: false"));
+    assert!(ui.contains("function reset-table-add-hover()"));
+    assert_eq!(
+        ui.matches("root.reset-table-add-hover();").count(),
+        3,
+        "all table add controls clear stale hover state before the rebuild"
+    );
     assert!(ui.contains("HoverAction"));
     assert!(ui.contains("在右侧新增列"));
     assert!(ui.contains("在下方新增行"));

@@ -337,8 +337,11 @@ export component IconButton {
 export component HoverAction {
     in property <string> tooltip: "";
     in property <length> icon-size: 14px;
+    in property <bool> show-icon: true;
 
     callback clicked();
+
+    out property <bool> has-hover: i-touch.has-hover;
 
     accessible-role: button;
     accessible-label: root.tooltip;
@@ -350,7 +353,7 @@ export component HoverAction {
         clicked => { root.clicked(); }
     }
 
-    if i-touch.has-hover : AppIcon {
+    if i-touch.has-hover && root.show-icon : AppIcon {
         width: root.icon-size;
         height: root.icon-size;
         x: (parent.width - self.width) / 2;
@@ -358,7 +361,7 @@ export component HoverAction {
         icon-size: root.icon-size;
         stroke-thickness: 1.5px;
         commands: Icons.plus;
-        color: Theme.color.text-muted;
+        color: Theme.color.text-subtle;
     }
 
     if root.tooltip != "" : Tooltip {
@@ -380,6 +383,7 @@ export component HoverAction {
             }
         }
     }
+
 }
 
 // A single line in an overflow/context menu. Keeping this as a shared control
