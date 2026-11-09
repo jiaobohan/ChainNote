@@ -1552,11 +1552,15 @@ impl WysiwygLayout {
                 // characters or rewriting the block.
                 RowKind::RawHtml
             } else if text.trim().is_empty()
-                && !matches!(
+                && !(matches!(
                     context.kind,
                     RowKind::CodeBlock | RowKind::Table | RowKind::RawHtml | RowKind::Image
-                )
+                ) && context.range.contains(&start))
             {
+                // A literal block's parser range stops before the newline that
+                // ends it, so the first blank line after the block falls back
+                // to `previous`. Only blank lines actually inside the literal
+                // range keep that kind; otherwise they are ordinary blanks.
                 RowKind::Blank
             } else if matches!(context.kind, RowKind::BlockQuote | RowKind::List) {
                 // A quote/list child block starts after the prefix, so it may
@@ -7718,6 +7722,25 @@ Sub
         assert!(covered(source.find("| - |").unwrap()));
         assert!(!covered(source.find("text").unwrap()));
         assert!(covered(source.find("![x]").unwrap()));
+    }
+
+    #[test]
+    fn blank_lines_after_a_code_block_are_blank() {
+        let source = "```rust\nfn main() {}\n```\n\n\n文本\n";
+        let layout = layout(source);
+        assert_eq!(layout.rows[0].kind, RowKind::CodeBlock);
+        assert_eq!(layout.rows[2].kind, RowKind::CodeBlock);
+        assert_eq!(layout.rows[3].kind, RowKind::Blank);
+        assert_eq!(layout.rows[4].kind, RowKind::Blank);
+        assert_eq!(layout.rows[5].kind, RowKind::Paragraph);
+    }
+
+    #[test]
+    fn blank_lines_inside_a_code_block_stay_code() {
+        let source = "```\na\n\nb\n```\n";
+        let layout = layout(source);
+        assert_eq!(layout.rows[2].kind, RowKind::CodeBlock);
+        assert!(layout.rows[2].text.is_empty());
     }
 
     #[test]
