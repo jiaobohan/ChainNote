@@ -337,6 +337,11 @@ CJK 真正倾斜（合成 skew）列为 `doc/roadmap.md` P6 候选任务，未�
 
 ## 15. 2026-11-08 引用标记/竖线/空引用回车修复
 
+> **2026-11-09 更新**：按参考 `o1/o2`，光标所在行（包括引用正文光标）
+> 始终在纯文本列显示真实 `>` 前缀，后续文本按 Source 缩进，竖线隐藏；
+> 非活动行保持富文本缩进与竖线。以下 2026-11-08 记录保留为历史，
+> 最新行为见第 19 节。
+
 复现：
 
 1. 光标放入 `> > nested` 或更深的引用行后，整条 `>` 前缀显示并把正文向右
@@ -358,7 +363,7 @@ CJK 真正倾斜（合成 skew）列为 `doc/roadmap.md` P6 候选任务，未�
 自动化覆盖：
 
 - `tests/wysiwyg_editing.rs::block_quotes_keep_depth_and_render_nested_blocks`
-  （正文光标隐藏前缀且不位移、前缀光标显示标记、1/2/3 层竖线数量）；
+  （前缀在正文光标也可见、非活动行 1/2/3 层竖线数量、前缀可见时竖线为空）；
 - `tests/wysiwyg_editing.rs::core_quote_continuation_preserves_nested_prefixes_and_skips_empty_quotes`
   （第一次回车续写 `> `，第二次回车退出引用；嵌套空引用退出）；
 - `ui_bridge::wysiwyg::tests::quote_bars_follow_depth_and_hide_when_the_prefix_is_visible`
@@ -420,7 +425,9 @@ GUI 证据（Windows 11 x64，release，隔离 `APPDATA`）：
   源前缀恢复 `BlockQuote` kind，4 空格缩进仍按代码块处理。
 - `- > quote` / `1. > quote` 此前不显示引用竖线/缩进，Enter 只续写列表。
   现在行保留列表项目符号，同时生成引用层级：`quote_depth=1`、`list_depth=1`、
-  `content_x=50`；Enter 续写 `- > ` / `1. > `，空引用行按一次 Enter 只移除内层
+  `content_x=PADDING_X+QUOTE_INDENT+LIST_INDENT`（2026-11-09 起设计值
+  18+16+30=64）；Enter 续写 `- > ` / `1. > `，
+  空引用行按一次 Enter 只移除内层
   `> `（`- > ` → `- `），再按一次退出列表。
 - 有序列表结构扫描现在会把 CommonMark lazy continuation 段落当作列表项内容
   继续寻找同级项，但遇到空行后的独立段落仍停止，避免合并两个列表。
@@ -477,3 +484,81 @@ release，隔离 `APPDATA`）显示 `  > indented quote`、`- > quote in list`�
 针对性测试输出见 [`code-block-search-nested.txt`](code-block-search-nested.txt)。
 本轮未新增 GUI 截图；代码块行类型由现有 Wysiwyg 布局提供，查找替换/续行由
 控制器与核心测试覆盖。
+
+## 19. 2026-11-09 块级左缘 + 活动行 inline 前缀（参考 o1/o2/o3）
+
+参考图 `o1.png`、`o2.png`、`o3.png` 均为正常状态：
+
+- `o1`：光标不在 H1 行，`#` 隐藏，H1 文本与正文/其它标题同在左缘 X。
+- `o2`：光标在 H1 行，该行在 X 显示真实 `# `，标题文本右移到
+  X + 前缀宽度；只有这一行偏移，文档其它标题/正文仍在 X；光标可进入前缀。
+- 静态块左缘（o1/o3）：正文/标题文本、代码卡背景、引用竖线/底色同在 X；
+  代码正文、引用正文约 X+16；列表符号约 X+11、列表正文约 X+30。
+
+实现：
+
+- 去掉 marker gutter / `lead-shift`。`content_x = PADDING_X +
+  quote*QUOTE_INDENT + list*LIST_INDENT + code*CODE_INDENT`。
+  `visible_markers_for_caret` 对光标行的**块级前缀**（标题/列表/引用/
+  代码围栏/分隔线）始终返回，并在 `ui_spans_for_range` 中 inline 渲染；
+  任务列表例外：复选框保留，真实 `- [ ] ` 仍只在光标到达前缀时显示。
+  行内样式标记（加粗/链接/行内代码）也只在光标附近显示。
+- 新增 `Row::visible_text_start(visible, line)`：非活动行使用富文本
+  `content_x`；活动**标题/列表/引用**的整行使用纯文本列 `PADDING_X`
+  （前缀只画在第 0 条可视行，软换行续行也回到纯文本列）。因此显示
+  前缀时，前缀从纯文本列开始，后续文本按原始 Markdown 前缀单元格推进，
+  与 Source 模式一致；前缀隐藏后整行回到富文本缩进。代码围栏/分隔线
+  保持代码卡/规则的内容缩进；任务前缀仅在光标到达标记时使用纯文本列；
+  非活动行的续行保持富文本缩进。
+- `QUOTE_INDENT=16`、`LIST_INDENT=30`、`CODE_INDENT=16`；新增
+  `WysiwygLayout::block_left()`（`PADDING_X * font_scale`）作为可视写作栏
+  左缘。UI 的 `ListView` 恢复居中 860 px（不再向左加宽）；行背景、代码卡、
+  引用底色/竖线、只读条从 `editor-block-left` 开始。
+- 引用竖线从 `block_left` 起逐层内缩；代码正文在卡内 +`CODE_INDENT`；
+  列表 `bullet-offset` / 任务复选框随字体缩放；表格头线从表格左缘开始。
+- 前缀可见时保留原有互斥规则：引用隐藏竖线，普通列表隐藏圆点；
+  任务列表保留复选框（真实 `- [ ] ` 只在光标到达前缀时显示）；代码围栏
+  是整行标记，显示时不推动其它行；换行点仍按原始列宽计算（W2-AC4）。
+
+验收（隔离 `APPDATA`，Windows 11 x64，debug/release，1216×839）：
+
+- 自动化：
+  `core::wysiwyg::tests::reference_block_left_edges_share_one_text_column`
+  （X / 代码卡 / 引用竖线 / 列表 / 代码常量）、
+  `active_block_prefix_is_inline_and_shifts_only_the_active_line`
+  （前缀在纯文本列、后续文本按源前缀推进、隐藏时回富文本 `content_x`、
+  命中）、
+  `ui_bridge::wysiwyg::tests::caret_row_inline_prefix_spans_follow_the_active_line`
+  （活动行 inline span、`prefix-start`、列表圆点/前缀互斥、bullet offset）、
+  `tests/wysiwyg_editing.rs::block_quotes_keep_depth_and_render_nested_blocks`
+  与 `quotes_inside_list_items_render_and_continue`。
+- GUI 像素扫描（X 为正文/标题文本左缘，约 219）：
+  - [`active-heading-inline.png`](active-heading-inline.png)：光标在 H1
+    正文内（o2 状态），`#` 从 x≈219 开始，H1 文本右移到 x≈251；
+    H2/H3 仍在 x≈219。
+  - [`inactive-left-edges.png`](inactive-left-edges.png)：光标在空行
+    （所有块非活动，o1 状态），H1 文本回到 x≈219；代码卡/引用竖线
+    左缘 x≈219，代码/引用正文 x≈235，列表符号 x≈230、正文 x≈249。
+  - [`active-h6-inline.png`](active-h6-inline.png)：光标在 H6 正文内，
+    `######` 从 x≈219 inline 显示，文本右移到 x≈277；其它标题仍在
+    x≈219。
+  - [`active-quote-inline.png`](active-quote-inline.png)：光标在引用正文内
+    （不必到达前缀），`>` 从纯文本列 x≈219 开始，正文 x≈235（与 Source
+    模式一致）；非活动时竖线 x≈219、正文 x≈235。显示前缀不改变正文缩进。
+  - [`active-list-inline.png`](active-list-inline.png)：光标在列表正文内
+    （不必到达前缀），`- ` 从纯文本列 x≈219 开始，正文 x≈235（与 Source
+    模式一致）；非活动时圆点 x≈230、正文 x≈249。活动行回到纯文本缩进。
+  - [`active-code-fence.png`](active-code-fence.png)：代码围栏光标行，
+    代码卡左缘 x≈219，围栏/代码正文从 x≈235 开始；围栏显示不推动
+    其它代码行。
+  - [`left-edges-release.png`](left-edges-release.png)（release，1216×839）
+    与 [`left-edges-800.png`](left-edges-800.png)（release，800×600）：
+    静态左缘和活动行纯文本缩进关系与 debug 一致；16 px 字号按 `font_scale`
+    缩放（见第 19 节说明与 `block_left`/`bullet-offset`）。
+
+已知边界：活动标题/列表/引用行按纯文本列 `PADDING_X` 起始，后续文本按
+原始 Markdown 前缀推进，软换行续行也使用纯文本列；非活动行使用富文本
+缩进（列表/引用正文比 Source 更靠右），因此活动行显示前缀时可能与富文本
+缩进不同——这正是“显示时与纯文本一致”的目标。代码围栏/规则保留各自
+内容缩进；非活动行续行保持富文本缩进；极深嵌套时前缀可能超过写作栏
+左缘，但不会影响其它行。

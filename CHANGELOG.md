@@ -161,6 +161,26 @@ scope change).
 
 ### Fixed
 
+- Block left edges now follow the reference layout: body/heading text, code
+  block backgrounds, quote bars/tints and read-only stripes start on the
+  writing column's text edge (`PADDING_X`); table header lines start on their
+  table's left edge. Code text keeps a 16 px card inset (`CODE_INDENT`), quote
+  text steps in by 16 px (`QUOTE_INDENT`), and list bullets/text use a 30 px
+  list indent, matching the reference's X / X / X+~16 / X+~13 / X+~30
+  relationship.
+- Markdown block prefixes now follow the reference's live-preview behavior.
+  Inactive rows hide heading/list/quote markers and use the rich-text indent;
+  the row holding the caret renders the literal `#…`, `- `/`1. ` or `> `
+  prefix inline on the plain-text column (`PADDING_X`), and the following text
+  uses the original source cells, matching Source-mode indentation. Heading
+  text shifts right; list/quote text returns to the source indent (possibly
+  left of the rich inactive indent). Only the active row changes; its wrapped
+  continuation lines also use the plain-text column, while non-active rows
+  and the wrap points stay unchanged. Quote bars and list
+  bullets/checkboxes hide while their literal prefix is visible; code fences,
+  rules and read-only placeholders keep their literal source in the flow.
+  Added core layout, UI bridge and round-trip tests for the inline prefix,
+  block left edges, nested quotes and list markers.
 - Native open/save dialogs now use the main window as their owner and a shared
   gate allows only one dialog at a time. Previously, clicking **Open Folder**
   again while the folder picker was open could stack another dialog behind the

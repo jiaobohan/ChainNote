@@ -67,7 +67,14 @@ export struct RichRow {
     level: int,
     font-size: length,
     height: length,
+    // Rich-text indent (bullets, tables, block backgrounds).
     indent: length,
+    // Start of the painted text flow. Inactive rows use `indent`; the first
+    // visual line of an active heading/list/quote starts on the plain-text
+    // column so the revealed prefix and following text match Source mode.
+    prefix-start: length,
+    // Scaled list indent: left offset of the bullet box from the item text.
+    bullet-offset: length,
     quote: int,
     quote-bars: [length],
     readonly: bool,
@@ -191,6 +198,10 @@ export component AppWindow inherits Window {
     in-out property <bool> more-visible: false;
     in-out property <[RichRow]> wysiwyg-rows;
     in-out property <length> wysiwyg-content-width: 800px;
+    // Left edge of the visual writing column (body/heading text edge). Block
+    // backgrounds start here so code cards, quotes and tables share the text
+    // left edge; editing markers remain inline in the text flow.
+    in-out property <length> editor-block-left: 0px;
     in-out property <int> caret-row: 0;
     in-out property <length> caret-x: 0px;
     in-out property <length> caret-height: 18px;
@@ -1747,6 +1758,8 @@ export component AppWindow inherits Window {
                 editor-view := ListView {
                     // A centered, readable writing column (Obsidian's measure)
                     // while the outer pane keeps the full-height background.
+                    // Block backgrounds start on the body text edge; the
+                    // writing column itself remains centered in the pane.
                     x: (parent.width - self.width) / 2;
                     y: 0;
                     width: max(1px, min(parent.width - 48px, 860px));
@@ -1759,7 +1772,17 @@ export component AppWindow inherits Window {
                     for row[index] in root.wysiwyg-rows : Rectangle {
                         width: max(editor-view.visible-width, root.wysiwyg-content-width);
                         height: row.height;
-                        background: row.table ? Theme.color.editor-background : (row.readonly ? Theme.color.readonly-background : (row.code-block ? Theme.color.code-background : (row.quote > 0 ? Theme.color.surface-alt : transparent)));
+
+                        // The writing-column background starts on the body
+                        // text edge so code/quote cards line up with headings;
+                        // editing markers stay inline in the text flow.
+                        Rectangle {
+                            x: root.editor-block-left;
+                            y: 0px;
+                            width: max(0px, parent.width - root.editor-block-left);
+                            height: parent.height;
+                            background: row.table ? Theme.color.editor-background : (row.readonly ? Theme.color.readonly-background : (row.code-block ? Theme.color.code-background : (row.quote > 0 ? Theme.color.surface-alt : transparent)));
+                        }
 
                         if row.sel-visible
                             && hidden.preedit-text == ""
@@ -1780,7 +1803,7 @@ export component AppWindow inherits Window {
                         }
 
                         if row.readonly && !row.table : Rectangle {
-                            x: 0px;
+                            x: root.editor-block-left;
                             y: 0px;
                             width: 3px;
                             height: parent.height;
@@ -1795,9 +1818,9 @@ export component AppWindow inherits Window {
                             background: transparent;
 
                             if row.table-header : Rectangle {
-                                x: 0px;
+                                x: row.indent;
                                 y: 0px;
-                                width: parent.width;
+                                width: max(1px, row.table-width);
                                 height: Theme.border.width;
                                 background: Theme.color.border;
                             }
@@ -1950,7 +1973,7 @@ export component AppWindow inherits Window {
                         }
 
                         if row.bullet != "" : Text {
-                            x: max(2px, row.indent - 18px);
+                            x: max(2px, row.indent - row.bullet-offset);
                             width: 16px;
                             y: 0px;
                             height: parent.height;
@@ -1962,7 +1985,7 @@ export component AppWindow inherits Window {
                         }
 
                         if row.show-task : Rectangle {
-                            x: max(2px, row.indent - 16px);
+                            x: max(2px, row.indent - row.bullet-offset + 2px);
                             y: (parent.height - 12px) / 2;
                             width: 12px;
                             height: 12px;
@@ -1999,9 +2022,9 @@ export component AppWindow inherits Window {
                         if index == root.caret-row
                             && !row.table
                             && (hidden.preedit-text != "" || root.preedit-preview != "") : HorizontalLayout {
-                            x: row.indent;
+                            x: row.prefix-start;
                             y: row.font-size * 0.15;
-                            width: parent.width - row.indent;
+                            width: parent.width - row.prefix-start;
                             height: parent.height;
                             spacing: 0px;
                             alignment: start;
@@ -2061,9 +2084,9 @@ export component AppWindow inherits Window {
                             && !row.table
                             && hidden.preedit-text == ""
                             && root.preedit-preview == "" : HorizontalLayout {
-                            x: row.indent;
+                            x: row.prefix-start;
                             y: row.font-size * 0.15;
-                            width: parent.width - row.indent;
+                            width: parent.width - row.prefix-start;
                             height: parent.height;
                             spacing: 0px;
                             alignment: start;
@@ -2084,9 +2107,9 @@ export component AppWindow inherits Window {
                         }
 
                         if index != root.caret-row && row.kind != "rule" && !row.table : HorizontalLayout {
-                            x: row.indent;
+                            x: row.prefix-start;
                             y: row.font-size * 0.15;
-                            width: parent.width - row.indent;
+                            width: parent.width - row.prefix-start;
                             height: parent.height;
                             spacing: 0px;
                             alignment: start;

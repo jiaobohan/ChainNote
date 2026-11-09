@@ -319,6 +319,9 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool) {
     let layout = Rc::new(WysiwygLayout::build_owned_with_font_wrap(
         &source, doc, font_scale, metrics, wrap_width,
     ));
+    // Block backgrounds start on the body text edge like the reference
+    // layout; revealed markers stay inline in the text flow.
+    ui.set_editor_block_left(layout.block_left());
     shared
         .tabs
         .borrow_mut()
@@ -2680,6 +2683,9 @@ fn build_row(
     let visible_markers =
         visible_markers_for_row(layout, row, index, caret_row, caret_local, selection);
     let visual = row.visual_line(line_index);
+    // Active heading/list/quote prefixes start on the plain-text column;
+    // inactive rows and wrapped continuation lines use the rich indent.
+    let prefix_start = row.visible_text_start(&visible_markers, line_index);
     let spans = ui_spans_for_range(row, visual.start..visual.end, &visible_markers);
     let caret_local = caret_local.min(row.text.len());
     let caret_on_line = index == caret_row && line_index == row.line_for_local(caret_local);
@@ -2764,6 +2770,8 @@ fn build_row(
         font_size: row.font_size,
         height: row.line_height,
         indent: row.content_x,
+        prefix_start,
+        bullet_offset: row.list_indent(),
         quote: row.quote_depth as i32,
         quote_bars: ModelRc::new(VecModel::from(quote_bars)),
         readonly: row.readonly,
@@ -3574,10 +3582,18 @@ mod tests {
             quote_bars_for_row(row, &visible)
         };
 
+        // Inactive rows keep the decorative bars.
+        let inactive = |index: usize| quote_bars_for_row(&layout.rows[index], &[]);
+        assert_eq!(inactive(0).len(), 1);
+        assert_eq!(inactive(1).len(), 2);
+        assert_eq!(inactive(2).len(), 3);
+
+        // The caret row always shows its literal `>` chain, so the bar is
+        // hidden even when the caret sits in the quote content.
         let content = layout.rows[1].text.find('n').unwrap();
-        assert_eq!(bars(0, layout.rows[0].text.len()).len(), 1);
-        assert_eq!(bars(1, content).len(), 2);
-        assert_eq!(bars(2, layout.rows[2].text.find('d').unwrap()).len(), 3);
+        assert!(bars(0, layout.rows[0].text.len()).is_empty());
+        assert!(bars(1, content).is_empty());
+        assert!(bars(2, layout.rows[2].text.find('d').unwrap()).is_empty());
         assert!(bars(1, 0).is_empty(), "revealed `>` must replace the bar");
     }
 
@@ -3623,9 +3639,15 @@ mod tests {
         let second = model.row_data(1).expect("second visual line");
         assert_eq!(first.height, layout.rows[0].line_height);
         assert_eq!(second.height, layout.rows[0].line_height);
-        assert!(!first.bullet.is_empty(), "first line keeps the bullet");
+        // The caret is on this list row, so the literal prefix is inline and
+        // the decorative bullet is hidden; the continuation never has a
+        // prefix/bullet.
+        assert!(
+            first.bullet.is_empty(),
+            "active row shows the literal prefix"
+        );
         assert!(second.bullet.is_empty(), "continuation has no bullet");
-        assert!(!first.spans.iter().next().is_none());
+        assert!(first.spans.iter().any(|span| span.marker));
         assert!(!second.spans.iter().next().is_none());
         assert_eq!(model.row_data(model.row_count()), None);
 
@@ -3637,6 +3659,62 @@ mod tests {
         let second = model.row_data(1).expect("second visual line");
         assert!(first.prefix_spans.iter().next().is_none());
         assert!(!second.prefix_spans.iter().next().is_none());
+    }
+
+    #[test]
+    fn caret_row_inline_prefix_spans_follow_the_active_line() {
+        let source = "# 标题
+
+- 列表项
+";
+        let doc = markdown::parse(source);
+        let layout = Rc::new(WysiwygLayout::build(source, &doc));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.reset(layout.clone(), 0..0, (0, 0));
+
+        // The active heading keeps its marker inline at the row's content_x.
+        let heading = model.row_data(0).expect("heading row");
+        assert_eq!(heading.indent, layout.rows[0].content_x);
+        assert_eq!(heading.prefix_start, layout.rows[0].content_x);
+        assert!(
+            heading
+                .spans
+                .iter()
+                .any(|span| span.marker && span.text.as_str() == "# "),
+            "the active heading exposes its source prefix inline"
+        );
+
+        let list_index = 2;
+        let list = &layout.rows[list_index];
+
+        // Any caret position on the list row reveals the literal prefix; the
+        // bullet is hidden and the prefix is part of the inline span flow.
+        for caret in [0, list.text.len()] {
+            model.update(0..0, (list_index, caret), &[]);
+            let item = model.row_data(list_index).expect("active list row");
+            assert_eq!(item.indent, list.content_x);
+            assert_eq!(item.prefix_start, layout.block_left());
+            assert!(
+                (item.bullet_offset - wysiwyg::LIST_INDENT * list.font_scale).abs() < 0.01,
+                "bullet offset must scale with the editor font"
+            );
+            assert_eq!(item.bullet.as_str(), "");
+            assert!(
+                item.spans
+                    .iter()
+                    .any(|span| span.marker && span.text.as_str() == "- "),
+                "the active list row keeps its real prefix inline at caret {caret}"
+            );
+        }
+
+        // Moving the caret to another row restores the decorative bullet and
+        // hides the marker again.
+        model.update(0..0, (0, 0), &[]);
+        let inactive = model.row_data(list_index).expect("inactive list row");
+        assert_eq!(inactive.prefix_start, list.content_x);
+        assert!(inactive.bullet.as_str() == "•");
+        assert!(!inactive.spans.iter().any(|span| span.marker));
     }
 
     #[test]

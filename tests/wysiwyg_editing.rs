@@ -286,7 +286,7 @@ fn task_checkbox_hit_area_is_wired_in_the_ui() {
 fn block_quotes_keep_depth_and_render_nested_blocks() {
     use chainnote::core::markdown;
     use chainnote::core::wysiwyg::{
-        RowKind, WysiwygLayout, quote_prefix_visible, visible_markers_for_caret,
+        PADDING_X, RowKind, WysiwygLayout, quote_prefix_visible, visible_markers_for_caret,
     };
 
     let source = "> quote\n> > nested\n> > > deep\n> # heading\n> - item\n- single\n\n```\n> literal\n```\n\n> \n";
@@ -308,23 +308,36 @@ fn block_quotes_keep_depth_and_render_nested_blocks() {
         quote.content_x,
         "hidden quote markers must not shift the active content"
     );
-    assert!(
-        quote.x_at_local_visible(quote_content, &visible_markers_for_caret(quote, 0))
-            > quote.content_x,
-        "revealed markers occupy their real cells"
+    let revealed = visible_markers_for_caret(quote, 0);
+    let prefix_start = quote.visible_text_start(&revealed, 0);
+    assert_eq!(prefix_start, PADDING_X);
+    assert_eq!(
+        quote.x_at_local_visible(0, &revealed),
+        prefix_start,
+        "the revealed `> ` prefix starts on the plain-text column"
     );
+    let shifted = quote.x_at_local_visible(quote_content, &revealed);
+    let marker_width = shifted - prefix_start;
     assert!(
-        visible_markers_for_caret(quote, quote.text.len()).is_empty(),
-        "caret in quote content keeps the prefix hidden so text does not shift"
+        marker_width > 0.0,
+        "the inline quote prefix occupies its source cells"
+    );
+    let content_visible = visible_markers_for_caret(quote, quote.text.len());
+    assert!(
+        !content_visible.is_empty(),
+        "the active quote row keeps its real prefix visible from the content caret"
+    );
+    assert!(quote_prefix_visible(quote, &content_visible));
+    assert!(
+        (quote.x_at_local_visible(quote_content, &content_visible) - (prefix_start + marker_width))
+            .abs()
+            < 0.01,
+        "the active quote text keeps the source indentation after the prefix"
     );
     assert!(
         !visible_markers_for_caret(quote, 0).is_empty(),
-        "the prefix is revealed when the caret reaches it"
+        "the prefix is visible at the line start too"
     );
-    assert!(!quote_prefix_visible(
-        quote,
-        &visible_markers_for_caret(quote, quote_content)
-    ));
     assert!(quote_prefix_visible(
         quote,
         &visible_markers_for_caret(quote, 0)
@@ -668,8 +681,8 @@ fn leading_space_quotes_use_the_same_quote_rules() {
 fn quotes_inside_list_items_render_and_continue() {
     use chainnote::core::markdown;
     use chainnote::core::wysiwyg::{
-        RowKind, WysiwygLayout, empty_quote_exit, enter_edit, quote_prefix_visible,
-        visible_markers_for_caret,
+        LIST_INDENT, PADDING_X, QUOTE_INDENT, RowKind, WysiwygLayout, empty_quote_exit, enter_edit,
+        quote_prefix_visible, visible_markers_for_caret,
     };
 
     let source = "- > quote\n1. > ordered\n";
@@ -678,7 +691,7 @@ fn quotes_inside_list_items_render_and_continue() {
         assert_eq!(row.kind, RowKind::List);
         assert_eq!(row.quote_depth, 1);
         assert_eq!(row.list_depth, 1);
-        assert_eq!(row.content_x, 50.0);
+        assert_eq!(row.content_x, PADDING_X + QUOTE_INDENT + LIST_INDENT);
         assert_eq!(row.quote_bar_positions().len(), 1);
         assert!(quote_prefix_visible(
             row,

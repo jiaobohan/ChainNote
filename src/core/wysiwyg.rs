@@ -29,16 +29,25 @@ pub const PADDING_X: f32 = 18.0;
 /// against Cascadia Mono on Windows (the measured value is close to 0.586 em).
 pub const CHAR_WIDTH_RATIO: f32 = 7.0 / 12.0;
 /// Extra left indent per block quote level.
-pub const QUOTE_INDENT: f32 = 14.0;
+///
+/// The reference layout places the first quote bar on the writing column's
+/// text edge and indents the quote text by one bar step.
+pub const QUOTE_INDENT: f32 = 16.0;
 /// Extra left indent per list level.
-pub const LIST_INDENT: f32 = 18.0;
-/// Distance between quote bars in the left gutter (design pixels).
+///
+/// Matches the reference's list geometry: the bullet sits just right of the
+/// text edge and the item text starts one full indent further right.
+pub const LIST_INDENT: f32 = 30.0;
+/// Extra left padding for the text inside a fenced/indented code block.
+///
+/// The code background stays on the writing column's text edge while the
+/// source text is inset like the reference code card.
+pub const CODE_INDENT: f32 = 16.0;
+/// Distance between decorative quote bars (design pixels).
 ///
 /// Matches [`QUOTE_INDENT`], so the last bar keeps a constant gap before the
 /// content for every nesting depth.
 const QUOTE_BAR_STEP: f32 = QUOTE_INDENT;
-/// Left inset of the first quote bar in the content area (design pixels).
-const QUOTE_BAR_INSET: f32 = 8.0;
 /// Horizontal padding inside one rendered table cell (design pixels).
 const TABLE_CELL_PADDING_X: f32 = 8.0;
 /// Minimum rendered table column width (design pixels).
@@ -318,7 +327,7 @@ pub struct Row {
     pub list_depth: usize,
     pub readonly: bool,
     pub font_size: f32,
-    /// Layout scale relative to the design baseline (for gutter geometry).
+    /// Layout scale relative to the design baseline (for indent geometry).
     pub font_scale: f32,
     /// Advance width of one monospace cell at this row's font size.
     pub char_width: f32,
@@ -886,12 +895,55 @@ impl Row {
 
     /// X positions of the decorative quote bars for this row.
     ///
+    /// The bars start on the writing column's text edge (the body/heading
+    /// left edge) and step inward with [`QUOTE_INDENT`], matching the reference
+    /// layout where the first bar aligns with the body text and the quote text
+    /// is indented by one step.
+    ///
     /// The UI hides these bars on a row whose literal `>` prefix is currently
     /// revealed, so the source marker and the bar never duplicate each other.
     pub fn quote_bar_positions(&self) -> Vec<f32> {
+        let block_left = PADDING_X * self.font_scale;
         (0..self.quote_depth)
-            .map(|level| (QUOTE_BAR_INSET + level as f32 * QUOTE_BAR_STEP) * self.font_scale)
+            .map(|level| block_left + level as f32 * QUOTE_BAR_STEP * self.font_scale)
             .collect()
+    }
+
+    /// Distance from the list text left edge to the list marker/bullet box,
+    /// scaled with the editor font like [`LIST_INDENT`].
+    pub fn list_indent(&self) -> f32 {
+        LIST_INDENT * self.font_scale
+    }
+
+    /// Left edge of the text flow for one visual line.
+    ///
+    /// Inactive rows use the rich-text content indent. When an active
+    /// heading/list/quote row reveals its block prefix, the whole row moves to
+    /// the plain-text column ([`PADDING_X`]): the prefix stays on the first
+    /// visual line and wrapped continuation lines also start on that column,
+    /// matching Source mode. Code fences/rules keep their content edge, and
+    /// task rows keep the rich indent while their checkbox is shown.
+    pub fn visible_text_start(&self, visible_markers: &[Range<usize>], _line: usize) -> f32 {
+        if !matches!(
+            self.kind,
+            RowKind::Heading(_) | RowKind::List | RowKind::ListItem | RowKind::BlockQuote
+        ) {
+            return self.content_x;
+        }
+        let Some(prefix) = self.spans.first() else {
+            return self.content_x;
+        };
+        if !prefix.marker || prefix.range.start != 0 {
+            return self.content_x;
+        }
+        let visible = visible_markers
+            .iter()
+            .any(|range| range.start <= prefix.range.start && range.end >= prefix.range.end);
+        if visible {
+            PADDING_X * self.font_scale
+        } else {
+            self.content_x
+        }
     }
 
     /// Width in pixels of a text slice at this row's font size.
@@ -1076,7 +1128,7 @@ impl Row {
     ) -> f32 {
         let visual = self.visual_line(line);
         let local = local.clamp(visual.start, visual.end);
-        let mut x = self.content_x;
+        let mut x = self.visible_text_start(visible_markers, line);
         for span in &self.spans {
             if span.range.end <= visual.start {
                 continue;
@@ -1113,7 +1165,7 @@ impl Row {
         visible_markers: &[Range<usize>],
     ) -> usize {
         let visual = self.visual_line(line);
-        let mut x = self.content_x;
+        let mut x = self.visible_text_start(visible_markers, line);
         for span in &self.spans {
             if span.range.end <= visual.start {
                 continue;
@@ -1146,7 +1198,7 @@ impl Row {
     /// [`Self::x_at_local_in_line_visible`].
     pub fn x_at_local_visible(&self, local: usize, visible_markers: &[Range<usize>]) -> f32 {
         let local = local.min(self.text.len());
-        let mut x = self.content_x;
+        let mut x = self.visible_text_start(visible_markers, 0);
         for span in &self.spans {
             if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
                 continue;
@@ -1244,7 +1296,7 @@ impl Row {
     ///
     /// Uses the same per-span rounded widths as [`Self::x_at_local_visible`].
     pub fn local_at_visible_x(&self, target_x: f32, visible_markers: &[Range<usize>]) -> usize {
-        let mut x = self.content_x;
+        let mut x = self.visible_text_start(visible_markers, 0);
         for span in &self.spans {
             if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
                 continue;
@@ -1328,6 +1380,12 @@ pub struct WysiwygLayout {
     wrap_width: Option<f32>,
     /// Right padding in pixels (scaled from `PADDING_X`).
     right_padding: f32,
+    /// Left edge of the visual writing column (body/heading text edge).
+    ///
+    /// Block backgrounds (code cards, quote tint, read-only placeholder and
+    /// table header lines) start here, so they share the body/heading left
+    /// edge exactly like the reference layout.
+    block_left: f32,
     /// Widest table extent; used for horizontal scrolling while word wrap is
     /// enabled (ordinary wrapped text must not create a horizontal scrollbar).
     table_content_width: f32,
@@ -1619,9 +1677,16 @@ impl WysiwygLayout {
                 };
                 (context.quote.max(line_quote), list_depth)
             };
-            let content_x =
-                (PADDING_X + quote_depth as f32 * QUOTE_INDENT + list_depth as f32 * LIST_INDENT)
-                    * font_scale;
+            let code_indent = if kind == RowKind::CodeBlock {
+                CODE_INDENT
+            } else {
+                0.0
+            };
+            let content_x = (PADDING_X
+                + quote_depth as f32 * QUOTE_INDENT
+                + list_depth as f32 * LIST_INDENT
+                + code_indent)
+                * font_scale;
             let setext_underline =
                 matches!(kind, RowKind::Heading(_)) && is_setext_underline(&text);
             // `previous` can still point at a closed table/image/HTML span
@@ -1713,6 +1778,7 @@ impl WysiwygLayout {
             content_width,
             wrap_width,
             right_padding,
+            block_left: PADDING_X * font_scale,
             table_content_width,
             source_len: source.len(),
         }
@@ -1721,6 +1787,14 @@ impl WysiwygLayout {
     /// Active wrap width, if soft wrapping is enabled.
     pub fn wrap_width(&self) -> Option<f32> {
         self.wrap_width
+    }
+
+    /// Left edge of the visual writing column (body/heading text edge).
+    ///
+    /// The UI starts code/quote/read-only block backgrounds here so block left
+    /// edges line up with body and heading text.
+    pub fn block_left(&self) -> f32 {
+        self.block_left
     }
 
     /// Content width the Slint viewport should expose.
@@ -2627,10 +2701,13 @@ pub enum CaretMotion {
 
 /// Marker ranges revealed on the caret row.
 ///
-/// W1 reveals only syntax the caret is touching or immediately next to. This
-/// keeps an active line mostly rich text instead of switching the whole line
-/// back to source, while still making `#`, `**`, link brackets, list/quote
-/// prefixes and code fences editable when the caret reaches them.
+/// Block prefixes (heading/list/quote/code-fence/rule) are revealed for the
+/// whole caret row, matching the reference's live-preview behavior: the active
+/// row shows its real source prefix and its text follows it. Task-list rows
+/// are the exception: their checkbox stays visible and the raw `- [ ] ` is
+/// revealed only when the caret reaches the marker. Inline style markers
+/// (`**`, links, inline code) stay local to the caret, so an active paragraph
+/// is not switched back to source wholesale.
 pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usize>> {
     let block_prefix = if matches!(
         row.kind,
@@ -2650,18 +2727,20 @@ pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usi
     let mut visible = Vec::new();
 
     if let Some(index) = block_prefix {
+        // The caret row shows its real block prefix. Quote bars and list
+        // bullets are hidden by the UI while the literal marker is visible,
+        // so the active row reads as source and the other rows keep the
+        // decorative rich-text representation.
+        //
+        // Task-list rows are the exception: the checkbox is the interactive
+        // rendering of `- [ ] `, so it stays visible while the caret is in the
+        // task text and the raw prefix follows the old near-the-marker rule.
         let span = &row.spans[index];
-        // Inactive quote rows rely on the decorative bars/indent. Revealing
-        // the whole `>` chain on every active row would both duplicate the bar
-        // and shift the content right, so quote markers follow the normal
-        // "caret near the marker" rule. An empty quote line has no content to
-        // show, so it keeps the marker visible to make Enter/Backspace obvious.
-        let empty_quote = row.kind == RowKind::BlockQuote && empty_quote_content(&row.text);
-        let always_visible = matches!(
-            row.kind,
-            RowKind::Heading(_) | RowKind::CodeBlock | RowKind::Rule
-        ) || empty_quote;
-        if always_visible || span.range.contains(&caret_local) || caret_local == span.range.start {
+        let prefix_text = row.text.get(span.range.clone()).unwrap_or_default();
+        let task_prefix = prefix_text.contains("[ ]")
+            || prefix_text.contains("[x]")
+            || prefix_text.contains("[X]");
+        if !task_prefix || span.range.contains(&caret_local) || caret_local == span.range.start {
             visible.push(span.range.clone());
         }
     }
@@ -6644,7 +6723,114 @@ mod tests {
     }
 
     #[test]
-    fn visible_markers_follow_the_caret_not_the_whole_line() {
+    fn reference_block_left_edges_share_one_text_column() {
+        let source = "# 标题
+
+正文
+
+> 引用
+
+- 列表
+
+```
+code
+```
+";
+        let layout = layout(source);
+        let block_left = layout.block_left();
+        assert!((block_left - PADDING_X).abs() < 0.01);
+        let row = |text: &str| {
+            layout
+                .rows
+                .iter()
+                .find(|row| row.text == text)
+                .unwrap_or_else(|| panic!("missing row {text:?}"))
+        };
+        assert!((row("# 标题").content_x - block_left).abs() < 0.01);
+        assert!((row("正文").content_x - block_left).abs() < 0.01);
+        assert!((row("> 引用").content_x - (block_left + QUOTE_INDENT)).abs() < 0.01);
+        assert!((row("> 引用").quote_bar_positions()[0] - block_left).abs() < 0.01);
+        assert!((row("- 列表").content_x - (block_left + LIST_INDENT)).abs() < 0.01);
+        let code = row("code");
+        assert!((code.content_x - (block_left + CODE_INDENT)).abs() < 0.01);
+        assert!((row("```").content_x - (block_left + CODE_INDENT)).abs() < 0.01);
+    }
+
+    #[test]
+    fn active_block_prefix_is_inline_and_shifts_only_the_active_line() {
+        let source = "# 标题
+
+- 列表项
+
+> 引用
+
+> ## 引用标题
+";
+        let layout = layout(source);
+        for text in ["# 标题", "- 列表项", "> 引用", "> ## 引用标题"] {
+            let row = layout
+                .rows
+                .iter()
+                .find(|row| row.text == text)
+                .unwrap_or_else(|| panic!("missing row {text:?}"));
+            let visible = visible_markers_for_caret(row, 0);
+            let content_start = row
+                .spans
+                .iter()
+                .find(|span| !span.marker)
+                .map_or(0, |span| span.range.start);
+            // The revealed prefix starts on the plain-text column (PADDING_X),
+            // matching Source mode; the following text keeps the source
+            // indentation. Hiding the prefix restores the rich-text indent.
+            let text_start = row.visible_text_start(&visible, 0);
+            assert!(
+                (text_start - PADDING_X).abs() < 0.01,
+                "{text:?} prefix must start on the plain-text column"
+            );
+            assert!(
+                (row.x_at_local_visible(0, &visible) - text_start).abs() < 0.01,
+                "{text:?} first visible span must start at the plain-text column"
+            );
+            let with_prefix = row.x_at_local_visible(content_start, &visible);
+            let without_prefix = row.x_at_local_visible(content_start, &[]);
+            assert!(
+                with_prefix > text_start + 0.01,
+                "{text:?} text after the prefix must move right from the plain-text column"
+            );
+            assert!(
+                (without_prefix - row.content_x).abs() < 0.01,
+                "{text:?} hidden prefix must keep the rich text at content_x"
+            );
+            assert_eq!(
+                row.local_at_visible_x(text_start, &visible),
+                0,
+                "{text:?} click on the prefix start maps to local 0"
+            );
+            if !matches!(row.kind, RowKind::Heading(_)) {
+                assert!(
+                    text_start < row.content_x - 0.01,
+                    "{text:?} list/quote source start is left of the rich indent"
+                );
+            }
+
+            // Any caret position on the active row keeps the block prefix
+            // visible; the text follows the same source column.
+            let content_visible = visible_markers_for_caret(row, content_start);
+            assert!(
+                content_visible
+                    .iter()
+                    .any(|range| range.start == 0 && range.end >= content_start),
+                "{text:?} must keep its prefix visible from the content caret"
+            );
+            assert!(
+                row.x_at_local_visible(content_start, &content_visible) > text_start + 0.01,
+                "{text:?} content caret keeps the source prefix inline"
+            );
+        }
+    }
+
+    #[test]
+    fn block_prefixes_stay_on_the_active_row_and_inline_styles_follow_the_caret() {
         let source = "# 标题 **粗体** 文本";
         let layout = layout(source);
         let row = &layout.rows[0];
@@ -6677,7 +6863,16 @@ mod tests {
                 .any(|range| range.start == 0)
         );
         let task_content = task.find("todo").unwrap();
-        assert!(visible_markers_for_caret(task_row, task_content).is_empty());
+        assert!(
+            visible_markers_for_caret(task_row, task_content).is_empty(),
+            "task rows keep the checkbox; the raw `- [ ] ` stays near the marker"
+        );
+        assert!(
+            visible_markers_for_caret(task_row, 0)
+                .iter()
+                .any(|range| range.start == 0),
+            "the task prefix is visible when the caret reaches the marker"
+        );
 
         let strike = "~~删除线~~、后续";
         let strike_layout = WysiwygLayout::build(strike, &markdown::parse(strike));
@@ -6889,7 +7084,9 @@ Sub
         let local = row.source_end - row.source_start;
         let visible = visible_markers_for_caret(row, local);
         // Each visible Slint Text span rounds up to whole pixels; the final
-        // span contains a leading space and three CJK characters.
+        // span contains a leading space and three CJK characters. The heading
+        // prefix is inline and part of the visible x geometry.
+        assert!((row.x_at_local_visible(3, &visible) - row.content_x).abs() > 0.01);
         assert!((row.x_at_local_visible(local, &visible) - 333.0).abs() < 0.01);
         assert_eq!(
             row.local_at_visible_x(row.x_at_local_visible(local, &visible), &visible),
