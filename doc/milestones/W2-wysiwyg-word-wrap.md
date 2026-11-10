@@ -235,6 +235,26 @@ Windows GUI 复核（隔离 `APPDATA`）：`shift-key-box-before.png`（Shift �
 
 > 真实微软拼音复核仍未完成；W2 继续保持“待验收”。
 
+## 4.7 2026-11-10 点击光标就近字形边界
+
+项目所有者反馈：点击字符右半部分时，光标仍落在该字符左侧；只有点击位置
+接近字符末端时才落到右侧。预期按点击位置就近吸附：左半部分 → 字符左侧，
+右半部分 → 字符右侧。
+
+根因：`core::wysiwyg::local_at_column` 命中字形内部时始终返回字形起点，只有
+距离末端 0.01 列以内才返回终点，右半部分点击因此全部左偏。
+
+修复：按字形（grapheme）中点吸附；ASCII 快路径与非 ASCII 字形路径共用
+`is_right_half` 判定；非 ASCII 统一按 grapheme 迭代，组合字符和 emoji 序列
+不会被拆开；隐藏 Markdown 标记的 `local_at_display_column` 同步改为按可视
+字形中点吸附。表格单元格点击复用同一命中函数，因此单元格内同样生效。
+
+回归测试：`core::wysiwyg::tests::click_rounds_to_the_nearest_grapheme_boundary`、
+`table_cell_click_rounds_to_the_nearest_character_boundary`、
+`hidden_marker_click_rounds_to_the_nearest_visible_boundary`。
+
+> Windows GUI 手工复核（点击字符左/右半部分）待项目所有者确认；W2 仍保持“待验收”。
+
 ## 5. 完成定义
 
 - [x] W2-AC1、W2-AC3–W2-AC11 通过（Windows；三平台随 M9 发布收尾）；

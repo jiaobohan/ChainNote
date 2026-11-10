@@ -1269,13 +1269,10 @@ impl Row {
                 continue;
             }
             let width_px = self.width_px_of(grapheme);
-            if width + width_px > target_px + 0.01 {
+            if !is_right_half(target_px, width, width_px) {
                 return self.advance_past_markers(offset, hide_markers);
             }
             width += width_px;
-            if width >= target_px - 0.01 {
-                return self.advance_past_markers(offset + grapheme.len(), hide_markers);
-            }
         }
         self.text.len()
     }
@@ -5823,6 +5820,20 @@ fn columns_up_to_graphemes(text: &str, local: usize, metrics: &FontMetrics) -> f
     columns
 }
 
+/// Whether a column target falls in the right half of a glyph.
+///
+/// A left-half click stays before the glyph; a right-half click advances past
+/// it. Comparing against the midpoint instead of the glyph edge keeps clicks
+/// on either side of a character predictable.
+fn is_right_half(target: f32, start: f32, width: f32) -> bool {
+    target >= start + width * 0.5
+}
+
+/// Map a column to the nearest grapheme boundary.
+///
+/// A target in the left half of a glyph stays before that glyph; a target in
+/// the right half advances after it. Iterating grapheme clusters prevents a
+/// click from splitting combining marks or emoji sequences.
 fn local_at_column(text: &str, target: f32, metrics: &FontMetrics) -> usize {
     if target <= 0.0 {
         return 0;
@@ -5835,44 +5846,24 @@ fn local_at_column(text: &str, target: f32, metrics: &FontMetrics) -> usize {
                 b' ' => metrics.space / metrics.cell,
                 _ => 1.0,
             };
-            if columns + width > target + 0.01 {
+            if !is_right_half(target, columns, width) {
                 return offset;
             }
             columns += width;
-            if columns >= target - 0.01 {
-                return offset + 1;
-            }
         }
         return text.len();
     }
-    let mut columns = 0.0;
-    for (offset, character) in text.char_indices() {
-        if is_cluster_special(character) {
-            return local_at_grapheme_column(text, target, metrics);
-        }
-        let width = character_em(character, metrics) / metrics.cell;
-        if columns + width > target + 0.01 {
-            return offset;
-        }
-        columns += width;
-        if columns >= target - 0.01 {
-            return offset + character.len_utf8();
-        }
-    }
-    text.len()
+    local_at_grapheme_column(text, target, metrics)
 }
 
 fn local_at_grapheme_column(text: &str, target: f32, metrics: &FontMetrics) -> usize {
     let mut columns = 0.0;
     for (offset, grapheme) in text.grapheme_indices(true) {
         let width = grapheme_columns(grapheme, metrics);
-        if columns + width > target + 0.01 {
+        if !is_right_half(target, columns, width) {
             return offset;
         }
         columns += width;
-        if columns >= target - 0.01 {
-            return offset + grapheme.len();
-        }
     }
     text.len()
 }
@@ -6199,6 +6190,56 @@ mod tests {
         let caret = layout.caret(source.find('中').unwrap());
         let hit = layout.hit_test(caret.x + 1.0, caret.y + 1.0);
         assert_eq!(hit, source.find('中').unwrap());
+    }
+
+    #[test]
+    fn click_rounds_to_the_nearest_grapheme_boundary() {
+        let source = "a b 中😀👨‍👩‍👧‍👦e\u{0301}x";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        let cell = row.char_width();
+        let click = |offset: usize, fraction: f32| {
+            let grapheme_len = source[offset..].graphemes(true).next().map_or(0, str::len);
+            let start = row.column_at_local(offset);
+            let end = row.column_at_local(offset + grapheme_len);
+            assert!(end > start, "grapheme at {offset} has no width");
+            let column = start + (end - start) * fraction;
+            layout.offset_for_row_x(0, row.content_x + column * cell)
+        };
+        for (offset, grapheme) in source.grapheme_indices(true) {
+            assert_eq!(click(offset, 0.25), offset, "left half of {grapheme:?}");
+            assert_eq!(
+                click(offset, 0.75),
+                offset + grapheme.len(),
+                "right half of {grapheme:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn table_cell_click_rounds_to_the_nearest_character_boundary() {
+        let source = "| ab | c |\n| - | - |\n| 1 | 2 |\n";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        let text_x = row.table_cell_x(0).unwrap() + TABLE_CELL_PADDING_X;
+        let cell = row.char_width();
+        assert_eq!(row.table_cell_at_x(text_x + cell * 0.25), Some((0, 0)));
+        assert_eq!(row.table_cell_at_x(text_x + cell * 0.75), Some((0, 1)));
+        assert_eq!(row.table_cell_at_x(text_x + cell * 1.25), Some((0, 1)));
+        assert_eq!(row.table_cell_at_x(text_x + cell * 1.75), Some((0, 2)));
+    }
+
+    #[test]
+    fn hidden_marker_click_rounds_to_the_nearest_visible_boundary() {
+        let source = "a **b** c";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        let b = source.find('b').unwrap();
+        assert_eq!(row.local_at_display_column(2.25, true), b);
+        assert_eq!(
+            row.local_at_display_column(2.75, true),
+            source.find(" c").unwrap()
+        );
     }
 
     #[test]

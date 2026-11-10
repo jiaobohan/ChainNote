@@ -423,3 +423,23 @@ ShiftR `U+0015`、CapsLock `U+0014`，F1–F24 等为 `U+F700..=U+F748`。
 
 > 剩余的全量路径（结构编辑、meta、rewrap、恢复、查找）及优先级见
 > [`doc/performance-bottlenecks.md`](../../performance-bottlenecks.md)。
+
+## 13. 2026-11-10 点击光标就近字形边界
+
+问题：Wysiwyg 中点击字符右半部分时，插入光标仍定位到该字符左侧；只有点击
+位置接近字符末端才定位到右侧。
+
+修复：`local_at_column` 改为按字形中点吸附（左半 → 字符左边界，右半 →
+字符右边界）。非 ASCII 文本统一按 grapheme 迭代，避免组合字符、emoji ZWJ
+序列被拆开；隐藏 Markdown 标记的 `local_at_display_column` 同步改为按可视
+字形中点吸附；表格单元格点击复用同一命中函数。
+
+自动化：
+
+- `core::wysiwyg::tests::click_rounds_to_the_nearest_grapheme_boundary`；
+- `core::wysiwyg::tests::table_cell_click_rounds_to_the_nearest_character_boundary`；
+- `core::wysiwyg::tests::hidden_marker_click_rounds_to_the_nearest_visible_boundary`；
+- `cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、
+  `cargo test --all-targets` 通过；release 构建通过。
+
+> Windows GUI 手工复核待项目所有者确认；W2 仍保持“待验收”。

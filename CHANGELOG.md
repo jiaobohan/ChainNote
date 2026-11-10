@@ -161,6 +161,12 @@ scope change).
 
 ### Fixed
 
+- Wysiwyg click positioning now snaps to the nearest grapheme boundary:
+  clicking the left half of a character places the caret before it, and
+  clicking the right half places it after it. The shared hit test covers ASCII,
+  CJK, combining marks, emoji clusters, hidden Markdown markers and table
+  cells. Previously a click inside a glyph always snapped to its left edge
+  unless it landed within 0.01 columns of the right edge.
 - Wysiwyg list indentation now requires a list marker or source indentation on
   the line. A column-zero line that CommonMark folds into the previous item as
   a lazy continuation (for example text typed after exiting a list, or a line
