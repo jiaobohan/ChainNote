@@ -138,6 +138,26 @@ fn tab_strip_reserves_space_below_cards_for_the_horizontal_scrollbar() {
 }
 
 #[test]
+fn tab_strip_maps_an_unhandled_wheel_delta_to_horizontal_scroll() {
+    // The tab strip sits in a horizontal ScrollView. Slint's Flickable only
+    // maps a vertical wheel to content-y, so the strip must translate the
+    // rejected delta itself; Fit/horizontal-wheel cases stay in Flickable.
+    for needle in [
+        "callback tabs-wheel-scrolled(length);",
+        "out property <length> tabs-content-width:",
+        "scroll-event(event) => {",
+        "event.delta-x != 0px || event.delta-y == 0px",
+        "root.tabs-wheel-scrolled(event.delta-y);",
+        "return reject;",
+    ] {
+        assert!(
+            WINDOW.contains(needle),
+            "tab strip wheel handling is missing: {needle}"
+        );
+    }
+}
+
+#[test]
 fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
     // Slint's centered text line box follows the fallback font's ascent, which
     // moved a pure-English line down when Chinese was inserted. WYSIWYG rows

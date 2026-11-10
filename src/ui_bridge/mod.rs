@@ -418,6 +418,24 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
+    ui.on_tabs_wheel_scrolled({
+        let weak = ui.as_weak();
+        move |delta| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let Some(scroll_x) = tab_wheel_target(
+                delta,
+                ui.get_tabs_scroll_x(),
+                ui.get_tabs_visible_width(),
+                ui.get_tabs_content_width(),
+            ) else {
+                return;
+            };
+            ui.set_tabs_scroll_x(scroll_x);
+        }
+    });
+
     ui.on_tab_reorder({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -2631,6 +2649,30 @@ fn tab_scroll_target(
     Some(-offset.max(0.0))
 }
 
+/// Horizontal tab-strip offset after one mouse-wheel step.
+///
+/// A vertical wheel over the strip is translated to horizontal movement by
+/// the UI. `None` means the strip fits (or the values are not usable yet), so
+/// the event should not move the viewport.
+fn tab_wheel_target(delta: f32, current_scroll_x: f32, viewport: f32, content: f32) -> Option<f32> {
+    if !delta.is_finite() || delta == 0.0 {
+        return None;
+    }
+    if !viewport.is_finite()
+        || viewport <= 1.0
+        || !content.is_finite()
+        || !current_scroll_x.is_finite()
+    {
+        return None;
+    }
+    let max_scroll = (content - viewport).max(0.0);
+    if max_scroll <= 0.0 {
+        return None;
+    }
+    let next = (current_scroll_x + delta).clamp(-max_scroll, 0.0);
+    (next != current_scroll_x).then_some(next)
+}
+
 fn refresh_recent(ui: &AppWindow, shared: &Shared) {
     let entries: Vec<SharedString> = shared
         .tabs
@@ -3324,7 +3366,7 @@ fn schedule_edge_swap(ui: &AppWindow, shared: &Shared) {
 
 #[cfg(test)]
 mod tab_strip_tests {
-    use super::tab_scroll_target;
+    use super::{tab_scroll_target, tab_wheel_target};
 
     #[test]
     fn zero_viewport_is_ignored_before_the_first_layout() {
@@ -3344,5 +3386,28 @@ mod tab_strip_tests {
         assert!(scroll < 0.0);
         assert!(left + 154.0 <= -scroll + 600.0 + 0.01);
         assert!(left >= -scroll - 0.01);
+    }
+
+    #[test]
+    fn wheel_ignores_a_tab_strip_that_fits() {
+        assert_eq!(tab_wheel_target(-60.0, 0.0, 800.0, 400.0), None);
+        assert_eq!(tab_wheel_target(-60.0, 0.0, 0.0, 400.0), None);
+        assert_eq!(tab_wheel_target(0.0, 0.0, 600.0, 1000.0), None);
+    }
+
+    #[test]
+    fn wheel_scrolls_the_overflowing_tab_strip_horizontally() {
+        assert_eq!(tab_wheel_target(-60.0, 0.0, 600.0, 1000.0), Some(-60.0));
+        assert_eq!(tab_wheel_target(60.0, -60.0, 600.0, 1000.0), Some(0.0));
+    }
+
+    #[test]
+    fn wheel_clamps_to_the_tab_strip_bounds() {
+        assert_eq!(
+            tab_wheel_target(-100.0, -350.0, 600.0, 1000.0),
+            Some(-400.0)
+        );
+        assert_eq!(tab_wheel_target(-60.0, -400.0, 600.0, 1000.0), None);
+        assert_eq!(tab_wheel_target(100.0, -20.0, 600.0, 1000.0), Some(0.0));
     }
 }

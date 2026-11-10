@@ -287,6 +287,7 @@ export component AppWindow inherits Window {
     in-out property <length> wysiwyg-scroll-y <=> editor-view.content-y;
     in-out property <length> tabs-scroll-x <=> tabs-view.content-x;
     out property <length> tabs-visible-width: tabs-view.visible-width;
+    out property <length> tabs-content-width: max(tabs-view.visible-width, root.tab-items.length * Theme.metrics.tab-pitch);
     out property <length> tab-width: Theme.metrics.tab-width;
     out property <length> tab-pitch: Theme.metrics.tab-pitch;
 
@@ -313,6 +314,7 @@ export component AppWindow inherits Window {
     callback tab-close-requested(int);
     callback tab-reorder(int, int);
     callback tabs-viewport-changed();
+    callback tabs-wheel-scrolled(length);
     callback recent-selected(int);
     callback recent-clear-requested();
     callback recovery-restore(int);
@@ -532,12 +534,27 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 1;
                     vertical-stretch: 0;
                     height: Theme.metrics.tab-strip-height - 2px;
-                    content-width: max(self.visible-width, tab-strip.width);
+                    content-width: root.tabs-content-width;
                     content-height: Theme.metrics.tab-height;
 
-                    tab-strip := Rectangle {
-                        width: max(tabs-view.visible-width, root.tab-items.length * Theme.metrics.tab-pitch);
+                    tab-strip := TouchArea {
+                        width: root.tabs-content-width;
                         height: Theme.metrics.tab-height;
+
+                        // A plain vertical wheel scrolls an overflowing tab strip
+                        // horizontally. Slint's Flickable only maps a vertical wheel
+                        // to content-y, so the strip translates that rejected delta
+                        // itself; horizontal wheels stay with Flickable.
+                        scroll-event(event) => {
+                            if (root.tabs-content-width <= tabs-view.visible-width) {
+                                return reject;
+                            }
+                            if (event.delta-x != 0px || event.delta-y == 0px) {
+                                return reject;
+                            }
+                            root.tabs-wheel-scrolled(event.delta-y);
+                            accept
+                        }
 
                         HorizontalLayout {
                             spacing: Theme.space.xxs;

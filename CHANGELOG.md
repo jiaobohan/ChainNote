@@ -61,6 +61,12 @@ scope change).
   highlight, manual refresh, close/hide, drag-to-resize, and session persistence for
   the root, last folder and sidebar visibility. Hidden entries and symlinks are
   skipped; no file watcher is added. See `doc/milestones/M10-folder-sidebar.md`.
+- An overflowing document tab strip now scrolls horizontally with a plain
+  vertical mouse wheel. Slint's Flickable only maps a vertical wheel to
+  content-y, so the strip translates the rejected delta itself while horizontal
+  wheels stay with Flickable and Shift+wheel takes the same horizontal path.
+  Tab clicks, drag-reordering, close buttons and the active-tab keep-visible
+  rule are unchanged.
 - Wysiwyg task-list checkboxes are now clickable and toggle `[ ]` / `[x]` as one
   undoable controller transaction; only the first visual line of a task row owns
   the checkbox hit area.

@@ -25,6 +25,7 @@
 | `outline-open.png` | 大纲打开后的右侧面板、当前项高亮 |
 | `tab-reordered.png` | 标签拖拽重排后的顺序与 tooltip |
 | `tab-scrollbar-fixed.png` | 10 个标签时滚动条位于卡片下方，首个活动标签可见 |
+| `tab-wheel-before.png` / `tab-wheel-after.png` | 12 个标签时，普通纵向滚轮在标签栏上横向滚动（前/后） |
 | `cursor-matrix.txt` | 光标探针原始结果与平台映射说明 |
 | `cursor-tour.gif` | 光标矩阵动画：I-beam、按钮/禁用箭头、标签/关闭 pointer、链接 pointer、分隔条 resize、标签按压/拖拽 Grab/Grabbing |
 | `perf-wysiwyg-before.txt` / `perf-wysiwyg.txt` / `perf-wysiwyg-final.txt` | 同一台机器上 M8 与 M8.5 的 1 MB WYSIWYG 重建基准（含最终 2 次） |
@@ -32,7 +33,7 @@
 
 ## 2. 自动化证据
 
-- `tests/m8_5_ui_theme.rs`（6 项）：
+- `tests/m8_5_ui_theme.rs`（7 项）：
   - `theme_is_the_only_place_with_literal_colors`：`theme.slint` 之外没有十六进制颜色；
   - `theme_exposes_the_m8_5_semantic_tokens`：颜色/字体/行高 token 集中存在；
   - `components_do_not_hardcode_font_sizes_or_families`：组件只使用 `Theme.font.*`；
@@ -40,10 +41,14 @@
     出现在 UI 源码，禁用态不使用 `NotAllowed`；
   - `tab_strip_reserves_space_below_cards_for_the_horizontal_scrollbar`：标签条高度与
     滚动条独立带；
+  - `tab_strip_maps_an_unhandled_wheel_delta_to_horizontal_scroll`：标签栏滚轮回调、
+    未处理 delta 的横向映射与溢出判断存在；
   - `wysiwyg_rows_top_align_text_for_fallback_baseline_stability`：WYSIWYG 行文本顶部
     对齐，避免 fallback 基线抖动。
 - `tests/m8_tab_manager.rs` 新增 `move_tab_reorders_tabs_and_preserves_active_document`：
   拖拽重排保持活动文档身份、光标/历史不串扰；越界与 no-op 返回 false。
+- `src/ui_bridge/mod.rs` 的 `tab_strip_tests` 新增 3 项滚轮边界测试：标签条不溢出时
+  忽略、横向滚动方向、左右边界钳制；原有 3 项活动标签定位测试保持通过。
 - 既有 129 项 lib、26 项编辑命令、24 项文件服务、14 项 M7、18 项 M8 标签、8 项会话、
   9 项恢复、7+7+7+5 项 Markdown/WYSIWYG 测试全部通过；见 `quality-gate.txt`。
 
@@ -199,3 +204,34 @@ $env:SLINT_SCALE_FACTOR = "1.5"   # 或 "2.0"
 检查主题高度与布局约束；`src/ui_bridge/mod.rs` 的 3 项 `tab_strip_tests` 覆盖
 零视口忽略、首次布局后清除陈旧滚动量和活动标签滚动定位。真实点击/拖拽复核
 待项目所有者用最新 release 构建确认；修复前证据见 `../M8/tab-overflow.png`。
+
+## 12. 2026-11-10 标签栏滚轮横向滚动
+
+问题：标签较多时只能拖动底部 14 px 滚动条、使用横向滚轮或 `Shift+滚轮`；普通
+纵向鼠标滚轮在标签栏上无反应。Slint `Flickable` 只把纵向 delta 应用到
+`content-y`，而标签条没有纵向溢出。
+
+修复：把 `tab-strip` 从 `Rectangle` 改为 `TouchArea`；标签卡片拒绝滚轮后，
+`tab-strip` 只接管纯纵向 delta 并交给 `tabs-wheel-scrolled`，横向滚轮直接拒绝并
+留给 `ScrollView` 原生处理。`ui_bridge::tab_wheel_target` 把偏移统一钳制到
+`[-max_scroll, 0]`，标签条不溢出时返回 `None` 并让事件继续传播。`Shift+滚轮`
+在 Windows 上以纵向 delta 到达，也走同一横向映射。标签点击、拖拽重排、关闭按钮
+和活动标签自动定位不变。
+
+验证（Windows 11 x64，debug，100%，12 个 Markdown fixture，临时
+`APPDATA`/`LOCALAPPDATA`）：
+
+- 在标签栏上向下滚动 4 格：视口从 `cjk-emoji` 起滚动到显示 `emphasis`…
+  `lists`，见 `tab-wheel-before.png` / `tab-wheel-after.png`；
+- 滚动后点击 `links-images.md` 标签，窗口标题切换为 `links-images.md`，说明
+  `tab-strip` 滚轮 `TouchArea` 没有拦截标签点击（PowerShell `SendInput` 冒烟）；
+- `cargo test --bin chainnote tab_strip_tests`：6 项通过；
+  `cargo test --test m8_5_ui_theme`：7 项通过；
+- `cargo fmt --all -- --check`、
+  `cargo clippy --all-targets --all-features -- -D warnings`、
+  `cargo test --all-targets`（232 lib + 25 main + 集成测试，0 失败）与
+  `cargo build --release` 全部通过；
+- 普通纵向滚轮只在标签条溢出时消费事件，不改变编辑器/大纲的纵向滚动。
+
+复现：用 12 个 `fixtures/markdown/*.md` 启动 debug 构建，把鼠标移到标签栏，
+滚动鼠标滚轮即可；截图使用 `PrintWindow` 捕获完整窗口。
