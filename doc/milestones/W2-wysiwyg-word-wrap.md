@@ -62,11 +62,23 @@ Wysiwyg 编辑区按编辑区宽度自动软换行，光标/选区/IME/大纲与
 > **2026-11-09 左缘稳定性补充**：活动行显示块级前缀（标题 `#…`、列表
 > `- `/`1. `、引用 `> ` 链）时，标题/列表/引用的第 0 条可视行从纯文本列
 > `PADDING_X` 开始 inline 渲染，后续文本按原始 Markdown 前缀单元格推进
-> （与 Source 缩进一致）；活动行的软换行续行也回到纯文本列，非活动行
-> 及其续行保持富文本缩进（W2-AC1 的富文本续行左对齐仍适用于非活动行），
-> 换行点仍按原始列宽计算（W2-AC4）。静态块左缘（代码卡/引用竖线与正文/
-> 标题共用 X，代码/引用/列表缩进）见
-> [`evidence/W1/README.md`](../evidence/W1/README.md) 第 19 节。
+> （与 Source 缩进一致）；此时活动行的软换行续行从前缀后的文本列开始，与
+> 首行正文左对齐，非活动行及其续行保持富文本缩进；换行点仍按原始列宽计算
+> （W2-AC4）。静态块左缘（代码卡/引用竖线与正文/标题共用 X，代码/引用/
+> 列表缩进）见 [`evidence/W1/README.md`](../evidence/W1/README.md) 第 19 节。
+>
+> **2026-11-10 活动列表项整体缩进**：点击软换行列表项中的任意一行都会激活
+> 整个列表项：第 0 条可视行显示 inline 前缀，续行从前缀后的文本列开始并
+> 与首行正文左对齐；切换活动源行时刷新旧/新列表项的全部可视行，使整个
+> 列表项作为一块整体缩进，不会只移动被点击的单行或残留旧缩进。Up/Down
+> 跨可视行时补偿行首差异，光标不会横向跳动。
+>
+> 自动化覆盖：
+>
+> - `core::wysiwyg::tests::active_wrapped_list_continuation_aligns_with_the_text_after_its_prefix`
+> - `core::wysiwyg::tests::up_down_across_wrapped_list_lines_preserves_horizontal_position`
+> - `ui_bridge::wysiwyg::tests::clicking_any_wrapped_list_line_indents_the_whole_item`
+> - `ui_bridge::wysiwyg::tests::visual_row_model_splits_wrapped_rows_and_keeps_markers_per_line`
 
 ## 4. 手工验收脚本
 

@@ -194,6 +194,21 @@ impl WysiwygRowsModel {
                         changed.push(info.visual_start + info.line_for_local(local));
                     }
                 }
+                // Clicking any wrapped line activates the whole list item, so
+                // entering or leaving a prefixed source row restyles all its
+                // visual lines. Notify them together so the item indents as a
+                // block and the previous active item cannot keep a stale
+                // indent.
+                if old_caret.0 != caret.0 {
+                    for row in [old_caret.0, caret.0] {
+                        if let Some(info) = layout.rows.get(row)
+                            && info.has_inline_block_prefix()
+                        {
+                            changed
+                                .extend(info.visual_start..info.visual_start + info.line_count());
+                        }
+                    }
+                }
                 if old_selection != selection {
                     if let Some(lines) = layout.selection_visual_range(&old_selection) {
                         changed.extend(lines);
@@ -209,6 +224,8 @@ impl WysiwygRowsModel {
         changed.dedup();
         for row in changed {
             if row < row_count {
+                #[cfg(test)]
+                self.changed.set(self.changed.get() + 1);
                 self.notify.row_changed(row);
             }
         }
@@ -2683,8 +2700,9 @@ fn build_row(
     let visible_markers =
         visible_markers_for_row(layout, row, index, caret_row, caret_local, selection);
     let visual = row.visual_line(line_index);
-    // Active heading/list/quote prefixes start on the plain-text column;
-    // inactive rows and wrapped continuation lines use the rich indent.
+    // The active heading/list/quote prefix starts on the plain-text column on
+    // visual line 0; wrapped continuation lines start after it, and inactive
+    // rows use the rich indent.
     let prefix_start = row.visible_text_start(&visible_markers, line_index);
     let spans = ui_spans_for_range(row, visual.start..visual.end, &visible_markers);
     let caret_local = caret_local.min(row.text.len());
@@ -3649,6 +3667,20 @@ mod tests {
         assert!(second.bullet.is_empty(), "continuation has no bullet");
         assert!(first.spans.iter().any(|span| span.marker));
         assert!(!second.spans.iter().next().is_none());
+        // Continuation rows start after the revealed prefix so their text
+        // lines up with the first visual line's text, not under the marker.
+        let row = &layout.rows[0];
+        let visible = wysiwyg::visible_markers_for_caret(row, 5);
+        let text_start = row
+            .spans
+            .iter()
+            .find(|span| !span.marker)
+            .expect("list text")
+            .range
+            .start;
+        let first_text_x = row.x_at_local_in_line_visible(text_start, 0, &visible);
+        assert!(second.prefix_start > first.prefix_start);
+        assert!((second.prefix_start - first_text_x).abs() < 0.01);
         assert_eq!(model.row_data(model.row_count()), None);
 
         // The caret line owns the IME prefix/suffix split; other visual lines
@@ -3659,6 +3691,91 @@ mod tests {
         let second = model.row_data(1).expect("second visual line");
         assert!(first.prefix_spans.iter().next().is_none());
         assert!(!second.prefix_spans.iter().next().is_none());
+        // The caret is on a continuation, but the whole item stays active:
+        // the prefix remains inline and every visual line keeps its active
+        // indentation.
+        assert_eq!(first.prefix_start, layout.block_left());
+        assert!((second.prefix_start - first_text_x).abs() < 0.01);
+    }
+
+    #[test]
+    fn clicking_any_wrapped_list_line_indents_the_whole_item() {
+        let source = "- one two three four five six seven eight nine ten
+plain
+";
+        let doc = markdown::parse(source);
+        let layout = Rc::new(WysiwygLayout::build_with_font_wrap(
+            source,
+            &doc,
+            1.0,
+            FontMetrics::default(),
+            Some(120.0),
+        ));
+        let list = &layout.rows[0];
+        assert!(list.line_count() > 1);
+        let content_x = list.content_x;
+        let line1_start = list.visual_line(1).start;
+        let text_start = list
+            .spans
+            .iter()
+            .find(|span| !span.marker)
+            .expect("list text")
+            .range
+            .start;
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+
+        // Start on the paragraph: both list lines are inactive and share the
+        // rich indent.
+        model.reset(layout.clone(), 0..0, (1, 0));
+        assert_eq!(
+            model.row_data(0).expect("first line").prefix_start,
+            content_x
+        );
+        assert_eq!(
+            model.row_data(1).expect("second line").prefix_start,
+            content_x
+        );
+
+        // Clicking any continuation activates the same prefix layout as the
+        // first line, so the item shifts as one block.
+        model.update(0..0, (0, line1_start), &[]);
+        let visible = wysiwyg::visible_markers_for_caret(list, line1_start);
+        assert!(!visible.is_empty(), "continuation activates the prefix");
+        let first_text_x = list.x_at_local_in_line_visible(text_start, 0, &visible);
+        assert_eq!(
+            model.row_data(0).expect("first line").prefix_start,
+            layout.block_left()
+        );
+        assert!((model.row_data(1).expect("second line").prefix_start - first_text_x).abs() < 0.01);
+
+        // Clicking the first line keeps the whole-item layout unchanged.
+        model.update(0..0, (0, 0), &[]);
+        assert_eq!(
+            model.row_data(0).expect("first line").prefix_start,
+            layout.block_left()
+        );
+        assert!((model.row_data(1).expect("second line").prefix_start - first_text_x).abs() < 0.01);
+
+        // Leaving from a continuation must refresh every wrapped line so the
+        // whole item reverts together instead of keeping a stale indent.
+        let before = model.changed.get();
+        model.update(0..0, (1, 0), &[]);
+        assert!(
+            model.changed.get() - before >= list.line_count(),
+            "old active wrapped row must refresh all its visual lines: changed {} before {} lines {}",
+            model.changed.get(),
+            before,
+            list.line_count()
+        );
+        assert_eq!(
+            model.row_data(0).expect("first line").prefix_start,
+            content_x
+        );
+        assert_eq!(
+            model.row_data(1).expect("second line").prefix_start,
+            content_x
+        );
     }
 
     #[test]

@@ -918,31 +918,67 @@ impl Row {
     /// Left edge of the text flow for one visual line.
     ///
     /// Inactive rows use the rich-text content indent. When an active
-    /// heading/list/quote row reveals its block prefix, the whole row moves to
-    /// the plain-text column ([`PADDING_X`]): the prefix stays on the first
-    /// visual line and wrapped continuation lines also start on that column,
-    /// matching Source mode. Code fences/rules keep their content edge, and
-    /// task rows keep the rich indent while their checkbox is shown.
-    pub fn visible_text_start(&self, visible_markers: &[Range<usize>], _line: usize) -> f32 {
-        if !matches!(
+    /// heading/list/quote row reveals its block prefix, the prefix starts on
+    /// the plain-text column ([`PADDING_X`]) on the first visual line and the
+    /// following text advances by the source prefix cells. Wrapped
+    /// continuation lines start after that revealed prefix, so they stay
+    /// aligned with the first line's text instead of hanging under the marker.
+    /// Code fences/rules keep their content edge, and task rows keep the rich
+    /// indent while their checkbox is shown.
+    pub fn visible_text_start(&self, visible_markers: &[Range<usize>], line: usize) -> f32 {
+        let prefix_width = self.visible_block_prefix_width(visible_markers);
+        if prefix_width <= 0.0 {
+            return self.content_x;
+        }
+        let plain = PADDING_X * self.font_scale;
+        if line == 0 {
+            plain
+        } else {
+            plain + prefix_width
+        }
+    }
+
+    /// Whether the row starts with an inline-renderable block prefix
+    /// (`#…`, list marker or quote chain).
+    pub fn has_inline_block_prefix(&self) -> bool {
+        matches!(
             self.kind,
             RowKind::Heading(_) | RowKind::List | RowKind::ListItem | RowKind::BlockQuote
-        ) {
-            return self.content_x;
-        }
+        ) && self
+            .spans
+            .first()
+            .is_some_and(|span| span.marker && span.range.start == 0)
+    }
+
+    /// Whether the inline block prefix contains a GFM task marker.
+    fn has_task_prefix(&self) -> bool {
         let Some(prefix) = self.spans.first() else {
-            return self.content_x;
+            return false;
         };
         if !prefix.marker || prefix.range.start != 0 {
-            return self.content_x;
+            return false;
         }
+        self.text.get(prefix.range.clone()).is_some_and(|text| {
+            text.contains("[ ]") || text.contains("[x]") || text.contains("[X]")
+        })
+    }
+
+    /// Width of the revealed heading/list/quote block prefix, or `0` when the
+    /// row is inactive or has no inline block prefix.
+    fn visible_block_prefix_width(&self, visible_markers: &[Range<usize>]) -> f32 {
+        if !self.has_inline_block_prefix() {
+            return 0.0;
+        }
+        let Some(prefix) = self.spans.first() else {
+            return 0.0;
+        };
         let visible = visible_markers
             .iter()
             .any(|range| range.start <= prefix.range.start && range.end >= prefix.range.end);
         if visible {
-            PADDING_X * self.font_scale
+            self.span_display_width(prefix)
         } else {
-            self.content_x
+            0.0
         }
     }
 
@@ -2441,6 +2477,41 @@ impl WysiwygLayout {
             .and_then(|span| span.url.as_deref())
     }
 
+    /// Column in an adjacent visual line that keeps the caret's horizontal
+    /// position across a revealed block prefix.
+    ///
+    /// The revealed block prefix occupies source cells on visual line 0 and
+    /// continuation lines start after it, so raw in-line columns differ by the
+    /// line-start delta when vertical caret movement crosses line 0. Task rows
+    /// are skipped because their checkbox/raw prefix swaps with the caret
+    /// position and does not have one stable line start.
+    fn column_in_adjacent_line(
+        &self,
+        row: usize,
+        from_line: usize,
+        to_line: usize,
+        column: f32,
+        local: usize,
+    ) -> f32 {
+        let Some(info) = self.rows.get(row) else {
+            return column;
+        };
+        if from_line == to_line || info.has_task_prefix() {
+            return column;
+        }
+        let char_width = info.char_width();
+        if char_width <= f32::EPSILON {
+            return column;
+        }
+        let from_start =
+            info.visible_text_start(&visible_markers_for_caret(info, local), from_line);
+        let to_start = info.visible_text_start(
+            &visible_markers_for_caret(info, info.visual_line(to_line).start),
+            to_line,
+        );
+        (column + (from_start - to_start) / char_width).max(0.0)
+    }
+
     /// Move a caret by one logical operation.
     pub fn move_caret(&self, source: &str, offset: usize, motion: CaretMotion) -> usize {
         let offset = clamp_to_char_boundary(source, offset);
@@ -2462,7 +2533,14 @@ impl WysiwygLayout {
                     return offset;
                 };
                 if position.line > 0 {
-                    self.offset_for_line_col(position.row, position.line - 1, position.column)
+                    let column = self.column_in_adjacent_line(
+                        position.row,
+                        position.line,
+                        position.line - 1,
+                        position.column,
+                        position.local,
+                    );
+                    self.offset_for_line_col(position.row, position.line - 1, column)
                 } else if let Some(previous) = self.previous_non_delimiter_row(position.row) {
                     let line = self.rows[previous].line_count().saturating_sub(1);
                     self.offset_for_line_col(previous, line, position.column)
@@ -2475,7 +2553,14 @@ impl WysiwygLayout {
                     return offset;
                 };
                 if position.line + 1 < self.rows[position.row].line_count() {
-                    self.offset_for_line_col(position.row, position.line + 1, position.column)
+                    let column = self.column_in_adjacent_line(
+                        position.row,
+                        position.line,
+                        position.line + 1,
+                        position.column,
+                        position.local,
+                    );
+                    self.offset_for_line_col(position.row, position.line + 1, column)
                 } else if let Some(next) = self.next_non_delimiter_row(position.row) {
                     self.offset_for_line_col(next, 0, position.column)
                 } else {
@@ -2737,8 +2822,8 @@ pub enum CaretMotion {
 /// Marker ranges revealed on the caret row.
 ///
 /// Block prefixes (heading/list/quote/code-fence/rule) are revealed for the
-/// whole caret row, matching the reference's live-preview behavior: the active
-/// row shows its real source prefix and its text follows it. Task-list rows
+/// whole caret source row: clicking any wrapped line activates the same prefix
+/// layout for the entire item, so the item indents as one block. Task-list rows
 /// are the exception: their checkbox stays visible and the raw `- [ ] ` is
 /// revealed only when the caret reaches the marker. Inline style markers
 /// (`**`, links, inline code) stay local to the caret, so an active paragraph
@@ -7656,6 +7741,64 @@ Sub
     }
 
     #[test]
+    fn active_wrapped_list_continuation_aligns_with_the_text_after_its_prefix() {
+        let source = "- one two three four five six seven eight nine ten";
+        let layout = wrapped(source, width_for_columns(10.0));
+        let row = &layout.rows[0];
+        assert!(row.line_count() > 1, "expected a wrapped list item");
+        // The prefix is revealed for the whole active list item.
+        let visible = visible_markers_for_caret(row, 0);
+        let prefix = row.spans.first().expect("list prefix");
+        assert!(prefix.marker && prefix.range.start == 0);
+        let text_start = row
+            .spans
+            .iter()
+            .find(|span| !span.marker)
+            .expect("list text")
+            .range
+            .start;
+
+        // The first line starts at the plain-text column with the prefix in
+        // front of the text; continuation lines start where that text starts.
+        let first_text_x = row.x_at_local_in_line_visible(text_start, 0, &visible);
+        let second = row.visual_line(1);
+        let second_text_x = row.x_at_local_in_line_visible(second.start, 1, &visible);
+        assert!(
+            (first_text_x - second_text_x).abs() < 0.01,
+            "wrapped continuation {second_text_x} must align with the first text {first_text_x}"
+        );
+        assert!(second_text_x > row.visible_text_start(&visible, 0));
+
+        // Without the revealed prefix both visual lines keep the rich indent.
+        for line in 0..row.line_count() {
+            assert!((row.visible_text_start(&[], line) - row.content_x).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn up_down_across_wrapped_list_lines_preserves_horizontal_position() {
+        let source = "- one two three four five six seven eight nine ten";
+        let layout = wrapped(source, width_for_columns(10.0));
+        let row = &layout.rows[0];
+        assert!(row.line_count() > 1, "expected a wrapped list item");
+        let offset = row.source_start + row.visual_line(1).start;
+
+        let up = layout.move_caret(source, offset, CaretMotion::Up);
+        assert!(up < offset);
+        let up_line = row.line_for_local(up - row.source_start);
+        assert_eq!(up_line, 0);
+        let down_markers = visible_markers_for_caret(row, offset - row.source_start);
+        let up_markers = visible_markers_for_caret(row, up - row.source_start);
+        let x_down = row.x_at_local_in_line_visible(offset - row.source_start, 1, &down_markers);
+        let x_up = row.x_at_local_in_line_visible(up - row.source_start, 0, &up_markers);
+        assert!(
+            (x_up - x_down).abs() < row.char_width(),
+            "vertical movement must not jump by the whole prefix: {x_up} vs {x_down}"
+        );
+        assert_eq!(layout.move_caret(source, up, CaretMotion::Down), offset);
+    }
+
+    #[test]
     fn selection_geometry_is_split_per_visual_line() {
         let source = "one two three four five six seven";
         let layout = wrapped(source, width_for_columns(10.0));
@@ -7732,7 +7875,7 @@ Sub
         let layout = wrapped(source, width_for_columns(12.0));
         let row = &layout.rows[0];
         let before = row.visual_lines.to_vec();
-        let caret = source.find('后').unwrap() - row.source_start;
+        let caret = source.find('标').unwrap() - row.source_start;
         let visible = visible_markers_for_caret(row, caret);
         assert!(!visible.is_empty());
         for line in 0..row.line_count() {

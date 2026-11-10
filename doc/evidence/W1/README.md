@@ -504,12 +504,14 @@ release，隔离 `APPDATA`）显示 `  > indented quote`、`- > quote in list`�
   任务列表例外：复选框保留，真实 `- [ ] ` 仍只在光标到达前缀时显示。
   行内样式标记（加粗/链接/行内代码）也只在光标附近显示。
 - 新增 `Row::visible_text_start(visible, line)`：非活动行使用富文本
-  `content_x`；活动**标题/列表/引用**的整行使用纯文本列 `PADDING_X`
-  （前缀只画在第 0 条可视行，软换行续行也回到纯文本列）。因此显示
-  前缀时，前缀从纯文本列开始，后续文本按原始 Markdown 前缀单元格推进，
-  与 Source 模式一致；前缀隐藏后整行回到富文本缩进。代码围栏/分隔线
-  保持代码卡/规则的内容缩进；任务前缀仅在光标到达标记时使用纯文本列；
-  非活动行的续行保持富文本缩进。
+  `content_x`；活动**标题/列表/引用**的第 0 条可视行从纯文本列 `PADDING_X`
+  开始 inline 渲染前缀，后续文本按原始 Markdown 前缀单元格推进，与 Source
+  模式一致；此时软换行续行从前缀后的文本列开始，与首行正文左对齐；前缀隐藏
+  后整行回到富文本缩进。代码围栏/分隔线保持代码卡/规则的内容缩进；任务前缀
+  仅在光标到达标记时使用纯文本列；非活动行的续行保持富文本缩进。
+  2026-11-10 补充：点击软换行列表项的任意一行都会激活整个列表项的前缀
+  布局，续行与首行正文对齐并整体缩进；活动源行切换时刷新旧/新列表项的
+  所有可视行；Up/Down 跨可视行时按行首差异补偿列偏移。
 - `QUOTE_INDENT=16`、`LIST_INDENT=30`、`CODE_INDENT=16`；新增
   `WysiwygLayout::block_left()`（`PADDING_X * font_scale`）作为可视写作栏
   左缘。UI 的 `ListView` 恢复居中 860 px（不再向左加宽）；行背景、代码卡、
@@ -530,6 +532,8 @@ release，隔离 `APPDATA`）显示 `  > indented quote`、`- > quote in list`�
   命中）、
   `ui_bridge::wysiwyg::tests::caret_row_inline_prefix_spans_follow_the_active_line`
   （活动行 inline span、`prefix-start`、列表圆点/前缀互斥、bullet offset）、
+  `ui_bridge::wysiwyg::tests::clicking_any_wrapped_list_line_indents_the_whole_item`
+  （点击任意软换行行整体缩进、离开后全部可视行一起恢复）、
   `tests/wysiwyg_editing.rs::block_quotes_keep_depth_and_render_nested_blocks`
   与 `quotes_inside_list_items_render_and_continue`。
 - GUI 像素扫描（X 为正文/标题文本左缘，约 219）：
@@ -556,9 +560,10 @@ release，隔离 `APPDATA`）显示 `  > indented quote`、`- > quote in list`�
     静态左缘和活动行纯文本缩进关系与 debug 一致；16 px 字号按 `font_scale`
     缩放（见第 19 节说明与 `block_left`/`bullet-offset`）。
 
-已知边界：活动标题/列表/引用行按纯文本列 `PADDING_X` 起始，后续文本按
-原始 Markdown 前缀推进，软换行续行也使用纯文本列；非活动行使用富文本
-缩进（列表/引用正文比 Source 更靠右），因此活动行显示前缀时可能与富文本
-缩进不同——这正是“显示时与纯文本一致”的目标。代码围栏/规则保留各自
-内容缩进；非活动行续行保持富文本缩进；极深嵌套时前缀可能超过写作栏
-左缘，但不会影响其它行。
+已知边界：点击软换行的任意一行都会激活整个列表项。活动标题/列表/引用行
+的第 0 条可视行按纯文本列 `PADDING_X` 起始，后续文本按原始 Markdown 前缀
+推进，软换行续行从前缀后的文本列开始（与首行正文左对齐），因此整个列表项
+作为一块整体缩进。非活动行使用富文本缩进（列表/引用正文比 Source 更靠右），
+所以活动行显示前缀时仍可能与富文本缩进不同——这正是“显示时与纯文本
+一致”的目标。代码围栏/规则保留各自内容缩进；极深嵌套时前缀可能超过写作
+栏左缘，但不会影响其它行。

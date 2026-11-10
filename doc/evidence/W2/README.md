@@ -23,9 +23,9 @@
 
 | AC | 结果 | 证据 |
 | --- | --- | --- |
-| W2-AC1 | 通过（Windows） | `wrap-on-800.png`、`wrap-on-1216.png`、`word-wrap-before.png`：段落/标题/列表/引用/代码按宽度换行、无横向滚动 |
+| W2-AC1 | 通过（Windows） | `wrap-on-800.png`、`wrap-on-1216.png`、`word-wrap-before.png`：段落/标题/列表/引用/代码按宽度换行、无横向滚动；`active_wrapped_list_continuation_aligns_with_the_text_after_its_prefix`、`clicking_any_wrapped_list_line_indents_the_whole_item` 覆盖活动列表项续行对齐与点击任意行整体缩进 |
 | W2-AC2 | 部分通过（Windows；真实 IME 待复核） | `word-wrap-after-click.png`（续行点击）、`preedit-wrapped-line.png`（IME 预编辑在续行）、`selection-visual-lines.png`（Shift+Down 跨可视行选择）、`drag-selection-visual-lines.png`（鼠标跨 4 条可视行拖选，Sel 396）、`selection-cross-lines-before/after.png` 与 `selection-later-line-before/after.png`（跨源行/非首行选择高亮修复）、`arrow-collapse-mouse-left/right.png` 与 `arrow-collapse-shift-left/right.png`（方向键折叠选区）、`shift-key-box-before/after.png`（Shift 键方框修复）；`wrapped_caret_and_hit_test_round_trip`、`selection_geometry_is_split_per_visual_line`、`selection_segments_cover_every_source_row`、`plain_arrows_collapse_a_selection_to_its_edges`、`named_keys_are_not_inserted_as_text`、`drag_offsets_cross_visual_lines_in_both_directions`；IME 证据为 `CHAINNOTE_WYSIWYG_PREEDIT` 探针，未替代真实微软拼音 |
-| W2-AC3 | 通过（Windows） | `up_and_down_cross_visual_lines_and_home_end_stay_logical`；手工方向键/Home/End |
+| W2-AC3 | 通过（Windows） | `up_and_down_cross_visual_lines_and_home_end_stay_logical`、`up_down_across_wrapped_list_lines_preserves_horizontal_position`；手工方向键/Home/End |
 | W2-AC4 | 通过 | `wrap_boundaries_are_stable_when_markers_are_revealed`；`word-wrap-before/after-click.png` 换行点不变 |
 | W2-AC5 | 部分通过（Windows） | `wrap-off-1216.png`（关闭后单行 + 横向滚动）；`rewrap_updates_geometry_without_reparsing_and_is_reversible`；设置持久化；设置对话框即时切换未单独截图 |
 | W2-AC6 | 通过（Windows） | 800×600 窗口与大纲宽度变化后防抖 rewrap；`scroll-anchor-before/after-outline.png`：鼠标滚轮/会话滚动到 section 21，光标在 Ln1 时打开大纲仍停留在 section 20/21；无 panic |
@@ -443,3 +443,33 @@ ShiftR `U+0015`、CapsLock `U+0014`，F1–F24 等为 `U+F700..=U+F748`。
   `cargo test --all-targets` 通过；release 构建通过。
 
 > Windows GUI 手工复核待项目所有者确认；W2 仍保持“待验收”。
+
+## 14. 2026-11-10 活动列表项整体缩进
+
+问题：列表项软换行后，点击不同可视行会只让被点击行进入活动布局，列表项
+各行缩进不一致；随后点击其他行时旧活动行的续行没有刷新通知，部分行保留
+异常缩进，继续点击时才偶发恢复。
+
+修复：
+
+- `visible_markers_for_caret` 对光标所在源行整体显示块级前缀。点击第 0 条
+  或任意续行都会激活同一前缀布局：第 0 条可视行从纯文本列开始，续行从
+  前缀后的文本列开始并与首行正文左对齐，整个列表项一起缩进。
+- `WysiwygRowsModel::update` 在 caret 源行变化时刷新旧/新带块级前缀源行
+  的所有可视行，使整个列表项进入/退出活动布局时同步更新，不残留单行缩进。
+- `WysiwygLayout::column_in_adjacent_line` 在 Up/Down 跨可视行时按两条
+  可视行的实际行首差异补偿列偏移；任务列表因复选框/raw 前缀随光标切换，
+  保持原始列。
+- 换行点/选区/命中/IME 继续复用同一 `visible_text_start` 几何。
+
+自动化：
+
+- `core::wysiwyg::tests::active_wrapped_list_continuation_aligns_with_the_text_after_its_prefix`；
+- `core::wysiwyg::tests::up_down_across_wrapped_list_lines_preserves_horizontal_position`；
+- `ui_bridge::wysiwyg::tests::clicking_any_wrapped_list_line_indents_the_whole_item`（点击任意续行整体缩进、离开后全部可视行一起恢复）；
+- `ui_bridge::wysiwyg::tests::visual_row_model_splits_wrapped_rows_and_keeps_markers_per_line`；
+- `cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、
+  `cargo test --all-targets` 通过。
+
+> 本轮未新增 GUI 截图；W2 仍保持“待验收”，真实微软拼音续行复核仍待项目
+> 所有者完成。

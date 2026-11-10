@@ -167,6 +167,13 @@ scope change).
 
 ### Fixed
 
+- Clicking any visual line of a soft-wrapped list item now activates the same
+  prefix layout for the whole item: the first line shows its inline `- ` /
+  `> ` prefix, continuation lines start after it and stay aligned with the
+  first line's text, and every visual line of the item indents together. Row
+  updates refresh all visual lines of the old and new prefixed source rows, so
+  the previous item cannot keep a stale indent. Up/Down across visual lines
+  compensates for the line-start delta.
 - Wysiwyg block prefixes no longer absorb an adjacent inline emphasis marker.
   On `- *foo* bar` the list prefix and the opening `*` used to merge into one
   marker span, so placing the caret in the plain ` bar` revealed both `- ` and
@@ -201,9 +208,10 @@ scope change).
   prefix inline on the plain-text column (`PADDING_X`), and the following text
   uses the original source cells, matching Source-mode indentation. Heading
   text shifts right; list/quote text returns to the source indent (possibly
-  left of the rich inactive indent). Only the active row changes; its wrapped
-  continuation lines also use the plain-text column, while non-active rows
-  and the wrap points stay unchanged. Quote bars and list
+  left of the rich inactive indent). Only the active row changes; clicking any
+  visual line reveals its prefix on the plain-text column, wrapped continuation
+  lines start after it, and the whole item indents as one block. Non-active
+  rows and the wrap points stay unchanged. Quote bars and list
   bullets/checkboxes hide while their literal prefix is visible; code fences,
   rules and read-only placeholders keep their literal source in the flow.
   Added core layout, UI bridge and round-trip tests for the inline prefix,
