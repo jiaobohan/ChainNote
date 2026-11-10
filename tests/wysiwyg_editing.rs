@@ -275,6 +275,183 @@ fn visible_text_omits_markdown_markers_and_preserves_placeholders() {
 }
 
 #[test]
+fn caret_inside_link_text_reveals_the_whole_link_source() {
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::{Row, WysiwygLayout, visible_markers_for_caret};
+
+    fn visible_text(row: &Row, caret: usize) -> String {
+        let visible = visible_markers_for_caret(row, caret.min(row.text.len()));
+        row.spans
+            .iter()
+            .filter(|span| {
+                !span.marker
+                    || visible
+                        .iter()
+                        .any(|range| range.start <= span.range.start && range.end >= span.range.end)
+            })
+            .filter_map(|span| row.text.get(span.range.clone()))
+            .collect()
+    }
+
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "[link](https://example.com)",
+            "link",
+            "[link](https://example.com)",
+        ),
+        (
+            "[**bold** text](https://example.com)",
+            "bold",
+            "[**bold** text](https://example.com)",
+        ),
+        (
+            "[**bold** text](https://example.com)",
+            "text",
+            "[**bold** text](https://example.com)",
+        ),
+        (
+            "[text **bold**](https://example.com)",
+            "text",
+            "[text **bold**](https://example.com)",
+        ),
+        (
+            "[text **bold**](https://example.com)",
+            "bold",
+            "[text **bold**](https://example.com)",
+        ),
+        (
+            "[a `code` b](https://example.com)",
+            "code",
+            "[a `code` b](https://example.com)",
+        ),
+        (
+            "- [**bold** text](https://example.com)",
+            "bold",
+            "[**bold** text](https://example.com)",
+        ),
+        (
+            "> [text `code`](https://example.com)",
+            "code",
+            "[text `code`](https://example.com)",
+        ),
+        (
+            "# [a **b**](https://example.com)",
+            "b",
+            "[a **b**](https://example.com)",
+        ),
+        (
+            "[![alt](pic.png) here](https://example.com)",
+            "alt",
+            "[![alt](pic.png) here](https://example.com)",
+        ),
+        ("[link][ref]", "link", "[link][ref]"),
+        (
+            "text <https://example.com> more",
+            "example",
+            "<https://example.com>",
+        ),
+        // Destinations rejected by the opener whitelist are still link syntax:
+        // Wysiwyg must show their source even though Ctrl+click will not open.
+        (
+            "[青子链接](./picture.jpg)",
+            "青子",
+            "[青子链接](./picture.jpg)",
+        ),
+        (
+            "[**rel** text](./picture.jpg)",
+            "rel",
+            "[**rel** text](./picture.jpg)",
+        ),
+        (
+            "[bad](javascript:alert(1))",
+            "bad",
+            "[bad](javascript:alert(1))",
+        ),
+    ];
+
+    for (source, needle, expected) in cases {
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let row = &layout.rows[0];
+        let caret = row
+            .text
+            .find(needle)
+            .unwrap_or_else(|| panic!("{source:?}"))
+            + 1;
+        let visible = visible_text(row, caret);
+        assert!(
+            visible.contains(expected),
+            "{source:?} caret {caret} should reveal {expected:?}, got {visible:?}"
+        );
+    }
+
+    // The link tail is part of the same unit: keeping the caret in `](url)`
+    // must not collapse the opening markers of a styled link.
+    let source = "[**bold** text](https://example.com)";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let row = &layout.rows[0];
+    let url_caret = row.text.find("example.com").unwrap();
+    assert!(visible_text(row, url_caret).contains(source));
+
+    // Outside the link, the source stays collapsed as before.
+    let source = "before [**bold**](https://example.com) after";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let row = &layout.rows[0];
+    let caret = row.text.find("after").unwrap();
+    assert_eq!(visible_text(row, caret), "before bold after");
+
+    // Adjacent links keep independent sources even when the closing/opening
+    // markers merge into one span.
+    let source = "[a](https://a.example) [b](https://b.example)";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let row = &layout.rows[0];
+    let caret = row.text.find('a').unwrap();
+    let visible = visible_text(row, caret);
+    assert!(visible.contains("[a](https://a.example)"));
+    assert!(!visible.contains("](https://b.example)"));
+}
+
+#[test]
+fn image_only_line_renders_as_placeholder_without_a_blank_line() {
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::{RowKind, WysiwygLayout};
+
+    // CommonMark joins these two lines into one paragraph; the image line must
+    // still use the same read-only placeholder as a standalone image block.
+    let source = "[link](./a.jpg)\n![alt](./a.jpg)\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    assert_eq!(layout.rows[0].kind, RowKind::Paragraph);
+    assert!(!layout.rows[0].readonly);
+    assert_eq!(layout.rows[1].kind, RowKind::Image);
+    assert!(layout.rows[1].readonly);
+    assert_eq!(layout.rows[1].text, "![alt](./a.jpg)");
+    assert!(layout.rows[1].spans.iter().all(|span| !span.marker));
+
+    let source = "[link](./a.jpg)\n\n![alt](./a.jpg)\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    assert_eq!(layout.rows[2].kind, RowKind::Image);
+    assert!(layout.rows[2].readonly);
+
+    // A list item whose only content is an image keeps the placeholder too.
+    let source = "- ![alt](./a.jpg)\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    assert_eq!(layout.rows[0].kind, RowKind::Image);
+    assert!(layout.rows[0].readonly);
+    let visible: String = layout.rows[0]
+        .spans
+        .iter()
+        .filter_map(|span| layout.rows[0].text.get(span.range.clone()))
+        .collect();
+    assert!(visible.contains("![alt](./a.jpg)"));
+
+    // Inline images that share the line with text stay ordinary editable prose
+    // and keep their raw Markdown display.
+    let source = "text ![alt](./a.jpg)\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    assert_eq!(layout.rows[0].kind, RowKind::Paragraph);
+    assert!(!layout.rows[0].readonly);
+}
+
+#[test]
 fn task_checkbox_hit_area_is_wired_in_the_ui() {
     let ui = include_str!("../ui/app-window.slint");
     assert!(ui.contains("callback task-toggle-requested(int);"));

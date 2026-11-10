@@ -229,6 +229,9 @@ pub struct StyleSpan {
     pub strikethrough: bool,
     pub code: bool,
     pub link: bool,
+    /// Whether this span belongs to Markdown link syntax, even when [`Self::link`]
+    /// is false because the destination failed the opener whitelist.
+    pub link_syntax: bool,
     /// Destination of a link run, if any. Shared so per-character span
     /// construction never clones the URL string.
     pub url: Option<Arc<str>>,
@@ -243,6 +246,7 @@ impl StyleSpan {
             && self.strikethrough == other.strikethrough
             && self.code == other.code
             && self.link == other.link
+            && self.link_syntax == other.link_syntax
             && self.url == other.url
             && self.marker == other.marker
     }
@@ -1698,6 +1702,19 @@ impl WysiwygLayout {
                     }
                 };
             }
+            // A line whose whole content is one image is an image placeholder
+            // even when CommonMark folds it into a multi-line paragraph (for
+            // example a link line directly followed by `![alt](url)` without
+            // a blank line). Standalone image paragraphs already parse as
+            // `Block::Image`; this keeps the read-only placeholder, badge and
+            // raw-source display consistent for inline image runs.
+            if matches!(
+                kind,
+                RowKind::Paragraph | RowKind::List | RowKind::ListItem | RowKind::BlockQuote
+            ) && is_single_image_line(&text, start, &inline_runs)
+            {
+                kind = RowKind::Image;
+            }
             let line_quote = if matches!(
                 context.kind,
                 RowKind::CodeBlock | RowKind::Table | RowKind::RawHtml | RowKind::Image
@@ -2826,8 +2843,10 @@ pub enum CaretMotion {
 /// layout for the entire item, so the item indents as one block. Task-list rows
 /// are the exception: their checkbox stays visible and the raw `- [ ] ` is
 /// revealed only when the caret reaches the marker. Inline style markers
-/// (`**`, links, inline code) stay local to the caret, so an active paragraph
-/// is not switched back to source wholesale.
+/// (`**`, inline code, strikethrough) stay local to the caret, so an active
+/// paragraph is not switched back to source wholesale. Links are revealed as
+/// one unit: the caret anywhere in the link text shows the complete
+/// `[text](url)` source (see [`add_link_source_markers`]).
 pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usize>> {
     let block_prefix = if matches!(
         row.kind,
@@ -2884,6 +2903,7 @@ pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usi
                 visible.push(span.range.clone());
             }
         }
+        add_link_source_markers(row, index, block_prefix, &mut visible);
     }
 
     visible.sort_by(|left, right| left.start.cmp(&right.start).then(left.end.cmp(&right.end)));
@@ -2909,6 +2929,168 @@ pub fn quote_prefix_visible(row: &Row, visible_markers: &[Range<usize>]) -> bool
                 .iter()
                 .any(|range| range.start <= span.range.start && range.end >= span.range.end)
     })
+}
+
+/// Reveal the complete `[text](url)` source when the caret touches a link.
+///
+/// [`add_style_marker_pair`] only reveals the marker groups adjacent to one
+/// styled run. A link can contain several runs (for example
+/// `[**bold** text](url)`), so clicking the bold part used to reveal
+/// `[**bold**` while ` text](url)` stayed hidden. A link edits as one unit, so
+/// the caret anywhere inside it (its text, interior style markers, or the
+/// `](url)` tail) reveals every marker span of the whole link source.
+///
+/// The structural block prefix is never pulled in: `- [link](url)` still keeps
+/// its list marker/bullet handling.
+fn add_link_source_markers(
+    row: &Row,
+    caret_index: usize,
+    block_prefix: Option<usize>,
+    visible: &mut Vec<Range<usize>>,
+) {
+    let Some(span) = row.spans.get(caret_index) else {
+        return;
+    };
+    let link_index = if !span.marker {
+        if span.link_syntax {
+            caret_index
+        } else {
+            return;
+        }
+    } else {
+        // A marker group belongs to a link when it sits directly before or
+        // after link text. The block prefix itself never does.
+        if Some(caret_index) == block_prefix {
+            return;
+        }
+        let mut group_start = caret_index;
+        while group_start > 0 && row.spans[group_start - 1].marker {
+            if Some(group_start - 1) == block_prefix {
+                break;
+            }
+            group_start -= 1;
+        }
+        let mut group_end = caret_index;
+        while group_end + 1 < row.spans.len() && row.spans[group_end + 1].marker {
+            group_end += 1;
+        }
+        if group_end + 1 < row.spans.len()
+            && !row.spans[group_end + 1].marker
+            && row.spans[group_end + 1].link_syntax
+        {
+            group_end + 1
+        } else if group_start > 0
+            && !row.spans[group_start - 1].marker
+            && row.spans[group_start - 1].link_syntax
+        {
+            group_start - 1
+        } else {
+            return;
+        }
+    };
+    let Some(range) = link_source_spans(row, link_index, block_prefix) else {
+        return;
+    };
+    for index in range {
+        if row.spans[index].marker {
+            visible.push(row.spans[index].range.clone());
+        }
+    }
+}
+
+/// Span index range covering the full link source around one link run.
+///
+/// `index` must point at a non-marker link run. The range starts at the
+/// contiguous marker group before the first run of the link (the opening `[`,
+/// possibly merged with an outer emphasis marker) and ends after the
+/// contiguous marker group following the last run (the closing `](url)`,
+/// possibly merged with a trailing emphasis marker). Interior marker groups
+/// stay inside the range, so revealing every marker span in it shows the
+/// complete Markdown link.
+fn link_source_spans(row: &Row, index: usize, block_prefix: Option<usize>) -> Option<Range<usize>> {
+    let span = row.spans.get(index)?;
+    if span.marker || !span.link_syntax {
+        return None;
+    }
+    // Only extend across runs that belong to the same destination; two adjacent
+    // links can share a merged `](x)[` marker span, but their sources stay
+    // independent.
+    let url = span.url.clone();
+
+    let mut first = index;
+    loop {
+        if first == 0 || Some(first - 1) == block_prefix {
+            break;
+        }
+        let previous = &row.spans[first - 1];
+        if !previous.marker && previous.link_syntax && previous.url == url {
+            first -= 1;
+            continue;
+        }
+        if !previous.marker {
+            break;
+        }
+        let mut group_start = first - 1;
+        while group_start > 0 && row.spans[group_start - 1].marker {
+            if Some(group_start - 1) == block_prefix {
+                break;
+            }
+            group_start -= 1;
+        }
+        if group_start > 0
+            && Some(group_start - 1) != block_prefix
+            && !row.spans[group_start - 1].marker
+            && row.spans[group_start - 1].link_syntax
+            && row.spans[group_start - 1].url == url
+        {
+            first = group_start;
+            continue;
+        }
+        break;
+    }
+
+    let mut last = index;
+    loop {
+        if last + 1 >= row.spans.len() {
+            break;
+        }
+        let next = &row.spans[last + 1];
+        if !next.marker && next.link_syntax && next.url == url {
+            last += 1;
+            continue;
+        }
+        if !next.marker {
+            break;
+        }
+        let mut group_end = last + 1;
+        while group_end + 1 < row.spans.len() && row.spans[group_end + 1].marker {
+            group_end += 1;
+        }
+        if group_end + 1 < row.spans.len()
+            && !row.spans[group_end + 1].marker
+            && row.spans[group_end + 1].link_syntax
+            && row.spans[group_end + 1].url == url
+        {
+            last = group_end;
+            continue;
+        }
+        break;
+    }
+
+    // Include the opening/closing marker groups so the whole `[]()` source is
+    // revealed; stop at the structural block prefix (`- `, `> `, `# `).
+    let mut start = first;
+    while start > 0 && row.spans[start - 1].marker {
+        if Some(start - 1) == block_prefix {
+            break;
+        }
+        start -= 1;
+    }
+    let mut end = last;
+    while end + 1 < row.spans.len() && row.spans[end + 1].marker {
+        end += 1;
+    }
+    Some(start..end + 1)
 }
 
 /// Reveal the complete marker groups before/after a styled text run.
@@ -3424,6 +3606,32 @@ fn block_prefix_end(line: &str) -> usize {
         position += prefix_len;
     }
     position
+}
+
+/// Whether one source line contains only one image run and whitespace.
+///
+/// CommonMark keeps adjacent lines in one paragraph, so a link line followed
+/// directly by `![alt](url)` produces an inline image run instead of a
+/// `Block::Image`. The Wysiwyg renderer still shows such a line as the same
+/// read-only image placeholder as a standalone image paragraph; this check
+/// keeps that recovery limited to lines whose complete content is the image
+/// (a line like `see ![alt](url)` keeps its inline raw-Markdown rendering).
+fn is_single_image_line(text: &str, start: usize, runs: &[LayoutInline]) -> bool {
+    let content_start = start + block_prefix_end(text);
+    let content_end = start + text.trim_end().len();
+    if content_start >= content_end {
+        return false;
+    }
+    let mut overlapping = runs
+        .iter()
+        .filter(|run| run.range.start < content_end && run.range.end > content_start);
+    let Some(image) = overlapping.next() else {
+        return false;
+    };
+    image.image
+        && image.range.start == content_start
+        && image.range.end == content_end
+        && overlapping.next().is_none()
 }
 
 fn leading_whitespace_len(text: &str) -> usize {
@@ -5007,7 +5215,12 @@ struct LayoutInline {
     italic: bool,
     strikethrough: bool,
     code: bool,
+    /// Destination of an openable link.
     link: Option<Arc<str>>,
+    /// Whether the run is inside link syntax (also for rejected destinations).
+    link_syntax: bool,
+    /// Whether the run is an inline image placeholder (`![alt](url)`).
+    image: bool,
 }
 
 impl From<&StyledRun> for LayoutInline {
@@ -5019,6 +5232,8 @@ impl From<&StyledRun> for LayoutInline {
             strikethrough: run.strikethrough,
             code: run.code,
             link: run.link.clone(),
+            link_syntax: run.link_syntax,
+            image: run.image,
         }
     }
 }
@@ -5182,10 +5397,17 @@ fn collect_inline_runs(block: &Block, out: &mut Vec<LayoutInline>) {
                 }
             }
         }
-        Block::CodeBlock { .. }
-        | Block::Rule { .. }
-        | Block::RawHtml { .. }
-        | Block::Image { .. } => {}
+        Block::CodeBlock { .. } | Block::Rule { .. } | Block::RawHtml { .. } => {}
+        Block::Image { range, .. } => out.push(LayoutInline {
+            range: range.clone(),
+            bold: false,
+            italic: false,
+            strikethrough: false,
+            code: false,
+            link: None,
+            link_syntax: false,
+            image: true,
+        }),
     }
 }
 
@@ -5612,6 +5834,7 @@ fn style_line(
             strikethrough: false,
             code: false,
             link: false,
+            link_syntax: false,
             url: None,
             marker: false,
         }]
@@ -5626,6 +5849,7 @@ fn style_line(
             strikethrough: false,
             code: true,
             link: false,
+            link_syntax: false,
             url: None,
             marker,
         }]
@@ -5639,6 +5863,7 @@ fn style_line(
             strikethrough: false,
             code: false,
             link: false,
+            link_syntax: false,
             url: None,
             marker: true,
         }]
@@ -5664,6 +5889,7 @@ fn style_line(
                 strikethrough: false,
                 code: false,
                 link: false,
+                link_syntax: false,
                 url: None,
                 marker: true,
             },
@@ -5674,6 +5900,7 @@ fn style_line(
                 strikethrough: run.strikethrough,
                 code: run.code,
                 link: run.link.is_some(),
+                link_syntax: run.link_syntax,
                 url: run.link.clone(),
                 marker: false,
             },
@@ -5686,6 +5913,7 @@ fn style_line(
             style.strikethrough = false;
             style.code = false;
             style.link = false;
+            style.link_syntax = false;
             style.url = None;
         }
         let start = local;
@@ -5818,6 +6046,7 @@ fn marker_span(range: Range<usize>) -> StyleSpan {
         strikethrough: false,
         code: false,
         link: false,
+        link_syntax: false,
         url: None,
         marker: true,
     }

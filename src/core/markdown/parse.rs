@@ -111,6 +111,12 @@ impl Inline {
         self.links.last().and_then(Clone::clone)
     }
 
+    /// Whether the current run is inside link syntax, including destinations
+    /// that failed the opener whitelist.
+    fn in_link(&self) -> bool {
+        !self.links.is_empty()
+    }
+
     fn push_text(&mut self, text: &str, range: Range<usize>, code: bool) {
         if text.is_empty() {
             return;
@@ -124,6 +130,8 @@ impl Inline {
                 strikethrough: self.strikethrough > 0,
                 code,
                 link: self.current_link(),
+                link_syntax: self.in_link(),
+                image: false,
                 range,
             },
             true,
@@ -138,6 +146,8 @@ impl Inline {
             && last.strikethrough == run.strikethrough
             && last.code == run.code
             && last.link == run.link
+            && last.link_syntax == run.link_syntax
+            && last.image == run.image
             && last.range.end == run.range.start
         {
             last.text.push_str(&run.text);
@@ -174,6 +184,8 @@ impl Inline {
                 strikethrough: self.strikethrough > 0,
                 code: false,
                 link: self.current_link(),
+                link_syntax: self.in_link(),
+                image: true,
                 range: range.clone(),
             },
             false,

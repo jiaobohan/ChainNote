@@ -167,6 +167,23 @@ scope change).
 
 ### Fixed
 
+- Wysiwyg links now reveal the complete `[text](url)` source when the caret is
+  anywhere inside the link, including mixed-style link text such as
+  `[**bold** text](url)` where only the marker pair adjacent to the clicked run
+  used to appear. Interior emphasis/code markers and the `](url)` tail are
+  revealed together, while the structural block prefix (`- `, `> `, `# `) stays
+  separate; reference links and autolinks follow the same rule. Link syntax is
+  tracked separately from opener whitelisting, so relative destinations
+  (`./picture.jpg`), unsafe schemes and other rejected destinations also reveal
+  their complete source while Ctrl+click still refuses to open them.
+- Wysiwyg now renders a source line whose entire content is one image
+  (`![alt](url)`) as the same read-only image placeholder as a standalone image
+  paragraph, even when CommonMark folds it into a multi-line paragraph (for
+  example a link line directly followed by an image without a blank line).
+  List/task items whose only content is an image use the same placeholder;
+  lines that mix an image with text keep the existing inline raw-Markdown
+  display.
+
 - Clicking any visual line of a soft-wrapped list item now activates the same
   prefix layout for the whole item: the first line shows its inline `- ` /
   `> ` prefix, continuation lines start after it and stay aligned with the

@@ -3835,6 +3835,30 @@ plain
     }
 
     #[test]
+    fn active_link_row_reveals_the_whole_link_source_through_the_row_model() {
+        for (source, needle) in [
+            ("[**bold** text](https://example.com)\n", "bold"),
+            ("[青子链接](./picture.jpg)\n", "青子"),
+            ("[bad](javascript:alert(1))\n", "bad"),
+        ] {
+            let doc = markdown::parse(source);
+            let layout = Rc::new(WysiwygLayout::build(source, &doc));
+            let data = Rc::new(RefCell::new(RowModelData::default()));
+            let model = WysiwygRowsModel::new(data);
+            let caret = source.find(needle).unwrap();
+            model.reset(layout, 0..0, (0, caret));
+            let text: String = model
+                .row_data(0)
+                .expect("link row")
+                .spans
+                .iter()
+                .map(|span| span.text.to_string())
+                .collect();
+            assert_eq!(text, source.trim_end(), "source row {source:?}");
+        }
+    }
+
+    #[test]
     fn active_list_prefix_does_not_reveal_an_adjacent_emphasis_marker() {
         let source = "- *foo* bar";
         let doc = markdown::parse(source);

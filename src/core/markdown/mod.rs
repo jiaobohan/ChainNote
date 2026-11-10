@@ -101,10 +101,13 @@ mod tests {
         };
         let ok = runs.iter().find(|run| run.text == "ok").expect("ok run");
         assert_eq!(ok.link.as_deref(), Some("https://example.com"));
+        assert!(ok.link_syntax);
         let bad = runs.iter().find(|run| run.text == "bad").expect("bad run");
         assert!(bad.link.is_none());
+        assert!(bad.link_syntax, "rejected link syntax stays identifiable");
         let rel = runs.iter().find(|run| run.text == "rel").expect("rel run");
         assert!(rel.link.is_none());
+        assert!(rel.link_syntax, "relative link syntax stays identifiable");
     }
 
     #[test]

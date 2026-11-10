@@ -104,6 +104,16 @@ pub struct StyledRun {
     pub code: bool,
     /// URL that already passed the protocol whitelist.
     pub link: Option<Arc<str>>,
+    /// Whether this run belongs to Markdown link syntax, even when [`Self::link`]
+    /// is `None` because the destination failed the opener whitelist.
+    ///
+    /// Wysiwyg uses this to show the complete `[text](url)` source without
+    /// treating a relative or unsafe destination as a clickable link.
+    pub link_syntax: bool,
+    /// Whether this run is an image placeholder (`![alt](url)`). Standalone
+    /// image blocks are stored as [`Block::Image`]; inline images keep one run
+    /// whose range covers the whole image syntax.
+    pub image: bool,
     pub range: Range<usize>,
 }
 
@@ -421,6 +431,8 @@ mod tests {
             strikethrough: false,
             code: false,
             link: link.map(Arc::from),
+            link_syntax: link.is_some(),
+            image: false,
             range: 0..text.len(),
         }
     }
