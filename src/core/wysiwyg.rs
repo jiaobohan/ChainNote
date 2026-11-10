@@ -1520,15 +1520,27 @@ impl WysiwygLayout {
                 source.len()
             };
 
-            while span_cursor < block_spans.len() && block_spans[span_cursor].range.start <= start {
+            let text = source.get(start..end).unwrap_or_default().to_owned();
+            // Child blocks inside a list item (nested lists, quotes, code) and
+            // loose-list continuation paragraphs start after the line's quote/
+            // indentation prefix, so their parser range begins after the line
+            // start. Probe with the first content byte to keep their quote/list
+            // depth.
+            let line_parts = line_layout(&text);
+            let probe = if text.trim().is_empty() {
+                start
+            } else {
+                start + line_parts.content_start
+            };
+            while span_cursor < block_spans.len() && block_spans[span_cursor].range.start <= probe {
                 active.push(span_cursor);
                 span_cursor += 1;
             }
-            active.retain(|index| block_spans[*index].range.end > start);
+            active.retain(|index| block_spans[*index].range.end > probe);
             let context = active
                 .iter()
                 .map(|index| block_spans[*index].clone())
-                .filter(|span| span.range.start <= start && span.range.end >= start)
+                .filter(|span| span.range.start <= probe && span.range.end >= probe)
                 .min_by_key(|span| span.range.end.saturating_sub(span.range.start))
                 .or(previous)
                 .unwrap_or(BlockSpan {
@@ -1540,8 +1552,17 @@ impl WysiwygLayout {
                     table: None,
                 });
             previous = Some(context.clone());
+            // A list and its item can share one parser range, and nested list
+            // spans are only active once the probe reaches their marker. Use
+            // the deepest enclosing list level for the rendered indent.
+            let context_list = active
+                .iter()
+                .map(|index| &block_spans[*index])
+                .filter(|span| span.range.start <= probe)
+                .map(|span| span.list)
+                .max()
+                .unwrap_or(context.list);
 
-            let text = source.get(start..end).unwrap_or_default().to_owned();
             let literal_placeholder = front_matter.as_ref().is_some_and(|range| start < range.end)
                 || is_reference_definition_line(&text);
             let line_prefix = content_block_prefix(&text);
@@ -1668,16 +1689,29 @@ impl WysiwygLayout {
             let (quote_depth, list_depth) = if kind == RowKind::Blank {
                 (0, 0)
             } else {
-                let list_depth = if context.list == 0
+                // Only source lines that carry a list marker or that are
+                // indented under the item render at a list indent. CommonMark
+                // folds a column-zero line after an item into that item as a
+                // lazy continuation, but indenting text with neither a marker
+                // nor source indentation makes it look like a list item the
+                // user never wrote (for example after exiting a list or
+                // deleting a `- ` prefix).
+                let list_marker = parse_list_prefix(&text).is_some();
+                let indented = text.starts_with([' ', '\t'])
+                    || line_parts.content_start > line_parts.quote_len;
+                let list_continuation = list_marker || indented;
+                let list_depth = if !list_continuation {
+                    0
+                } else if context_list == 0
                     && matches!(
                         kind,
                         RowKind::List | RowKind::ListItem | RowKind::BlockQuote | RowKind::Table
                     )
-                    && parse_list_prefix(&text).is_some()
+                    && list_marker
                 {
                     1
                 } else {
-                    context.list
+                    context_list
                 };
                 (context.quote.max(line_quote), list_depth)
             };
@@ -6758,6 +6792,82 @@ code
         let code = row("code");
         assert!((code.content_x - (block_left + CODE_INDENT)).abs() < 0.01);
         assert!((row("```").content_x - (block_left + CODE_INDENT)).abs() < 0.01);
+    }
+
+    #[test]
+    fn lazy_continuations_without_list_markers_use_the_text_column() {
+        // CommonMark folds a column-zero line after an item into that item, but
+        // it has neither a marker nor source indentation. It must render at the
+        // plain paragraph column instead of the list item's text column.
+        let source = "- 列表项\n没有标记的文本\n";
+        let lazy = layout(source);
+        assert_eq!(lazy.rows[0].list_depth, 1);
+        assert_eq!(lazy.rows[0].content_x, PADDING_X + LIST_INDENT);
+        assert_eq!(lazy.rows[1].list_depth, 0);
+        assert_eq!(lazy.rows[1].content_x, PADDING_X);
+
+        // An explicitly indented continuation line still aligns with the item
+        // text, so the fix does not flatten real continuation lines.
+        let source = "- 列表项\n  续行\n";
+        let indented = layout(source);
+        assert_eq!(indented.rows[1].list_depth, 1);
+        assert_eq!(indented.rows[1].content_x, PADDING_X + LIST_INDENT);
+
+        // A lazy line after a nested list drops every inherited list level.
+        let source = "- 列表项\n  - 嵌套\n没有标记的文本\n";
+        let nested = layout(source);
+        assert_eq!(nested.rows[2].list_depth, 0);
+        assert_eq!(nested.rows[2].content_x, PADDING_X);
+
+        // A quote that lazily continues a list keeps the quote indent only.
+        let source = "> - 列表项\n> 没有标记的文本\n";
+        let quoted = layout(source);
+        assert_eq!(quoted.rows[1].quote_depth, 1);
+        assert_eq!(quoted.rows[1].list_depth, 0);
+        assert_eq!(quoted.rows[1].content_x, PADDING_X + QUOTE_INDENT);
+
+        // A blank-separated paragraph outside the list is unchanged.
+        let source = "- 列表项\n\n普通段落\n";
+        let separated = layout(source);
+        assert_eq!(separated.rows[2].list_depth, 0);
+        assert_eq!(separated.rows[2].content_x, PADDING_X);
+    }
+
+    #[test]
+    fn nested_lists_and_indented_child_blocks_keep_their_list_depth() {
+        let source = "- 列表项\n  - 嵌套\n    - 更深\n";
+        let nested = layout(source);
+        assert_eq!(nested.rows[0].list_depth, 1);
+        assert_eq!(nested.rows[1].list_depth, 2);
+        assert_eq!(nested.rows[1].content_x, PADDING_X + 2.0 * LIST_INDENT);
+        assert_eq!(nested.rows[2].list_depth, 3);
+        assert_eq!(nested.rows[2].content_x, PADDING_X + 3.0 * LIST_INDENT);
+
+        // A quote/code block indented under the item keeps the item indent.
+        let source = "- 列表项\n  > 引用\n  ```\n  code\n  ```\n";
+        let with_children = layout(source);
+        assert_eq!(with_children.rows[1].kind, RowKind::BlockQuote);
+        assert_eq!(with_children.rows[1].list_depth, 1);
+        assert_eq!(with_children.rows[1].quote_depth, 1);
+        assert_eq!(
+            with_children.rows[1].content_x,
+            PADDING_X + QUOTE_INDENT + LIST_INDENT
+        );
+        for row in &with_children.rows[2..5] {
+            assert_eq!(row.kind, RowKind::CodeBlock);
+            assert_eq!(row.list_depth, 1);
+            assert_eq!(row.content_x, PADDING_X + CODE_INDENT + LIST_INDENT);
+        }
+
+        // Whitespace after the quote marker still counts as item indentation.
+        let source = "> - 列表项\n>   续行\n";
+        let continued = layout(source);
+        assert_eq!(continued.rows[1].list_depth, 1);
+        assert_eq!(continued.rows[1].quote_depth, 1);
+        assert_eq!(
+            continued.rows[1].content_x,
+            PADDING_X + QUOTE_INDENT + LIST_INDENT
+        );
     }
 
     #[test]

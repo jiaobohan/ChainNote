@@ -661,7 +661,10 @@ fn leading_space_quotes_use_the_same_quote_rules() {
 
     let quoted = "  > 1. a\n  > 3. c\n";
     let layout = WysiwygLayout::build(quoted, &markdown::parse(quoted));
-    assert_eq!(layout.rows[0].kind, RowKind::List);
+    assert!(matches!(
+        layout.rows[0].kind,
+        RowKind::List | RowKind::ListItem
+    ));
     assert_eq!(layout.rows[0].quote_depth, 1);
     assert_eq!(layout.rows[0].list_depth, 1);
     let start = quoted.find("3. c").unwrap();

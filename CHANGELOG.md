@@ -161,6 +161,12 @@ scope change).
 
 ### Fixed
 
+- Wysiwyg list indentation now requires a list marker or source indentation on
+  the line. A column-zero line that CommonMark folds into the previous item as
+  a lazy continuation (for example text typed after exiting a list, or a line
+  whose `- ` prefix was deleted) renders at the plain paragraph column instead
+  of aligning with the item text. Nested lists and indented quote/code children
+  keep their full per-level list depth.
 - Block left edges now follow the reference layout: body/heading text, code
   block backgrounds, quote bars/tints and read-only stripes start on the
   writing column's text edge (`PADDING_X`); table header lines start on their
