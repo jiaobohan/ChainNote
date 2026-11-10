@@ -2787,13 +2787,13 @@ pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usi
     {
         let span = &row.spans[index];
         if !span.marker {
-            add_style_marker_pair(row, index, &mut visible);
+            add_style_marker_pair(row, index, block_prefix, &mut visible);
         } else if Some(index) != block_prefix {
             if index + 1 < row.spans.len() && !row.spans[index + 1].marker {
-                add_style_marker_pair(row, index + 1, &mut visible);
+                add_style_marker_pair(row, index + 1, block_prefix, &mut visible);
             }
             if index > 0 && !row.spans[index - 1].marker {
-                add_style_marker_pair(row, index - 1, &mut visible);
+                add_style_marker_pair(row, index - 1, block_prefix, &mut visible);
             }
             if visible.is_empty() {
                 visible.push(span.range.clone());
@@ -2829,8 +2829,15 @@ pub fn quote_prefix_visible(row: &Row, visible_markers: &[Range<usize>]) -> bool
 /// Reveal the complete marker groups before/after a styled text run.
 ///
 /// `~~删除线~~` therefore shows both `~~` whether the caret is on the opening
-/// marker, inside the CJK text, or on the closing marker.
-fn add_style_marker_pair(row: &Row, text_index: usize, visible: &mut Vec<Range<usize>>) {
+/// marker, inside the CJK text, or on the closing marker. The block prefix is
+/// never pulled in: `- [ ] *text*` keeps its checkbox instead of exposing the
+/// raw task prefix when the caret enters the italic run.
+fn add_style_marker_pair(
+    row: &Row,
+    text_index: usize,
+    block_prefix: Option<usize>,
+    visible: &mut Vec<Range<usize>>,
+) {
     let Some(text) = row.spans.get(text_index) else {
         return;
     };
@@ -2840,6 +2847,9 @@ fn add_style_marker_pair(row: &Row, text_index: usize, visible: &mut Vec<Range<u
 
     let mut before = text_index;
     while before > 0 && row.spans[before - 1].marker {
+        if Some(before - 1) == block_prefix {
+            break;
+        }
         before -= 1;
         visible.push(row.spans[before].range.clone());
         if before > 0
@@ -3285,17 +3295,70 @@ pub fn indent_selection(
 /// End offset of a line's structural prefix (quote, indent, list/task, heading).
 ///
 /// Inline formatting starts after this prefix so selecting a whole visible
-/// heading/line cannot turn `## title` into `**## title**`.
+/// heading/line cannot turn `## title` into `**## title**`. `style_line` also
+/// splits its marker spans here, so an opening emphasis marker that directly
+/// follows `- ` stays an inline marker instead of being revealed together with
+/// the always-visible list prefix.
 fn block_prefix_end(line: &str) -> usize {
-    let layout = line_layout(line);
-    let content = layout.content;
-    if let Some((_, prefix_len)) = parse_heading_prefix(content) {
-        return layout.content_start + prefix_len;
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let mut position = indent;
+    let mut first_prefix = true;
+    loop {
+        let rest = line.get(position..).unwrap_or_default();
+        if rest.starts_with('>') {
+            // CommonMark allows up to three leading spaces before a quote.
+            if first_prefix && indent > 3 {
+                break;
+            }
+            first_prefix = false;
+            position += 1;
+            if line
+                .get(position..)
+                .is_some_and(|after| after.starts_with(' '))
+            {
+                position += 1;
+            }
+            position += leading_whitespace_len(line.get(position..).unwrap_or_default());
+            continue;
+        }
+        if let Some((_, after)) = strip_list_prefix(rest) {
+            first_prefix = false;
+            position += rest.len() - after.len();
+            position += leading_whitespace_len(line.get(position..).unwrap_or_default());
+            // A task marker completes the structural prefix; later list-like
+            // text on the same line is paragraph content.
+            if let Some(task_len) = task_prefix_len(line.get(position..).unwrap_or_default()) {
+                position += task_len;
+                break;
+            }
+            continue;
+        }
+        break;
     }
-    if let Some(marker) = parse_list_marker(content) {
-        return layout.content_start + marker.marker_len;
+    if let Some((_, prefix_len)) = parse_heading_prefix(line.get(position..).unwrap_or_default()) {
+        position += prefix_len;
     }
-    layout.content_start
+    position
+}
+
+fn leading_whitespace_len(text: &str) -> usize {
+    text.len() - text.trim_start_matches([' ', '\t']).len()
+}
+
+/// Length of a GFM task marker (`[ ]`, `[x]`, `[X]`) plus one trailing space.
+fn task_prefix_len(rest: &str) -> Option<usize> {
+    let mut chars = rest.chars();
+    if chars.next()? != '[' || !matches!(chars.next()?, ' ' | 'x' | 'X') || chars.next()? != ']' {
+        return None;
+    }
+    let mut len = 3;
+    if rest
+        .get(len..)
+        .is_some_and(|after| after.starts_with([' ', '\t']))
+    {
+        len += 1;
+    }
+    Some(len)
 }
 
 fn finish_line_edit(
@@ -5497,6 +5560,7 @@ fn style_line(
         .into_boxed_slice();
     }
 
+    let prefix_end = block_prefix_end(text);
     let mut run_index = runs.partition_point(|run| run.range.end <= line_start);
     let mut spans: Vec<StyleSpan> = Vec::new();
     for (local, character) in text.char_indices() {
@@ -5544,6 +5608,7 @@ fn style_line(
         style.range = start..end;
         if let Some(last) = spans.last_mut()
             && last.range.end == style.range.start
+            && !(style.marker && style.range.start == prefix_end)
             && last.same_style(&style)
         {
             last.range.end = style.range.end;
@@ -7044,6 +7109,70 @@ code
                 "closing marker for caret {caret}: {visible:?}"
             );
         }
+    }
+
+    #[test]
+    fn block_prefix_split_keeps_inline_markers_local_to_their_run() {
+        assert_eq!(block_prefix_end("- - *foo*"), 4);
+        assert_eq!(block_prefix_end("- [ ] *foo*"), 6);
+        assert_eq!(block_prefix_end("- ## *foo*"), 5);
+
+        let source = "- *foo* bar";
+        let list_layout = layout(source);
+        let row = &list_layout.rows[0];
+        assert_eq!(
+            row.spans[0].range,
+            0..2,
+            "the list prefix must not absorb the following emphasis marker"
+        );
+        assert_eq!(row.spans[1].range, 2..3);
+        let plain = source.find("bar").unwrap();
+        assert_eq!(
+            visible_markers_for_caret(row, plain),
+            vec![0..2],
+            "plain text after the emphasis keeps only the list prefix"
+        );
+        let italic = source.find('f').unwrap();
+        let visible = visible_markers_for_caret(row, italic);
+        assert!(visible.contains(&(0..2)));
+        assert!(visible.contains(&(2..3)));
+        assert!(visible.contains(&(6..7)));
+
+        let bold = "- **foo** bar";
+        let bold_layout = layout(bold);
+        let bold_row = &bold_layout.rows[0];
+        assert_eq!(bold_row.spans[0].range, 0..2);
+        assert_eq!(
+            visible_markers_for_caret(bold_row, bold.find("bar").unwrap()),
+            vec![0..2]
+        );
+
+        let nested = "- - *foo* bar";
+        let nested_layout = layout(nested);
+        let nested_row = &nested_layout.rows[0];
+        assert_eq!(nested_row.spans[0].range, 0..4);
+        assert_eq!(
+            visible_markers_for_caret(nested_row, nested.find("bar").unwrap()),
+            vec![0..4],
+            "nested list markers stay structural while the emphasis marker stays inline"
+        );
+
+        let task = "- [ ] *foo* bar";
+        let task_layout = layout(task);
+        let task_row = &task_layout.rows[0];
+        assert_eq!(task_row.spans[0].range, 0..6);
+        let task_italic = task.find('f').unwrap();
+        let visible = visible_markers_for_caret(task_row, task_italic);
+        assert!(
+            !visible.iter().any(|range| range.start == 0),
+            "the raw task prefix stays hidden while the checkbox is shown: {visible:?}"
+        );
+        assert!(visible.contains(&(6..7)));
+        assert!(visible.contains(&(10..11)));
+        assert!(
+            visible_markers_for_caret(task_row, task.find("bar").unwrap()).is_empty(),
+            "plain task text keeps the checkbox and hides the raw prefix"
+        );
     }
 
     #[test]

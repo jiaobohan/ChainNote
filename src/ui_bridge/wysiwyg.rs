@@ -3718,6 +3718,32 @@ mod tests {
     }
 
     #[test]
+    fn active_list_prefix_does_not_reveal_an_adjacent_emphasis_marker() {
+        let source = "- *foo* bar";
+        let doc = markdown::parse(source);
+        let layout = Rc::new(WysiwygLayout::build(source, &doc));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        let visible_text = |model: &WysiwygRowsModel| -> String {
+            model
+                .row_data(0)
+                .expect("list row")
+                .spans
+                .iter()
+                .map(|span| span.text.as_str().to_owned())
+                .collect()
+        };
+
+        let plain = source.find("bar").unwrap();
+        model.reset(layout.clone(), 0..0, (0, plain));
+        assert_eq!(visible_text(&model), "- foo bar");
+
+        let italic = source.find('f').unwrap();
+        model.update(0..0, (0, italic), &[]);
+        assert_eq!(visible_text(&model), "- *foo* bar");
+    }
+
+    #[test]
     fn local_edit_notifies_rows_without_resetting_the_model() {
         let source = "alpha\nbeta\n";
         let doc = markdown::parse(source);

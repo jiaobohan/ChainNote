@@ -167,6 +167,15 @@ scope change).
 
 ### Fixed
 
+- Wysiwyg block prefixes no longer absorb an adjacent inline emphasis marker.
+  On `- *foo* bar` the list prefix and the opening `*` used to merge into one
+  marker span, so placing the caret in the plain ` bar` revealed both `- ` and
+  `*`. Marker spans are now split at the structural prefix boundary (`- `,
+  `- [ ] `, nested lists/quotes and headings), and the always-visible block
+  prefix stays separate from caret-local inline markers. Task rows also keep
+  their checkbox when the caret enters an adjacent italic/bold run instead of
+  exposing the raw `- [ ] ` prefix. Covers emphasis, bold, nested lists and
+  headings in lists.
 - Wysiwyg click positioning now snaps to the nearest grapheme boundary:
   clicking the left half of a character places the caret before it, and
   clicking the right half places it after it. The shared hit test covers ASCII,
