@@ -175,7 +175,8 @@ scope change).
   separate; reference links and autolinks follow the same rule. Link syntax is
   tracked separately from opener whitelisting, so relative destinations
   (`./picture.jpg`), unsafe schemes and other rejected destinations also reveal
-  their complete source while Ctrl+click still refuses to open them.
+  their complete source and keep the link accent color (never plain-text
+  styling), while Ctrl+click still refuses to open them.
 - Wysiwyg now renders a source line whose entire content is one image
   (`![alt](url)`) as the same read-only image placeholder as a standalone image
   paragraph, even when CommonMark folds it into a multi-line paragraph (for

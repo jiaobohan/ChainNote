@@ -452,6 +452,35 @@ fn image_only_line_renders_as_placeholder_without_a_blank_line() {
 }
 
 #[test]
+fn rejected_and_relative_links_render_with_link_style_but_do_not_open() {
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::WysiwygLayout;
+
+    let source = "[rel](./picture.jpg) [bad](javascript:alert(1)) [ok](https://example.com)\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let row = &layout.rows[0];
+    for (needle, openable) in [("rel", false), ("bad", false), ("ok", true)] {
+        let offset = row.text.find(needle).unwrap();
+        let span = row
+            .spans
+            .iter()
+            .find(|span| span.range.contains(&offset))
+            .unwrap_or_else(|| panic!("missing span for {needle:?}"));
+        assert!(span.link, "{needle:?} should paint as a link");
+        assert_eq!(
+            span.url.is_some(),
+            openable,
+            "{needle:?} keeps an openable destination only when whitelisted"
+        );
+        assert_eq!(
+            layout.link_at(offset).is_some(),
+            openable,
+            "{needle:?} openability follows the protocol whitelist"
+        );
+    }
+}
+
+#[test]
 fn task_checkbox_hit_area_is_wired_in_the_ui() {
     let ui = include_str!("../ui/app-window.slint");
     assert!(ui.contains("callback task-toggle-requested(int);"));

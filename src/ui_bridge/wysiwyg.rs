@@ -2949,7 +2949,7 @@ fn rich_spans_from_runs(runs: &[markdown::StyledRun]) -> Vec<RichSpan> {
             italic: run.italic,
             strike: run.strikethrough,
             code: run.code,
-            link: run.link.is_some(),
+            link: run.link_syntax,
             marker: false,
         })
         .collect()

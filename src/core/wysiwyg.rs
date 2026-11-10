@@ -228,12 +228,12 @@ pub struct StyleSpan {
     pub italic: bool,
     pub strikethrough: bool,
     pub code: bool,
+    /// Whether this span is rendered as a link. This includes destinations
+    /// rejected by the opener whitelist (relative paths, unsafe schemes) so
+    /// link syntax stays visually distinct from plain text.
     pub link: bool,
-    /// Whether this span belongs to Markdown link syntax, even when [`Self::link`]
-    /// is false because the destination failed the opener whitelist.
-    pub link_syntax: bool,
-    /// Destination of a link run, if any. Shared so per-character span
-    /// construction never clones the URL string.
+    /// Destination of an openable link, if any. Shared so per-character span
+    /// construction never clones the URL string. Rejected links keep `None`.
     pub url: Option<Arc<str>>,
     /// Syntax marker (`#`, `**`, list prefix, quote prefix, ...).
     pub marker: bool,
@@ -246,7 +246,6 @@ impl StyleSpan {
             && self.strikethrough == other.strikethrough
             && self.code == other.code
             && self.link == other.link
-            && self.link_syntax == other.link_syntax
             && self.url == other.url
             && self.marker == other.marker
     }
@@ -2952,7 +2951,7 @@ fn add_link_source_markers(
         return;
     };
     let link_index = if !span.marker {
-        if span.link_syntax {
+        if span.link {
             caret_index
         } else {
             return;
@@ -2976,12 +2975,12 @@ fn add_link_source_markers(
         }
         if group_end + 1 < row.spans.len()
             && !row.spans[group_end + 1].marker
-            && row.spans[group_end + 1].link_syntax
+            && row.spans[group_end + 1].link
         {
             group_end + 1
         } else if group_start > 0
             && !row.spans[group_start - 1].marker
-            && row.spans[group_start - 1].link_syntax
+            && row.spans[group_start - 1].link
         {
             group_start - 1
         } else {
@@ -3009,7 +3008,7 @@ fn add_link_source_markers(
 /// complete Markdown link.
 fn link_source_spans(row: &Row, index: usize, block_prefix: Option<usize>) -> Option<Range<usize>> {
     let span = row.spans.get(index)?;
-    if span.marker || !span.link_syntax {
+    if span.marker || !span.link {
         return None;
     }
     // Only extend across runs that belong to the same destination; two adjacent
@@ -3023,7 +3022,7 @@ fn link_source_spans(row: &Row, index: usize, block_prefix: Option<usize>) -> Op
             break;
         }
         let previous = &row.spans[first - 1];
-        if !previous.marker && previous.link_syntax && previous.url == url {
+        if !previous.marker && previous.link && previous.url == url {
             first -= 1;
             continue;
         }
@@ -3040,7 +3039,7 @@ fn link_source_spans(row: &Row, index: usize, block_prefix: Option<usize>) -> Op
         if group_start > 0
             && Some(group_start - 1) != block_prefix
             && !row.spans[group_start - 1].marker
-            && row.spans[group_start - 1].link_syntax
+            && row.spans[group_start - 1].link
             && row.spans[group_start - 1].url == url
         {
             first = group_start;
@@ -3055,7 +3054,7 @@ fn link_source_spans(row: &Row, index: usize, block_prefix: Option<usize>) -> Op
             break;
         }
         let next = &row.spans[last + 1];
-        if !next.marker && next.link_syntax && next.url == url {
+        if !next.marker && next.link && next.url == url {
             last += 1;
             continue;
         }
@@ -3068,7 +3067,7 @@ fn link_source_spans(row: &Row, index: usize, block_prefix: Option<usize>) -> Op
         }
         if group_end + 1 < row.spans.len()
             && !row.spans[group_end + 1].marker
-            && row.spans[group_end + 1].link_syntax
+            && row.spans[group_end + 1].link
             && row.spans[group_end + 1].url == url
         {
             last = group_end;
@@ -5834,7 +5833,6 @@ fn style_line(
             strikethrough: false,
             code: false,
             link: false,
-            link_syntax: false,
             url: None,
             marker: false,
         }]
@@ -5849,7 +5847,6 @@ fn style_line(
             strikethrough: false,
             code: true,
             link: false,
-            link_syntax: false,
             url: None,
             marker,
         }]
@@ -5863,7 +5860,6 @@ fn style_line(
             strikethrough: false,
             code: false,
             link: false,
-            link_syntax: false,
             url: None,
             marker: true,
         }]
@@ -5889,7 +5885,6 @@ fn style_line(
                 strikethrough: false,
                 code: false,
                 link: false,
-                link_syntax: false,
                 url: None,
                 marker: true,
             },
@@ -5899,8 +5894,7 @@ fn style_line(
                 italic: run.italic,
                 strikethrough: run.strikethrough,
                 code: run.code,
-                link: run.link.is_some(),
-                link_syntax: run.link_syntax,
+                link: run.link_syntax,
                 url: run.link.clone(),
                 marker: false,
             },
@@ -5913,7 +5907,6 @@ fn style_line(
             style.strikethrough = false;
             style.code = false;
             style.link = false;
-            style.link_syntax = false;
             style.url = None;
         }
         let start = local;
@@ -6046,7 +6039,6 @@ fn marker_span(range: Range<usize>) -> StyleSpan {
         strikethrough: false,
         code: false,
         link: false,
-        link_syntax: false,
         url: None,
         marker: true,
     }
