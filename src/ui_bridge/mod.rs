@@ -936,11 +936,8 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                 } else {
                     false
                 }
-            } else if text.as_str() == "\u{001b}" && ui.get_search_visible() {
-                close_search(&ui, &shared);
-                true
             } else {
-                false
+                close_search_on_escape(&ui, &shared, text.as_str())
             }
         }
     });
@@ -2187,6 +2184,21 @@ fn close_search(ui: &AppWindow, shared: &Shared) {
     refresh_ui_status(ui, shared);
 }
 
+/// Esc closes the find/replace bar from any editor focus owner, not only while
+/// the find or replace input itself has focus.
+pub(crate) fn close_search_on_escape(ui: &AppWindow, shared: &Shared, text: &str) -> bool {
+    if is_search_escape(text, ui.get_search_visible()) {
+        close_search(ui, shared);
+        true
+    } else {
+        false
+    }
+}
+
+fn is_search_escape(text: &str, search_visible: bool) -> bool {
+    text == "\u{001b}" && search_visible
+}
+
 fn reset_search_ui(ui: &AppWindow, shared: &Shared) {
     ui.set_search_visible(false);
     ui.set_search_replace_mode(false);
@@ -2220,8 +2232,7 @@ fn replace_all(ui: &AppWindow, shared: &Shared) {
 }
 
 fn search_key(ui: &AppWindow, shared: &Shared, text: &str, control: bool, shift: bool) -> bool {
-    if text == "\u{001b}" {
-        close_search(ui, shared);
+    if close_search_on_escape(ui, shared, text) {
         return true;
     }
     if text == "\n" || text == "\u{F706}" {
@@ -2247,8 +2258,7 @@ fn search_key(ui: &AppWindow, shared: &Shared, text: &str, control: bool, shift:
 }
 
 fn replace_key(ui: &AppWindow, shared: &Shared, text: &str, control: bool, shift: bool) -> bool {
-    if text == "\u{001b}" {
-        close_search(ui, shared);
+    if close_search_on_escape(ui, shared, text) {
         return true;
     }
     if text == "\n" {
@@ -3371,6 +3381,18 @@ fn schedule_edge_swap(ui: &AppWindow, shared: &Shared) {
             load_window(&ui, &shared, ScrollTarget::Bottom);
         }
     });
+}
+
+#[cfg(test)]
+mod search_escape_tests {
+    use super::is_search_escape;
+
+    #[test]
+    fn escape_closes_only_an_open_find_bar() {
+        assert!(is_search_escape("\u{001b}", true));
+        assert!(!is_search_escape("\u{001b}", false));
+        assert!(!is_search_escape("f", true));
+    }
 }
 
 #[cfg(test)]

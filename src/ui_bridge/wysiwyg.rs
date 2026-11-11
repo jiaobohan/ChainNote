@@ -1163,6 +1163,9 @@ pub(crate) fn handle_key(
     if shared.tabs.borrow().is_closing() || ui.get_unsaved_visible() {
         return true;
     }
+    if super::close_search_on_escape(ui, shared, text) {
+        return true;
+    }
     if control {
         if text == "	" {
             super::switch_tab(ui, shared, shift);

@@ -193,6 +193,10 @@ acceptance are deferred (2026-11-06 scope change).
 
 ### Fixed
 
+- The find/replace bar now closes with `Esc` from the Wysiwyg editor as well
+  as from the source editor, the find input and the replace input. The shared
+  Escape check keeps every editor focus owner on the same close-only-when-open
+  rule.
 - Wysiwyg quote rows now follow the `>` markers actually present on each
   source line. A column-zero line directly after a quote (no blank line) is
   still a CommonMark lazy continuation, but it no longer renders with quote
