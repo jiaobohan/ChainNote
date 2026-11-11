@@ -1808,7 +1808,13 @@ impl WysiwygLayout {
                 } else {
                     context_list
                 };
-                (context.quote.max(line_quote), list_depth)
+                // CommonMark folds a column-zero line after a quote into the
+                // quote as a lazy continuation, but the user never wrote a `>`
+                // there. Painting quote bars/tint would make ordinary text look
+                // quoted, so the visual depth follows the markers actually
+                // present on the source line. This also drops a nested quote to
+                // the one depth the line explicitly repeats.
+                (line_quote, list_depth)
             };
             let code_indent = if kind == RowKind::CodeBlock {
                 CODE_INDENT
@@ -7331,6 +7337,50 @@ code
         let separated = layout(source);
         assert_eq!(separated.rows[2].list_depth, 0);
         assert_eq!(separated.rows[2].content_x, PADDING_X);
+    }
+
+    #[test]
+    fn lazy_quote_continuations_without_markers_use_the_text_column() {
+        // CommonMark folds a column-zero line after a quote into that quote as
+        // a lazy continuation. It has no `>` marker, so it must not render
+        // with quote bars, tint or indentation.
+        let source = "> 引用\n普通文本\n";
+        let lazy = layout(source);
+        assert_eq!(lazy.rows[0].kind, RowKind::BlockQuote);
+        assert_eq!(lazy.rows[0].quote_depth, 1);
+        assert_eq!(lazy.rows[1].quote_depth, 0);
+        assert_eq!(lazy.rows[1].content_x, PADDING_X);
+        assert!(lazy.rows[1].quote_bar_positions().is_empty());
+
+        // The marker does not need a following space.
+        let tight = layout(">引用\n普通文本\n");
+        assert_eq!(tight.rows[0].quote_depth, 1);
+        assert_eq!(tight.rows[1].quote_depth, 0);
+        assert_eq!(tight.rows[1].content_x, PADDING_X);
+
+        // A nested quote continuation with one explicit marker renders one
+        // level instead of inheriting the parser's nested depth.
+        let source = "> > 嵌套\n> 引用\n";
+        let nested = layout(source);
+        assert_eq!(nested.rows[0].quote_depth, 2);
+        assert_eq!(nested.rows[1].quote_depth, 1);
+        assert_eq!(nested.rows[1].content_x, PADDING_X + QUOTE_INDENT);
+
+        // Marked continuation lines and code blocks inside a quote keep their
+        // full depth.
+        let source = "> 引用\n> 续行\n>\n> ```\n> code\n> ```\n";
+        let continued = layout(source);
+        for row in &continued.rows[..6] {
+            assert_eq!(row.quote_depth, 1, "{:?}", row.text);
+        }
+
+        // A quote nested in a list still drops the quote indent for a lazy
+        // plain line while keeping the item's explicit list indent.
+        let source = "- 列表项\n  > 引用\n  普通文本\n";
+        let listed = layout(source);
+        assert_eq!(listed.rows[2].quote_depth, 0);
+        assert_eq!(listed.rows[2].list_depth, 1);
+        assert_eq!(listed.rows[2].content_x, PADDING_X + LIST_INDENT);
     }
 
     #[test]

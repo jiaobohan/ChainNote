@@ -188,6 +188,12 @@ acceptance are deferred (2026-11-06 scope change).
 
 ### Fixed
 
+- Wysiwyg quote rows now follow the `>` markers actually present on each
+  source line. A column-zero line directly after a quote (no blank line) is
+  still a CommonMark lazy continuation, but it no longer renders with quote
+  bars, tint or indentation; nested quote continuations show only the levels
+  explicitly marked on that line. Marked quote/code lines keep their existing
+  depth.
 - Wysiwyg links now reveal the complete `[text](url)` source when the caret is
   anywhere inside the link, including mixed-style link text such as
   `[**bold** text](url)` where only the marker pair adjacent to the clicked run

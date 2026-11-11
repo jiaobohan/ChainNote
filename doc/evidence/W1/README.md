@@ -567,3 +567,21 @@ release，隔离 `APPDATA`）显示 `  > indented quote`、`- > quote in list`�
 所以活动行显示前缀时仍可能与富文本缩进不同——这正是“显示时与纯文本
 一致”的目标。代码围栏/规则保留各自内容缩进；极深嵌套时前缀可能超过写作
 栏左缘，但不会影响其它行。
+
+## 20. 2026-11-11 引用 lazy continuation 普通行不再按引用渲染
+
+复现与修复：
+
+- `> 引用\n普通文本` 两行之间没有空行时，CommonMark 把第二行折叠为引用内的
+  lazy continuation。布局此前使用 `context.quote.max(line_quote)`，第二行虽然
+  没有 `>` 标记，仍获得 `quote_depth=1`，显示引用竖线、底色和缩进。
+- 现在视觉 quote depth 只取源行实际存在的 `>` 标记：无标记行回到正文列；
+  嵌套引用的续行只显示本行显式写出的层级；带 `>` 的引用/代码行保持原层级。
+
+自动化覆盖：
+
+- `core::wysiwyg::tests::lazy_quote_continuations_without_markers_use_the_text_column`
+  （顶级 lazy 续行、嵌套续行、带标记续行与引用内代码块、列表内引用）。
+- 完整门禁 `cargo fmt --check`、`cargo clippy --all-targets --all-features -D warnings`、
+  `cargo test --all-targets`、`cargo build --release` 通过。本轮未新增 GUI 截图；
+  布局深度、`content_x` 和引用竖线位置均由核心测试覆盖。
