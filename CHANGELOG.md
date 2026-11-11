@@ -193,6 +193,10 @@ acceptance are deferred (2026-11-06 scope change).
 
 ### Fixed
 
+- Multi-line selections now prefill the single-line find field with `↵` line
+  break markers instead of raw newlines that the widget cannot lay out. The
+  controller receives the markers decoded back to literal `\n`, so the
+  prefilled query still matches the selected multi-line source text.
 - The find/replace bar now closes with `Esc` from the Wysiwyg editor as well
   as from the source editor, the find input and the replace input. The shared
   Escape check keeps every editor focus owner on the same close-only-when-open
