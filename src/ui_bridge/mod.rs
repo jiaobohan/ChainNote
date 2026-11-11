@@ -1967,6 +1967,13 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
     if result.is_err() {
         return;
     }
+    // Save As changes the document path, so relative image destinations may
+    // resolve against a new directory. Rebuild rows before any pending action
+    // so the Wysiwyg pane does not keep the previous document's thumbnails.
+    let wysiwyg_active = shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg;
+    if wysiwyg_active {
+        wysiwyg::rebuild(ui, shared);
+    }
     if let Some(action) = shared.tabs.borrow_mut().take_pending_action() {
         ui.set_unsaved_visible(false);
         perform_action(ui, shared, action);

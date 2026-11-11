@@ -19,12 +19,23 @@ Current implementation status:
   `doc/evidence/M5.5/`.
 - **W1 WYSIWYG MVP** is complete and accepted: per-page `Wysiwyg`/`Source`
   switching, caret-near marker visibility, formatting/link transactions, read-only
-  image/HTML placeholders, hidden IME input bridge, search, undo and 1 MB
+  HTML placeholders, hidden IME input bridge, search, undo and 1 MB
   performance path. Automated gates, Windows GUI smoke and real Microsoft Pinyin
   verification pass. Later Wysiwyg interaction enhancements add clickable task
   checkboxes, visible-text copy/cut, quote continuation/exit and per-level quote bars.
   See `doc/evidence/W1/`;
   M7 navigation/formatting is also complete and accepted.
+- **P7 local image display (first stage implemented, pending acceptance)**: a
+  standalone `![alt](local.png)` block and image-only lines folded into an
+  adjacent paragraph render a read-only thumbnail at a fixed 180 px row height,
+  resolved against the Markdown file's directory or an
+  absolute local path (Windows backslash paths keep their raw source spelling
+  when CommonMark decoding would eat a separator). Image rows use the editor
+  background without a readonly warning bar; clicking one reveals its raw
+  Markdown source until the caret leaves. Remote,
+  `data:`, `file:`, UNC and device paths are rejected; missing/undecodable images
+  fall back to an alt placeholder. Inline images, natural sizing, refresh and
+  insertion remain future work. See `doc/evidence/P7-local-images/`.
 - **W3 Wysiwyg table rendering** is implemented (pending acceptance): GFM tables
   render as a light grid with a transparent header, 30 px rows, alignment and
   inline styles. Hovering the right edge shows `+` (add column) and hovering the
@@ -135,9 +146,9 @@ CJK/emoji/ZWJ/flag/VS16). A proportional editor font shows a dismissible warning
 Source mode remains usable, while arbitrary ZWJ variants, non-monospace fonts and
 bold/italic runs remain approximate in Wysiwyg. CJK text without an italic face
 uses a muted tint rather than a true oblique; true CJK oblique is tracked as
-roadmap P6 (unscheduled). Inline images stay as raw Markdown, standalone image
-blocks remain read-only placeholders, and local image display is tracked as
-roadmap P7 (unscheduled). GFM tables render as a grid with quick row/column
+roadmap P6 (unscheduled). Inline images stay as raw Markdown; standalone local
+image blocks render read-only thumbnails (P7 first stage, pending acceptance)
+with missing/remote images falling back to placeholders. GFM tables render as a grid with quick row/column
 insertion, and cells are editable in Wysiwyg; Source still edits raw Markdown.
 HTML entities are not decoded. Wysiwyg copy/cut returns visible plain text
 without Markdown syntax markers; rich/HTML clipboard output is not implemented.

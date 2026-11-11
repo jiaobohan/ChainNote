@@ -58,9 +58,19 @@ pub enum Block {
         text: String,
         range: Range<usize>,
     },
-    /// Stand-alone image paragraph. Remote/local images are never loaded.
+    /// Stand-alone image paragraph.
+    ///
+    /// `destination` is the CommonMark-decoded destination and `title` the
+    /// decoded title. `raw_destination` keeps the original source spelling
+    /// when it differs (notably Windows backslash paths such as
+    /// `C:\tmp\.hidden\a.png`, where CommonMark would otherwise eat the
+    /// backslash before `.`). The model never touches the filesystem; the app
+    /// layer decides whether a destination is a safe local image.
     Image {
         alt: String,
+        destination: String,
+        title: Option<String>,
+        raw_destination: Option<String>,
         range: Range<usize>,
     },
 }
@@ -94,6 +104,19 @@ pub enum TableAlignment {
     Right,
 }
 
+/// Pure metadata for one Markdown image (`![alt](destination "title")`).
+///
+/// The model never resolves or loads the destination. `raw_destination` keeps
+/// the original source spelling when CommonMark decoding changed it, so the
+/// app layer can retry Windows backslash drive paths.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageInfo {
+    pub alt: String,
+    pub destination: String,
+    pub title: Option<String>,
+    pub raw_destination: Option<String>,
+}
+
 /// A flattened inline run with the styles that apply to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StyledRun {
@@ -110,10 +133,10 @@ pub struct StyledRun {
     /// Wysiwyg uses this to show the complete `[text](url)` source without
     /// treating a relative or unsafe destination as a clickable link.
     pub link_syntax: bool,
-    /// Whether this run is an image placeholder (`![alt](url)`). Standalone
-    /// image blocks are stored as [`Block::Image`]; inline images keep one run
-    /// whose range covers the whole image syntax.
-    pub image: bool,
+    /// Image metadata when this run is an inline `![alt](url)` placeholder.
+    /// Standalone image blocks are stored as [`Block::Image`]; inline images
+    /// keep one run whose range covers the whole image syntax.
+    pub image: Option<Arc<ImageInfo>>,
     pub range: Range<usize>,
 }
 
@@ -249,8 +272,19 @@ fn write_block(out: &mut String, block: &Block, depth: usize) {
         Block::RawHtml { text, .. } => {
             let _ = writeln!(out, "{indent}  text={text:?}");
         }
-        Block::Image { alt, .. } => {
+        Block::Image {
+            alt,
+            destination,
+            title,
+            raw_destination,
+            ..
+        } => {
             let _ = writeln!(out, "{indent}  alt={alt:?}");
+            let _ = writeln!(out, "{indent}  destination={destination:?}");
+            let _ = writeln!(out, "{indent}  title={}", title.as_deref().unwrap_or("-"));
+            if let Some(raw) = raw_destination {
+                let _ = writeln!(out, "{indent}  raw_destination={raw:?}");
+            }
         }
     }
 }
@@ -432,7 +466,7 @@ mod tests {
             code: false,
             link: link.map(Arc::from),
             link_syntax: link.is_some(),
-            image: false,
+            image: None,
             range: 0..text.len(),
         }
     }

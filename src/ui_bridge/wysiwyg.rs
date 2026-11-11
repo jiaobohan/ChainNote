@@ -6,7 +6,9 @@
 //! Wysiwyg and Source share one history and one save path.
 
 use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -14,6 +16,7 @@ use slint::{ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker, Timer, V
 use unicode_segmentation::UnicodeSegmentation;
 
 use chainnote::app::editor_controller::ViewMode;
+use chainnote::app::image_service;
 use chainnote::app::settings as app_settings;
 use chainnote::core::markdown;
 use chainnote::core::wysiwyg::{
@@ -25,12 +28,129 @@ use crate::{AppWindow, RichRow, RichSpan, RichStrike, RichTableCell};
 
 use super::Shared;
 
+/// Maximum number of decoded images kept by the row model.
+const IMAGE_CACHE_ENTRIES: usize = 8;
+/// Maximum encoded bytes kept by the row model image cache.
+const IMAGE_CACHE_SOURCE_BYTES: u64 = 32 * 1024 * 1024;
+/// Decoded-pixel limit used to reject decompression bombs after decoding.
+const IMAGE_MAX_PIXELS: u64 = 32 * 1024 * 1024;
+
+/// One decoded image (or one typed load failure) for a row model.
+#[derive(Clone)]
+struct CachedImage {
+    image: Option<slint::Image>,
+    error: Option<String>,
+    bytes: u64,
+}
+
+impl CachedImage {
+    fn failed(error: impl Into<String>) -> Self {
+        Self {
+            image: None,
+            error: Some(error.into()),
+            bytes: 0,
+        }
+    }
+}
+
+/// Document-scoped cache for standalone local images.
+///
+/// The cache is keyed by the literal Markdown destination. Switching tabs or
+/// Save As changes the document path, which clears every entry so a thumbnail
+/// from the previous document can never leak into the new one. The cache is a
+/// small FIFO/LRU hybrid: the encoded-size budget avoids retaining many large
+/// decoded buffers, while the entry cap bounds small images.
+#[derive(Default)]
+struct ImageCache {
+    document_path: Option<PathBuf>,
+    entries: HashMap<String, CachedImage>,
+    order: VecDeque<String>,
+    source_bytes: u64,
+}
+
+impl ImageCache {
+    /// Update the document context; a different file clears all decoded rows.
+    fn set_document_path(&mut self, path: Option<&Path>) {
+        if self.document_path.as_deref() == path {
+            return;
+        }
+        self.document_path = path.map(Path::to_path_buf);
+        self.entries.clear();
+        self.order.clear();
+        self.source_bytes = 0;
+    }
+
+    /// Resolve and decode one image, or return the cached failure.
+    fn get(&mut self, info: &wysiwyg::ImageInfo) -> CachedImage {
+        if let Some(entry) = self.entries.get(&info.destination).cloned() {
+            if let Some(position) = self.order.iter().position(|key| key == &info.destination) {
+                self.order.remove(position);
+                self.order.push_back(info.destination.clone());
+            }
+            return entry;
+        }
+        let entry = self.load(info);
+        self.insert(info.destination.clone(), entry.clone());
+        entry
+    }
+
+    fn load(&self, info: &wysiwyg::ImageInfo) -> CachedImage {
+        let resolved = match image_service::resolve_local_image_with_raw(
+            self.document_path.as_deref(),
+            &info.destination,
+            info.raw_destination.as_deref(),
+        ) {
+            Ok(resolved) => resolved,
+            Err(error) => return CachedImage::failed(error.to_string()),
+        };
+        let image = match slint::Image::load_from_path(&resolved.path) {
+            Ok(image) => image,
+            Err(_) => {
+                return CachedImage::failed("无法解码图片（支持 PNG、JPEG、SVG）");
+            }
+        };
+        let size = image.size();
+        let pixels = u64::from(size.width) * u64::from(size.height);
+        if pixels > IMAGE_MAX_PIXELS {
+            return CachedImage::failed("图片像素尺寸过大，已跳过显示");
+        }
+        CachedImage {
+            image: Some(image),
+            error: None,
+            bytes: resolved.bytes,
+        }
+    }
+
+    fn insert(&mut self, key: String, entry: CachedImage) {
+        if let Some(previous) = self.entries.remove(&key) {
+            self.source_bytes = self.source_bytes.saturating_sub(previous.bytes);
+            if let Some(position) = self.order.iter().position(|existing| existing == &key) {
+                self.order.remove(position);
+            }
+        }
+        self.source_bytes = self.source_bytes.saturating_add(entry.bytes);
+        self.entries.insert(key.clone(), entry);
+        self.order.push_back(key);
+        while self.entries.len() > IMAGE_CACHE_ENTRIES
+            || self.source_bytes > IMAGE_CACHE_SOURCE_BYTES
+        {
+            let Some(evicted) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(entry) = self.entries.remove(&evicted) {
+                self.source_bytes = self.source_bytes.saturating_sub(entry.bytes);
+            }
+        }
+    }
+}
+
 /// Layout/selection/caret shared with the lazy Slint row model.
 #[derive(Default)]
 struct RowModelData {
     layout: Option<Rc<WysiwygLayout>>,
     selection: Range<usize>,
     caret: (usize, usize),
+    images: ImageCache,
 }
 
 /// Lazy `Model` for Wysiwyg rows.
@@ -66,6 +186,14 @@ impl WysiwygRowsModel {
             #[cfg(test)]
             changed: std::cell::Cell::new(0),
         }
+    }
+
+    /// Install the document context used to resolve relative image paths.
+    ///
+    /// Changing the path clears decoded images so switching tabs or Save As
+    /// cannot show a thumbnail from the previous document.
+    fn set_document_path(&self, path: Option<&Path>) {
+        self.data.borrow_mut().images.set_document_path(path);
     }
 
     fn reset(&self, layout: Rc<WysiwygLayout>, selection: Range<usize>, caret: (usize, usize)) {
@@ -244,19 +372,22 @@ impl Model for WysiwygRowsModel {
     }
 
     fn row_data(&self, visual: usize) -> Option<Self::Data> {
-        let data = self.data.borrow();
-        let layout = data.layout.as_ref()?;
+        let mut data = self.data.borrow_mut();
+        let layout = data.layout.clone()?;
+        let selection = data.selection.clone();
+        let caret = data.caret;
         if visual >= layout.visual_line_count() {
             return None;
         }
         let (row, line) = layout.row_for_visual(visual)?;
         Some(build_row(
-            layout,
+            &layout,
             row,
             line,
-            &data.selection,
-            data.caret.0,
-            data.caret.1,
+            &selection,
+            caret.0,
+            caret.1,
+            &mut data.images,
         ))
     }
 
@@ -320,13 +451,14 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool) {
     };
     let scroll_generation = shared.wysiwyg_scroll_generation.get().wrapping_add(1);
     shared.wysiwyg_scroll_generation.set(scroll_generation);
-    let (source, selection, cursor, mode) = {
+    let (source, selection, cursor, mode, document_path) = {
         let controller = shared.tabs.borrow();
         (
             controller.document().text().to_owned(),
             controller.selection(),
             controller.cursor(),
             controller.view_mode(),
+            controller.path().map(Path::to_path_buf),
         )
     };
     let doc = markdown::parse(&source);
@@ -354,6 +486,7 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool) {
     };
     {
         let mut state = shared.wysiwyg.borrow_mut();
+        state.rows_model.set_document_path(document_path.as_deref());
         state
             .rows_model
             .reset(layout.clone(), selection.clone(), (caret_row, caret_local));
@@ -2695,6 +2828,7 @@ fn build_row(
     selection: &Range<usize>,
     caret_row: usize,
     caret_local: usize,
+    images: &mut ImageCache,
 ) -> RichRow {
     let row = &layout.rows[index];
     let visible_markers =
@@ -2721,6 +2855,22 @@ fn build_row(
         .find(|segment| segment.line == line_index);
     let quote_bars = quote_bars_for_row(row, &visible_markers);
     let first_line = line_index == 0;
+    let image_info = row.image.as_ref().filter(|_| first_line);
+    let image_active = image_info.is_some() && caret_on_line;
+    let (image_handle, image_error, image_alt) = match image_info {
+        Some(info) if !image_active => {
+            let cached = images.get(info);
+            (
+                cached.image,
+                cached.error.unwrap_or_default(),
+                info.alt.clone(),
+            )
+        }
+        Some(info) => (None, String::new(), info.alt.clone()),
+        None => (None, String::new(), String::new()),
+    };
+    let show_image = image_handle.is_some();
+    let show_image_placeholder = image_info.is_some() && !image_active && !show_image;
     let task = task_state(&row.text);
     let raw_prefix_visible = first_line
         && matches!(row.kind, RowKind::List | RowKind::ListItem)
@@ -2744,7 +2894,7 @@ fn build_row(
         String::new()
     };
     let table = row.table.as_ref();
-    let strike_segments = if table.is_some() {
+    let strike_segments = if table.is_some() || image_info.is_some() {
         Vec::new()
     } else {
         strike_segments_for_line(row, line_index, &visible_markers)
@@ -2796,6 +2946,7 @@ fn build_row(
         show_badge: first_line
             && row.readonly
             && table.is_none()
+            && row.kind != RowKind::Image
             && (index == 0 || !layout.rows[index - 1].readonly),
         code_block: row.kind == RowKind::CodeBlock,
         bullet: bullet.into(),
@@ -2804,7 +2955,9 @@ fn build_row(
         show_task: first_line && task.is_some() && !raw_prefix_visible && table.is_none(),
         sel_x1: geometry.map_or(0.0, |value| value.x1),
         sel_x2: geometry.map_or(0.0, |value| value.x2),
-        sel_visible: geometry.is_some() && table.is_none(),
+        sel_visible: geometry.is_some()
+            && table.is_none()
+            && (image_info.is_none() || image_active),
         source_start: row.source_start as i32,
         table: table.is_some(),
         table_header: table.is_some_and(|info| info.kind() == markdown::TableRowKind::Header),
@@ -2819,6 +2972,13 @@ fn build_row(
         table_after_indent: row.table_after.map_or(0.0, |info| info.indent),
         table_after_width: row.table_after.map_or(0.0, |info| info.width),
         table_add_row: row.table_add_row,
+        image: image_handle.unwrap_or_default(),
+        show_image,
+        show_image_placeholder,
+        image_row: row.kind == RowKind::Image,
+        image_source: image_active,
+        image_alt: image_alt.into(),
+        image_error: image_error.into(),
     }
 }
 
@@ -3201,7 +3361,7 @@ mod tests {
 ";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
 
-        let header = build_row(&layout, 0, 0, &(0..0), 0, 0);
+        let header = build_row(&layout, 0, 0, &(0..0), 0, 0, &mut ImageCache::default());
         assert!(header.table);
         assert!(header.table_header);
         assert!(!header.show_badge);
@@ -3217,7 +3377,7 @@ mod tests {
             layout.rows[0].table.as_ref().unwrap().total_width
         );
 
-        let body = build_row(&layout, 2, 0, &(0..0), 0, 0);
+        let body = build_row(&layout, 2, 0, &(0..0), 0, 0, &mut ImageCache::default());
         assert!(body.table);
         assert!(!body.table_header);
         let cells: Vec<_> = body.table_cells.iter().collect();
@@ -3233,7 +3393,7 @@ mod tests {
                 .all(|span| !span.marker)
         );
 
-        let delimiter = build_row(&layout, 1, 0, &(0..0), 0, 0);
+        let delimiter = build_row(&layout, 1, 0, &(0..0), 0, 0, &mut ImageCache::default());
         assert!(delimiter.table);
         assert!(delimiter.table_delimiter);
         assert_eq!(delimiter.table_cells.iter().count(), 0);
@@ -3249,7 +3409,15 @@ mod tests {
         let row = &layout.rows[0];
         let a = source.find('a').unwrap();
         let caret_local = a + 1 - row.source_start;
-        let rich = build_row(&layout, 0, 0, &(a..a + 1), 0, caret_local);
+        let rich = build_row(
+            &layout,
+            0,
+            0,
+            &(a..a + 1),
+            0,
+            caret_local,
+            &mut ImageCache::default(),
+        );
         let cells: Vec<_> = rich.table_cells.iter().collect();
         assert_eq!(cells.len(), 2);
         assert!(cells[0].active);
@@ -3385,24 +3553,56 @@ mod tests {
         let selection = one..four + 1;
         let caret_local = one - layout.rows[2].source_start;
 
-        let row2 = build_row(&layout, 2, 0, &selection, 2, caret_local);
+        let row2 = build_row(
+            &layout,
+            2,
+            0,
+            &selection,
+            2,
+            caret_local,
+            &mut ImageCache::default(),
+        );
         let cells: Vec<_> = row2.table_cells.iter().collect();
         assert!(cells[0].sel_visible);
         assert!(cells[1].sel_visible);
         assert_eq!(cells[0].sel_x1, 0.0);
         assert!((cells[0].sel_x2 - cells[0].width).abs() < 0.01);
 
-        let row3 = build_row(&layout, 3, 0, &selection, 2, caret_local);
+        let row3 = build_row(
+            &layout,
+            3,
+            0,
+            &selection,
+            2,
+            caret_local,
+            &mut ImageCache::default(),
+        );
         let cells: Vec<_> = row3.table_cells.iter().collect();
         assert!(cells[0].sel_visible);
         assert!(cells[1].sel_visible);
 
-        let header = build_row(&layout, 0, 0, &selection, 2, caret_local);
+        let header = build_row(
+            &layout,
+            0,
+            0,
+            &selection,
+            2,
+            caret_local,
+            &mut ImageCache::default(),
+        );
         assert!(header.table_cells.iter().all(|cell| !cell.sel_visible));
 
         // A normal text selection inside one cell keeps the partial
         // active-cell highlight instead of selecting the whole cell.
-        let single = build_row(&layout, 2, 0, &(one..one + 1), 2, caret_local);
+        let single = build_row(
+            &layout,
+            2,
+            0,
+            &(one..one + 1),
+            2,
+            caret_local,
+            &mut ImageCache::default(),
+        );
         let cells: Vec<_> = single.table_cells.iter().collect();
         assert!(cells[0].sel_visible);
         assert!(!cells[1].sel_visible);
@@ -3437,7 +3637,15 @@ mod tests {
 
         // The row model keeps cell 0 active while the caret is in its padding
         // so the caret and the IME preedit stay visible.
-        let rich = build_row(&layout, 0, 0, &(0..0), 0, caret - row.source_start);
+        let rich = build_row(
+            &layout,
+            0,
+            0,
+            &(0..0),
+            0,
+            caret - row.source_start,
+            &mut ImageCache::default(),
+        );
         let cells: Vec<_> = rich.table_cells.iter().collect();
         assert!(cells[0].active);
         let prefix: String = cells[0]
@@ -3502,13 +3710,16 @@ mod tests {
 ";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
         let centers: Vec<bool> = (0..4)
-            .map(|index| build_row(&layout, index, 0, &(0..0), 0, 0).table_action_center)
+            .map(|index| {
+                build_row(&layout, index, 0, &(0..0), 0, 0, &mut ImageCache::default())
+                    .table_action_center
+            })
             .collect();
         assert_eq!(centers, vec![false, false, false, true]);
-        let anchor = build_row(&layout, 3, 0, &(0..0), 0, 0);
+        let anchor = build_row(&layout, 3, 0, &(0..0), 0, 0, &mut ImageCache::default());
         assert!(anchor.table_action_y < 0.0);
         assert!((anchor.table_action_height - 91.0).abs() < 0.01);
-        let header_row = build_row(&layout, 0, 0, &(0..0), 0, 0);
+        let header_row = build_row(&layout, 0, 0, &(0..0), 0, 0, &mut ImageCache::default());
         assert_eq!(header_row.table_action_table, anchor.table_action_table);
         assert!((header_row.table_action_height - 91.0).abs() < 0.01);
         assert!(!header_row.table_action_center);
@@ -3518,11 +3729,30 @@ mod tests {
 | - | - |
 ";
         let header_layout = WysiwygLayout::build(header_only, &markdown::parse(header_only));
-        let header = build_row(&header_layout, 0, 0, &(0..0), 0, 0);
+        let header = build_row(
+            &header_layout,
+            0,
+            0,
+            &(0..0),
+            0,
+            0,
+            &mut ImageCache::default(),
+        );
         assert!(header.table_action_center);
         assert!((header.table_action_y - 0.0).abs() < 0.01);
         assert!((header.table_action_height - 31.0).abs() < 0.01);
-        assert!(!build_row(&header_layout, 1, 0, &(0..0), 0, 0).table_action_center);
+        assert!(
+            !build_row(
+                &header_layout,
+                1,
+                0,
+                &(0..0),
+                0,
+                0,
+                &mut ImageCache::default()
+            )
+            .table_action_center
+        );
     }
 
     #[test]
@@ -3957,5 +4187,90 @@ plain
         // there would fight `reset-wysiwyg-scroll` on tab loads.
         assert!(scroll_anchor_at_content_y(&layout, 0.0).is_none());
         assert!(scroll_anchor_at_content_y(&layout, f32::NAN).is_none());
+    }
+
+    #[test]
+    fn image_cache_loads_relative_png_and_clears_on_document_switch() {
+        // 1x1 transparent PNG encoded as bytes so the test needs no image
+        // decoder dependency beyond Slint's built-in PNG support.
+        const TINY_PNG: &[u8] = &[
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x04, 0x00, 0x00,
+            0x00, 0xb5, 0x1c, 0x0c, 0x02, 0x00, 0x00, 0x00, 0x0b, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0xda, 0x63, 0x64, 0xf8, 0x0f, 0x00, 0x01, 0x05, 0x01, 0x01, 0x27, 0x18, 0xe3, 0x66,
+            0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+        ];
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("note.md");
+        std::fs::write(&document, b"").expect("write document");
+        std::fs::write(directory.path().join("tiny.png"), TINY_PNG).expect("write image");
+        let source = "# 标题\n\n![架构图](tiny.png)\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let mut cache = ImageCache::default();
+        cache.set_document_path(Some(&document));
+        let row = build_row(&layout, 2, 0, &(0..0), 0, 0, &mut cache);
+        assert!(row.show_image);
+        assert!(!row.show_image_placeholder);
+        assert!(row.image_row);
+        assert!(!row.image_source);
+        assert_eq!(row.image_alt.as_str(), "架构图");
+        assert!(cache.entries.contains_key("tiny.png"));
+
+        // Clicking the image row moves the caret there; the image is replaced
+        // by its raw Markdown source, like other active Wysiwyg rows.
+        let active = build_row(&layout, 2, 0, &(0..0), 2, 0, &mut cache);
+        assert!(!active.show_image);
+        assert!(!active.show_image_placeholder);
+        assert!(active.image_row);
+        assert!(active.image_source);
+        assert!(active.text.contains("![架构图](tiny.png)"));
+
+        // A different document must not reuse the previous thumbnail.
+        cache.set_document_path(Some(&directory.path().join("other.md")));
+        assert!(cache.entries.is_empty());
+        assert_eq!(cache.source_bytes, 0);
+    }
+
+    #[test]
+    fn image_cache_loads_an_absolute_png_without_a_document_path() {
+        const TINY_PNG: &[u8] = &[
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x04, 0x00, 0x00,
+            0x00, 0xb5, 0x1c, 0x0c, 0x02, 0x00, 0x00, 0x00, 0x0b, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0xda, 0x63, 0x64, 0xf8, 0x0f, 0x00, 0x01, 0x05, 0x01, 0x01, 0x27, 0x18, 0xe3, 0x66,
+            0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+        ];
+        let directory = tempfile::tempdir().expect("tempdir");
+        let image = directory.path().join("absolute image.png");
+        std::fs::write(&image, TINY_PNG).expect("write image");
+        // Angle brackets keep the destination together even with spaces. The
+        // cache has no document path, so this also proves absolute paths do not
+        // depend on a saved Markdown file.
+        let source = format!("# 标题\n\n![absolute](<{}>)\n", image.display());
+        let layout = WysiwygLayout::build(&source, &markdown::parse(&source));
+        let mut cache = ImageCache::default();
+        let row = build_row(&layout, 2, 0, &(0..0), 0, 0, &mut cache);
+        assert!(row.show_image);
+        assert!(!row.show_image_placeholder);
+        assert!(row.image_row);
+        assert_eq!(row.image_alt.as_str(), "absolute");
+    }
+
+    #[test]
+    fn missing_and_remote_images_degrade_to_placeholders() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("note.md");
+        std::fs::write(&document, b"").expect("write document");
+        for destination in ["missing.png", "https://example.com/a.png"] {
+            let source = format!("# 标题\n\n![alt]({destination})\n");
+            let layout = WysiwygLayout::build(&source, &markdown::parse(&source));
+            let mut cache = ImageCache::default();
+            cache.set_document_path(Some(&document));
+            let row = build_row(&layout, 2, 0, &(0..0), 0, 0, &mut cache);
+            assert!(!row.show_image, "{destination}");
+            assert!(row.show_image_placeholder, "{destination}");
+            assert!(row.image_row, "{destination}");
+            assert!(!row.image_error.is_empty(), "{destination}");
+        }
     }
 }

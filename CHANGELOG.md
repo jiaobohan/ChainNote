@@ -1,13 +1,34 @@
 # Changelog
 
 All notable changes to ChainNote are recorded here. The project is pre-1.0; the
-version below describes the M9 code-hardening, W2 soft-wrap and W3 table-rendering
-scope. Packaging and three-platform release acceptance are deferred (2026-11-06
-scope change).
+version below describes the M9 code-hardening, W2 soft-wrap, W3 table-rendering
+and P7 local-image-display scope. Packaging and three-platform release
+acceptance are deferred (2026-11-06 scope change).
 
 ## [Unreleased] — M9 code hardening + W2 soft wrap (2026-11-06)
 
 ### Added
+
+- Wysiwyg local image blocks (P7 first stage): standalone `![alt](local.png)`
+  paragraphs and image-only lines folded into an adjacent paragraph (for example
+  a link line directly followed by `![alt](path)` without a blank line) now
+  render as a read-only thumbnail at a fixed 180 px row height. Image rows use
+  the editor background (no readonly tint or warning bar); clicking an image
+  moves the caret onto the row and reveals its raw Markdown source, then the
+  thumbnail returns when the caret leaves. Destinations are resolved relative
+  to the Markdown file's directory through
+  the new `app::image_service`; absolute local paths (forward or backslash,
+  angle-bracket spaces and percent escapes) are also supported without a saved
+  Markdown file, while `http(s)`/`data:`/`file:` schemes, UNC/device paths and
+  percent-encoded variants are rejected. For Windows drive paths, the decoded
+  destination is tried first and the raw source spelling is used as a fallback
+  when CommonMark consumed a backslash (for example `\.hidden`). Markdown
+  percent escapes are decoded, files are limited to 16 MB, and
+  missing/undecodable/oversized images fall back to an alt + reason placeholder. The UI bridge caches decoded images per document
+  (8 entries / 32 MB encoded / 32 MP decoded), clears the cache on tab switch
+  or Save As, and leaves inline images as raw Markdown. Image rows stay
+  read-only; Source editing and byte-for-byte Markdown round-trips are
+  unchanged. See `doc/milestones/P7-local-images.md`.
 
 - Wysiwyg GFM table rendering (W3): tables now render as a light grid with a
   transparent header, 30 px rows, a thin delimiter line, per-column

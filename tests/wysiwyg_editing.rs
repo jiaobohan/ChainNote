@@ -413,7 +413,7 @@ fn caret_inside_link_text_reveals_the_whole_link_source() {
 #[test]
 fn image_only_line_renders_as_placeholder_without_a_blank_line() {
     use chainnote::core::markdown;
-    use chainnote::core::wysiwyg::{RowKind, WysiwygLayout};
+    use chainnote::core::wysiwyg::{self, RowKind, WysiwygLayout};
 
     // CommonMark joins these two lines into one paragraph; the image line must
     // still use the same read-only placeholder as a standalone image block.
@@ -425,17 +425,39 @@ fn image_only_line_renders_as_placeholder_without_a_blank_line() {
     assert!(layout.rows[1].readonly);
     assert_eq!(layout.rows[1].text, "![alt](./a.jpg)");
     assert!(layout.rows[1].spans.iter().all(|span| !span.marker));
+    assert_eq!(
+        layout.rows[1]
+            .image
+            .as_ref()
+            .map(|image| image.destination.as_str()),
+        Some("./a.jpg"),
+        "an image-only line folded into a paragraph still gets image metadata"
+    );
+    assert_eq!(layout.rows[1].line_height, wysiwyg::IMAGE_ROW_HEIGHT);
 
     let source = "[link](./a.jpg)\n\n![alt](./a.jpg)\n";
     let layout = WysiwygLayout::build(source, &markdown::parse(source));
     assert_eq!(layout.rows[2].kind, RowKind::Image);
     assert!(layout.rows[2].readonly);
+    let image = layout.rows[2].image.as_ref().expect("image metadata");
+    assert_eq!(image.alt, "alt");
+    assert_eq!(image.destination, "./a.jpg");
+    assert_eq!(layout.rows[2].line_height, wysiwyg::IMAGE_ROW_HEIGHT);
+    assert!(layout.rows[0].image.is_none());
 
     // A list item whose only content is an image keeps the placeholder too.
     let source = "- ![alt](./a.jpg)\n";
     let layout = WysiwygLayout::build(source, &markdown::parse(source));
     assert_eq!(layout.rows[0].kind, RowKind::Image);
     assert!(layout.rows[0].readonly);
+    assert_eq!(
+        layout.rows[0]
+            .image
+            .as_ref()
+            .map(|image| image.destination.as_str()),
+        Some("./a.jpg")
+    );
+    assert_eq!(layout.rows[0].line_height, wysiwyg::IMAGE_ROW_HEIGHT);
     let visible: String = layout.rows[0]
         .spans
         .iter()

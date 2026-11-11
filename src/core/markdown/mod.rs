@@ -9,7 +9,7 @@ mod parse;
 mod table;
 
 pub use model::{
-    Block, ListItem, MarkdownDoc, StyledRun, TableAlignment, TableCell, is_allowed_link,
+    Block, ImageInfo, ListItem, MarkdownDoc, StyledRun, TableAlignment, TableCell, is_allowed_link,
     plain_text, styled_markdown,
 };
 pub use parse::parse;
@@ -111,12 +111,55 @@ mod tests {
     }
 
     #[test]
-    fn standalone_image_becomes_placeholder_block() {
-        let doc = parse("![架构图](images/a.png)\n");
-        let Block::Image { alt, .. } = first_block(&doc) else {
+    fn standalone_image_keeps_alt_destination_and_title() {
+        let doc = parse("![架构图](images/a.png \"图一\")\n");
+        let Block::Image {
+            alt,
+            destination,
+            title,
+            raw_destination,
+            ..
+        } = first_block(&doc)
+        else {
             panic!("expected image block: {:#?}", doc.blocks);
         };
         assert_eq!(alt, "架构图");
+        assert_eq!(destination, "images/a.png");
+        assert_eq!(title.as_deref(), Some("图一"));
+        assert!(raw_destination.is_none());
+    }
+
+    #[test]
+    fn windows_drive_image_keeps_the_raw_backslash_destination() {
+        let doc = parse(r"![a](C:\tmp\.hidden\a.png)");
+        let Block::Image {
+            destination,
+            raw_destination,
+            ..
+        } = first_block(&doc)
+        else {
+            panic!("expected image block: {:#?}", doc.blocks);
+        };
+        // CommonMark consumes the backslash before `.` as an escape.
+        assert_eq!(destination, r"C:\tmp.hidden\a.png");
+        assert_eq!(raw_destination.as_deref(), Some(r"C:\tmp\.hidden\a.png"));
+
+        let doc = parse(r#"![a](<C:\My Files\.hidden\a.png> "标题")"#);
+        let Block::Image {
+            destination,
+            raw_destination,
+            title,
+            ..
+        } = first_block(&doc)
+        else {
+            panic!("expected image block: {:#?}", doc.blocks);
+        };
+        assert_eq!(destination, r"C:\My Files.hidden\a.png");
+        assert_eq!(
+            raw_destination.as_deref(),
+            Some(r"C:\My Files\.hidden\a.png")
+        );
+        assert_eq!(title.as_deref(), Some("标题"));
     }
 
     #[test]

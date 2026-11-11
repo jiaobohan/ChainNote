@@ -18,6 +18,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthChar;
 
 use super::document::LineIndex;
+pub use super::markdown::ImageInfo;
 use super::markdown::{Block, MarkdownDoc, StyledRun, TableAlignment, TableGrid, TableRowKind};
 
 /// Horizontal padding inside the editor content area.
@@ -316,6 +317,14 @@ impl TableRowInfo {
     }
 }
 
+/// Fixed visual height of a standalone local image row.
+///
+/// The image is drawn with `ImageFit.contain` inside this height so scrolling,
+/// caret geometry and the lazy row model stay independent of the image's
+/// natural size. The value is in logical pixels and is not scaled with the
+/// editor font.
+pub const IMAGE_ROW_HEIGHT: f32 = 180.0;
+
 /// A source line ready for rich rendering.
 #[derive(Debug, Clone)]
 pub struct Row {
@@ -358,6 +367,9 @@ pub struct Row {
     /// Fallback "add row" control on the last table row when no blank line
     /// follows the table (EOF or a directly adjacent block).
     pub table_add_row: bool,
+    /// Local image metadata; `None` for ordinary rows and for inline images
+    /// that share a line with text.
+    pub image: Option<Arc<ImageInfo>>,
     pub spans: Box<[StyleSpan]>,
 }
 
@@ -1543,6 +1555,13 @@ impl WysiwygLayout {
             .filter_map(|span| span.table.clone().map(|grid| (span.range.clone(), grid)))
             .collect();
         let mut table_cursor = 0usize;
+        // Image blocks are read from a separate cursor because a list/quote
+        // marker can put the block's start after the line's probe offset.
+        let images: Vec<&BlockSpan> = block_spans
+            .iter()
+            .filter(|span| span.image.is_some())
+            .collect();
+        let mut image_cursor = 0usize;
         let mut previous: Option<BlockSpan> = None;
         let wrap_width = wrap_width.filter(|width| width.is_finite() && *width > 1.0);
         let right_padding = PADDING_X * font_scale;
@@ -1586,6 +1605,7 @@ impl WysiwygLayout {
                     list: 0,
                     readonly: false,
                     table: None,
+                    image: None,
                 });
             previous = Some(context.clone());
             // A list and its item can share one parser range, and nested list
@@ -1701,19 +1721,39 @@ impl WysiwygLayout {
                     }
                 };
             }
-            // A line whose whole content is one image is an image placeholder
-            // even when CommonMark folds it into a multi-line paragraph (for
-            // example a link line directly followed by `![alt](url)` without
-            // a blank line). Standalone image paragraphs already parse as
-            // `Block::Image`; this keeps the read-only placeholder, badge and
-            // raw-source display consistent for inline image runs.
+            // A line whose whole content is one image still renders as a
+            // local image row when CommonMark folds it into a multi-line
+            // paragraph (for example a link line directly followed by
+            // `![alt](url)` without a blank line). Standalone image paragraphs
+            // already parse as `Block::Image`; the recovered line keeps the
+            // same read-only image metadata and fixed row height.
+            let mut inline_image = None;
             if matches!(
                 kind,
                 RowKind::Paragraph | RowKind::List | RowKind::ListItem | RowKind::BlockQuote
-            ) && is_single_image_line(&text, start, &inline_runs)
-            {
-                kind = RowKind::Image;
+            ) {
+                inline_image = is_single_image_line(&text, start, &inline_runs);
+                if inline_image.is_some() {
+                    kind = RowKind::Image;
+                }
             }
+            // Attach local-image metadata only to the line that starts the
+            // image. A multi-line alt text or a stale `previous` span must not
+            // paint the same image on every line.
+            while let Some(span) = images.get(image_cursor)
+                && span.range.end <= start
+            {
+                image_cursor += 1;
+            }
+            let image = if kind == RowKind::Image {
+                images
+                    .get(image_cursor)
+                    .filter(|span| span.range.start >= start && span.range.start <= end)
+                    .and_then(|span| span.image.clone())
+                    .or(inline_image)
+            } else {
+                None
+            };
             let line_quote = if matches!(
                 context.kind,
                 RowKind::CodeBlock | RowKind::Table | RowKind::RawHtml | RowKind::Image
@@ -1725,7 +1765,13 @@ impl WysiwygLayout {
             };
             let (font_size, mut line_height) = row_metrics(kind);
             let font_size = font_size * font_scale;
-            line_height *= font_scale;
+            if image.is_some() {
+                // The image keeps a fixed visual height independent of the
+                // Markdown source line and of the editor font size.
+                line_height = IMAGE_ROW_HEIGHT;
+            } else {
+                line_height *= font_scale;
+            }
             if table_info
                 .as_ref()
                 .is_some_and(|info| info.kind() == TableRowKind::Delimiter)
@@ -1821,6 +1867,7 @@ impl WysiwygLayout {
                 table: table_info,
                 table_after,
                 table_add_row: false,
+                image,
                 spans,
             };
             row.apply_wrap(wrap_width, right_padding);
@@ -3612,25 +3659,28 @@ fn block_prefix_end(line: &str) -> usize {
 /// CommonMark keeps adjacent lines in one paragraph, so a link line followed
 /// directly by `![alt](url)` produces an inline image run instead of a
 /// `Block::Image`. The Wysiwyg renderer still shows such a line as the same
-/// read-only image placeholder as a standalone image paragraph; this check
-/// keeps that recovery limited to lines whose complete content is the image
-/// (a line like `see ![alt](url)` keeps its inline raw-Markdown rendering).
-fn is_single_image_line(text: &str, start: usize, runs: &[LayoutInline]) -> bool {
+/// read-only local image row as a standalone image paragraph; this check keeps
+/// that recovery limited to lines whose complete content is the image (a line
+/// like `see ![alt](url)` keeps its inline raw-Markdown rendering).
+fn is_single_image_line(text: &str, start: usize, runs: &[LayoutInline]) -> Option<Arc<ImageInfo>> {
     let content_start = start + block_prefix_end(text);
     let content_end = start + text.trim_end().len();
     if content_start >= content_end {
-        return false;
+        return None;
     }
     let mut overlapping = runs
         .iter()
         .filter(|run| run.range.start < content_end && run.range.end > content_start);
-    let Some(image) = overlapping.next() else {
-        return false;
-    };
-    image.image
+    let image = overlapping.next()?;
+    if image.image.is_some()
         && image.range.start == content_start
         && image.range.end == content_end
         && overlapping.next().is_none()
+    {
+        image.image.clone()
+    } else {
+        None
+    }
 }
 
 fn leading_whitespace_len(text: &str) -> usize {
@@ -5218,8 +5268,8 @@ struct LayoutInline {
     link: Option<Arc<str>>,
     /// Whether the run is inside link syntax (also for rejected destinations).
     link_syntax: bool,
-    /// Whether the run is an inline image placeholder (`![alt](url)`).
-    image: bool,
+    /// Inline image metadata (`![alt](url)`); `None` for ordinary runs.
+    image: Option<Arc<ImageInfo>>,
 }
 
 impl From<&StyledRun> for LayoutInline {
@@ -5232,7 +5282,7 @@ impl From<&StyledRun> for LayoutInline {
             code: run.code,
             link: run.link.clone(),
             link_syntax: run.link_syntax,
-            image: run.image,
+            image: run.image.clone(),
         }
     }
 }
@@ -5262,6 +5312,7 @@ struct BlockSpan {
     list: usize,
     readonly: bool,
     table: Option<Arc<TableGrid>>,
+    image: Option<Arc<ImageInfo>>,
 }
 
 fn collect_block_spans(
@@ -5279,6 +5330,7 @@ fn collect_block_spans(
             list,
             readonly: false,
             table: None,
+            image: None,
         }),
         Block::Paragraph { range, .. } => out.push(BlockSpan {
             range: range.clone(),
@@ -5287,6 +5339,7 @@ fn collect_block_spans(
             list,
             readonly: false,
             table: None,
+            image: None,
         }),
         Block::CodeBlock { range, .. } => out.push(BlockSpan {
             range: range.clone(),
@@ -5295,6 +5348,7 @@ fn collect_block_spans(
             list,
             readonly: false,
             table: None,
+            image: None,
         }),
         Block::BlockQuote { blocks, range } => {
             out.push(BlockSpan {
@@ -5304,6 +5358,7 @@ fn collect_block_spans(
                 list,
                 readonly: false,
                 table: None,
+                image: None,
             });
             for child in blocks {
                 collect_block_spans(source, child, quote + 1, list, out);
@@ -5317,6 +5372,7 @@ fn collect_block_spans(
                 list,
                 readonly: false,
                 table: None,
+                image: None,
             });
             for item in items {
                 out.push(BlockSpan {
@@ -5326,6 +5382,7 @@ fn collect_block_spans(
                     list: list + 1,
                     readonly: false,
                     table: None,
+                    image: None,
                 });
                 for child in &item.blocks {
                     collect_block_spans(source, child, quote, list + 1, out);
@@ -5339,6 +5396,7 @@ fn collect_block_spans(
             list,
             readonly: true,
             table: TableGrid::from_block(source, block).map(Arc::new),
+            image: None,
         }),
         Block::Rule { range } => out.push(BlockSpan {
             range: range.clone(),
@@ -5347,6 +5405,7 @@ fn collect_block_spans(
             list,
             readonly: false,
             table: None,
+            image: None,
         }),
         Block::RawHtml { range, .. } => out.push(BlockSpan {
             range: range.clone(),
@@ -5355,14 +5414,27 @@ fn collect_block_spans(
             list,
             readonly: true,
             table: None,
+            image: None,
         }),
-        Block::Image { range, .. } => out.push(BlockSpan {
+        Block::Image {
+            alt,
+            destination,
+            title,
+            raw_destination,
+            range,
+        } => out.push(BlockSpan {
             range: range.clone(),
             kind: RowKind::Image,
             quote,
             list,
             readonly: true,
             table: None,
+            image: Some(Arc::new(ImageInfo {
+                alt: alt.clone(),
+                destination: destination.clone(),
+                title: title.clone(),
+                raw_destination: raw_destination.clone(),
+            })),
         }),
     }
 }
@@ -5397,7 +5469,13 @@ fn collect_inline_runs(block: &Block, out: &mut Vec<LayoutInline>) {
             }
         }
         Block::CodeBlock { .. } | Block::Rule { .. } | Block::RawHtml { .. } => {}
-        Block::Image { range, .. } => out.push(LayoutInline {
+        Block::Image {
+            alt,
+            destination,
+            title,
+            raw_destination,
+            range,
+        } => out.push(LayoutInline {
             range: range.clone(),
             bold: false,
             italic: false,
@@ -5405,7 +5483,12 @@ fn collect_inline_runs(block: &Block, out: &mut Vec<LayoutInline>) {
             code: false,
             link: None,
             link_syntax: false,
-            image: true,
+            image: Some(Arc::new(ImageInfo {
+                alt: alt.clone(),
+                destination: destination.clone(),
+                title: title.clone(),
+                raw_destination: raw_destination.clone(),
+            })),
         }),
     }
 }
@@ -5762,6 +5845,11 @@ fn push_readonly_range(ranges: &mut Vec<Range<usize>>, range: Range<usize>) {
 fn row_right_edge(row: &Row, right_padding: f32) -> f32 {
     if let Some(info) = row.table.as_ref() {
         row.content_x + info.total_width + TABLE_ACTION_WIDTH + right_padding
+    } else if row.image.is_some() {
+        // The image is fitted to the viewport width, so the hidden Markdown
+        // destination must not create a horizontal scrollbar or huge content
+        // width in no-wrap mode.
+        row.content_x + right_padding
     } else {
         row.content_x + row.text_width() + right_padding
     }

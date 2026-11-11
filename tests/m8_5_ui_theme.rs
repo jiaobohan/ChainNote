@@ -163,9 +163,14 @@ fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
     // moved a pure-English line down when Chinese was inserted. WYSIWYG rows
     // top-align their text and offset the layout instead.
     assert_eq!(
-        WINDOW.matches("y: row.font-size * 0.15").count(),
+        WINDOW.matches("row.font-size * 0.15").count(),
         3,
         "all WYSIWYG row text layouts must keep the fixed top offset"
+    );
+    assert_eq!(
+        WINDOW.matches("row.image-source ?").count(),
+        6,
+        "active image rows replace the top offset and height with centered source text"
     );
     assert!(
         WINDOW.matches("vertical-alignment: top").count() >= 5,

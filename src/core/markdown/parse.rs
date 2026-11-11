@@ -6,7 +6,7 @@ use std::sync::Arc;
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Parser, Tag, TagEnd};
 
 use super::model::{
-    Block, ListItem, MarkdownDoc, StyledRun, TableAlignment, TableCell, is_allowed_link,
+    Block, ImageInfo, ListItem, MarkdownDoc, StyledRun, TableAlignment, TableCell, is_allowed_link,
 };
 
 /// Parse Markdown with the v0.1 CommonMark + GFM subset.
@@ -83,9 +83,11 @@ struct Inline {
     strikethrough: usize,
     links: Vec<Option<Arc<str>>>,
     image_alt: Option<String>,
+    image_destination: Option<String>,
+    image_title: Option<String>,
     image_start: usize,
     image_range: Option<Range<usize>>,
-    image_only_alt: Option<String>,
+    image_only_alt: Option<Arc<ImageInfo>>,
     explicit_paragraph: bool,
 }
 
@@ -100,6 +102,8 @@ impl Inline {
             strikethrough: 0,
             links: Vec::new(),
             image_alt: None,
+            image_destination: None,
+            image_title: None,
             image_start: start,
             image_range: None,
             image_only_alt: None,
@@ -131,7 +135,7 @@ impl Inline {
                 code,
                 link: self.current_link(),
                 link_syntax: self.in_link(),
-                image: false,
+                image: None,
                 range,
             },
             true,
@@ -159,9 +163,11 @@ impl Inline {
         self.runs.push(run);
     }
 
-    fn begin_image(&mut self, start: usize) {
+    fn begin_image(&mut self, start: usize, destination: String, title: String) {
         self.image_start = start;
         self.image_alt = Some(String::new());
+        self.image_destination = Some(destination);
+        self.image_title = (!title.is_empty()).then_some(title);
     }
 
     fn image_text(&mut self, text: &str) {
@@ -170,12 +176,21 @@ impl Inline {
         }
     }
 
-    fn finish_image(&mut self, end: usize) {
+    fn finish_image(&mut self, end: usize, source: &str) {
         let Some(alt) = self.image_alt.take() else {
             return;
         };
         let only = self.runs.is_empty();
         let range = self.image_start..end.max(self.image_start);
+        let destination = self.image_destination.take().unwrap_or_default();
+        let title = self.image_title.take();
+        let raw_destination = raw_image_destination(source, &range, &destination);
+        let info = Arc::new(ImageInfo {
+            alt: alt.clone(),
+            destination,
+            title,
+            raw_destination,
+        });
         self.push_run(
             StyledRun {
                 text: format!("[图片: {alt}]"),
@@ -185,14 +200,14 @@ impl Inline {
                 code: false,
                 link: self.current_link(),
                 link_syntax: self.in_link(),
-                image: true,
+                image: Some(info.clone()),
                 range: range.clone(),
             },
             false,
         );
         self.image_range = Some(range);
         if only && self.runs.len() == 1 {
-            self.image_only_alt = Some(alt);
+            self.image_only_alt = Some(info);
         }
     }
 }
@@ -336,10 +351,12 @@ impl<'a> Builder<'a> {
                         .push(is_allowed_link(&url).then(|| Arc::from(url.as_str())));
                 }
             }
-            Tag::Image { .. } => {
+            Tag::Image {
+                dest_url, title, ..
+            } => {
                 self.ensure_inline(range.start);
                 if let Some(inline) = self.inline.as_mut() {
-                    inline.begin_image(range.start);
+                    inline.begin_image(range.start, dest_url.to_string(), title.to_string());
                 }
             }
             Tag::FootnoteDefinition(_)
@@ -415,8 +432,9 @@ impl<'a> Builder<'a> {
                 }
             }
             TagEnd::Image => {
+                let source = self.source;
                 if let Some(inline) = self.inline.as_mut() {
-                    inline.finish_image(range.end);
+                    inline.finish_image(range.end, source);
                 }
             }
             TagEnd::FootnoteDefinition
@@ -507,11 +525,14 @@ impl<'a> Builder<'a> {
             .unwrap_or(inline.end)
             .max(inline.end)
             .max(start);
-        if let Some(alt) = inline.image_only_alt
+        if let Some(info) = inline.image_only_alt
             && inline.runs.len() == 1
         {
             self.push_block(Block::Image {
-                alt,
+                alt: info.alt.clone(),
+                destination: info.destination.clone(),
+                title: info.title.clone(),
+                raw_destination: info.raw_destination.clone(),
                 range: inline.image_range.unwrap_or(start..end),
             });
             return;
@@ -738,6 +759,28 @@ impl<'a> Builder<'a> {
             source_len: self.source.len(),
         }
     }
+}
+
+/// Keep the original source spelling of an inline image destination when
+/// CommonMark decoding changes it.
+///
+/// Windows users commonly write `C:\tmp\.hidden\a.png`; CommonMark treats
+/// `\.` as an escaped period and the decoded destination loses the path
+/// separator. The app layer can retry this raw spelling when the decoded local
+/// path does not exist. Reference-style images have no inline destination and
+/// return `None`.
+fn raw_image_destination(source: &str, range: &Range<usize>, decoded: &str) -> Option<String> {
+    let token = source.get(range.clone())?;
+    let separator = token.rfind("](")?;
+    let content = token.get(separator + 2..)?.strip_suffix(')')?;
+    let raw = if let Some(inner) = content.strip_prefix('<') {
+        let end = inner.find('>')?;
+        inner.get(..end)?
+    } else {
+        let end = content.find(char::is_whitespace).unwrap_or(content.len());
+        content.get(..end)?
+    };
+    (!raw.is_empty() && raw != decoded).then(|| raw.to_owned())
 }
 
 fn heading_level(level: HeadingLevel) -> u8 {

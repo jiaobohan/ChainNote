@@ -2,6 +2,7 @@ pub mod diagnostics;
 pub mod editor_controller;
 pub mod file_service;
 pub mod folder_tree;
+pub mod image_service;
 pub mod platform;
 pub mod recent_files;
 pub mod recovery;

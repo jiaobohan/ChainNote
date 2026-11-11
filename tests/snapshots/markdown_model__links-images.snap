@@ -30,6 +30,8 @@ paragraph range=352..374
   run text="远程图片占位：" bold=false italic=false strike=false code=false link=- range=352..373
 image range=375..425
   alt="远程像素"
+  destination="https://tracker.example/pixel.png"
+  title=-
 paragraph range=427..493
   run text="带强调的链接：" bold=false italic=false strike=false code=false link=- range=427..448
   run text="加粗链接" bold=true italic=false strike=false code=false link=https://example.com/bold range=451..463

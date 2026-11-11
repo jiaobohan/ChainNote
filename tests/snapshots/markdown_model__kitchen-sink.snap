@@ -117,6 +117,8 @@ table range=817..1031
         run text="789" bold=false italic=false strike=false code=false link=- range=1025..1028
 image range=1032..1075
   alt="架构示意图"
+  destination="images/architecture.png"
+  title=-
 raw-html range=1077..1166
   text="<div class=\"raw-html\">原始 HTML 块：应仅以文本显示，不执行脚本。</div>"
 paragraph range=1167..1243

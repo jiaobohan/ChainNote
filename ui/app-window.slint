@@ -101,6 +101,19 @@ export struct RichRow {
     table-after-indent: length,
     table-after-width: length,
     table-add-row: bool,
+    // Standalone local image row. `show-image` is true only after the bridge
+    // resolved and decoded the file; failures use the placeholder fields.
+    image: image,
+    show-image: bool,
+    show-image-placeholder: bool,
+    // True for every image row (loaded or fallback); used to keep the row
+    // background identical to the editor and suppress the readonly warning bar.
+    image-row: bool,
+    // True while the caret is on the image row; the image is replaced by its
+    // raw Markdown source like other active Wysiwyg rows.
+    image-source: bool,
+    image-alt: string,
+    image-error: string,
 }
 
 // M7 outline entry. Source ranges stay in Rust; the UI only displays level/text.
@@ -1798,7 +1811,7 @@ export component AppWindow inherits Window {
                             y: 0px;
                             width: max(0px, parent.width - root.editor-block-left);
                             height: parent.height;
-                            background: row.table ? Theme.color.editor-background : (row.readonly ? Theme.color.readonly-background : (row.code-block ? Theme.color.code-background : (row.quote > 0 ? Theme.color.surface-alt : transparent)));
+                            background: (row.table || row.image-row) ? Theme.color.editor-background : (row.readonly ? Theme.color.readonly-background : (row.code-block ? Theme.color.code-background : (row.quote > 0 ? Theme.color.surface-alt : transparent)));
                         }
 
                         if row.sel-visible
@@ -1819,12 +1832,71 @@ export component AppWindow inherits Window {
                             background: Theme.color.border;
                         }
 
-                        if row.readonly && !row.table : Rectangle {
+                        if row.readonly && !row.table && !row.image-row : Rectangle {
                             x: root.editor-block-left;
                             y: 0px;
                             width: 3px;
                             height: parent.height;
                             background: Theme.color.warning;
+                        }
+
+                        if row.show-image : Rectangle {
+                            x: row.indent;
+                            y: 8px;
+                            width: max(1px, parent.width - row.indent - 24px);
+                            height: max(1px, parent.height - 16px);
+                            clip: true;
+
+                            Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: row.image;
+                                image-fit: ImageFit.contain;
+                            }
+                        }
+
+                        if row.show-image-placeholder : Rectangle {
+                            x: row.indent;
+                            y: 8px;
+                            width: max(1px, parent.width - row.indent - 24px);
+                            height: max(1px, parent.height - 16px);
+                            background: Theme.color.editor-background;
+                            border-width: Theme.border.width;
+                            border-color: Theme.color.border;
+                            border-radius: Theme.radius.sm;
+
+                            VerticalLayout {
+                                padding: Theme.space.md;
+                                spacing: Theme.space.xs;
+                                alignment: center;
+
+                                Text {
+                                    text: row.image-alt == "" ? "图片" : row.image-alt;
+                                    color: Theme.color.text;
+                                    font-family: Theme.font.editor-family;
+                                    font-size: Theme.font.body-size;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    wrap: TextWrap.word-wrap;
+                                }
+
+                                Text {
+                                    text: row.image-error;
+                                    color: Theme.color.text-subtle;
+                                    font-size: Theme.font.small-size;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    wrap: TextWrap.word-wrap;
+                                }
+
+                                Text {
+                                    text: "只读 · 切到 Source 编辑";
+                                    color: Theme.color.text-subtle;
+                                    font-size: Theme.font.small-size;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
                         }
 
                         if row.table && !row.table-delimiter : Rectangle {
@@ -2038,11 +2110,13 @@ export component AppWindow inherits Window {
                         // still shift; see roadmap P5.
                         if index == root.caret-row
                             && !row.table
+                            && !row.show-image
+                            && !row.show-image-placeholder
                             && (hidden.preedit-text != "" || root.preedit-preview != "") : HorizontalLayout {
                             x: row.prefix-start;
-                            y: row.font-size * 0.15;
+                            y: row.image-source ? (parent.height - row.font-size * 1.5) / 2 : row.font-size * 0.15;
                             width: parent.width - row.prefix-start;
-                            height: parent.height;
+                            height: row.image-source ? row.font-size * 1.5 : parent.height;
                             spacing: 0px;
                             alignment: start;
 
@@ -2099,12 +2173,14 @@ export component AppWindow inherits Window {
 
                         if index == root.caret-row
                             && !row.table
+                            && !row.show-image
+                            && !row.show-image-placeholder
                             && hidden.preedit-text == ""
                             && root.preedit-preview == "" : HorizontalLayout {
                             x: row.prefix-start;
-                            y: row.font-size * 0.15;
+                            y: row.image-source ? (parent.height - row.font-size * 1.5) / 2 : row.font-size * 0.15;
                             width: parent.width - row.prefix-start;
-                            height: parent.height;
+                            height: row.image-source ? row.font-size * 1.5 : parent.height;
                             spacing: 0px;
                             alignment: start;
 
@@ -2123,11 +2199,15 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        if index != root.caret-row && row.kind != "rule" && !row.table : HorizontalLayout {
+                        if index != root.caret-row
+                            && row.kind != "rule"
+                            && !row.table
+                            && !row.show-image
+                            && !row.show-image-placeholder : HorizontalLayout {
                             x: row.prefix-start;
-                            y: row.font-size * 0.15;
+                            y: row.image-source ? (parent.height - row.font-size * 1.5) / 2 : row.font-size * 0.15;
                             width: parent.width - row.prefix-start;
-                            height: parent.height;
+                            height: row.image-source ? row.font-size * 1.5 : parent.height;
                             spacing: 0px;
                             alignment: start;
 
@@ -2168,6 +2248,8 @@ export component AppWindow inherits Window {
 
                         if index == root.caret-row
                             && root.caret-visible
+                            && !row.show-image
+                            && !row.show-image-placeholder
                             && hidden.preedit-text == ""
                             && root.preedit-preview == "" : Rectangle {
                             x: root.caret-x;
