@@ -595,3 +595,73 @@ export component AppScrollBar {
         }
     }
 }
+
+// Horizontal counterpart of `AppScrollBar`, used by one table at a time when
+// Wysiwyg word wrap owns the document axis. The thumb travels over
+// `scroll-range` and reports a non-negative content offset through `moved`.
+export component AppHScrollBar {
+    in property <length> offset: 0px;
+    in property <length> content-width: 0px;
+    in property <length> viewport-width: 0px;
+    in property <length> minimum-thumb-width: 24px;
+
+    out property <length> scroll-range: max(0px, content-width - viewport-width);
+    out property <bool> has-overflow: scroll-range > 0px;
+    out property <float> visible-ratio:
+        min(1.0, viewport-width / max(content-width, 1px));
+    out property <length> thumb-width:
+        max(minimum-thumb-width, self.width * visible-ratio);
+    out property <length> travel: max(1px, self.width - thumb-width);
+    out property <length> thumb-x:
+        !has-overflow ? 0px : clamp(offset / scroll-range * travel, 0px, travel);
+
+    callback moved(length);
+
+    private property <bool> dragging: false;
+    private property <length> drag-offset: 0px;
+
+    visible: has-overflow;
+    height: 8px;
+
+    track := Rectangle {
+        x: 0px;
+        y: 1px;
+        width: parent.width;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.color.surface-muted;
+    }
+
+    thumb := Rectangle {
+        x: root.thumb-x;
+        y: 1px;
+        width: root.thumb-width;
+        height: 6px;
+        border-radius: 3px;
+        background: track-touch.has-hover || root.dragging ? Theme.color.text-muted : Theme.color.text-subtle;
+    }
+
+    track-touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                if (self.mouse-x >= root.thumb-x && self.mouse-x <= root.thumb-x + root.thumb-width) {
+                    root.drag-offset = self.mouse-x - root.thumb-x;
+                } else {
+                    root.drag-offset = root.thumb-width / 2;
+                    let target = clamp(self.mouse-x - root.drag-offset, 0px, root.travel);
+                    root.moved(target / root.travel * root.scroll-range);
+                }
+                root.dragging = true;
+            } else if (event.kind == PointerEventKind.move && self.pressed) {
+                root.dragging = true;
+                let target = clamp(self.mouse-x - root.drag-offset, 0px, root.travel);
+                root.moved(target / root.travel * root.scroll-range);
+            } else if (event.kind == PointerEventKind.up) {
+                root.dragging = false;
+            }
+        }
+    }
+}

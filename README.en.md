@@ -38,9 +38,12 @@ Current implementation status:
   insertion remain future work. See `doc/evidence/P7-local-images/`.
 - **W3 Wysiwyg table rendering** is implemented (pending acceptance): GFM tables
   render as a light grid with a transparent header, 30 px rows, alignment and
-  inline styles. Hovering the right edge shows `+` (add column) and hovering the
-  blank line below shows `+` (add row); both are one undoable transaction and
-  preserve quote/list prefixes. Cells are directly editable in Wysiwyg with
+  inline styles. With word wrap on, each overflowing table owns a bottom
+  horizontal scrollbar and offset; dragging the bar or a horizontal/Shift+wheel
+  pans only that table. Hovering the right edge shows `+` (add column) and
+  hovering the blank line below shows `+` (add row); both are one undoable
+  transaction and preserve quote/list prefixes. Cells are directly editable in
+  Wysiwyg with
   caret/selection/IME, Tab/Enter/arrow navigation and automatic `|` escaping;
   Source still edits the raw Markdown.
   See `doc/evidence/W3-table-rendering/`.

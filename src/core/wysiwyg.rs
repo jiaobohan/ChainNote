@@ -292,6 +292,12 @@ pub struct TableRowInfo {
     pub row: usize,
     pub widths: Arc<[f32]>,
     pub total_width: f32,
+    /// Stable ordinal of the table inside this layout snapshot.
+    ///
+    /// Every physical row of one table shares the same index, so the UI can
+    /// keep one horizontal scroll offset per table while the lazy row model
+    /// instantiates rows independently.
+    pub table_index: usize,
 }
 
 /// Geometry for the hover "add row" control on the blank line after a table.
@@ -314,6 +320,19 @@ impl TableRowInfo {
             .rows
             .get(self.row)
             .map_or(&[], |row| row.cells.as_slice())
+    }
+
+    /// Whether this row owns the table's horizontal scrollbar.
+    ///
+    /// The bar is painted at the bottom of the last non-delimiter row. A
+    /// header-only table still needs one, so the 1 px delimiter row is never
+    /// chosen.
+    pub fn is_scrollbar_row(&self) -> bool {
+        self.grid
+            .rows
+            .iter()
+            .rposition(|row| row.kind != TableRowKind::Delimiter)
+            == Some(self.row)
     }
 }
 
@@ -1434,9 +1453,8 @@ pub struct WysiwygLayout {
     /// table header lines) start here, so they share the body/heading left
     /// edge exactly like the reference layout.
     block_left: f32,
-    /// Widest table extent; used for horizontal scrolling while word wrap is
-    /// enabled (ordinary wrapped text must not create a horizontal scrollbar).
-    table_content_width: f32,
+    /// Number of rendered GFM tables in this snapshot.
+    table_count: usize,
     source_len: usize,
 }
 
@@ -1548,8 +1566,8 @@ impl WysiwygLayout {
         let mut top = 0.0f32;
         let mut visual_start = 0usize;
         let mut content_width = PADDING_X * 2.0 * font_scale;
-        let mut table_content_width = 0.0f32;
         let mut table_widths: HashMap<usize, (Arc<[f32]>, f32)> = HashMap::new();
+        let mut table_indices: HashMap<usize, usize> = HashMap::new();
         let tables: Vec<(Range<usize>, Arc<TableGrid>)> = block_spans
             .iter()
             .filter_map(|span| span.table.clone().map(|grid| (span.range.clone(), grid)))
@@ -1685,11 +1703,20 @@ impl WysiwygLayout {
                     .entry(grid.range.start)
                     .or_insert_with(|| measure_table_widths(grid, font_scale, metrics))
                     .clone();
+                let table_index = match table_indices.get(&grid.range.start) {
+                    Some(index) => *index,
+                    None => {
+                        let index = table_indices.len();
+                        table_indices.insert(grid.range.start, index);
+                        index
+                    }
+                };
                 Some(TableRowInfo {
                     grid: grid.clone(),
                     row,
                     widths,
                     total_width,
+                    table_index,
                 })
             });
             let table_after = rows.last().and_then(|previous| {
@@ -1879,9 +1906,6 @@ impl WysiwygLayout {
             row.apply_wrap(wrap_width, right_padding);
             let right = row_right_edge(&row, right_padding);
             content_width = content_width.max(right);
-            if row.table.is_some() {
-                table_content_width = table_content_width.max(right);
-            }
             top += row.height;
             visual_start += row.line_count();
             rows.push(row);
@@ -1919,7 +1943,7 @@ impl WysiwygLayout {
             wrap_width,
             right_padding,
             block_left: PADDING_X * font_scale,
-            table_content_width,
+            table_count: table_indices.len(),
             source_len: source.len(),
         }
     }
@@ -1939,15 +1963,46 @@ impl WysiwygLayout {
 
     /// Content width the Slint viewport should expose.
     ///
-    /// Wrapped prose must not create a horizontal scrollbar, but a table wider
-    /// than the writing column still needs one. `table_content_width` is the
-    /// widest table extent (including its row/column buttons).
+    /// With word wrap enabled the editor never scrolls horizontally as a whole;
+    /// each table keeps its own horizontal offset and scrollbar instead. When
+    /// wrap is off the natural content width (including wide tables) is still
+    /// exposed so the W1 single-line horizontal scroll works.
     pub fn ui_content_width(&self) -> f32 {
-        if self.wrap_width.is_some() {
-            self.table_content_width
-        } else {
-            self.content_width
+        self.wrap_width.unwrap_or(self.content_width)
+    }
+
+    /// Number of GFM tables in this snapshot.
+    pub fn table_count(&self) -> usize {
+        self.table_count
+    }
+
+    /// Visible slice width of one table row when word wrap is enabled.
+    ///
+    /// The writing column ends at the wrap width; a table wider than the
+    /// remaining space is clipped there and scrolled by its own bar. Without
+    /// wrapping the full table is exposed to the W1 horizontal scroll, so the
+    /// visible width equals the table width.
+    pub fn table_visible_width(&self, row: &Row) -> f32 {
+        let Some(info) = row.table.as_ref() else {
+            return 0.0;
+        };
+        match self.wrap_width {
+            Some(width) => (width - row.content_x)
+                .max(1.0)
+                .min(info.total_width.max(1.0)),
+            None => info.total_width,
         }
+    }
+
+    /// Maximum horizontal offset for one table row.
+    ///
+    /// Zero when wrapping is off (the document scroll owns the axis) or when
+    /// the table already fits inside the writing column.
+    pub fn table_scroll_limit(&self, row: &Row) -> f32 {
+        let Some(info) = row.table.as_ref() else {
+            return 0.0;
+        };
+        (info.total_width - self.table_visible_width(row)).max(0.0)
     }
 
     /// Recompute soft wrapping for a new viewport width without re-parsing the

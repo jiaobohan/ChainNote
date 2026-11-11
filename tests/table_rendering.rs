@@ -88,25 +88,68 @@ fn layout_attaches_grid_geometry_to_table_rows() {
     assert_eq!(header.cells()[0].text, "Left");
     assert_eq!(header.widths.len(), 3);
     assert!(header.total_width > 0.0);
+    assert_eq!(header.table_index, 0);
+    assert!(!header.is_scrollbar_row());
+    assert_eq!(layout.table_count(), 1);
 
     let delimiter = layout.rows[1].table.as_ref().expect("delimiter grid");
     assert_eq!(delimiter.kind(), TableRowKind::Delimiter);
     assert_eq!(layout.rows[1].line_height, 1.0);
+    assert_eq!(delimiter.table_index, 0);
+    assert!(!delimiter.is_scrollbar_row());
 
     let body = layout.rows[2].table.as_ref().expect("body grid");
     assert_eq!(body.kind(), TableRowKind::Body);
     assert_eq!(body.cells()[1].text, "b");
     assert!(body.cells()[1].runs[0].bold);
     assert_eq!(body.cells()[2].text, "c|d");
+    assert_eq!(body.table_index, 0);
+    assert!(body.is_scrollbar_row());
 
     assert!(!layout.is_editable_range(&(0..1)));
     let cell = source.find("Left").unwrap();
     assert!(layout.is_editable_range(&(cell..cell + "Left".len())));
-    assert!(layout.ui_content_width() >= header.total_width);
+    assert_eq!(layout.table_scroll_limit(&layout.rows[0]), 0.0);
 }
 
 #[test]
-fn wide_table_keeps_horizontal_content_width_when_word_wrap_is_on() {
+fn each_table_gets_its_own_index_and_scrollbar_row() {
+    let source =
+        "| a | b |\n| --- | --- |\n| c | d |\n\ntext\n\n| e | f |\n| --- | --- |\n| g | h |\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    assert_eq!(layout.table_count(), 2);
+    let tables: Vec<_> = layout
+        .rows
+        .iter()
+        .filter_map(|row| row.table.as_ref())
+        .map(|info| (info.table_index, info.is_scrollbar_row()))
+        .collect();
+    assert_eq!(
+        tables,
+        vec![
+            (0, false),
+            (0, false),
+            (0, true),
+            (1, false),
+            (1, false),
+            (1, true),
+        ]
+    );
+}
+
+#[test]
+fn header_only_table_puts_the_scrollbar_on_its_header_row() {
+    let source = "| a | b |\n| --- | --- |\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let header = layout.rows[0].table.as_ref().expect("header grid");
+    let delimiter = layout.rows[1].table.as_ref().expect("delimiter grid");
+    assert_eq!(header.kind(), TableRowKind::Header);
+    assert!(header.is_scrollbar_row());
+    assert!(!delimiter.is_scrollbar_row());
+}
+
+#[test]
+fn wide_table_uses_a_per_table_scroll_slice_when_word_wrap_is_on() {
     let source =
         "| first column | second column | third column |\n| --- | --- | --- |\n| a | b | c |\n";
     let layout = WysiwygLayout::build_with_font_wrap(
@@ -116,17 +159,31 @@ fn wide_table_keeps_horizontal_content_width_when_word_wrap_is_on() {
         FontMetrics::default(),
         Some(120.0),
     );
-    let table_width = layout.rows[0]
-        .table
-        .as_ref()
-        .expect("table grid")
-        .total_width;
-    assert!(layout.ui_content_width() > table_width);
+    let header = layout.rows[0].table.as_ref().expect("table grid");
+    assert!(header.total_width > layout.table_visible_width(&layout.rows[0]));
+    assert!(layout.table_scroll_limit(&layout.rows[0]) > 0.0);
+    assert!(
+        (layout.ui_content_width() - 120.0).abs() < 0.01,
+        "wrapped tables must not expand the document-wide content width"
+    );
     assert_eq!(
         layout.rows[0].line_count(),
         1,
         "table cells do not soft-wrap"
     );
+}
+
+#[test]
+fn fitting_table_has_no_per_table_scroll_when_word_wrap_is_on() {
+    let source = "| a | b |\n| --- | --- |\n| c | d |\n";
+    let layout = WysiwygLayout::build_with_font_wrap(
+        source,
+        &markdown::parse(source),
+        1.0,
+        FontMetrics::default(),
+        Some(2000.0),
+    );
+    assert_eq!(layout.table_scroll_limit(&layout.rows[0]), 0.0);
 }
 
 #[test]

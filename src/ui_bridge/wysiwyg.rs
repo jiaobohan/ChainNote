@@ -465,9 +465,16 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool) {
     ui.set_link_hover_row(-1);
     let (font_scale, metrics) = layout_metrics(shared);
     let wrap_width = current_wrap_width(ui, shared);
+    let previous_layout = shared.wysiwyg.borrow().layout.clone();
     let layout = Rc::new(WysiwygLayout::build_owned_with_font_wrap(
         &source, doc, font_scale, metrics, wrap_width,
     ));
+    // Preserve one horizontal offset per table across the row-model reset.
+    // Tables are matched by their source start, so inserting another table
+    // before them cannot hand one table's offset to a different table.
+    let table_scroll_offsets =
+        table_scroll_offsets_for_layout(ui, previous_layout.as_deref(), &layout);
+    ui.set_table_scroll_offsets(ModelRc::new(VecModel::from(table_scroll_offsets)));
     // Block backgrounds start on the body text edge like the reference
     // layout; revealed markers stay inline in the text flow.
     ui.set_editor_block_left(layout.block_left());
@@ -682,6 +689,8 @@ pub(crate) fn rewrap(ui: &AppWindow, shared: &Shared, wrap_width: Option<f32>) {
     };
     state.rows_model.detach_layout();
     let changed = Rc::make_mut(&mut layout).rewrap(normalized);
+    let table_scroll_offsets = table_scroll_offsets_for_layout(ui, Some(layout.as_ref()), &layout);
+    ui.set_table_scroll_offsets(ModelRc::new(VecModel::from(table_scroll_offsets)));
     let (caret_row, caret_local) = layout
         .caret_position(cursor)
         .map_or((0, 0), |position| (position.row, position.local));
@@ -763,6 +772,116 @@ pub(crate) fn scroll_top_for_row(
     (listview_row_height(ui, layout) * anchor as f32).max(0.0)
 }
 
+/// Reset per-table horizontal offsets when the active document changes.
+///
+/// Offsets are keyed by table ordinal inside one document. Keeping them
+/// across a tab switch would make a different document inherit an unrelated
+/// table position.
+pub(crate) fn reset_table_scroll_offsets(ui: &AppWindow) {
+    ui.set_table_scroll_offsets(ModelRc::new(VecModel::from(Vec::<f32>::new())));
+}
+
+/// Clamp preserved per-table offsets to the new layout and extend the vector
+/// for tables added since the previous snapshot.
+///
+/// Offsets are matched by the table's source start rather than its ordinal.
+/// Inserting or deleting an earlier table therefore resets only the affected
+/// table instead of shifting one table's pan position onto a different table.
+fn table_scroll_offsets_for_layout(
+    ui: &AppWindow,
+    previous_layout: Option<&WysiwygLayout>,
+    layout: &WysiwygLayout,
+) -> Vec<f32> {
+    let previous_offsets = ui.get_table_scroll_offsets();
+    let mut offsets_by_table = HashMap::new();
+    if let Some(previous) = previous_layout {
+        for row in &previous.rows {
+            let Some(info) = row.table.as_ref() else {
+                continue;
+            };
+            offsets_by_table
+                .entry(row.source_start)
+                .or_insert_with(|| previous_offsets.row_data(info.table_index).unwrap_or(0.0));
+        }
+    }
+
+    let mut offsets = vec![0.0; layout.table_count()];
+    let mut initialized = vec![false; layout.table_count()];
+    for row in &layout.rows {
+        let Some(info) = row.table.as_ref() else {
+            continue;
+        };
+        let index = info.table_index;
+        if index >= offsets.len() || initialized[index] {
+            continue;
+        }
+        initialized[index] = true;
+        let limit = layout.table_scroll_limit(row);
+        let current = offsets_by_table
+            .get(&row.source_start)
+            .copied()
+            .unwrap_or(0.0);
+        offsets[index] = if current.is_finite() {
+            current.clamp(0.0, limit)
+        } else {
+            0.0
+        };
+    }
+    offsets
+}
+
+/// Keep the caret inside the visible slice of a table.
+///
+/// The bar belongs to the table, so moving to an off-screen cell should pan
+/// that table instead of creating a document-wide horizontal scroll. The
+/// margin keeps a whole character visible next to the viewport edges.
+fn table_scroll_after_caret(
+    current: f32,
+    caret_relative: f32,
+    visible_width: f32,
+    total_width: f32,
+) -> f32 {
+    if !visible_width.is_finite() || !total_width.is_finite() {
+        return 0.0;
+    }
+    let limit = (total_width - visible_width).max(0.0);
+    if limit <= 0.0 || !caret_relative.is_finite() {
+        return 0.0;
+    }
+    let current = if current.is_finite() {
+        current.clamp(0.0, limit)
+    } else {
+        0.0
+    };
+    let margin = 12.0f32.min(visible_width * 0.25);
+    let next = if caret_relative < current + margin {
+        caret_relative - margin
+    } else if caret_relative > current + visible_width - margin {
+        caret_relative - visible_width + margin
+    } else {
+        current
+    };
+    next.clamp(0.0, limit)
+}
+
+/// Apply the caret-reveal rule to the model backing the table scrollbars.
+fn reveal_table_caret(
+    ui: &AppWindow,
+    table_index: usize,
+    caret_relative: f32,
+    visible_width: f32,
+    total_width: f32,
+) {
+    let offsets = ui.get_table_scroll_offsets();
+    let Some(current) = offsets.row_data(table_index) else {
+        return;
+    };
+    let next = table_scroll_after_caret(current, caret_relative, visible_width, total_width);
+    if (next - current).abs() > 0.01 {
+        offsets.set_row_data(table_index, next);
+    }
+}
+
 /// Update the visible caret and the hidden IME input for the current line.
 pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
     let (cursor, anchor, mode, selection) = {
@@ -800,6 +919,8 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         font_size,
         caret_row,
         caret_visible,
+        table_reveal,
+        caret_table_index,
     ) = {
         let state = shared.wysiwyg.borrow();
         let Some(layout) = state.layout.as_ref() else {
@@ -879,6 +1000,18 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
                 .unwrap_or(start_x);
             let caret_x = row.table_cell_x(cell_index).unwrap_or(row.content_x) + caret_relative;
             let caret_y = caret_row_top + (row.line_height - caret_height) * 0.5;
+            let table_reveal = row.table.as_ref().map(|info| {
+                (
+                    info.table_index,
+                    caret_x - row.content_x,
+                    layout.table_visible_width(row),
+                    info.total_width,
+                )
+            });
+            let caret_table_index = row
+                .table
+                .as_ref()
+                .map_or(-1, |info| info.table_index as i32);
             (
                 visual,
                 caret_x,
@@ -896,6 +1029,8 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
                 row.font_size,
                 caret_row,
                 true,
+                table_reveal,
+                caret_table_index,
             )
         } else {
             let line_text = row
@@ -927,9 +1062,15 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
                 row.font_size,
                 caret_row,
                 row.table.is_none(),
+                None,
+                -1,
             )
         }
     };
+
+    if let Some((table_index, caret_relative, visible_width, total_width)) = table_reveal {
+        reveal_table_caret(ui, table_index, caret_relative, visible_width, total_width);
+    }
 
     shared
         .wysiwyg
@@ -938,6 +1079,7 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         .update(selection, (caret_row, local_cursor), &[]);
 
     ui.set_caret_row(visual as i32);
+    ui.set_caret_table_index(caret_table_index);
     ui.set_caret_x(caret_x);
     ui.set_caret_y(caret_y);
     ui.set_caret_row_top(caret_row_top);
@@ -2894,6 +3036,8 @@ fn build_row(
         String::new()
     };
     let table = row.table.as_ref();
+    let table_scroll_limit = table.map_or(0.0, |_| layout.table_scroll_limit(row));
+    let table_visible_width = table.map_or(0.0, |_| layout.table_visible_width(row));
     let strike_segments = if table.is_some() || image_info.is_some() {
         Vec::new()
     } else {
@@ -2964,6 +3108,10 @@ fn build_row(
         table_delimiter: table.is_some_and(|info| info.kind() == markdown::TableRowKind::Delimiter),
         table_width: table.map_or(0.0, |info| info.total_width),
         table_cells: ModelRc::new(VecModel::from(table_cells)),
+        table_scroll_index: table.map_or(-1, |info| info.table_index as i32),
+        table_scroll_limit,
+        table_visible_width,
+        table_scrollbar_row: table.is_some_and(|info| info.is_scrollbar_row()),
         table_action_center,
         table_action_table,
         table_action_y,
@@ -4272,5 +4420,22 @@ plain
             assert!(row.image_row, "{destination}");
             assert!(!row.image_error.is_empty(), "{destination}");
         }
+    }
+
+    #[test]
+    fn table_scroll_reveals_only_off_screen_carets() {
+        // Fitting tables never pan.
+        assert_eq!(table_scroll_after_caret(40.0, 300.0, 600.0, 500.0), 0.0);
+        // A caret past the right edge pans just enough to keep the margin.
+        let right = table_scroll_after_caret(0.0, 500.0, 300.0, 1000.0);
+        assert!((right - 212.0).abs() < 0.01, "{right}");
+        // A caret before the left edge pans back.
+        let left = table_scroll_after_caret(600.0, 100.0, 300.0, 1000.0);
+        assert!((left - 88.0).abs() < 0.01, "{left}");
+        // A visible caret keeps the user's current scroll position.
+        assert_eq!(table_scroll_after_caret(200.0, 300.0, 300.0, 1000.0), 200.0);
+        // Stale offsets are clamped to the current scroll limit.
+        let clamped = table_scroll_after_caret(900.0, 720.0, 300.0, 1000.0);
+        assert!((clamped - 700.0).abs() < 0.01, "{clamped}");
     }
 }

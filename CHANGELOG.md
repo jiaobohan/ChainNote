@@ -44,8 +44,13 @@ acceptance are deferred (2026-11-06 scope change).
   protected. The add controls use a shared `HoverAction` edge component and dark
   `tooltip-background`/`tooltip-text` tokens. Additions and deletions are each
   one undoable controller transaction preserving quote/list prefixes, the
-  delimiter alignment row, and untouched Markdown bytes. Wide tables use the editor's horizontal scroll while
-  word wrap is on; ordinary wrapped prose does not. Table cells are directly
+  delimiter alignment row, and untouched Markdown bytes. While word wrap is on,
+  every overflowing table gets its own bottom horizontal scrollbar and offset:
+  dragging the bar, a horizontal wheel or Shift+wheel pans only that table; the
+  bridge preserves offsets across row-model rebuilds, reveals an off-screen
+  caret in the active table, resets offsets on tab switches, and leaves ordinary
+  wrapped prose without any document-level horizontal scroll. Turning word wrap
+  off restores the editor-wide horizontal scroll. Table cells are directly
   editable in Wysiwyg: click a cell to place the caret, type/select/IME, use
   Tab/Shift+Tab between cells, Enter to move down and Up/Down across body rows.
   The active cell reveals raw Markdown markers; clicking painted text skips

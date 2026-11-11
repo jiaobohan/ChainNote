@@ -1811,6 +1811,8 @@ fn switch_tab(ui: &AppWindow, shared: &Shared, backwards: bool) {
 
 fn load_active_tab(ui: &AppWindow, shared: &Shared) {
     reset_search_ui(ui, shared);
+    // Per-table scroll offsets belong to the previous document.
+    wysiwyg::reset_table_scroll_offsets(ui);
     shared.meta_key.set(None);
     shared.outline_collapsed.borrow_mut().clear();
     let (mode, view) = {

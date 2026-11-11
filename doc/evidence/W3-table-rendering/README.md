@@ -9,6 +9,9 @@
   矩形框选清空/结构删除；表头行、分隔行和仅剩一列时受保护
 - 补充（2026-11-09）：新增行/列样式按参考图改为 16 px 操作条带与居中 `+`；
   右侧条带纵向贯穿整表，下方条带水平铺满表格，两者默认隐藏、悬停显示
+- 补充（2026-11-11）：自动换行开启时每张表格拥有独立底部横向滚动条与偏移；
+  拖动滚动条、横向滚轮或 `Shift+滚轮` 只平移当前表格；单元格光标自动滚入可视区；
+  切换标签重置偏移；关闭自动换行仍恢复编辑区横向滚动
 
 ## 1. 自动化门禁
 
@@ -23,7 +26,10 @@
 
 - `tests/table_rendering.rs`
   - `layout_attaches_grid_geometry_to_table_rows`
-  - `wide_table_keeps_horizontal_content_width_when_word_wrap_is_on`
+  - `each_table_gets_its_own_index_and_scrollbar_row`
+  - `header_only_table_puts_the_scrollbar_on_its_header_row`
+  - `wide_table_uses_a_per_table_scroll_slice_when_word_wrap_is_on`
+  - `fitting_table_has_no_per_table_scroll_when_word_wrap_is_on`
   - `quick_add_row_and_column_are_single_undoable_controller_edits`
   - `add_column_preserves_quote_prefix_and_alignment`
   - `adding_a_row_rebuilds_the_table_with_the_new_physical_line`
@@ -100,6 +106,8 @@
   - `table_selection_delete_mode_promotes_full_rows_and_columns`（整行→删行/
     提升表头、整列→删列、整表→删表、部分选区→清空）
   - `table_grid_lookup_uses_the_live_source_line`
+  - `table_scroll_reveals_only_off_screen_carets`（屏外光标只平移当前表的最小偏移；
+    可见光标不改变滚动位置；过期偏移按当前上限钳制）
 
 ## 2. GUI 冒烟
 
@@ -127,7 +135,8 @@
 | [`table-enter-create.png`](table-enter-create.png) | 在空行输入 `| a | b |` 后按 Enter：自动生成分隔行和空表体行，光标进入首个表体单元格；继续输入 `x` 并保存 |
 | [`table-cell-markers.png`](table-cell-markers.png) | 点击含 `**a**` 的单元格输入 `X`，活动单元格显示原始 `**aX**` 标记，保存后仍为粗体 |
 | [`table-cell-preedit.png`](table-cell-preedit.png) | `CHAINNOTE_WYSIWYG_PREEDIT=你好` 调试预览：预编辑框出现在单元格光标处 |
-| [`table-nested.png`](table-nested.png) | `fixtures/markdown/table-nested.md`：引用与列表项内表格渲染；列表项只显示一个项目符号；新增行保留 `> ` / 缩进前缀 |
+| [`table-hscroll.png`](table-hscroll.png) | `fixtures/markdown/table-wide.md` 在 800×600：超宽表底部出现独立横向滚动条，较窄表没有；普通段落仍软换行 |
+| [`table-hscroll-panned.png`](table-hscroll-panned.png) | 拖动第一张表的滚动条后：只有第一张表平移，第二张表保持原偏移，证明每表独立维护滚动状态 |
 
 表格边缘只保留右侧/下方各一个居中 `+`；删除行/列通过 `⋯` 菜单、
 `Ctrl+Shift+Backspace` / `Ctrl+Shift+Delete` 或框选结构删除完成。GUI 冒烟还验证了：
@@ -168,6 +177,8 @@ GUI 冒烟结论：
 - Tab/Shift+Tab、Enter、上下方向键在单元格间导航；输入/粘贴 `|` 写成 `\|`，
   换行折叠为空格；单元格内加粗、链接、撤销/保存通过；
 - 引用/列表内表格保留前缀，单元格编辑不跳出容器；
+- 800×600 下 `fixtures/markdown/table-wide.md` 的第一张超宽表显示独立底部滚动条，
+  拖动后只有该表内容平移，第二张表保持原样；普通段落仍按视口软换行；
 - 真实微软拼音组合/提交仍待项目所有者复核（W3-AC14）；预编辑布局已用
   `CHAINNOTE_WYSIWYG_PREEDIT=你好` 调试预览截图验证。
 
@@ -184,4 +195,6 @@ GUI 冒烟结论：
 - 列宽拖动、合并单元格、对齐菜单不在 W3 范围；hover/菜单的表头行删除仍受保护，整表删除用框选全表或切到 Source。
 - 新增行/列条带的 tooltip 使用 Slint 内置 Tooltip；表格后方内容较近时可能
   遮住一部分下方内容，不影响条带点击与增行/增列结果。
-- 宽表在自动换行开启时使用编辑区横向滚动；表格不参与软换行。
+- 自动换行开启时，表格横向滚动条画在最后一条非分隔行的底部；表格高度超过
+  视口时需先滚到表格末尾才能看到该滚动条。表格不参与软换行；关闭自动换行后
+  恢复编辑区横向滚动。

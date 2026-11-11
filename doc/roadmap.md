@@ -213,6 +213,14 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   右半部分定位到右侧；命中按 grapheme 中点吸附，非 ASCII 文本不再拆开组合字符/
   emoji 序列，隐藏标记与表格单元格复用同一实现。自动化测试与 fmt/clippy/test 通过；
   证据见 `doc/evidence/W2/README.md` 第 13 节；Windows GUI 复核待项目所有者。
+- 2026-11-11：**W3 自动换行下的每表独立横向滚动条（UI follow-up）**。
+  `WysiwygLayout` 为每张表分配稳定序号并给出可视宽度/滚动上限；
+  `ui/controls.slint` 新增横向 `AppHScrollBar`，只在最后一条非分隔行绘制。
+  拖动底部条、横向滚轮或 `Shift+滚轮` 只平移当前表；点击/拖选/双击/链接悬停
+  会补偿表偏移，光标移动时当前表自动平移使光标可见；行模型重建按表源行起点
+  保留各自偏移，切换标签重置；关闭自动换行回归编辑区横向滚动。新增
+  `fixtures/markdown/table-wide.md`、800×600 拖前/拖后截图与核心/bridge 测试；
+  fmt/clippy/test/release 门禁通过。证据见 `doc/evidence/W3-table-rendering/`。
 - 2026-11-09：**Wysiwyg 块级左缘 + 活动行 inline 前缀（W1/W2 follow-up）**。
   按参考 `o1/o2/o3`：非活动行隐藏标题/列表/引用前缀，正文/标题文本、代码卡
   背景、引用竖线/底色共用左缘 X；代码/引用正文约 X+16，列表符号/正文约

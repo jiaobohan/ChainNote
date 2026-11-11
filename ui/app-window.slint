@@ -6,7 +6,7 @@
 // controller and file dialogs.
 
 import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
-import { AppButton, AppIcon, AppScrollBar, HoverAction, IconButton, Icons, MenuItem, TooltipAnchor, TooltipOverlay, TooltipPlacement } from "controls.slint";
+import { AppButton, AppHScrollBar, AppIcon, AppScrollBar, HoverAction, IconButton, Icons, MenuItem, TooltipAnchor, TooltipOverlay, TooltipPlacement } from "controls.slint";
 import { Theme } from "theme.slint";
 
 export { Theme } from "theme.slint";
@@ -93,6 +93,15 @@ export struct RichRow {
     table-delimiter: bool,
     table-width: length,
     table-cells: [RichTableCell],
+    // One horizontal slice per table when word wrap is enabled. Every
+    // physical row of the same table shares `table-scroll-index`; the core
+    // layout supplies the visible width and scroll limit so the UI never
+    // re-measures Markdown. `table-scrollbar-row` is the last non-delimiter
+    // row that paints the bar.
+    table-scroll-index: int,
+    table-scroll-limit: length,
+    table-visible-width: length,
+    table-scrollbar-row: bool,
     table-action-center: bool,
     table-action-table: int,
     table-action-y: length,
@@ -211,6 +220,13 @@ export component AppWindow inherits Window {
     in-out property <bool> more-visible: false;
     in-out property <[RichRow]> wysiwyg-rows;
     in-out property <length> wysiwyg-content-width: 800px;
+    // Per-table horizontal offsets (one entry per rendered table). The bridge
+    // preserves them across row-model rebuilds; drag/wheel updates stay in
+    // the UI so scrolling is immediate.
+    in-out property <[length]> table-scroll-offsets;
+    // Table ordinal that owns the caret, or -1 for ordinary rows. Used to
+    // place the hidden IME input without indexing the lazy row model.
+    in-out property <int> caret-table-index: -1;
     // Left edge of the visual writing column (body/heading text edge). Block
     // backgrounds start here so code cards, quotes and tables share the text
     // left edge; editing markers remain inline in the text flow.
@@ -387,6 +403,25 @@ export component AppWindow inherits Window {
         root.table-column-hover-table = -1;
         root.table-column-hover-segment = -1;
         root.table-row-hover = false;
+    }
+
+    // Bounded lookup into the per-table offset model. The model is reset on
+    // tab switches and can be empty for a frame, so every access is guarded.
+    function table-scroll-offset(index: int) -> length {
+        if (index < 0 || index >= root.table-scroll-offsets.length) {
+            return 0px;
+        }
+        return max(0px, root.table-scroll-offsets[index]);
+    }
+
+    function set-table-scroll(index: int, value: length) {
+        if (index >= 0 && index < root.table-scroll-offsets.length) {
+            root.table-scroll-offsets[index] = value;
+        }
+    }
+
+    function caret-table-offset() -> length {
+        return root.table-scroll-offset(root.caret-table-index);
     }
     callback table-delete-row-at-cursor-requested();
     callback table-delete-column-at-cursor-requested();
@@ -1759,7 +1794,7 @@ export component AppWindow inherits Window {
                     // keyboard focus on the next key press; a few pixels of
                     // drift at the end of a variable-height ListView must not
                     // make arrows/Enter stop working.
-                    x: clamp(editor-view.x + root.caret-x - root.hidden-offset, 0px, max(0px, parent.width - root.hidden-width));
+                    x: clamp(editor-view.x + root.caret-x - root.caret-table-offset() - root.hidden-offset, 0px, max(0px, parent.width - root.hidden-width));
                     y: clamp(root.caret-y + editor-view.content-y, 0px, max(0px, editor-view.height - root.hidden-height));
                     width: max(2px, root.hidden-width);
                     height: max(2px, root.hidden-height);
@@ -1799,9 +1834,14 @@ export component AppWindow inherits Window {
 
                     changed width => { root.wysiwyg-resized(self.width); }
 
-                    for row[index] in root.wysiwyg-rows : Rectangle {
+                    for row[index] in root.wysiwyg-rows : row-item := Rectangle {
                         width: max(editor-view.visible-width, root.wysiwyg-content-width);
                         height: row.height;
+                        // Shared per-table horizontal slice. `table-scroll-x`
+                        // is clamped against the core-provided limit so a
+                        // narrower viewport cannot park content off-screen.
+                        private property <length> table-scroll-x:
+                            clamp(root.table-scroll-offset(row.table-scroll-index), 0px, row.table-scroll-limit);
 
                         // The writing-column background starts on the body
                         // text edge so code/quote cards line up with headings;
@@ -1902,17 +1942,28 @@ export component AppWindow inherits Window {
                         if row.table && !row.table-delimiter : Rectangle {
                             x: row.indent;
                             y: 0px;
-                            width: max(1px, row.table-width);
+                            // The viewport slice of this table. Wide tables are
+                            // clipped here and panned by their own bar instead
+                            // of widening the whole document.
+                            width: max(1px, row.table-visible-width);
                             height: parent.height;
                             background: transparent;
+                            clip: true;
 
-                            if row.table-header : Rectangle {
-                                x: row.indent;
+                            table-content := Rectangle {
+                                x: 0px - row-item.table-scroll-x;
                                 y: 0px;
                                 width: max(1px, row.table-width);
-                                height: Theme.border.width;
-                                background: Theme.color.border;
-                            }
+                                height: parent.height;
+                                background: transparent;
+
+                                if row.table-header : Rectangle {
+                                    x: 0px;
+                                    y: 0px;
+                                    width: max(1px, row.table-width);
+                                    height: Theme.border.width;
+                                    background: Theme.color.border;
+                                }
 
                             HorizontalLayout {
                                 x: 0px;
@@ -2050,15 +2101,25 @@ export component AppWindow inherits Window {
                                         background: Theme.color.border;
                                     }
                                 }
+                                }
                             }
                         }
 
                         if row.table-delimiter : Rectangle {
                             x: row.indent;
                             y: 0px;
-                            width: max(1px, row.table-width);
+                            width: max(1px, row.table-visible-width);
                             height: Theme.border.width;
-                            background: Theme.color.border;
+                            background: transparent;
+                            clip: true;
+
+                            Rectangle {
+                                x: 0px - row-item.table-scroll-x;
+                                y: 0px;
+                                width: max(1px, row.table-width);
+                                height: parent.height;
+                                background: Theme.color.border;
+                            }
                         }
 
                         if row.bullet != "" : Text {
@@ -2251,8 +2312,11 @@ export component AppWindow inherits Window {
                             && !row.show-image
                             && !row.show-image-placeholder
                             && hidden.preedit-text == ""
-                            && root.preedit-preview == "" : Rectangle {
-                            x: root.caret-x;
+                            && root.preedit-preview == ""
+                            && (!row.table
+                                || (root.caret-x - row-item.table-scroll-x >= row.indent
+                                    && root.caret-x - row-item.table-scroll-x <= row.indent + row.table-visible-width)) : Rectangle {
+                            x: root.caret-x - row-item.table-scroll-x;
                             y: (parent.height - root.caret-height) / 2;
                             width: 1.5px;
                             height: root.caret-height;
@@ -2262,19 +2326,23 @@ export component AppWindow inherits Window {
                         row-touch := TouchArea {
                             mouse-cursor: root.link-hover-row == index ? MouseCursor.pointer : MouseCursor.text;
                             pointer-event(event) => {
+                                // Table content may be panned horizontally. The
+                                // bridge hit-tests in unpanned content space, so
+                                // add the current table offset back.
+                                let content-x = self.mouse-x + row-item.table-scroll-x;
                                 if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
                                     if (row.show-task
                                         && self.mouse-x >= max(2px, row.indent - 16px)
                                         && self.mouse-x <= max(2px, row.indent - 16px) + 12px) {
                                         root.task-toggle-requested(index);
                                     } else {
-                                        root.row-pointer(index, self.mouse-x, self.mouse-y, event.modifiers.shift, event.modifiers.control);
+                                        root.row-pointer(index, content-x, self.mouse-y, event.modifiers.shift, event.modifiers.control);
                                     }
                                 } else if (event.kind == PointerEventKind.move) {
                                     if (self.pressed) {
-                                        root.row-drag(index, self.mouse-x, self.mouse-y);
+                                        root.row-drag(index, content-x, self.mouse-y);
                                     } else {
-                                        root.row-hover(index, self.mouse-x);
+                                        root.row-hover(index, content-x);
                                     }
                                 } else if (event.kind == PointerEventKind.up) {
                                     root.row-release();
@@ -2286,15 +2354,36 @@ export component AppWindow inherits Window {
                                 }
                             }
                             double-clicked => {
-                                root.row-double-clicked(index, self.mouse-x);
+                                root.row-double-clicked(index, self.mouse-x + row-item.table-scroll-x);
+                            }
+                            // Horizontal wheel / Shift+wheel pans this table
+                            // only. Vertical wheels keep scrolling the document.
+                            scroll-event(event) => {
+                                if (!Theme.word-wrap
+                                    || !row.table
+                                    || row.table-delimiter
+                                    || row.table-scroll-limit <= 0px) {
+                                    return reject;
+                                }
+                                let delta = event.delta-x != 0px
+                                    ? event.delta-x
+                                    : (event.modifiers.shift ? event.delta-y : 0px);
+                                if (delta == 0px) {
+                                    return reject;
+                                }
+                                let next = clamp(row-item.table-scroll-x + delta, 0px, row.table-scroll-limit);
+                                root.set-table-scroll(row.table-scroll-index, next);
+                                accept
                             }
                         }
 
                         // One add-column strip spans the table's full height.
                         // Per-row hover targets make the whole edge interactive;
                         // only the centered + is shown at the table midpoint.
+                        // Wide tables pin the strip to the visible right edge
+                        // so it stays reachable while the table is panned.
                         if row.table-action-center && root.table-column-hover-table == row.table-action-table : Rectangle {
-                            x: row.indent + row.table-width;
+                            x: max(row.indent, min(row.indent + row.table-width, parent.width - 16px));
                             y: row.table-action-y;
                             width: 16px;
                             height: row.table-action-height;
@@ -2333,7 +2422,7 @@ export component AppWindow inherits Window {
                         }
 
                         if row.table : HoverAction {
-                            x: row.indent + row.table-width;
+                            x: max(row.indent, min(row.indent + row.table-width, parent.width - 16px));
                             y: 0px;
                             width: 16px;
                             height: parent.height;
@@ -2359,7 +2448,7 @@ export component AppWindow inherits Window {
                         if row.table-after && root.table-row-hover : Rectangle {
                             x: row.table-after-indent;
                             y: 0px;
-                            width: max(1px, row.table-after-width);
+                            width: max(1px, min(row.table-after-width, parent.width - row.table-after-indent));
                             height: 16px;
                             background: Theme.color.editor-background;
                             border-width: Theme.border.width;
@@ -2369,7 +2458,7 @@ export component AppWindow inherits Window {
                         if row.table-after : HoverAction {
                             x: row.table-after-indent;
                             y: 0px;
-                            width: max(1px, row.table-after-width);
+                            width: max(1px, min(row.table-after-width, parent.width - row.table-after-indent));
                             height: 16px;
                             tooltip: "在下方新增行";
                             tooltip-placement: TooltipPlacement.above;
@@ -2384,7 +2473,7 @@ export component AppWindow inherits Window {
                         if row.table-add-row : HoverAction {
                             x: row.indent;
                             y: max(0px, parent.height - 16px);
-                            width: max(1px, row.table-width);
+                            width: max(1px, min(row.table-width, parent.width - row.indent));
                             height: 16px;
                             tooltip: "在下方新增行";
                             tooltip-placement: TooltipPlacement.above;
@@ -2393,6 +2482,23 @@ export component AppWindow inherits Window {
                             clicked => {
                                 root.reset-table-add-hover();
                                 root.table-add-row-requested(index);
+                            }
+                        }
+
+                        // One horizontal bar per table, painted on the last
+                        // non-delimiter row. It stays above the hover strips
+                        // so a table at EOF can still be panned in the bottom
+                        // 8 px; the add-row strip keeps its upper half.
+                        if row.table-scrollbar-row : AppHScrollBar {
+                            x: row.indent;
+                            y: max(0px, parent.height - 8px);
+                            width: max(0px, row.table-visible-width);
+                            height: 8px;
+                            content-width: row.table-width;
+                            viewport-width: row.table-visible-width;
+                            offset: row-item.table-scroll-x;
+                            moved(value) => {
+                                root.set-table-scroll(row.table-scroll-index, value);
                             }
                         }
 
