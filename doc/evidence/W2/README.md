@@ -516,3 +516,55 @@ ShiftR `U+0015`、CapsLock `U+0014`，F1–F24 等为 `U+F700..=U+F748`。
 
 > 本轮未新增 GUI 截图；W2 仍保持“待验收”，真实微软拼音续行复核仍待项目
 > 所有者完成。
+
+## 15. 2026-11-12 IME 候选窗/预编辑框随真实行高定位
+
+问题：Wysiwyg 中光标所在行越靠下，微软拼音候选窗和预编辑框离可见光标越远；
+顶层行基本正常。真实微软拼音复核仍待项目所有者执行。
+
+根因：
+
+- `ListView` 按每个可视行的真实高度把它摆到 `actual-y`（相对 Flickable），
+  但 `caret-y` 一直用 `listview_row_height × visual` 计算，即
+  `content-height / visual-line-count` 的平均行高，再加 `content-y`；
+- 标题、表格、图片等行与正文行高不同时，`ListView` 的平均锚点和真实累计
+  行高会产生偏差；偏差从当前锚点行向光标行累计。可见光标画在行内，使用
+  真实行 y；隐藏 `TextInput`（Windows IME 的唯一锚点）使用平均 y，因此
+  候选窗/预编辑框会偏离可见光标；偏移方向取决于锚点与光标行之间的大小行，
+  距离随累计偏差增大。`doc/evidence/W2/ime-anchor-trace.txt`
+  记录了修复前的 `virtual`（平均空间）与修复后 `actual`（真实视口 y）：
+  顶层行 0 的偏差为 0，表格区行 23、37 分别约 61 px、107 px。
+
+修复：
+
+- `ui/app-window.slint` 新增 `caret-viewport-y`，由光标行的真实视口 y 上报：
+  `self.y + editor-view.content-y + (行高 - caret-height) / 2`；
+  隐藏 IME 输入改为绑定该值，不再使用平均行高坐标系。
+- 新创建的光标行先以行内偏移 `(行高 - caret-height) / 2` 作为种子；行
+  被 `ListView` 摆到非零视口位置后 `changed caret-anchor-y` 再上报精确值。
+  行在滚动/重排时同步更新，切换标签或重建行模型后由新行重新上报。
+- Slint 只在隐藏文本/光标变化时请求 IME 更新，输入框自身移动不会触发；
+  新增 `changed caret-viewport-y`，在锚点移动后重新
+  `set-selection-offsets`，把新的光标区域发给平台 IME。
+- 诊断工具：`CHAINNOTE_IME_ANCHOR_TRACE=1` 追加
+  `target/ime-anchor.log`，输出光标行号、旧平均 y、新真实 y 和差值。
+- 光标行未实例化（已滚出视口）时保留上一次真实锚点并夹在编辑区内；此时
+  光标本身不可见，不属于本次候选窗跟随问题的可见光标场景。
+
+自动化与证据：
+
+- `cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、
+  `cargo test --all-targets`、`cargo build --release` 通过；
+- release Windows GUI 冒烟（隔离 `APPDATA`，`kitchen-sink.md`）的顶层行
+  delta 0.00，表格区行 23 delta -60.74，行 37 delta +106.86；
+- 证据：[`ime-anchor-trace.txt`](ime-anchor-trace.txt)。
+
+手工复核步骤（真实微软拼音）：
+
+1. 打开 `fixtures/markdown/kitchen-sink.md`，在标题、正文、表格单元格和
+   文末段落分别点击并输入拼音；
+2. 确认候选窗和预编辑框紧贴当前光标，不再随行号向下漂移；
+3. 用滚轮上下滚动、切换标签、拖动窗口改变宽度后重复第 1–2 步；
+4. 在表格行/标题行/图片行与正文行之间上下移动光标，确认锚点跟随。
+
+> W2 仍保持“待验收”；本修复不改变文档、选区、撤销或保存语义。

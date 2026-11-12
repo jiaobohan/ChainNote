@@ -249,6 +249,12 @@ export component AppWindow inherits Window {
     in-out property <int> caret-row: 0;
     in-out property <length> caret-x: 0px;
     in-out property <length> caret-height: 18px;
+    // Actual viewport y of the visible caret, reported by the caret row.
+    // `caret-y` lives in the ListView's average-height scroll space, while
+    // rows are painted at their real cumulative heights. Positioning the
+    // hidden IME input from this value keeps the native candidate window on
+    // the painted caret even when headings/images make the average drift.
+    in-out property <length> caret-viewport-y: 0px;
     in-out property <bool> caret-visible: true;
     in-out property <length> hidden-offset: 0px;
     in-out property <length> hidden-width: 600px;
@@ -1837,7 +1843,7 @@ export component AppWindow inherits Window {
                     // drift at the end of a variable-height ListView must not
                     // make arrows/Enter stop working.
                     x: clamp(editor-view.x + root.caret-x - root.caret-table-offset() - root.hidden-offset, 0px, max(0px, parent.width - root.hidden-width));
-                    y: clamp(root.caret-y + editor-view.content-y, 0px, max(0px, editor-view.height - root.hidden-height));
+                    y: clamp(root.caret-viewport-y, 0px, max(0px, editor-view.height - root.hidden-height));
                     width: max(2px, root.hidden-width);
                     height: max(2px, root.hidden-height);
                     opacity: 0;
@@ -1893,6 +1899,32 @@ export component AppWindow inherits Window {
                     for row[index] in root.wysiwyg-rows : row-item := Rectangle {
                         width: max(editor-view.visible-width, root.wysiwyg-content-width);
                         height: row.height;
+                        // ListView assigns the real viewport y. Report the caret
+                        // row's painted top so the hidden IME input can follow
+                        // the caret instead of the average-height scroll space.
+                        // The binding reacts to both scrolling (y) and the caret
+                        // moving into/out of this row.
+                        private property <length> caret-anchor-y:
+                            (index == root.caret-row)
+                                ? self.y + editor-view.content-y
+                                    + (self.height - root.caret-height) / 2
+                                : 0px;
+                        // A freshly created caret row starts with actual-y = 0.
+                        // Seed the viewport anchor so a caret row that stays at
+                        // the top still reports its real within-row offset; a
+                        // row anywhere else notifies `changed` below with the
+                        // exact laid-out y.
+                        init => {
+                            if (index == root.caret-row) {
+                                root.caret-viewport-y =
+                                    (self.height - root.caret-height) / 2;
+                            }
+                        }
+                        changed caret-anchor-y => {
+                            if (index == root.caret-row) {
+                                root.caret-viewport-y = self.caret-anchor-y;
+                            }
+                        }
                         // Shared per-table horizontal slice. `table-scroll-x`
                         // is clamped against the core-provided limit so a
                         // narrower viewport cannot park content off-screen.
@@ -3664,6 +3696,18 @@ export component AppWindow inherits Window {
             } else if (root.caret-y + editor-view.content-y > editor-view.visible-height - 24px) {
                 editor-view.content-y = min(0px, editor-view.visible-height - root.caret-y - 24px);
             }
+        }
+    }
+
+    // Slint only forwards the IME cursor area when the hidden text or caret
+    // changes, not when the input moves. Re-announce the same caret after a
+    // scroll/layout move so the native candidate window follows the anchor.
+    changed caret-viewport-y => {
+        if (!root.source-mode && hidden.has-focus) {
+            hidden.set-selection-offsets(
+                hidden.anchor-position-byte-offset,
+                hidden.cursor-position-byte-offset
+            );
         }
     }
 

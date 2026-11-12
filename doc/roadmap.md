@@ -195,6 +195,15 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-12：**Wysiwyg IME 候选窗跟随真实行高（W2 follow-up）**。隐藏
+  `TextInput` 此前用 `ListView` 的平均行高坐标系（`caret-y + content-y`）定位，
+  标题/表格/图片使平均行高与真实行高产生累计偏差，行越靠下候选窗/预编辑框
+  离可见光标越远。现在光标行把自己的真实视口 y 上报到 `caret-viewport-y`，
+  隐藏输入绑定该值，并在滚动/重排后重新发送 IME 光标区域；新行先以行内偏移
+  作为种子。release Windows 冒烟中顶层行偏差 0，表格区行 23/37 分别为
+  60.74/106.86 px；fmt/clippy/test/release 通过。证据见
+  `doc/evidence/W2/README.md` 第 15 节与 `ime-anchor-trace.txt`；真实微软拼音
+  复核仍待项目所有者，W2 保持“待验收”。
 - 2026-11-12：**Wysiwyg 选区右键复制菜单（W1 follow-up）**。选中文本后在选区内
   右键弹出上下文菜单，提供“复制”和“以纯文本复制”；“复制”沿用 Markdown 源文本，纯文本复用
   `selected_display_text`（跳过隐藏标记，表格/只读占位沿用原行为），右键不改动

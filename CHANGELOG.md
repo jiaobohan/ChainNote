@@ -222,6 +222,16 @@ acceptance are deferred (2026-11-06 scope change).
 
 ### Fixed
 
+- The Wysiwyg IME candidate/preedit anchor now follows the painted caret on
+  lower lines. `ListView` places rows at their real heights while `caret-y`
+  used its average-height scroll space, so headings, tables and images made the
+  hidden `TextInput` drift by the accumulated height difference (about 60-107 px
+  on the kitchen-sink fixture). The caret row now reports its real viewport y
+  into `caret-viewport-y`, the hidden input binds to it, and a scroll/layout
+  move re-sends the IME cursor area because Slint only updates it on text/caret
+  changes. A fresh caret row seeds its within-row offset. Trace with
+  `CHAINNOTE_IME_ANCHOR_TRACE=1`; see `doc/evidence/W2/README.md` section 15 and
+  `doc/evidence/W2/ime-anchor-trace.txt`.
 - Wysiwyg lines no longer shift vertically when Latin letters are appended to
   or removed from an all-CJK line. Slint's line box ascent followed the font-run
   composition: an all-CJK line used the CJK fallback metrics, while adding an

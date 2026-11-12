@@ -1163,8 +1163,47 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         height,
         font_size,
     );
+    trace_ime_anchor(ui, shared, caret_y);
     super::refresh_outline_active(ui, shared);
     refresh_table_delete_actions(ui, shared);
+}
+
+/// Diagnostic for the native IME anchor: compare the average-height caret y
+/// (`caret-y + content-y`, the pre-fix hidden-input position) with the row's
+/// painted caret y reported by Slint (`caret-viewport-y`, the new position).
+/// `delta` is the correction applied to the old formula. Enable with
+/// `CHAINNOTE_IME_ANCHOR_TRACE=1`; appended to `target/ime-anchor.log`.
+fn trace_ime_anchor(ui: &AppWindow, shared: &Shared, caret_y: f32) {
+    if std::env::var_os("CHAINNOTE_IME_ANCHOR_TRACE").is_none() {
+        return;
+    }
+    let weak = ui.as_weak();
+    let shared = shared.clone();
+    Timer::single_shot(Duration::from_millis(32), move || {
+        use std::io::Write as _;
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
+            return;
+        }
+        let virtual_viewport_y = caret_y + ui.get_editor_scroll_y();
+        let actual_viewport_y = ui.get_caret_viewport_y();
+        if let Ok(mut log) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("target/ime-anchor.log")
+        {
+            let _ = writeln!(
+                log,
+                "row={} virtual={:.2} actual={:.2} delta={:.2}",
+                ui.get_caret_row(),
+                virtual_viewport_y,
+                actual_viewport_y,
+                actual_viewport_y - virtual_viewport_y
+            );
+        }
+    });
 }
 
 fn refresh_table_delete_actions(ui: &AppWindow, shared: &Shared) {

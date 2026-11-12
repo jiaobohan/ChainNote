@@ -1,0 +1,15 @@
+# CHAINNOTE_IME_ANCHOR_TRACE=1, release build, Windows 11 x64
+# Fixture: fixtures/markdown/kitchen-sink.md
+# virtual = old hidden-input y (caret-y + content-y, average-height space)
+# actual  = caret row's real viewport y reported by Slint (new IME anchor)
+# delta   = actual - virtual (the correction applied to the old formula)
+# row=0: H1 at the top, scroll 0
+row=0 virtual=4.80 actual=4.80 delta=0.00
+row=0 virtual=4.80 actual=4.80 delta=0.00
+# row=23: table area, session wysiwyg_scroll=-400
+row=23 virtual=287.33 actual=195.54 delta=-91.79
+row=23 virtual=256.28 actual=195.54 delta=-60.74
+# row=37: lower table/body area, session wysiwyg_scroll=-800
+row=37 virtual=103.89 actual=160.80 delta=56.91
+row=37 virtual=53.94 actual=160.80 delta=106.86
+# The second line of each pair is after the deferred scroll/caret sync settles.

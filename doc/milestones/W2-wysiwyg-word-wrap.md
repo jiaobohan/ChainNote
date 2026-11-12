@@ -88,6 +88,8 @@ Wysiwyg 编辑区按编辑区宽度自动软换行，光标/选区/IME/大纲与
 3. 在换行处点击、拖选、双击，确认光标/选区落在预期字符；用微软拼音在续行输入。
    另用 `fixtures/markdown/ime-line-jitter.md`：在纯英文段落/标题中插入中文再删除，
    确认整行不上下抖动；默认 Cascadia Mono 必须稳定，Consolas 记录残余位移。
+   在 `kitchen-sink.md` 的标题、表格、图片之后点击靠下的正文行，确认候选窗/
+   预编辑框仍紧贴光标（2026-11-12 修复；见 4.8）。
 4. 用方向键上下跨换行行移动，确认列位置保持；Home/End 到逻辑行首尾。
 5. 光标移入/移出标题、加粗、链接标记，确认换行点不变、无整行抖动。
 6. `Ctrl+,` 关闭自动换行并应用，确认恢复单行 + 横向滚动；重启后保持关闭。
@@ -266,6 +268,26 @@ Windows GUI 复核（隔离 `APPDATA`）：`shift-key-box-before.png`（Shift �
 `hidden_marker_click_rounds_to_the_nearest_visible_boundary`。
 
 > Windows GUI 手工复核（点击字符左/右半部分）待项目所有者确认；W2 仍保持“待验收”。
+
+## 4.8 2026-11-12 IME 候选窗跟随真实行高
+
+项目所有者反馈：光标行越靠下，中文输入法候选窗/预编辑框离可见光标越远。
+
+根因：`ListView` 按真实行高摆放可视行（`actual-y`），但隐藏 `TextInput` 使用
+`caret-y + content-y`；`caret-y` 来自平均行高（`content-height / visual-line-count`）。
+标题、表格、图片与正文行高不同时，平均锚点到光标行的累计偏差会随行号增大，而
+候选窗跟随隐藏输入，所以偏离可见光标。
+
+修复：光标行把真实视口 y（`self.y + editor-view.content-y` 加行内偏移）上报到
+`caret-viewport-y`，隐藏输入绑定该值；新行先以行内偏移作种子，滚动/重排后由
+行内 `changed` 更新。隐藏输入移动本身不会触发 Slint 的 IME 更新，因此
+`changed caret-viewport-y` 会重新 `set-selection-offsets` 发送光标区域。
+诊断：`CHAINNOTE_IME_ANCHOR_TRACE=1` 写入 `target/ime-anchor.log`。
+
+证据：`doc/evidence/W2/README.md` 第 15 节与 `ime-anchor-trace.txt`（顶层行
+偏差 0，表格区行 23/37 修复前分别约 61/107 px）。
+
+> 真实微软拼音复核仍待项目所有者；W2 保持“待验收”。
 
 ## 5. 完成定义
 
