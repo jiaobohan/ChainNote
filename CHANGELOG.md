@@ -210,6 +210,12 @@ acceptance are deferred (2026-11-06 scope change).
   replacement whose undo restores the original selection. Table-cell
   selections use the same path, and platforms that commit without a trailing
   empty-preedit update are handled by the pending-selection branch.
+- IME commits over selected text no longer drop characters that also occur in
+  the selection. Selecting `间` and committing `时间` now inserts `时间`
+  instead of only `时`: the bridge extracts the commit from the unchanged
+  prefix/suffix around the replaced selection, while the previous minimal diff
+  treated the shared trailing `间` as context and removed it with the
+  selection.
 - Multi-line selections now prefill the single-line find field with `↵` line
   break markers instead of raw newlines that the widget cannot lay out. The
   controller receives the markers decoded back to literal `\n`, so the

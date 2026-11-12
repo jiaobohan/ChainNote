@@ -206,3 +206,5 @@ GUI 冒烟结论：
   修复（见 `doc/evidence/W1/README.md` 第 21 节）。
 - 自动化覆盖：`ui_bridge::wysiwyg::tests::ime_composition_hides_the_selected_cell_text`；
   真实微软拼音复核仍待项目所有者执行。
+- 2026-11-12：待处理选区提交也按隐藏输入的前后缀截取提交文本，选中文字与
+  提交文字存在重合字符时不再丢失（见 `doc/evidence/W1/README.md` 第 22 节）。

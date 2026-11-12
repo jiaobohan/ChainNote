@@ -1572,6 +1572,49 @@ fn cancel_ime_replacement(shared: &Shared) {
     }
 }
 
+/// Text committed by the hidden input over `start..end` of its old line.
+///
+/// The hidden input only edits the visual line under the caret, so its text
+/// before the commit was `line_text` with `start..end` selected and the commit
+/// sits between the unchanged prefix and suffix. A minimal diff cannot be used
+/// here: selecting `间` and committing `时间` reports only `时` as inserted,
+/// because the trailing `间` matches the selected text that is about to be
+/// removed, and replacing the selection with that fragment would drop the
+/// committed `间`.
+fn ime_commit_text(line_text: &str, new_text: &str, start: usize, end: usize) -> Option<String> {
+    let start = clamp_to_char_boundary(line_text, start);
+    let end = clamp_to_char_boundary(line_text, end);
+    let (start, end) = if start <= end {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    let prefix = line_text.get(..start)?;
+    let suffix = line_text.get(end..)?;
+    if !new_text.starts_with(prefix) || !new_text.ends_with(suffix) {
+        return None;
+    }
+    let new_end = new_text.len().checked_sub(suffix.len())?;
+    (new_end >= start).then(|| new_text[start..new_end].to_owned())
+}
+
+/// Text that replaces `selection` when the hidden input commits `new_text`.
+///
+/// `selection` is the document selection the composition started over and
+/// `line_start` is the document offset of the hidden input's visual line. A
+/// collapsed selection at either endpoint resolves the pending-composition
+/// path, where the native input inserted at its collapsed caret.
+fn ime_selection_replacement(
+    line_text: &str,
+    new_text: &str,
+    line_start: usize,
+    selection: &Range<usize>,
+) -> Option<String> {
+    let start = clamp_to_char_boundary(line_text, selection.start.saturating_sub(line_start));
+    let end = clamp_to_char_boundary(line_text, selection.end.saturating_sub(line_start));
+    ime_commit_text(line_text, new_text, start, end)
+}
+
 /// Apply the hidden input's line text to the controller.
 pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) {
     let (mode, selection, cursor, anchor) = {
@@ -1685,7 +1728,12 @@ pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) 
         // composition must be treated as a new one.
         shared.wysiwyg.borrow_mut().preedit_active = false;
         let source = if table_cell { sanitized.as_str() } else { text };
-        let Some((_, inserted)) = wysiwyg::line_diff(&line_text, source) else {
+        // The collapsed composition inserts at `selection.start`, so the old
+        // hidden selection is empty and the commit is the whole middle slice.
+        let collapsed = pending.selection.start..pending.selection.start;
+        let inserted = ime_selection_replacement(&line_text, source, line_start, &collapsed)
+            .or_else(|| wysiwyg::line_diff(&line_text, source).map(|(_, inserted)| inserted));
+        let Some(inserted) = inserted else {
             sync_caret(ui, shared);
             return;
         };
@@ -1723,9 +1771,14 @@ pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) 
     }
 
     if !selection.is_empty() {
-        let inserted = wysiwyg::line_diff(&line_text, text)
-            .map(|(_, replacement)| replacement)
-            .unwrap_or_default();
+        // The restored hidden selection spans the part of the document
+        // selection that falls on this visual line; the commit replaced it.
+        let inserted = ime_selection_replacement(&line_text, text, line_start, &selection)
+            .or_else(|| wysiwyg::line_diff(&line_text, text).map(|(_, inserted)| inserted));
+        let Some(inserted) = inserted else {
+            sync_caret(ui, shared);
+            return;
+        };
         let cursor_after = selection.start + inserted.len();
         apply_range(ui, shared, selection, &inserted, cursor_after, cursor_after);
         return;
@@ -4901,5 +4954,54 @@ plain
         assert!(!prefix.contains("hello"), "{prefix:?}");
         assert!(!suffix.contains("hello"), "{suffix:?}");
         assert!(suffix.contains("world"), "{suffix:?}");
+    }
+
+    #[test]
+    fn ime_commit_keeps_characters_shared_with_the_selection() {
+        // The restored-selection path: committing over `间` must insert all of
+        // `时间`, not only the `时` a minimal diff reports.
+        assert_eq!(
+            ime_selection_replacement("间", "时间", 0, &(0..3)).as_deref(),
+            Some("时间")
+        );
+        assert_eq!(
+            ime_selection_replacement("时间", "时时间", 0, &(3..6)).as_deref(),
+            Some("时间")
+        );
+        // Document offsets are converted to line-local offsets first.
+        assert_eq!(
+            ime_selection_replacement("say 间 world", "say 时间 world", 100, &(104..107))
+                .as_deref(),
+            Some("时间")
+        );
+    }
+
+    #[test]
+    fn ime_commit_handles_the_collapsed_pending_composition() {
+        // The platform commits before the empty-preedit update, so the native
+        // input inserted at the collapsed caret and still has the old selected
+        // text after the commit.
+        assert_eq!(
+            ime_selection_replacement("ab间cd", "ab时间间cd", 0, &(2..2)).as_deref(),
+            Some("时间")
+        );
+        assert_eq!(
+            ime_selection_replacement("间", "时间间", 0, &(0..0)).as_deref(),
+            Some("时间")
+        );
+        // A cross-line selection reaching this line from the left starts at
+        // its first byte.
+        assert_eq!(
+            ime_selection_replacement("inner", "新ner", 0, &(0..2)).as_deref(),
+            Some("新")
+        );
+    }
+
+    #[test]
+    fn ime_commit_rejects_text_that_dropped_the_line_context() {
+        // The fallback diff path takes over when the hidden text no longer
+        // starts/ends with the line around the selection.
+        assert_eq!(ime_selection_replacement("abc", "abd", 0, &(1..2)), None);
+        assert_eq!(ime_selection_replacement("abc", "xabc", 0, &(1..2)), None);
     }
 }

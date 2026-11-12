@@ -615,3 +615,30 @@ release，隔离 `APPDATA`）显示 `  > indented quote`、`- > quote in list`�
 - 完整门禁 `cargo fmt --check`、`cargo clippy --all-targets --all-features -D warnings`、
   `cargo test --all-targets` 通过。真实微软拼音的“选中→拼音→候选→提交/取消”
   手工复核仍待项目所有者执行；本轮未新增 GUI 截图。
+
+## 22. 2026-11-12 IME 提交与选区重合字符不再丢失
+
+复现与修复：
+
+- 选中 `间` 后用微软拼音提交 `时间`，文本只变成 `时`。提交文本与原选区
+  存在相同字符时，`line_diff` 会把提交尾部与即将删除的选中文本当成公共后缀，
+  只报告插入 `时`；随后按整个选区替换就删掉了提交里的 `间`。
+- `handle_hidden_edited` 不再用最小 diff 的替换片段覆盖整个选区。提交前隐藏
+  `TextInput` 的文本是 `line_text`，选区为 `start..end`；提交后文本必须保留
+  该选区前后未改动的字节。桥接层用这两个边界直接截取提交文本，再以原选区做
+  一次替换事务。Windows 先发空预编辑、恢复选区后提交的路径与直接从非空预编辑
+  提交的待处理选区路径共用该逻辑；表格单元格的待处理提交同样覆盖。
+- 若隐藏文本没有保留选区前后的行上下文（平台异常顺序），仍回退到原有 diff
+  路径，避免提交丢失。
+
+自动化覆盖：
+
+- `ui_bridge::wysiwyg::tests::ime_commit_keeps_characters_shared_with_the_selection`
+  （选中 `间` 提交 `时间`、`时间` 内选中 `间` 提交 `时间`）；
+- `ui_bridge::wysiwyg::tests::ime_commit_handles_the_collapsed_pending_composition`
+  （待处理选区折叠光标时提交插入在选中文本之前、跨行选区边界收窄）；
+- `ui_bridge::wysiwyg::tests::ime_commit_rejects_text_that_dropped_the_line_context`
+  （隐藏文本上下文变化时回退）。
+- 完整门禁 `cargo fmt --check`、`cargo clippy --all-targets --all-features -D warnings`、
+  `cargo test --all-targets` 通过。真实微软拼音“选中含提交子串→提交”复核仍待
+  项目所有者执行；本轮未新增 GUI 截图。
