@@ -778,15 +778,22 @@ pub(crate) fn rewrap_current(ui: &AppWindow, shared: &Shared) {
 
 /// Font scale and measured advances for Wysiwyg geometry.
 ///
-/// The settings font size is relative to the 14 px design baseline. The
-/// advances are supplied by the hidden Slint measurement texts; before the
-/// first layout pass (or when measurement fails) `FontMetrics::default`
-/// keeps the calibrated monospace design values.
+/// The settings font size is relative to the 14 px design baseline
+/// ([`app_settings::DESIGN_FONT_SIZE`]), which is independent of the default
+/// setting. The advances are supplied by the hidden Slint measurement texts;
+/// before the first layout pass (or when measurement fails)
+/// `FontMetrics::default` keeps the calibrated monospace design values.
 fn layout_metrics(shared: &Shared) -> (f32, FontMetrics) {
     let settings = shared.settings.borrow();
-    let size = settings.editor.font_size.max(1.0);
-    let scale = size / app_settings::DEFAULT_FONT_SIZE;
-    (scale, shared.font_metrics.get())
+    (
+        layout_scale(settings.editor.font_size),
+        shared.font_metrics.get(),
+    )
+}
+
+/// Scale layout geometry from the 14 px design baseline to `size`.
+fn layout_scale(size: f32) -> f32 {
+    size.max(1.0) / app_settings::DESIGN_FONT_SIZE
 }
 
 /// Average row height used by the Slint `ListView` anchor.
@@ -3858,6 +3865,13 @@ fn clamp_to_char_boundary(text: &str, offset: usize) -> usize {
 mod tests {
     use super::*;
     use chainnote::core::document::LineIndex;
+
+    #[test]
+    fn layout_scale_uses_the_design_baseline_not_the_default_size() {
+        // The default setting may change without rescaling layout constants.
+        assert!((layout_scale(app_settings::DESIGN_FONT_SIZE) - 1.0).abs() < 1e-6);
+        assert!((layout_scale(app_settings::DEFAULT_FONT_SIZE) - 16.0 / 14.0).abs() < 1e-6);
+    }
 
     #[test]
     fn code_block_rows_are_detected_for_prefix_command_guards() {

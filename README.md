@@ -193,7 +193,7 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 设置工具栏的“设置”按钮或 `Primary+,` 打开设置界面。支持：
 
 - 主题：浅色 / 深色 / 跟随系统（使用 Slint 平台调色板；无法检测时退化为浅色）；
-- 编辑器字体与字号（10–32，默认 Cascadia Mono 14）；字体族建议使用等宽字体；
+- 编辑器字体与字号（10–32，默认 Maple Mono Normal NL NF CN 16）；字体族建议使用等宽字体；
   非等宽字体会显示可关闭警告（Source 仍可用，Wysiwyg 不保证比例字体对齐）；
 - 自动换行：影响 Source 与 Wysiwyg；Wysiwyg 按编辑区宽度软换行，宽表使用每张表自己的
   底部横向滚动条，关闭后长行与表格恢复编辑区横向滚动；

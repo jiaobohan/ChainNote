@@ -141,7 +141,8 @@ full document paths:
 - Linux: `$XDG_CONFIG_HOME/chainnote/config.json` (or `~/.config/chainnote/config.json`)
 
 Open settings from the toolbar or `Primary+,`. Available: light/dark/system theme,
-editor font family and size (10–32), word wrap for Source and Wysiwyg, session restore and
+editor font family and size (10–32, default Maple Mono Normal NL NF CN 16),
+word wrap for Source and Wysiwyg, session restore and
 crash-recovery toggles; `recent.max` (1–50) is config-file only. Invalid values and
 corrupt/unsupported files fall back to defaults with a warning. Wysiwyg wraps at the
 editor viewport width; wrap points use measured glyph-class advances (ASCII/space/

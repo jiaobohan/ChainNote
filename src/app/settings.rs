@@ -17,11 +17,18 @@ use crate::app::platform::paths;
 /// Current settings schema version.
 pub const SETTINGS_VERSION: u32 = 1;
 
-/// Default editor font family. Cascadia Mono is available on Windows 10/11;
-/// other platforms fall back to the platform monospace font through Slint.
-pub const DEFAULT_FONT_FAMILY: &str = "Cascadia Mono";
+/// Default editor font family. Maple Mono Normal NL NF CN is a monospaced
+/// family with CJK coverage; Slint falls back to the platform font when it is
+/// missing.
+pub const DEFAULT_FONT_FAMILY: &str = "Maple Mono Normal NL NF CN";
 /// Default editor font size in logical pixels.
-pub const DEFAULT_FONT_SIZE: f32 = 14.0;
+pub const DEFAULT_FONT_SIZE: f32 = 16.0;
+/// Wysiwyg layout design baseline in logical pixels.
+///
+/// Row metrics, indents and the painted caret/strike geometry are calibrated
+/// at 14 px. Keep this independent of [`DEFAULT_FONT_SIZE`] so changing the
+/// default font size never silently rescales every layout constant.
+pub const DESIGN_FONT_SIZE: f32 = 14.0;
 /// Smallest accepted editor font size.
 pub const MIN_FONT_SIZE: f32 = 10.0;
 /// Largest accepted editor font size.

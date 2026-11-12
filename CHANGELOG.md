@@ -148,6 +148,10 @@ acceptance are deferred (2026-11-06 scope change).
 
 ### Changed
 
+- Default editor typography is now Maple Mono Normal NL NF CN 16 px
+  (previously Cascadia Mono 14 px). The Wysiwyg layout baseline stays at 14 px
+  (`DESIGN_FONT_SIZE`), so changing the default setting does not rescale row,
+  indent or caret geometry; existing `config.json` values are still honored.
 - The activity rail now separates **Open Folder** from **File Structure**: the
   former always opens the system folder picker, while the latter only toggles
   the file sidebar and stays disabled until a folder is open. This removes the
