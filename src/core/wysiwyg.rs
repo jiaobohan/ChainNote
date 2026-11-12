@@ -58,7 +58,7 @@ const TABLE_ACTION_WIDTH: f32 = 32.0;
 /// Height of the alignment/delimiter line between a table header and body.
 const TABLE_DELIMITER_HEIGHT: f32 = 1.0;
 
-/// Font-derived advance widths for the editor font, in em units.
+/// Font-derived metrics for the editor font, in em units.
 ///
 /// The UI measures representative runs with hidden Slint `Text` elements and
 /// converts them through [`FontMetrics::from_advances`]. Layout therefore uses
@@ -85,6 +85,19 @@ pub struct FontMetrics {
     pub flag: f32,
     /// Advance of a variation-selector-16 emoji sequence.
     pub vs16: f32,
+    /// Font ascent (baseline to the top of the tallest glyph), in em units.
+    ///
+    /// Slint top-aligns rich-text line boxes, so this locates the baseline
+    /// that the hand-painted strikethrough line is measured from. Measuring the
+    /// real face keeps the line through lowercase glyphs when the configured
+    /// family falls back to another font with taller metrics.
+    pub ascent: f32,
+    /// Font x-height in em units, or the design fallback when the face does
+    /// not report one. Used as a strike fallback when the cap height is absent.
+    pub x_height: f32,
+    /// Font cap height in em units, or the design fallback. The strike line is
+    /// centered on the cap body so mixed Latin/CJK runs line up.
+    pub cap_height: f32,
 }
 
 impl Default for FontMetrics {
@@ -98,6 +111,10 @@ impl Default for FontMetrics {
             zwj: 1.0,
             flag: 1.0,
             vs16: 1.0,
+            // Design fallbacks roughly matching Cascadia Mono at 14 px.
+            ascent: 0.93,
+            x_height: 0.55,
+            cap_height: 0.70,
         }
     }
 }
@@ -120,6 +137,7 @@ impl FontMetrics {
             zwj: zwj / size,
             flag: flag / size,
             vs16: vs16 / size,
+            ..Self::default()
         }
         .sanitized()
     }
@@ -140,6 +158,11 @@ impl FontMetrics {
             zwj: sanitized_ratio(self.zwj, default.zwj),
             flag: sanitized_ratio(self.flag, default.flag),
             vs16: sanitized_ratio(self.vs16, default.vs16),
+            ascent: sanitized_ratio(self.ascent, default.ascent),
+            // Zero keeps its meaning ("face did not report this metric") so the
+            // strike line can fall back to the cap height.
+            x_height: sanitized_optional_ratio(self.x_height, default.x_height),
+            cap_height: sanitized_optional_ratio(self.cap_height, default.cap_height),
         }
     }
 
@@ -165,6 +188,9 @@ impl FontMetrics {
             (self.zwj, other.zwj),
             (self.flag, other.flag),
             (self.vs16, other.vs16),
+            (self.ascent, other.ascent),
+            (self.x_height, other.x_height),
+            (self.cap_height, other.cap_height),
         ]
         .into_iter()
         .any(|(left, right)| (left - right).abs() > EPSILON)
@@ -173,6 +199,15 @@ impl FontMetrics {
 
 fn sanitized_ratio(value: f32, fallback: f32) -> f32 {
     if value.is_finite() && (0.05..=4.0).contains(&value) {
+        value
+    } else {
+        fallback
+    }
+}
+
+/// Like [`sanitized_ratio`], but preserves zero as "metric not reported".
+fn sanitized_optional_ratio(value: f32, fallback: f32) -> f32 {
+    if value.is_finite() && (0.0..=4.0).contains(&value) {
         value
     } else {
         fallback
@@ -6858,6 +6893,9 @@ mod tests {
             cell: f32::NAN,
             space: -1.0,
             wide: f32::INFINITY,
+            ascent: f32::NAN,
+            x_height: f32::NAN,
+            cap_height: -1.0,
             ..FontMetrics::default()
         };
         assert_eq!(invalid.sanitized(), defaults);
@@ -6869,8 +6907,16 @@ mod tests {
         assert!((measured.narrow - defaults.cell).abs() < 0.001);
         assert!((measured.wide - 1.0).abs() < 0.001);
         assert!((measured.emoji - 19.2 / 14.0).abs() < 0.001);
+        assert!((measured.ascent - defaults.ascent).abs() < 0.001);
+        assert!((measured.x_height - defaults.x_height).abs() < 0.001);
         assert!(!measured.differs(&measured));
         assert!(measured.differs(&defaults));
+
+        let taller = FontMetrics {
+            ascent: 1.0,
+            ..defaults
+        };
+        assert!(taller.differs(&defaults));
     }
 
     #[test]
@@ -6909,6 +6955,7 @@ mod tests {
             zwj: 1.6,
             flag: 0.9,
             vs16: 1.4,
+            ..FontMetrics::default()
         };
         let text = "a😀中 b👨‍👩‍👧‍👦\t🇨🇳❤️z";
         let total = columns_of(text, &metrics);

@@ -322,7 +322,7 @@ GUI 证据：[`quote-continuation.png`](quote-continuation.png)（历史记录�
 | 项目 | 实现 | 证据/测试 |
 | --- | --- | --- |
 | 斜体展示 | 保留 `font-italic`；无斜体字形的 CJK 增加 `text-muted` 色调区分 | [`italic-strike.png`](italic-strike.png) |
-| 删除线展示 | `RichRow.strike-segments` 按可见 span 几何叠加 1 px 贯穿线 | `ui_bridge::wysiwyg::tests::strike_segments_cover_only_the_styled_run`、[`italic-strike.png`](italic-strike.png) |
+| 删除线展示 | `RichRow.strike-segments` 按可见 span 几何叠加 1 px 贯穿线；`strike-offset` 用 Slint 实测的 ascent 与 cap-height 让线穿过 `abcABC中文` 的视觉中部（2026-11-12 修复偏高） | `ui_bridge::wysiwyg::tests::strike_segments_cover_only_the_styled_run`、`strike_offset_follows_the_measured_vertical_metrics`、[`italic-strike.png`](italic-strike.png) |
 | 真实性/数据安全 | front matter、引用式链接/脚注定义行改为可见只读占位；行内 `[^1]` 不再隐藏 | `front_matter_and_reference_definitions_are_visible_readonly_placeholders`、`inline_footnote_reference_stays_visible`、[`metadata-placeholders.png`](metadata-placeholders.png) |
 | `>` 显示 | 光标在正文时隐藏 `>`、保留竖线；光标到达前缀或空引用行时显示 `>` 并隐藏该行竖线；竖线按层级生成 | `block_quotes_keep_depth_and_render_nested_blocks`、`quote_bars_follow_depth_and_hide_when_the_prefix_is_visible` |
 | 有序列表自动编号 | Enter 插入新项并把后续同级有序项重排；结构改动后同一层级从首项编号重排，删除首项重置为 1，lazy continuation 参与扫描（同一撤销事务、跳过代码块/只读占位） | `ordered_list_enter_renumbers_following_siblings`、`ordered_lists_renumber_after_structural_edits`、`controller_renumbers_ordered_lists_as_one_undoable_edit`、[`ordered-list-autonumber.png`](ordered-list-autonumber.png) |

@@ -164,8 +164,12 @@ fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
     // top-align their text and offset the layout instead.
     assert_eq!(
         WINDOW.matches("row.font-size * 0.15").count(),
-        3,
-        "all WYSIWYG row text layouts must keep the fixed top offset"
+        4,
+        "all WYSIWYG row text layouts and the strike line must keep the fixed top offset"
+    );
+    assert!(
+        WINDOW.contains("row.font-size * 0.15 + row.strike-offset"),
+        "the strike line must be placed relative to the row's text-flow top"
     );
     assert_eq!(
         WINDOW.matches("row.image-source ?").count(),

@@ -16,6 +16,12 @@ export { Theme } from "theme.slint";
 // the Rust bridge converts them to em ratios with `FontMetrics::from_advances`.
 export struct EditorFontMetrics {
     size: length,
+    // Vertical metrics of the primary font reported by Slint's text layout.
+    // The painted strikethrough line centers on `cap-height` above the
+    // baseline; all values are converted to em ratios by the bridge.
+    ascent: length,
+    x-height: length,
+    cap-height: length,
     advance: length,
     space: length,
     narrow: length,
@@ -63,6 +69,10 @@ export struct RichRow {
     prefix-spans: [RichSpan],
     suffix-spans: [RichSpan],
     strike-segments: [RichStrike],
+    // Distance from the row's text-flow top to the strike line. The bridge
+    // derives it from the measured font ascent and cap height so the line
+    // follows the baseline instead of a per-size magic fraction.
+    strike-offset: length,
     kind: string,
     level: int,
     font-size: length,
@@ -307,8 +317,13 @@ export component AppWindow inherits Window {
     // as one shaped cluster instead of summing code points.
     property <length> measured-editor-advance: max(0px, measure-text.preferred-width / 200);
     property <length> measured-editor-space: max(0px, (measure-space.preferred-width - 2 * measured-editor-advance) / 100);
+    // The `M` probe's font metrics come from Slint's own text layout, so they
+    // use the same fallback face as `baseline-sentinel` on every rich span.
     out property <EditorFontMetrics> measured-editor-metrics: {
         size: Theme.font.editor-size,
+        ascent: max(0px, measure-text.font-metrics.ascent),
+        x-height: max(0px, measure-text.font-metrics.x-height),
+        cap-height: max(0px, measure-text.font-metrics.cap-height),
         advance: measured-editor-advance,
         space: measured-editor-space,
         narrow: max(0px, measure-narrow.preferred-width / 100),
@@ -2300,7 +2315,7 @@ export component AppWindow inherits Window {
 
                         for strike in row.strike-segments : Rectangle {
                             x: strike.x1;
-                            y: row.font-size * 0.62;
+                            y: row.font-size * 0.15 + row.strike-offset;
                             width: max(0px, strike.x2 - strike.x1);
                             height: Theme.border.width;
                             background: Theme.color.text-disabled;

@@ -1477,7 +1477,7 @@ fn apply_measured_metrics(ui: &AppWindow, shared: &Shared, measured: EditorFontM
     {
         return false;
     }
-    let metrics = FontMetrics::from_advances(
+    let mut metrics = FontMetrics::from_advances(
         measured.size,
         [
             measured.advance,
@@ -1490,11 +1490,18 @@ fn apply_measured_metrics(ui: &AppWindow, shared: &Shared, measured: EditorFontM
             measured.vs16,
         ],
     );
+    metrics.ascent = measured.ascent / measured.size;
+    metrics.x_height = measured.x_height / measured.size;
+    metrics.cap_height = measured.cap_height / measured.size;
+    let metrics = metrics.sanitized();
     // Opt-in probe used by the W2 GUI font-metric evidence script.
     if std::env::var_os("CHAINNOTE_FONT_TRACE").is_some() {
         eprintln!(
-            "font_metrics size={:.3} advance={:.3} space={:.3} narrow={:.3} wide={:.3} emoji={:.3} zwj={:.3} flag={:.3} vs16={:.3} -> {:?}",
+            "font_metrics size={:.3} ascent={:.3} x_height={:.3} cap_height={:.3} advance={:.3} space={:.3} narrow={:.3} wide={:.3} emoji={:.3} zwj={:.3} flag={:.3} vs16={:.3} -> {:?}",
             measured.size,
+            measured.ascent,
+            measured.x_height,
+            measured.cap_height,
             measured.advance,
             measured.space,
             measured.narrow,

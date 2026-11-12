@@ -3213,6 +3213,30 @@ fn paste(ui: &AppWindow, shared: &Shared) {
     insert_text(ui, shared, &text);
 }
 
+/// Distance from the top of a row's text flow to the painted strike line.
+///
+/// Slint top-aligns the line box at the text-flow origin, so the font ascent
+/// is the baseline offset for that origin. The line is centered on the cap
+/// body (`cap-height / 2` above the baseline), which matches the reference
+/// rendering for mixed `abcABC中文` runs. When the face does not report a cap
+/// height, the x-height and finally a design fallback are used. The ascent and
+/// cap height are measured from Slint's own text layout so the line follows a
+/// fallback font instead of a per-size magic fraction.
+fn strike_offset_for_row(row: &LayoutRow) -> f32 {
+    /// Typical strikeout position when the face reports neither a cap height
+    /// nor an x-height.
+    const STRIKE_ABOVE_BASELINE_EM: f32 = 0.30;
+    let metrics = row.metrics();
+    let above_baseline = if metrics.cap_height > 0.0 {
+        metrics.cap_height / 2.0
+    } else if metrics.x_height > 0.0 {
+        metrics.x_height / 2.0
+    } else {
+        STRIKE_ABOVE_BASELINE_EM
+    };
+    row.font_size * (metrics.ascent - above_baseline)
+}
+
 /// Horizontal segments of strikethrough runs on one visual line.
 ///
 /// Slint's `Text` has no strikethrough property, so the UI paints a 1 px line
@@ -3425,6 +3449,7 @@ fn build_row(
         prefix_spans: ModelRc::new(VecModel::from(prefix_spans)),
         suffix_spans: ModelRc::new(VecModel::from(suffix_spans)),
         strike_segments: ModelRc::new(VecModel::from(strike_segments)),
+        strike_offset: strike_offset_for_row(row),
         kind: row.kind.label().into(),
         level: row.level as i32,
         font_size: row.font_size,
@@ -4398,6 +4423,57 @@ mod tests {
         let active_segments = strike_segments_for_line(row, 0, &visible, None);
         assert_eq!(active_segments.len(), 1);
         assert!(active_segments[0].x2 > active_segments[0].x1);
+    }
+
+    #[test]
+    fn strike_offset_follows_the_measured_vertical_metrics() {
+        let source = "~~done~~";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let row = &layout.rows[0];
+        // Default metrics: 0.93 em ascent and 0.70 em cap height center the
+        // line 0.58 em below the text-flow top.
+        let default_offset = strike_offset_for_row(row);
+        assert!((default_offset - row.font_size * 0.58).abs() < 0.01);
+
+        // A fallback font with a taller ascent must move the line down with its
+        // baseline; otherwise lowercase glyphs end up entirely below the line.
+        let metrics = FontMetrics {
+            ascent: 1.0,
+            cap_height: 0.72,
+            ..FontMetrics::default()
+        };
+        let tall = WysiwygLayout::build_with_font(source, &markdown::parse(source), 1.0, metrics);
+        let tall_offset = strike_offset_for_row(&tall.rows[0]);
+        assert!((tall_offset - tall.rows[0].font_size * 0.64).abs() < 0.01);
+        assert!(tall_offset > default_offset + 0.8);
+
+        // Faces without a cap height use the x-height, and a missing x-height
+        // falls back to the conventional 0.30 em strikeout offset.
+        let x_only = WysiwygLayout::build_with_font(
+            source,
+            &markdown::parse(source),
+            1.0,
+            FontMetrics {
+                ascent: 0.9,
+                x_height: 0.5,
+                cap_height: 0.0,
+                ..FontMetrics::default()
+            },
+        );
+        assert!((strike_offset_for_row(&x_only.rows[0]) - 14.0 * 0.65).abs() < 0.01);
+
+        let no_vertical = WysiwygLayout::build_with_font(
+            source,
+            &markdown::parse(source),
+            1.0,
+            FontMetrics {
+                ascent: 0.9,
+                x_height: 0.0,
+                cap_height: 0.0,
+                ..FontMetrics::default()
+            },
+        );
+        assert!((strike_offset_for_row(&no_vertical.rows[0]) - 14.0 * 0.60).abs() < 0.01);
     }
 
     #[test]

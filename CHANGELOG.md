@@ -104,8 +104,11 @@ acceptance are deferred (2026-11-06 scope change).
   Enter again on the resulting empty quote line removes the prefix and exits the
   quote, and the find bar seeds its initial query from the same visible-text path.
 - Wysiwyg strikethrough runs now paint a 1 px line over the styled span (Slint
-  `Text` has no strikethrough property); italic runs keep `font-italic` and use a
-  muted tint when the fallback CJK font has no italic face.
+  `Text` has no strikethrough property); the line is centered on the cap body
+  using the ascent/cap-height measured from Slint's own text layout, so mixed
+  `abcABC中文` runs line up and a fallback font with taller metrics no longer
+  leaves the line above the text. Italic runs keep `font-italic` and use a muted
+  tint when the fallback CJK font has no italic face.
 - YAML front matter and reference/footnote definition lines are shown as visible
   read-only placeholders instead of hiding unmatched markers; inline `[^1]`
   footnote references stay visible.
