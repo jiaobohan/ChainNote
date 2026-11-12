@@ -243,6 +243,13 @@ export component AppWindow inherits Window {
     in-out property <bool> suppress-input: false;
     in-out property <string> hidden-text;
     in-out property <string> preedit-preview;
+    // Appended to every rendered WYSIWYG span and preedit text. The line's
+    // ascent depends on the first font run: an all-CJK line resolves the CJK
+    // fallback font, while adding a Latin glyph switches the metrics and moves
+    // the whole line by ~1 px for fonts without CJK coverage (JetBrains Mono
+    // 16 px). The zero-width space is invisible and gives every Text element
+    // the same primary-font run, so appending Latin text cannot shift it.
+    private property <string> baseline-sentinel: "\u{200B}";
     out property <int> hidden-cursor: hidden.cursor-position-byte-offset;
     out property <int> hidden-anchor: hidden.anchor-position-byte-offset;
     out property <bool> hidden-focused: hidden.has-focus;
@@ -2005,7 +2012,7 @@ export component AppWindow inherits Window {
                                         alignment: cell.alignment == 1 ? center : (cell.alignment == 2 ? end : start);
 
                                         for span in cell.prefix-spans : Text {
-                                            text: span.text;
+                                            text: span.text + root.baseline-sentinel;
                                             font-family: Theme.font.editor-family;
                                             font-size: row.font-size;
                                             font-weight: span.bold ? 600 : 400;
@@ -2028,7 +2035,7 @@ export component AppWindow inherits Window {
 
                                             cell-preedit-text := Text {
                                                 x: 0px;
-                                                text: root.preedit-preview != "" ? root.preedit-preview : hidden.preedit-text;
+                                                text: (root.preedit-preview != "" ? root.preedit-preview : hidden.preedit-text) + root.baseline-sentinel;
                                                 font-family: Theme.font.editor-family;
                                                 font-size: row.font-size;
                                                 color: Theme.color.text;
@@ -2041,7 +2048,7 @@ export component AppWindow inherits Window {
                                         }
 
                                         for span in cell.suffix-spans : Text {
-                                            text: span.text;
+                                            text: span.text + root.baseline-sentinel;
                                             font-family: Theme.font.editor-family;
                                             font-size: row.font-size;
                                             font-weight: span.bold ? 600 : 400;
@@ -2067,7 +2074,7 @@ export component AppWindow inherits Window {
                                         alignment: cell.alignment == 1 ? center : (cell.alignment == 2 ? end : start);
 
                                         for span in cell.spans : Text {
-                                            text: span.text;
+                                            text: span.text + root.baseline-sentinel;
                                             font-family: Theme.font.editor-family;
                                             font-size: row.font-size;
                                             font-weight: span.bold ? 600 : 400;
@@ -2186,7 +2193,7 @@ export component AppWindow inherits Window {
                             alignment: start;
 
                             for span in row.prefix-spans : Text {
-                                text: span.text;
+                                text: span.text + root.baseline-sentinel;
                                 font-family: Theme.font.editor-family;
                                 font-size: row.font-size;
                                 font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
@@ -2209,7 +2216,7 @@ export component AppWindow inherits Window {
 
                                 preedit-text := Text {
                                     x: 0px;
-                                    text: root.preedit-preview != "" ? root.preedit-preview : hidden.preedit-text;
+                                    text: (root.preedit-preview != "" ? root.preedit-preview : hidden.preedit-text) + root.baseline-sentinel;
                                     font-family: Theme.font.editor-family;
                                     font-size: row.font-size;
                                     color: Theme.color.text;
@@ -2222,7 +2229,7 @@ export component AppWindow inherits Window {
                             }
 
                             for span in row.suffix-spans : Text {
-                                text: span.text;
+                                text: span.text + root.baseline-sentinel;
                                 font-family: Theme.font.editor-family;
                                 font-size: row.font-size;
                                 font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
@@ -2250,7 +2257,7 @@ export component AppWindow inherits Window {
                             alignment: start;
 
                             for span in row.spans : Text {
-                                text: span.text;
+                                text: span.text + root.baseline-sentinel;
                                 font-family: Theme.font.editor-family;
                                 font-size: row.font-size;
                                 font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
@@ -2277,7 +2284,7 @@ export component AppWindow inherits Window {
                             alignment: start;
 
                             for span in row.spans : Text {
-                                text: span.text;
+                                text: span.text + root.baseline-sentinel;
                                 font-family: Theme.font.editor-family;
                                 font-size: row.font-size;
                                 font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;

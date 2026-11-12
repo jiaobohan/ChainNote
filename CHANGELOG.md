@@ -193,6 +193,15 @@ acceptance are deferred (2026-11-06 scope change).
 
 ### Fixed
 
+- Wysiwyg lines no longer shift vertically when Latin letters are appended to
+  or removed from an all-CJK line. Slint's line box ascent followed the font-run
+  composition: an all-CJK line used the CJK fallback metrics, while adding an
+  ASCII glyph switched to another ascent, moving the whole line by ~1 px for
+  fonts without CJK coverage (reproduced with JetBrains Mono 16 px). Every
+  rendered span and both IME preedit texts now carry an invisible zero-width
+  sentinel (`U+200B`) so each `Text` element always includes the primary font
+  run; the zero advance leaves caret/selection geometry, copied text and the
+  preedit box width unchanged. One-time uniform baseline adjustment only.
 - Wysiwyg IME compositions started over selected text now replace that
   selection from the first preedit update instead of drawing the pinyin after
   it. The bridge hides the selected text while composing, anchors the preedit

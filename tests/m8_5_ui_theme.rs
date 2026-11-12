@@ -176,4 +176,25 @@ fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
         WINDOW.matches("vertical-alignment: top").count() >= 5,
         "WYSIWYG span/preedit text must be top-aligned"
     );
+    // The line box ascent also depends on the first font run: an all-CJK line
+    // resolves the CJK fallback font, while appending a Latin glyph switched the
+    // metrics and moved the line when the configured font lacked CJK coverage
+    // (JetBrains Mono 16 px). Every span and preedit text carries an invisible
+    // zero-width sentinel so the primary-font run is always present.
+    assert!(
+        WINDOW.contains(r#"baseline-sentinel: "\u{200B}";"#),
+        "the zero-width baseline sentinel must stay defined"
+    );
+    assert_eq!(
+        WINDOW
+            .matches("text: span.text + root.baseline-sentinel;")
+            .count(),
+        7,
+        "every WYSIWYG span text must carry the baseline sentinel"
+    );
+    assert_eq!(
+        WINDOW.matches("+ root.baseline-sentinel;").count(),
+        9,
+        "both preedit texts must carry the baseline sentinel too"
+    );
 }

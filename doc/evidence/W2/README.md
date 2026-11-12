@@ -286,6 +286,49 @@ p95 12.3 ms，10 MB 打开 553.8 ms / 峰值 271.3 MB，20k 行 15.1 ms；与修
 > 真实微软拼音组合输入仍需项目所有者复核；本轮用剪贴板/直接文本插入复现同一
 > 布局重建路径（IME 提交也走 `line_diff` 事务）。
 
+### 7.4 2026-11-11 全中文行追加英文的行抖动修复
+
+项目所有者在 **JetBrains Mono 16 px** 下反馈：一行全为中文时，向行末输入英文
+字母会让整行文字上下抖动。默认 Cascadia Mono 14 px 未复现，说明该问题取决于
+主字体的 CJK 回退度量。
+
+复现与像素测量（`fixtures/markdown/ime-cjk-line-jitter.md`，1100×800，word
+wrap 开启，光标置行末后输入 `abc`）：
+
+| 状态 | 第一行中文 ink 行 |
+| --- | --- |
+| 修复前：纯中文 | 124–139 |
+| 修复前：追加 `abc` | 123–138（整行上移 1 px） |
+| 修复后：纯中文 | 123–138 |
+| 修复后：追加 `abc` | 123–138 |
+| 修复后：删除 `abc` | 123–138 |
+
+根因：Slint/parley 的行盒 ascent 取本行字体 run 的组合结果。纯中文行完全由
+CJK 回退字体成形，插入 ASCII 后主字体 run 参与，行盒 ascent 切换到另一组
+度量，`vertical-alignment: top` 只固定行顶，无法固定基线，于是整行文字移动。
+探针确认：显式指定 Microsoft YaHei / SimSun / DengXian / Cascadia Mono 时
+纯中文与追加英文的基线一致，只有缺少 CJK 覆盖且回退度量不同的 JetBrains Mono
+发生位移。
+
+修复：
+
+- 在 `ui/app-window.slint` 增加零宽哨兵 `baseline-sentinel: "\u{200B}"`；
+- 所有普通行、表格单元格的 `span.text` 以及两处 IME 预编辑 `Text` 都追加该
+  哨兵。每个 `Text` 元素因此始终包含主字体的零宽 run，纯中文行与追加英文后的
+  行盒 ascent 相同；哨兵不可见、advance 为 0，不影响光标/选区几何、复制文本
+  或预编辑框宽度；
+- 该改动让所有行统一采用“主字体参与”的基线；修复前的纯中文行会整体移动约
+  1 px，之后追加/删除英文不再产生逐行抖动。
+
+自动化覆盖：
+
+- `tests/m8_5_ui_theme.rs::wysiwyg_rows_top_align_text_for_fallback_baseline_stability`
+  断言哨兵定义、7 处 span 绑定和 2 处预编辑绑定；
+- 完整门禁 `cargo fmt --check`、`cargo clippy --all-targets --all-features -D warnings`、
+  `cargo test --all-targets` 通过。本轮用真实窗口截图 + 像素扫描复现/复测
+  （`SendKeys` 输入 ASCII，无需 IME）；真实微软拼音复核仍待项目所有者执行，
+  本轮未提交新的截图证据文件。
+
 ## 8. 2026-11-07 跨源行/非首行选择高亮修复
 
 项目所有者反馈：鼠标左键长按拖选时，选区高亮与实际选中的内容不一致。
