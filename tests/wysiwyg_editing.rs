@@ -511,6 +511,19 @@ fn task_checkbox_hit_area_is_wired_in_the_ui() {
 }
 
 #[test]
+fn plain_text_copy_context_menu_is_wired_in_the_ui() {
+    let ui = include_str!("../ui/app-window.slint");
+    assert!(ui.contains("callback row-context-menu-requested(int, length, length, length);"));
+    assert!(ui.contains("event.button == PointerEventButton.right"));
+    assert!(ui.contains("root.row-context-menu-requested("));
+    assert!(ui.contains("in-out property <bool> context-menu-visible: false;"));
+    assert!(ui.contains("icon: Icons.copy;"));
+    assert!(ui.contains("text: \"复制\";"));
+    assert!(ui.contains("text: \"以纯文本复制\""));
+    assert!(ui.contains("root.copy-plain-text-requested();"));
+}
+
+#[test]
 fn block_quotes_keep_depth_and_render_nested_blocks() {
     use chainnote::core::markdown;
     use chainnote::core::wysiwyg::{

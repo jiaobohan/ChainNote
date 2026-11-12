@@ -1230,6 +1230,13 @@ pub(crate) fn handle_key(
     if shared.tabs.borrow().is_closing() || ui.get_unsaved_visible() {
         return true;
     }
+    if ui.get_context_menu_visible() {
+        ui.set_context_menu_visible(false);
+        if text == "\u{1b}" {
+            ui.invoke_focus_hidden();
+            return true;
+        }
+    }
     if super::close_search_on_escape(ui, shared, text) {
         return true;
     }
@@ -2325,6 +2332,33 @@ pub(crate) fn handle_row_double_click(ui: &AppWindow, shared: &Shared, row: i32,
     ui.invoke_focus_hidden();
 }
 
+/// Open the copy context menu only when the right-click lands inside the
+/// current selection. The selection is never changed by the right click.
+pub(crate) fn handle_row_context_menu(
+    ui: &AppWindow,
+    shared: &Shared,
+    row: i32,
+    x: f32,
+    window_x: f32,
+    window_y: f32,
+) {
+    if shared.tabs.borrow().is_closing() || ui.get_unsaved_visible() {
+        return;
+    }
+    let Some((offset, _)) = row_offset_at(shared, row.max(0) as usize, x) else {
+        return;
+    };
+    let selection = shared.tabs.borrow().selection();
+    if selection.is_empty() || offset < selection.start || offset > selection.end {
+        return;
+    }
+    cancel_ime_replacement(shared);
+    ui.set_context_menu_x(window_x.max(0.0));
+    ui.set_context_menu_y(window_y.max(0.0));
+    ui.set_context_menu_visible(true);
+    ui.invoke_focus_hidden();
+}
+
 /// Map a pointer x position on a visual row to a source offset and read-only
 /// flag. Clicking, dragging, double-clicking and link hover all share this
 /// geometry.
@@ -3221,6 +3255,26 @@ fn copy(ui: &AppWindow, shared: &Shared) {
     super::refresh_ui_status(ui, shared);
 }
 
+/// Context-menu copy of the selected Markdown source (the normal Ctrl+C path).
+pub(crate) fn copy_markdown_from_menu(ui: &AppWindow, shared: &Shared) {
+    copy(ui, shared);
+    ui.set_context_menu_visible(false);
+    ui.invoke_focus_hidden();
+}
+
+/// Context-menu copy of the painted text, without Markdown syntax markers.
+pub(crate) fn copy_plain_text(ui: &AppWindow, shared: &Shared) {
+    if let Some(text) = selected_display_text(shared)
+        && let Ok(mut clipboard) = arboard::Clipboard::new()
+    {
+        let _ = clipboard.set_text(text);
+    }
+    ui.set_context_menu_visible(false);
+    sync_caret(ui, shared);
+    super::refresh_ui_status(ui, shared);
+    ui.invoke_focus_hidden();
+}
+
 fn cut(ui: &AppWindow, shared: &Shared) {
     let selection = shared.tabs.borrow().selection();
     if selection.is_empty() {
@@ -3959,6 +4013,7 @@ mod tests {
             selected_clipboard_text(&shared).as_deref(),
             Some("**bold**")
         );
+        assert_eq!(selected_display_text(&shared).as_deref(), Some("bold"));
 
         shared.tabs.borrow_mut().set_view_mode(ViewMode::Source);
         assert_eq!(

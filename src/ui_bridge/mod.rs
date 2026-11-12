@@ -1117,6 +1117,36 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
+    ui.on_row_context_menu_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |row, x, window_x, window_y| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::handle_row_context_menu(&ui, &shared, row, x, window_x, window_y);
+            }
+        }
+    });
+
+    ui.on_copy_markdown_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::copy_markdown_from_menu(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_copy_plain_text_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::copy_plain_text(&ui, &shared);
+            }
+        }
+    });
+
     ui.on_table_add_row_requested({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -3238,6 +3268,9 @@ fn repeat_recovery(weak: slint::Weak<AppWindow>, shared: Shared, generation: u64
 }
 
 pub(crate) fn refresh_status(ui: &AppWindow, controller: &EditorController) {
+    if controller.selection().is_empty() || controller.view_mode() != ViewMode::Wysiwyg {
+        ui.set_context_menu_visible(false);
+    }
     let status = controller.status();
     ui.set_window_title(controller.title().into());
     ui.set_status_path(status.path_label.into());

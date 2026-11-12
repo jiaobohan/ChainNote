@@ -109,6 +109,14 @@ acceptance are deferred (2026-11-06 scope change).
   Read-only image/HTML placeholders keep their literal source text; rendered
   table selections still copy the source table bytes. The find bar continues
   to seed from painted visible text.
+- Right-clicking inside a Wysiwyg selection opens a copy menu with **复制** and
+  **以纯文本复制**. **复制** uses the Markdown source path with a copy icon;
+  plain text uses the painted path (Markdown
+  markers omitted; read-only placeholders and table selections keep their
+  existing raw-source behavior), preserves the selection and caret, and returns
+  focus to the hidden input. Clicking elsewhere or pressing Escape dismisses the
+  menu. The popup height follows its layout's preferred height so the top and
+  bottom padding match.
 - Enter in a block quote continues the quote prefix (including nested `> > `);
   Enter again on the resulting empty quote line removes the prefix and exits the
   quote, and the find bar seeds its initial query from the same visible-text path.

@@ -22,7 +22,8 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
   引用（含嵌套）、围栏/缩进代码块、链接、分隔线；
 - 光标附近显示 Markdown 标记，其余标记隐藏；列表显示项目符号/序号，任务显示复选框；
   （2026-11-08 后续增强：复选框可点击切换，复制/剪切输出 Markdown 源文本
-  （2026-11-12 起；此前为可见文本），列表/引用 Enter 续写）
+  （2026-11-12 起；此前为可见文本），选区内右键可“以纯文本复制”，
+  列表/引用 Enter 续写）
 - 表格、图片、原始 HTML 在 Wysiwyg 中只读占位，点击时提示切到 Source；Source 可完整编辑；
   （2026-11-08 W3 后续增强：表格改为网格渲染、单元格内联编辑并提供快速增行/增列；
   本文件下方截图保留 W1 历史状态）
@@ -679,3 +680,34 @@ Windows GUI 冒烟（隔离 `APPDATA`，release）：用 `Ctrl+Home`、右箭头
 [`copy-markdown-source.png`](copy-markdown-source.png) 与
 [`copy-markdown-source.txt`](copy-markdown-source.txt)。本节暂不改变 W1
 已完成状态；项目所有者仍可做一次手工复核。
+
+## 24. 2026-11-12 Wysiwyg 选区右键复制菜单
+
+变更：
+
+- 在 Wysiwyg 的当前选区内右键弹出上下文菜单，提供“复制”和“以纯文本复制”；
+  右键本身不移动光标或破坏选区。
+- “复制”沿用第 23 节的 `selected_clipboard_text`；“以纯文本复制”
+  复用 `selected_display_text`，跳过隐藏语法标记，只读占位和表格选区沿用原有
+  原文路径。
+- 菜单在选区外点击或 `Esc` 时关闭；复制后恢复隐藏输入焦点。选区清空、切换
+  Source 模式或加载其他标签时由状态刷新关闭菜单。
+- UI 使用全窗口透明遮罩 + 定位卡片，位置按窗口边界夹取；卡片高度直接取
+  `copy-menu-content.preferred-height`，顶部/底部内边距一致；菜单位于普通
+  编辑层之上、设置/未保存等对话框之下。
+
+自动化覆盖：
+
+- `ui_bridge::wysiwyg::tests::clipboard_text_uses_markdown_source_only_in_wysiwyg_mode`
+  增加 `selected_display_text` 的纯文本断言（Wysiwyg 为 `bold`，Source 为精确源）；
+- `tests/wysiwyg_editing.rs::plain_text_copy_context_menu_is_wired_in_the_ui`
+  检查右键 callback、菜单开关、“复制”/“以纯文本复制”文本、`Icons.copy` 和
+  复制 callback 接线。
+
+Windows GUI 冒烟（隔离 `APPDATA`，release）：选中渲染粗体 `粗体`，在选区内
+右键打开菜单并点击“以纯文本复制”，剪贴板为 `粗体`（不含 `**`），菜单关闭且
+选区/光标保持不变。证据见
+[`copy-plain-text-context-menu.png`](copy-plain-text-context-menu.png) 与
+[`copy-plain-text-clipboard.txt`](copy-plain-text-clipboard.txt)。
+
+本节暂不改变 W1 已完成状态。

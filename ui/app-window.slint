@@ -228,6 +228,11 @@ export component AppWindow inherits Window {
     // reading surface stays quiet; the overflow menu holds secondary actions.
     in-out property <bool> format-bar-visible: false;
     in-out property <bool> more-visible: false;
+    // Wysiwyg copy context menu. The bridge validates that the right-click is
+    // inside the current selection before showing this overlay.
+    in-out property <bool> context-menu-visible: false;
+    in-out property <length> context-menu-x: 0px;
+    in-out property <length> context-menu-y: 0px;
     in-out property <[RichRow]> wysiwyg-rows;
     in-out property <length> wysiwyg-content-width: 800px;
     // Per-table horizontal offsets (one entry per rendered table). The bridge
@@ -416,6 +421,9 @@ export component AppWindow inherits Window {
     callback row-hover-exit(int);
     callback row-release();
     callback row-double-clicked(int, length);
+    callback row-context-menu-requested(int, length, length, length);
+    callback copy-markdown-requested();
+    callback copy-plain-text-requested();
     callback table-add-row-requested(int);
     callback table-add-column-requested(int);
 
@@ -2386,6 +2394,13 @@ export component AppWindow inherits Window {
                                     } else {
                                         root.row-pointer(index, content-x, self.mouse-y, event.modifiers.shift, event.modifiers.control);
                                     }
+                                } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                                    root.row-context-menu-requested(
+                                        index,
+                                        content-x,
+                                        self.absolute-position.x + self.mouse-x,
+                                        self.absolute-position.y + self.mouse-y
+                                    );
                                 } else if (event.kind == PointerEventKind.move) {
                                     if (self.pressed) {
                                         root.row-drag(index, content-x, self.mouse-y);
@@ -2821,6 +2836,73 @@ export component AppWindow inherits Window {
                     clicked => {
                         root.more-visible = false;
                         root.settings-open-requested();
+                    }
+                }
+            }
+        }
+    }
+
+    // Wysiwyg text context menu. Right-clicking inside the current selection
+    // opens it; clicking outside the two copy commands dismisses it without
+    // changing the document or selection.
+    if root.context-menu-visible : Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        z: 90;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            mouse-cursor: MouseCursor.default;
+            clicked => {
+                root.context-menu-visible = false;
+                root.focus-hidden();
+            }
+        }
+
+        copy-menu := Rectangle {
+            x: clamp(
+                root.context-menu-x,
+                Theme.space.xs,
+                max(Theme.space.xs, root.width - self.width - Theme.space.xs)
+            );
+            y: clamp(
+                root.context-menu-y,
+                Theme.space.xs,
+                max(Theme.space.xs, root.height - self.height - Theme.space.xs)
+            );
+            width: 226px;
+            height: copy-menu-content.preferred-height;
+            background: Theme.color.surface-raised;
+            border-radius: Theme.radius.lg;
+            border-width: Theme.border.width;
+            border-color: Theme.color.border;
+            drop-shadow-color: Theme.color.overlay;
+            drop-shadow-blur: 18px;
+            drop-shadow-offset-y: 4px;
+
+            copy-menu-content := VerticalLayout {
+                padding: Theme.space.sm;
+                spacing: 1px;
+
+                MenuItem {
+                    icon: Icons.copy;
+                    text: "复制";
+                    shortcut: "Ctrl+C";
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.copy-markdown-requested();
+                    }
+                }
+                MenuItem {
+                    icon: Icons.format;
+                    text: "以纯文本复制";
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.copy-plain-text-requested();
                     }
                 }
             }
