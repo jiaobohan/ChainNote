@@ -154,7 +154,8 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
   Enter/Backspace/块级格式不会触发列表或引用前缀；查找替换也走同一重排事务；
   深层 list→quote→list 前缀在 Enter 时保留完整链；空列表项 Enter
   退出列表；在列表/引用中按 Enter 续写前缀，空引用行再次 Enter
-  退出引用；复制/剪切输出可见文本（不含 Markdown 语法标记）
+  退出引用；复制/剪切输出选区对应的 Markdown 源文本（完整可见片段自动补全
+  周边语法标记，部分选区保留精确源字节；Source 保持精确源码）
 - 行内格式：`Primary+B/I`、`Primary+Shift+X`、`Primary+E`（兼容 ``Primary+` ``）；
   插入/编辑链接：`Primary+K`；`Primary+Click` 链接需确认后打开
 - 块级快捷键：`Primary+1…6` 标题、`Primary+Shift+8` 无序列表、
@@ -216,7 +217,8 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 非 UTF-8/二进制文件会显示但点击后按文本打开会提示错误；非 UTF-8 根路径不写入会话；
 HTML 实体不还原；
 窗口宽度变化后会按视口顶部的源行/像素锚点恢复滚动位置，极端情况下可能有一行以内的偏差；
-复制/剪切只产生可见纯文本，不提供富文本/HTML 剪贴板；
+复制/剪切输出 Markdown 纯文本（选区对应源文本，完整可见片段补全周边标记），
+不提供富文本/HTML 剪贴板；
 10 MB WYSIWYG 目标以进程工作集为准，测量口径见 `doc/verification.md` 7.1。
 
 ## 测试与质量门禁

@@ -3164,10 +3164,11 @@ fn try_apply_local_edit(
     true
 }
 
-/// Plain text for clipboard/search seeding from the current selection.
+/// Plain text for search seeding from the current selection.
 ///
 /// Wysiwyg selections use the painted text (Markdown syntax markers removed)
-/// while Source mode keeps the exact source bytes.
+/// while Source mode keeps the exact source bytes. Clipboard/cut uses
+/// [`selected_clipboard_text`] instead.
 pub(crate) fn selected_display_text(shared: &Shared) -> Option<String> {
     let controller = shared.tabs.borrow();
     let selection = controller.selection();
@@ -3185,8 +3186,33 @@ pub(crate) fn selected_display_text(shared: &Shared) -> Option<String> {
     }
 }
 
+/// Markdown source for clipboard/cut from the current selection.
+///
+/// Wysiwyg selections map back to the Markdown source and complete marker runs
+/// around whole visible runs, so copying rendered bold/link/heading text keeps
+/// the syntax. Source mode keeps its exact-source path. The find bar still uses
+/// [`selected_display_text`] so its initial query stays the painted text.
+pub(crate) fn selected_clipboard_text(shared: &Shared) -> Option<String> {
+    let controller = shared.tabs.borrow();
+    let selection = controller.selection();
+    if selection.is_empty() {
+        return None;
+    }
+    if controller.view_mode() != ViewMode::Wysiwyg {
+        return controller.selected_text().map(str::to_owned);
+    }
+    let state = shared.wysiwyg.borrow();
+    match state.layout.as_ref() {
+        Some(layout) => {
+            let text = layout.markdown_text_for_range(controller.document().text(), &selection);
+            (!text.is_empty()).then_some(text)
+        }
+        None => controller.selected_text().map(str::to_owned),
+    }
+}
+
 fn copy(ui: &AppWindow, shared: &Shared) {
-    if let Some(text) = selected_display_text(shared)
+    if let Some(text) = selected_clipboard_text(shared)
         && let Ok(mut clipboard) = arboard::Clipboard::new()
     {
         let _ = clipboard.set_text(text);
@@ -3908,6 +3934,37 @@ mod tests {
         model.update(0..0, (2, 0), &[]);
         let body = model.row_data(2).expect("body row");
         assert!(body.text.contains("粗体"));
+    }
+
+    #[test]
+    fn clipboard_text_uses_markdown_source_only_in_wysiwyg_mode() {
+        let source = "**bold** and [link](https://example.com)\n";
+        let mut tabs = chainnote::app::tab_manager::TabManager::new();
+        let inserted = tabs.active_mut().replace_source_range(0..0, source, 0, 0);
+        assert!(inserted);
+        let bold = source.find("bold").unwrap();
+        tabs.active_mut().update_cursor(bold + "bold".len(), bold);
+        let shared = crate::ui_bridge::Shared::new(
+            tabs,
+            app_settings::Settings::default(),
+            chainnote::app::folder_tree::FolderTree::default(),
+            None,
+        );
+        shared.wysiwyg.borrow_mut().layout = Some(Rc::new(WysiwygLayout::build(
+            source,
+            &markdown::parse(source),
+        )));
+
+        assert_eq!(
+            selected_clipboard_text(&shared).as_deref(),
+            Some("**bold**")
+        );
+
+        shared.tabs.borrow_mut().set_view_mode(ViewMode::Source);
+        assert_eq!(
+            selected_clipboard_text(&shared).as_deref(),
+            Some(&source[bold..bold + "bold".len()])
+        );
     }
 
     #[test]

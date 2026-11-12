@@ -101,10 +101,14 @@ acceptance are deferred (2026-11-06 scope change).
 - Wysiwyg task-list checkboxes are now clickable and toggle `[ ]` / `[x]` as one
   undoable controller transaction; only the first visual line of a task row owns
   the checkbox hit area.
-- Wysiwyg copy/cut now copies the painted visible text (Markdown syntax
-  markers omitted regardless of caret reveal) instead of the source bytes; Source mode still copies exact source.
+- Wysiwyg copy/cut now returns the selected Markdown source as plain text
+  instead of the painted text: syntax markers inside the selection are kept,
+  and whole visible runs gain their adjacent marker runs (for example
+  `**bold**`, `[link](url)`, heading/list prefixes). Partial selections keep
+  the exact selected source bytes; Source mode still copies exact source.
   Read-only image/HTML placeholders keep their literal source text; rendered
-  table selections still copy the source table bytes.
+  table selections still copy the source table bytes. The find bar continues
+  to seed from painted visible text.
 - Enter in a block quote continues the quote prefix (including nested `> > `);
   Enter again on the resulting empty quote line removes the prefix and exits the
   quote, and the find bar seeds its initial query from the same visible-text path.

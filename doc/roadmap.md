@@ -2,7 +2,7 @@
 
 > 状态：M0–M5 已完成（Windows 本地验收）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；W2 Wysiwyg 软换行实现完成、待真实微软拼音续行复核（2026-11-06；三平台随 M9 发布收尾）；W3 Wysiwyg 表格渲染、单元格内联编辑、增删行/列与框选清空/结构删除/表头提升/整表删除实现完成、待验收；P7 Wysiwyg 本地图片显示（第一阶段）实现完成、待验收；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；M9 非发布部分完成（M9 整体进行中；打包与 CI 暂缓；W2 待验收，发布收尾待启动）；M10 文件夹侧边栏实现完成、待 Windows GUI 验收；M6 已取消；CI 门禁暂缓
 >
-> 更新日期：2026-11-11
+> 更新日期：2026-11-12
 
 本文件只负责“顺序、依赖、发布切片和状态”。每个路标的目标、验收标准和证据要求见 `milestones/` 下对应文档。
 
@@ -195,6 +195,17 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-12：**Wysiwyg 复制/剪切改为输出 Markdown 源文本（W1 follow-up）**。
+  复制/剪切不再跳过语法标记：选区对应源字节会写入剪贴板，且当选区正好覆盖
+  完整可见片段时自动补全相邻标记组（例如 `**bold**`、`[link](url)`、标题/
+  列表/引用前缀），部分选区仍保留精确源字节；表格选区继续复制原始表格字节，
+  Source 模式保持精确源码。查找框初始查询仍取可见文本。新增
+  `core::wysiwyg::tests::markdown_text_for_range_keeps_markers_and_completes_whole_runs`、
+  `markdown_text_for_range_spans_rows_and_keeps_intermediate_markers`；
+  `ui_bridge::wysiwyg::tests::clipboard_text_uses_markdown_source_only_in_wysiwyg_mode`
+  覆盖 bridge 的 Wysiwyg/Source 分派；fmt/clippy/test 与隔离 `APPDATA` 的
+  Windows GUI 冒烟通过（选中渲染粗体复制为 `**粗体**`），证据见
+  `doc/evidence/W1/README.md` 第 23 节及 `copy-markdown-source.png/.txt`。
 - 2026-11-11：**Wysiwyg 引用 lazy continuation 渲染修复（W1/W2 follow-up）**。
   `>` 引用下一行没有空行且没有 `>` 标记时，CommonMark 会把它折叠进引用；布局
   此前继承解析器的 quote depth，导致普通文本出现引用竖线、底色和缩进。现在
@@ -284,8 +295,9 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   光标/选区/IME 几何不变，并补 ADR/里程碑与三平台验收；未排期，不阻塞 v1.0。
 - 2026-11-08：**Wysiwyg 交互增强（W1 follow-up）**。任务复选框从只读改为可点击
   切换（`core::wysiwyg::task_toggle`、`EditorController::toggle_task_at`）；
-  复制/剪切在 WYSIWYG 中输出可见文本（`WysiwygLayout::visible_text_for_range`，
-  跳过隐藏标记，只读占位仍复制原文）；列表/引用中 Enter 自动续写前缀
+  复制/剪切在 WYSIWYG 中输出选区对应的 Markdown 源文本（2026-11-12 起由
+  `WysiwygLayout::markdown_text_for_range` 实现；完整可见片段补全周边标记，
+  部分选区保留精确字节，只读占位仍复制原文）；列表/引用中 Enter 自动续写前缀
   （`quote_continuation`），空引用行再次 Enter 由 `empty_quote_exit` 退出引用；
   查找框优先用可见文本作为初始查询。同时修复引用渲染：子块 span 从 `>`
   前缀之后开始时不参与行首 context，导致引用竖线/缩进缺失；现从源行前缀恢复

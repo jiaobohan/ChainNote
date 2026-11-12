@@ -2289,6 +2289,42 @@ impl WysiwygLayout {
         output
     }
 
+    /// Markdown source for a clipboard selection.
+    ///
+    /// Unlike [`Self::visible_text_for_range`], this keeps the source bytes and
+    /// every syntax marker. When both selection boundaries land on span
+    /// boundaries, adjacent marker runs that belong to the selected runs are
+    /// included too, so copying rendered `**bold**`, `[link](url)` or a heading
+    /// prefix produces valid Markdown instead of dropping one side of a marker
+    /// pair. Partial selections keep their exact source substring, and table
+    /// rows keep the existing raw-source copy path.
+    pub fn markdown_text_for_range(&self, source: &str, selection: &Range<usize>) -> String {
+        let start = selection.start.min(selection.end).min(self.source_len);
+        let end = selection.end.max(selection.start).min(self.source_len);
+        if start >= end || self.rows.is_empty() {
+            return String::new();
+        }
+        let first = self.row_for_offset(start);
+        let last = self.row_for_offset(end.saturating_sub(1));
+        let start_row = &self.rows[first];
+        let end_row = &self.rows[last];
+        let start_local = start.saturating_sub(start_row.source_start);
+        let end_local = end.saturating_sub(end_row.source_start);
+        // Only complete whole-run selections. A partial boundary keeps the
+        // exact selected bytes instead of adding one side of a marker pair.
+        let (start, end) = if clipboard_boundary_is_span_boundary(start_row, start_local)
+            && clipboard_boundary_is_span_boundary(end_row, end_local)
+        {
+            (
+                clipboard_expanded_start(start_row, start),
+                clipboard_expanded_end(end_row, end),
+            )
+        } else {
+            (start, end)
+        };
+        source.get(start..end).unwrap_or_default().to_owned()
+    }
+
     /// Total number of visual lines (the flat `ListView` model length).
     pub fn visual_line_count(&self) -> usize {
         self.rows
@@ -6617,6 +6653,104 @@ fn word_right(text: &str, offset: usize) -> usize {
     offset
 }
 
+/// Whether a row-local offset sits on any span boundary (including row ends).
+fn clipboard_boundary_is_span_boundary(row: &Row, local: usize) -> bool {
+    let local = local.min(row.text.len());
+    local == 0
+        || local == row.text.len()
+        || row
+            .spans
+            .iter()
+            .any(|span| span.range.start == local || span.range.end == local)
+}
+
+fn style_span_has_inline_style(span: &StyleSpan) -> bool {
+    span.bold || span.italic || span.strikethrough || span.code || span.link
+}
+
+/// Contiguous marker runs immediately before a row-local offset.
+fn marker_group_before(spans: &[StyleSpan], end: usize) -> Option<Range<usize>> {
+    let mut start = end;
+    let mut found = false;
+    while let Some(span) = spans
+        .iter()
+        .find(|span| span.marker && span.range.end == start && span.range.start < span.range.end)
+    {
+        found = true;
+        start = span.range.start;
+    }
+    found.then_some(start..end)
+}
+
+/// Contiguous marker runs immediately after a row-local offset.
+fn marker_group_after(spans: &[StyleSpan], start: usize) -> Option<Range<usize>> {
+    let mut end = start;
+    let mut found = false;
+    while let Some(span) = spans
+        .iter()
+        .find(|span| span.marker && span.range.start == end && span.range.start < span.range.end)
+    {
+        found = true;
+        end = span.range.end;
+    }
+    found.then_some(start..end)
+}
+
+/// Extend a clipboard start over markers that open the selected run.
+///
+/// Unstyled text only absorbs a marker group that starts at the row beginning
+/// (heading/list/quote/task prefix); a closing `**` left by an earlier styled
+/// run must not leak into plain text copied after it.
+fn clipboard_expanded_start(row: &Row, start: usize) -> usize {
+    if row.table.is_some() {
+        return start;
+    }
+    let local = start.saturating_sub(row.source_start).min(row.text.len());
+    let Some(selected) = row
+        .spans
+        .iter()
+        .find(|span| !span.marker && span.range.start == local)
+    else {
+        return start;
+    };
+    let Some(group) = marker_group_before(&row.spans, local) else {
+        return start;
+    };
+    if !style_span_has_inline_style(selected) && group.start != 0 {
+        return start;
+    }
+    row.source_start + group.start
+}
+
+/// Extend a clipboard end over markers that close the selected run.
+///
+/// Unstyled text only absorbs a marker group that reaches the row end (for
+/// example a closing ATX `##`); markers that open the next styled run stay out
+/// of the copied plain text.
+fn clipboard_expanded_end(row: &Row, end: usize) -> usize {
+    if row.table.is_some() {
+        return end;
+    }
+    let local = end.saturating_sub(row.source_start).min(row.text.len());
+    if local == 0 || local == row.text.len() {
+        return end;
+    }
+    let Some(selected) = row
+        .spans
+        .iter()
+        .find(|span| !span.marker && span.range.end == local)
+    else {
+        return end;
+    };
+    let Some(group) = marker_group_after(&row.spans, local) else {
+        return end;
+    };
+    if !style_span_has_inline_style(selected) && group.end != row.text.len() {
+        return end;
+    }
+    row.source_start + group.end
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -7276,6 +7410,63 @@ mod tests {
     }
 
     #[test]
+    fn markdown_text_for_range_keeps_markers_and_completes_whole_runs() {
+        let source = "# **bold** and [link](https://example.com)\n\nplain **a**b\n";
+        let layout = layout(source);
+
+        let bold = source.find("bold").unwrap();
+        assert_eq!(
+            layout.markdown_text_for_range(source, &(bold..bold + "bold".len())),
+            "# **bold**"
+        );
+
+        let link = source.find("link").unwrap();
+        assert_eq!(
+            layout.markdown_text_for_range(source, &(link..link + "link".len())),
+            "[link](https://example.com)"
+        );
+
+        // Plain text after a styled run must not absorb its closing `**`.
+        let plain_run = source.find("plain **a**b").unwrap();
+        let b = plain_run + "plain **a**b".len() - 1;
+        assert_eq!(layout.markdown_text_for_range(source, &(b..b + 1)), "b");
+
+        // A partial selection inside a styled run keeps exactly its bytes.
+        assert_eq!(
+            layout.markdown_text_for_range(source, &(bold + 1..bold + 3)),
+            "ol"
+        );
+
+        // Mouse hit testing puts the start after the opening marker and the end
+        // at the row end, so the clipboard path must complete the opening pair.
+        let rendered = WysiwygLayout::build("**bold**", &markdown::parse("**bold**"));
+        let row = &rendered.rows[0];
+        let start = rendered.offset_for_line_visible_x(0, 0, row.content_x, &[]);
+        let end = rendered.offset_for_line_visible_x(
+            0,
+            0,
+            row.x_at_local_visible(row.text.len(), &[]),
+            &[],
+        );
+        assert_eq!(
+            rendered.markdown_text_for_range("**bold**", &(start..end)),
+            "**bold**"
+        );
+    }
+
+    #[test]
+    fn markdown_text_for_range_spans_rows_and_keeps_intermediate_markers() {
+        let source = "# Title\n\n**bold** text\n- item\n";
+        let layout = layout(source);
+        let start = source.find("Title").unwrap();
+        let end = source.find("item").unwrap() + "item".len();
+        assert_eq!(
+            layout.markdown_text_for_range(source, &(start..end)),
+            "# Title\n\n**bold** text\n- item"
+        );
+    }
+
+    #[test]
     fn table_cell_raw_text_and_links_are_available_for_editing() {
         let source = "| **a** | `b` |
 | - | - |
@@ -7293,6 +7484,10 @@ mod tests {
         );
         assert_eq!(
             layout.visible_text_for_range(source, &(0..header.source_end)),
+            "| **a** | `b` |"
+        );
+        assert_eq!(
+            layout.markdown_text_for_range(source, &(0..header.source_end)),
             "| **a** | `b` |"
         );
         let link = source.find("link").unwrap();

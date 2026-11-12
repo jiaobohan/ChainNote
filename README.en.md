@@ -22,7 +22,7 @@ Current implementation status:
   HTML placeholders, hidden IME input bridge, search, undo and 1 MB
   performance path. Automated gates, Windows GUI smoke and real Microsoft Pinyin
   verification pass. Later Wysiwyg interaction enhancements add clickable task
-  checkboxes, visible-text copy/cut, quote continuation/exit and per-level quote bars.
+  checkboxes, Markdown-source copy/cut, quote continuation/exit and per-level quote bars.
   See `doc/evidence/W1/`;
   M7 navigation/formatting is also complete and accepted.
 - **P7 local image display (first stage implemented, pending acceptance)**: a
@@ -156,8 +156,10 @@ roadmap P6 (unscheduled). Inline images stay as raw Markdown; standalone local
 image blocks render read-only thumbnails (P7 first stage, pending acceptance)
 with missing/remote images falling back to placeholders. GFM tables render as a grid with quick row/column
 insertion, and cells are editable in Wysiwyg; Source still edits raw Markdown.
-HTML entities are not decoded. Wysiwyg copy/cut returns visible plain text
-without Markdown syntax markers; rich/HTML clipboard output is not implemented.
+HTML entities are not decoded. Wysiwyg copy/cut returns the selected Markdown
+source as plain text, completing marker runs around whole visible runs;
+partial selections keep their exact source bytes, Source mode keeps exact
+source, and rich/HTML clipboard output is not implemented.
 
 ## Tests and quality gates
 

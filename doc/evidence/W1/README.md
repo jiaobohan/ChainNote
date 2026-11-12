@@ -21,7 +21,8 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 - 标题 H1–H6、段落、软/硬换行、粗体/斜体/删除线/行内代码、有序/无序/任务列表、
   引用（含嵌套）、围栏/缩进代码块、链接、分隔线；
 - 光标附近显示 Markdown 标记，其余标记隐藏；列表显示项目符号/序号，任务显示复选框；
-  （2026-11-08 后续增强：复选框可点击切换，复制/剪切输出可见文本，列表/引用 Enter 续写）
+  （2026-11-08 后续增强：复选框可点击切换，复制/剪切输出 Markdown 源文本
+  （2026-11-12 起；此前为可见文本），列表/引用 Enter 续写）
 - 表格、图片、原始 HTML 在 Wysiwyg 中只读占位，点击时提示切到 Source；Source 可完整编辑；
   （2026-11-08 W3 后续增强：表格改为网格渲染、单元格内联编辑并提供快速增行/增列；
   本文件下方截图保留 W1 历史状态）
@@ -225,7 +226,9 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
 - YAML front matter、引用式链接/脚注定义行以只读原文占位显示，不再整行隐藏；
   行内脚注引用 `[^1]` 保持可见；行内图片仍是原始 Markdown，独立图片仍是只读
   占位（本地图片显示列为 roadmap P7，未排期）；HTML 实体不还原；
-- 复制/剪切产生 WYSIWYG 可见纯文本（不含 Markdown 语法标记），不提供富文本/HTML 剪贴板；
+- 复制/剪切产生选区对应的 Markdown 纯文本（保留语法标记；完整可见片段补全
+  周边标记，部分选区保留精确源字节；2026-11-08 曾短暂采用可见文本，
+  2026-11-12 改为当前行为），不提供富文本/HTML 剪贴板；
   表格/图片占位仍按原文复制；
 - emoji ZWJ/肤色序列的列宽为近似值，可能有 1–2 px 误差；
 - Source 模式仍是 500 行窗口化编辑器，不是 1 MB 性能目标；
@@ -255,10 +258,13 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
 | 增强 | 实现 | 测试 |
 | --- | --- | --- |
 | 任务复选框点击切换 | `core::wysiwyg::task_toggle` + `EditorController::toggle_task_at` + 行内命中区域 | `tests/wysiwyg_editing.rs::task_checkboxes_toggle_without_moving_the_caret` |
-| 复制/剪切可见文本 | `WysiwygLayout::visible_text_for_range`；跳过 marker span，保留只读占位原文 | `visible_text_omits_markdown_markers_and_preserves_placeholders` |
+| 复制/剪切 Markdown 源文本 | `WysiwygLayout::markdown_text_for_range`；保留/补全 marker，部分选区与只读占位保留原文 | `markdown_text_for_range_keeps_markers_and_completes_whole_runs`、`markdown_text_for_range_spans_rows_and_keeps_intermediate_markers` |
 | 引用 Enter 续写 | `core::wysiwyg::quote_continuation`，保留嵌套 `>` 前缀 | `core_quote_continuation_preserves_nested_prefixes_and_skips_empty_quotes` |
 
 复制/剪切仍输出纯文本而非富文本；切到 Source 后仍复制精确源码字节。
+2026-11-12 起 Wysiwyg 剪贴板改为 Markdown 源文本，下列 2026-11-08 的
+`copy-visible-text.png` 仅记录当时行为；新行为的 Windows GUI 剪贴板复核
+待项目所有者补充。
 
 自动化覆盖核心事务、可见文本布局与 UI 回调静态接线；Windows GUI 冒烟
 （隔离 `APPDATA`，release）补充验证如下：
@@ -267,7 +273,7 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
 | --- | --- | --- |
 | 点击未完成任务复选框 | 变为 `[x]`，状态栏仍为 `Ln 1, Col 1`，文档变脏 | [`task-toggle-before.png`](task-toggle-before.png)、[`task-toggle-after.png`](task-toggle-after.png) |
 | 点击后 `Ctrl+Z` | 恢复 `[ ]`，状态栏回到“已保存” | [`task-toggle-undo.png`](task-toggle-undo.png) |
-| 选中活动行的粗体/链接后复制 | 界面显示 `**`/`[](url)` 标记，剪贴板为 `bold and link` | [`copy-visible-text.png`](copy-visible-text.png) |
+| 选中活动行的粗体/链接后复制 | 2026-11-08 记录：界面显示 `**`/`[](url)` 标记，剪贴板为 `bold and link`；2026-11-12 起应包含 Markdown 标记，待复核 | [`copy-visible-text.png`](copy-visible-text.png)（历史） |
 | 引用段末按 Enter | 新行立即显示 `>` 和引用竖线，状态栏 `Ln 2, Col 3` | [`quote-continuation.png`](quote-continuation.png) |
 
 嵌套引用、表格/图片占位复制和 Source 精确复制由 core/控制器测试覆盖，
@@ -642,3 +648,34 @@ release，隔离 `APPDATA`）显示 `  > indented quote`、`- > quote in list`�
 - 完整门禁 `cargo fmt --check`、`cargo clippy --all-targets --all-features -D warnings`、
   `cargo test --all-targets` 通过。真实微软拼音“选中含提交子串→提交”复核仍待
   项目所有者执行；本轮未新增 GUI 截图。
+
+## 23. 2026-11-12 Wysiwyg 复制/剪切输出 Markdown 源文本
+
+变更：
+
+- Wysiwyg 的 `Ctrl+C`/`Ctrl+X` 不再使用 `visible_text_for_range` 跳过语法标记，
+  改为 `WysiwygLayout::markdown_text_for_range`：写入选区对应的 Markdown 源字节，
+  并仅在选区两端都落在 span 边界时补全相邻 marker group，避免复制渲染后的
+  `**bold**`、`[link](url)` 或标题/列表前缀时只得到半对标记。
+- 部分选区（起点或终点落在普通文本内部）保持精确源字节；表格矩形选区继续复制
+  原始表格字节，只读占位仍复制原文；Source 模式路径不变。
+- 查找框的初始查询仍使用 `selected_display_text` 的可见文本，避免把标记带进
+  搜索词。
+
+自动化覆盖：
+
+- `core::wysiwyg::tests::markdown_text_for_range_keeps_markers_and_completes_whole_runs`
+  （粗体/链接补全、纯文本不吸收前一段 closing marker、部分选区保持精确）；
+- `core::wysiwyg::tests::markdown_text_for_range_spans_rows_and_keeps_intermediate_markers`
+  （跨行选区保留中间行 Markdown）；
+- `ui_bridge::wysiwyg::tests::clipboard_text_uses_markdown_source_only_in_wysiwyg_mode`
+  （bridge 在 Wysiwyg 走 Markdown 源文本、Source 保持精确选区）；
+- 表格复制路径由既有 `table_cell_raw_text_and_links_are_available_for_editing`
+  增加 `markdown_text_for_range` 原文断言。
+
+Windows GUI 冒烟（隔离 `APPDATA`，release）：用 `Ctrl+Home`、右箭头和
+`Shift+右箭头` 选中渲染粗体 `粗体` 后按 `Ctrl+C`，剪贴板为 `**粗体**`；
+全选复制也得到完整 Markdown 源文本。证据见
+[`copy-markdown-source.png`](copy-markdown-source.png) 与
+[`copy-markdown-source.txt`](copy-markdown-source.txt)。本节暂不改变 W1
+已完成状态；项目所有者仍可做一次手工复核。
