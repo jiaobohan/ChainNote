@@ -193,6 +193,14 @@ acceptance are deferred (2026-11-06 scope change).
 
 ### Fixed
 
+- Wysiwyg IME compositions started over selected text now replace that
+  selection from the first preedit update instead of drawing the pinyin after
+  it. The bridge hides the selected text while composing, anchors the preedit
+  and candidate window at the selection start, restores the selection when the
+  composition is cancelled, and applies the commit as one selection
+  replacement whose undo restores the original selection. Table-cell
+  selections use the same path, and platforms that commit without a trailing
+  empty-preedit update are handled by the pending-selection branch.
 - Multi-line selections now prefill the single-line find field with `↵` line
   break markers instead of raw newlines that the widget cannot lay out. The
   controller receives the markers decoded back to literal `\n`, so the

@@ -427,6 +427,7 @@ export component AppWindow inherits Window {
     callback table-delete-column-at-cursor-requested();
     callback editor-key(string, bool, bool, bool) -> bool;
     callback hidden-edited(string);
+    callback hidden-preedit-changed(string);
     callback sync-hidden(string, int, int, bool, length, length, length, length);
     callback focus-hidden();
     callback focus-link-edit();
@@ -1810,6 +1811,9 @@ export component AppWindow inherits Window {
                         if (!root.suppress-input) {
                             root.hidden-edited(hidden.text);
                         }
+                    }
+                    changed preedit-text => {
+                        root.hidden-preedit-changed(hidden.preedit-text);
                     }
                     key-pressed(event) => {
                         if (root.editor-key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt)) {

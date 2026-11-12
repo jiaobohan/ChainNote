@@ -150,6 +150,9 @@ struct RowModelData {
     layout: Option<Rc<WysiwygLayout>>,
     selection: Range<usize>,
     caret: (usize, usize),
+    /// Document selection currently replaced by an IME composition. Its text
+    /// is hidden from the rendered spans so the preedit appears in its place.
+    ime_selection: Option<Range<usize>>,
     images: ImageCache,
 }
 
@@ -202,10 +205,47 @@ impl WysiwygRowsModel {
             data.layout = Some(layout);
             data.selection = selection;
             data.caret = caret;
+            // A rebuild re-derives every row, so a pending IME replacement can
+            // no longer match the new layout; the bridge clears its mirror too.
+            data.ime_selection = None;
         }
         #[cfg(test)]
         self.resets.set(self.resets.get() + 1);
         self.notify.reset();
+    }
+
+    /// Hide `selection` behind the active IME composition.
+    ///
+    /// Only rows covered by the previous/new range need repainting; the
+    /// preedit itself is drawn by the view on the caret row.
+    fn set_ime_selection(&self, selection: Option<Range<usize>>) {
+        let mut changed = Vec::new();
+        let row_count = {
+            let mut data = self.data.borrow_mut();
+            if data.ime_selection == selection {
+                return;
+            }
+            let old = data.ime_selection.take();
+            data.ime_selection = selection.clone();
+            let Some(layout) = data.layout.as_ref() else {
+                return;
+            };
+            for range in [old, selection].into_iter().flatten() {
+                if let Some(rows) = layout.selection_visual_range(&range) {
+                    changed.extend(*rows.start()..=*rows.end());
+                }
+            }
+            layout.visual_line_count()
+        };
+        changed.sort_unstable();
+        changed.dedup();
+        for row in changed {
+            if row < row_count {
+                #[cfg(test)]
+                self.changed.set(self.changed.get() + 1);
+                self.notify.row_changed(row);
+            }
+        }
     }
 
     /// Drop the model's layout reference so the shared `Rc` can be mutated in
@@ -376,6 +416,7 @@ impl Model for WysiwygRowsModel {
         let layout = data.layout.clone()?;
         let selection = data.selection.clone();
         let caret = data.caret;
+        let ime_selection = data.ime_selection.clone();
         if visual >= layout.visual_line_count() {
             return None;
         }
@@ -387,6 +428,7 @@ impl Model for WysiwygRowsModel {
             &selection,
             caret.0,
             caret.1,
+            ime_selection.as_ref(),
             &mut data.images,
         ))
     }
@@ -413,6 +455,18 @@ pub(crate) struct WysiwygState {
     pub(crate) layout: Option<Rc<WysiwygLayout>>,
     pub(crate) rows_model: Rc<WysiwygRowsModel>,
     pub(crate) dragging: bool,
+    /// Selection temporarily replaced by the active IME composition. The
+    /// document itself only changes on commit, so cancelling restores it.
+    ime: Option<ImeReplacement>,
+    /// Whether the hidden input currently reports preedit text.
+    preedit_active: bool,
+}
+
+struct ImeReplacement {
+    /// Document selection the composition started over.
+    selection: Range<usize>,
+    /// Caret/anchor to restore when the composition is cancelled.
+    restore: (usize, usize),
 }
 
 impl WysiwygState {
@@ -422,6 +476,8 @@ impl WysiwygState {
             layout: None,
             rows_model: Rc::new(WysiwygRowsModel::new(data)),
             dragging: false,
+            ime: None,
+            preedit_active: false,
         }
     }
 }
@@ -444,6 +500,10 @@ fn rebuild_preserving_scroll(ui: &AppWindow, shared: &Shared) {
 
 fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool) {
     let started = Instant::now();
+    // The reset below re-derives every row, so a pending IME replacement that
+    // referred to the old layout must not survive a document/tab rebuild. The
+    // preedit flag stays in sync with the still-running composition.
+    shared.wysiwyg.borrow_mut().ime = None;
     let scroll_before = if preserve_scroll {
         ui.get_editor_scroll_y()
     } else {
@@ -1399,14 +1459,128 @@ fn is_text_input(text: &str) -> bool {
         })
 }
 
-/// Apply the hidden input's line text to the controller.
-pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) {
-    let (mode, selection, cursor) = {
+/// Track the hidden input's IME composition.
+///
+/// Slint inserts the preedit at the hidden cursor and leaves the selection
+/// untouched, so a composition started over selected text would draw the
+/// pinyin after that text. While the composition is active the bridge hides the
+/// selected text, moves the caret to its start and defers the replacement to
+/// the IME commit (or restores the selection when the user cancels).
+///
+/// Windows delivers `Preedit("")` before `Commit`, so the common path restores
+/// the selection and lets [`handle_hidden_edited`] apply the commit with the
+/// existing selection branch; platforms that commit straight from a non-empty
+/// preedit are handled by the pending branch there.
+pub(crate) fn handle_hidden_preedit(ui: &AppWindow, shared: &Shared, preedit: &str) {
+    let active = !preedit.is_empty();
+    let was_active = {
+        let mut state = shared.wysiwyg.borrow_mut();
+        std::mem::replace(&mut state.preedit_active, active)
+    };
+    if active == was_active {
+        return;
+    }
+    if active {
+        begin_ime_replacement(ui, shared);
+    } else {
+        end_ime_replacement(ui, shared);
+    }
+}
+
+/// Collapse the selection behind the first preedit update so the composition
+/// is drawn where the selected text used to be.
+fn begin_ime_replacement(ui: &AppWindow, shared: &Shared) {
+    if ui.get_suppress_input() {
+        return;
+    }
+    let (mode, selection, cursor, anchor) = {
         let controller = shared.tabs.borrow();
         (
             controller.view_mode(),
             controller.selection(),
             controller.cursor(),
+            controller.anchor(),
+        )
+    };
+    if mode != ViewMode::Wysiwyg || selection.is_empty() {
+        return;
+    }
+    {
+        let state = shared.wysiwyg.borrow();
+        if state.ime.is_some() {
+            return;
+        }
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        // Rectangular table selections are cleared by Delete, not replaced by
+        // typed text; keep the old behavior for them and for read-only rows.
+        let table_rectangle = layout
+            .rows
+            .get(layout.row_for_offset(selection.start))
+            .and_then(|row| row.table.as_ref())
+            .and_then(|info| info.grid.cell_selection(&selection))
+            .is_some();
+        if table_rectangle || !layout.is_editable_range(&selection) {
+            return;
+        }
+    }
+    {
+        let mut state = shared.wysiwyg.borrow_mut();
+        state.ime = Some(ImeReplacement {
+            selection: selection.clone(),
+            restore: (cursor, anchor),
+        });
+        state.rows_model.set_ime_selection(Some(selection.clone()));
+    }
+    shared
+        .tabs
+        .borrow_mut()
+        .update_cursor(selection.start, selection.start);
+    sync_caret(ui, shared);
+}
+
+/// Put the selection back when the composition ended without committing text
+/// (Esc/cancel), or when the platform reports the end before the commit.
+fn end_ime_replacement(ui: &AppWindow, shared: &Shared) {
+    let pending = shared.wysiwyg.borrow_mut().ime.take();
+    let Some(pending) = pending else {
+        return;
+    };
+    shared.wysiwyg.borrow().rows_model.set_ime_selection(None);
+    if shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
+        return;
+    }
+    let still_at_start = {
+        let controller = shared.tabs.borrow();
+        controller.cursor() == pending.selection.start
+            && controller.anchor() == pending.selection.start
+    };
+    if still_at_start {
+        let (cursor, anchor) = pending.restore;
+        shared.tabs.borrow_mut().update_cursor(cursor, anchor);
+    }
+    sync_caret(ui, shared);
+}
+
+/// Drop a pending IME replacement without restoring the old selection, e.g.
+/// when a pointer gesture moves the caret during a composition.
+fn cancel_ime_replacement(shared: &Shared) {
+    let mut state = shared.wysiwyg.borrow_mut();
+    if state.ime.take().is_some() {
+        state.rows_model.set_ime_selection(None);
+    }
+}
+
+/// Apply the hidden input's line text to the controller.
+pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) {
+    let (mode, selection, cursor, anchor) = {
+        let controller = shared.tabs.borrow();
+        (
+            controller.view_mode(),
+            controller.selection(),
+            controller.cursor(),
+            controller.anchor(),
         )
     };
     if mode != ViewMode::Wysiwyg || ui.get_suppress_input() {
@@ -1476,12 +1650,65 @@ pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) 
         return;
     }
 
-    if table_cell {
-        let sanitized = markdown::escape_cell_text(text);
-        if sanitized == line_text {
+    let sanitized = if table_cell {
+        markdown::escape_cell_text(text)
+    } else {
+        String::new()
+    };
+    if table_cell && sanitized == line_text {
+        sync_caret(ui, shared);
+        return;
+    }
+
+    // A commit that arrives while no empty-preedit update was seen (platform
+    // order differs) replaces the selection the composition started over. The
+    // controller is still collapsed there; anything else means the caret moved
+    // after the composition started, so the pending state is stale.
+    let pending = {
+        let mut state = shared.wysiwyg.borrow_mut();
+        match state.ime.take() {
+            Some(pending)
+                if cursor == pending.selection.start && anchor == pending.selection.start =>
+            {
+                Some(pending)
+            }
+            Some(_) => {
+                state.rows_model.set_ime_selection(None);
+                None
+            }
+            None => None,
+        }
+    };
+    if let Some(pending) = pending {
+        shared.wysiwyg.borrow().rows_model.set_ime_selection(None);
+        // The platform committed straight from a non-empty preedit; the next
+        // composition must be treated as a new one.
+        shared.wysiwyg.borrow_mut().preedit_active = false;
+        let source = if table_cell { sanitized.as_str() } else { text };
+        let Some((_, inserted)) = wysiwyg::line_diff(&line_text, source) else {
             sync_caret(ui, shared);
             return;
-        }
+        };
+        // Reinstall the original caret/anchor before the edit so history's
+        // "selection before" matches what the user actually had selected.
+        let (restore_cursor, restore_anchor) = pending.restore;
+        shared
+            .tabs
+            .borrow_mut()
+            .update_cursor(restore_cursor, restore_anchor);
+        let cursor_after = pending.selection.start + inserted.len();
+        apply_range(
+            ui,
+            shared,
+            pending.selection,
+            &inserted,
+            cursor_after,
+            cursor_after,
+        );
+        return;
+    }
+
+    if table_cell {
         let hidden_cursor = clamp_to_char_boundary(text, ui.get_hidden_cursor().max(0) as usize);
         let hidden_anchor = clamp_to_char_boundary(text, ui.get_hidden_anchor().max(0) as usize);
         let cursor_after = line_start + markdown::escape_cell_text(&text[..hidden_cursor]).len();
@@ -1555,6 +1782,10 @@ pub(crate) fn handle_row_pointer(
         return;
     }
 
+    // A pointer gesture moves the caret/selection away from the composition
+    // anchor; drop the hidden replacement instead of restoring the old
+    // selection later.
+    cancel_ime_replacement(shared);
     let anchor = if shift {
         shared.tabs.borrow().anchor()
     } else {
@@ -1980,6 +2211,7 @@ pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32,
     let Some((offset, _)) = row_offset_at(shared, target, x) else {
         return;
     };
+    cancel_ime_replacement(shared);
     let anchor = shared.tabs.borrow().anchor();
     shared.tabs.borrow_mut().update_cursor(offset, anchor);
     {
@@ -2027,6 +2259,7 @@ pub(crate) fn handle_row_double_click(ui: &AppWindow, shared: &Shared, row: i32,
         let controller = shared.tabs.borrow();
         word_range(controller.document().text(), offset)
     });
+    cancel_ime_replacement(shared);
     shared.tabs.borrow_mut().update_cursor(end, start);
     finish_selection(ui, shared);
     ui.invoke_focus_hidden();
@@ -2936,6 +3169,7 @@ fn strike_segments_for_line(
     row: &LayoutRow,
     line: usize,
     visible_markers: &[Range<usize>],
+    ime: Option<&Range<usize>>,
 ) -> Vec<RichStrike> {
     let visual = row.visual_line(line);
     row.spans
@@ -2945,6 +3179,11 @@ fn strike_segments_for_line(
             let start = span.range.start.max(visual.start);
             let end = span.range.end.min(visual.end);
             if start >= end {
+                return None;
+            }
+            // The preedit box replaces the hidden selection text, so its
+            // decoration must not paint through it.
+            if ime.is_some_and(|ime| ime.start < end && ime.end > start) {
                 return None;
             }
             let x1 = row.x_at_local_in_line_visible(start, line, visible_markers);
@@ -2966,6 +3205,34 @@ fn quote_bars_for_row(row: &LayoutRow, visible_markers: &[Range<usize>]) -> Vec<
     }
 }
 
+/// Row-local IME replacement range clipped to one visual line.
+///
+/// `row` offsets are document-wide; the returned range is local to `row.text`.
+fn ime_range_on_line(
+    row: &LayoutRow,
+    visual: &wysiwyg::VisualLine,
+    ime: Option<&Range<usize>>,
+) -> Option<Range<usize>> {
+    let ime = ime?;
+    if ime.is_empty() {
+        return None;
+    }
+    let start = ime
+        .start
+        .max(row.source_start)
+        .saturating_sub(row.source_start)
+        .clamp(visual.start, visual.end);
+    let end = ime
+        .end
+        .min(row.source_end)
+        .saturating_sub(row.source_start)
+        .clamp(visual.start, visual.end);
+    (start < end).then_some(start..end)
+}
+
+// The row DTO needs the layout cursor plus the IME replacement range; grouping
+// them would only add indirection at the single model/test call sites.
+#[allow(clippy::too_many_arguments)]
 fn build_row(
     layout: &WysiwygLayout,
     index: usize,
@@ -2973,6 +3240,7 @@ fn build_row(
     selection: &Range<usize>,
     caret_row: usize,
     caret_local: usize,
+    ime_selection: Option<&Range<usize>>,
     images: &mut ImageCache,
 ) -> RichRow {
     let row = &layout.rows[index];
@@ -2983,13 +3251,30 @@ fn build_row(
     // visual line 0; wrapped continuation lines start after it, and inactive
     // rows use the rich indent.
     let prefix_start = row.visible_text_start(&visible_markers, line_index);
-    let spans = ui_spans_for_range(row, visual.start..visual.end, &visible_markers);
+    let ime_on_line = ime_range_on_line(row, &visual, ime_selection);
+    // While an IME composition replaces a selection, its text is not rendered:
+    // the preedit box takes its place on the caret row and the remaining rows
+    // show only the unselected parts.
+    let spans = if let Some(ime) = ime_on_line.as_ref() {
+        let mut spans = ui_spans_for_range(row, visual.start..ime.start, &visible_markers);
+        spans.extend(ui_spans_for_range(
+            row,
+            ime.end..visual.end,
+            &visible_markers,
+        ));
+        spans
+    } else {
+        ui_spans_for_range(row, visual.start..visual.end, &visible_markers)
+    };
     let caret_local = caret_local.min(row.text.len());
     let caret_on_line = index == caret_row && line_index == row.line_for_local(caret_local);
     let (prefix_spans, suffix_spans) = if caret_on_line {
+        let suffix_start = ime_on_line
+            .as_ref()
+            .map_or(caret_local, |ime| ime.end.max(caret_local));
         (
             ui_spans_for_range(row, visual.start..caret_local, &visible_markers),
-            ui_spans_for_range(row, caret_local..visual.end, &visible_markers),
+            ui_spans_for_range(row, suffix_start..visual.end, &visible_markers),
         )
     } else {
         (Vec::new(), Vec::new())
@@ -3044,9 +3329,16 @@ fn build_row(
     let strike_segments = if table.is_some() || image_info.is_some() {
         Vec::new()
     } else {
-        strike_segments_for_line(row, line_index, &visible_markers)
+        strike_segments_for_line(row, line_index, &visible_markers, ime_on_line.as_ref())
     };
-    let table_cells = table_cells_for_row(row, index, selection, caret_row, caret_local);
+    let table_cells = table_cells_for_row(
+        row,
+        index,
+        selection,
+        caret_row,
+        caret_local,
+        ime_on_line.as_ref(),
+    );
     // One add-column action spans the whole table. Anchor it to the last
     // non-delimiter row so it paints after the other table rows; negative y
     // reaches the table top and the + icon sits at the true table midpoint.
@@ -3139,6 +3431,7 @@ fn table_cells_for_row(
     selection: &Range<usize>,
     caret_row: usize,
     caret_local: usize,
+    ime_selection: Option<&Range<usize>>,
 ) -> Vec<RichTableCell> {
     let Some(info) = row.table.as_ref() else {
         return Vec::new();
@@ -3164,8 +3457,26 @@ fn table_cells_for_row(
                     && table_selection.columns.contains(&column)
             });
             let content_local = row.table_cell_content_local(column).unwrap_or(0..0);
+            // Hide the part of the cell text the active composition replaces.
+            // `ime_selection` uses the row-local offsets of `caret_local`.
+            let ime_local = ime_selection.and_then(|ime| {
+                let start = ime.start.clamp(content_local.start, content_local.end);
+                let end = ime.end.clamp(content_local.start, content_local.end);
+                (start < end).then_some(start..end)
+            });
             let spans = if active {
-                ui_spans_for_range(row, content_local.clone(), &marker_ranges)
+                if let Some(ime) = ime_local.as_ref() {
+                    let mut spans =
+                        ui_spans_for_range(row, content_local.start..ime.start, &marker_ranges);
+                    spans.extend(ui_spans_for_range(
+                        row,
+                        ime.end..content_local.end,
+                        &marker_ranges,
+                    ));
+                    spans
+                } else {
+                    ui_spans_for_range(row, content_local.clone(), &marker_ranges)
+                }
             } else {
                 rich_spans_from_runs(&cell.runs)
             };
@@ -3180,10 +3491,13 @@ fn table_cells_for_row(
                 let local_caret = caret_local
                     .min(row.text.len())
                     .clamp(content_local.start, padded_end);
+                let suffix_start = ime_local
+                    .as_ref()
+                    .map_or(local_caret, |ime| ime.end.max(local_caret));
                 (
                     ui_spans_for_range(row, content_local.start..local_caret, &marker_ranges),
-                    if local_caret < content_local.end {
-                        ui_spans_for_range(row, local_caret..content_local.end, &marker_ranges)
+                    if suffix_start < content_local.end {
+                        ui_spans_for_range(row, suffix_start..content_local.end, &marker_ranges)
                     } else {
                         Vec::new()
                     },
@@ -3512,7 +3826,16 @@ mod tests {
 ";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
 
-        let header = build_row(&layout, 0, 0, &(0..0), 0, 0, &mut ImageCache::default());
+        let header = build_row(
+            &layout,
+            0,
+            0,
+            &(0..0),
+            0,
+            0,
+            None,
+            &mut ImageCache::default(),
+        );
         assert!(header.table);
         assert!(header.table_header);
         assert!(!header.show_badge);
@@ -3528,7 +3851,16 @@ mod tests {
             layout.rows[0].table.as_ref().unwrap().total_width
         );
 
-        let body = build_row(&layout, 2, 0, &(0..0), 0, 0, &mut ImageCache::default());
+        let body = build_row(
+            &layout,
+            2,
+            0,
+            &(0..0),
+            0,
+            0,
+            None,
+            &mut ImageCache::default(),
+        );
         assert!(body.table);
         assert!(!body.table_header);
         let cells: Vec<_> = body.table_cells.iter().collect();
@@ -3544,7 +3876,16 @@ mod tests {
                 .all(|span| !span.marker)
         );
 
-        let delimiter = build_row(&layout, 1, 0, &(0..0), 0, 0, &mut ImageCache::default());
+        let delimiter = build_row(
+            &layout,
+            1,
+            0,
+            &(0..0),
+            0,
+            0,
+            None,
+            &mut ImageCache::default(),
+        );
         assert!(delimiter.table);
         assert!(delimiter.table_delimiter);
         assert_eq!(delimiter.table_cells.iter().count(), 0);
@@ -3567,6 +3908,7 @@ mod tests {
             &(a..a + 1),
             0,
             caret_local,
+            None,
             &mut ImageCache::default(),
         );
         let cells: Vec<_> = rich.table_cells.iter().collect();
@@ -3711,6 +4053,7 @@ mod tests {
             &selection,
             2,
             caret_local,
+            None,
             &mut ImageCache::default(),
         );
         let cells: Vec<_> = row2.table_cells.iter().collect();
@@ -3726,6 +4069,7 @@ mod tests {
             &selection,
             2,
             caret_local,
+            None,
             &mut ImageCache::default(),
         );
         let cells: Vec<_> = row3.table_cells.iter().collect();
@@ -3739,6 +4083,7 @@ mod tests {
             &selection,
             2,
             caret_local,
+            None,
             &mut ImageCache::default(),
         );
         assert!(header.table_cells.iter().all(|cell| !cell.sel_visible));
@@ -3752,6 +4097,7 @@ mod tests {
             &(one..one + 1),
             2,
             caret_local,
+            None,
             &mut ImageCache::default(),
         );
         let cells: Vec<_> = single.table_cells.iter().collect();
@@ -3795,6 +4141,7 @@ mod tests {
             &(0..0),
             0,
             caret - row.source_start,
+            None,
             &mut ImageCache::default(),
         );
         let cells: Vec<_> = rich.table_cells.iter().collect();
@@ -3862,15 +4209,42 @@ mod tests {
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
         let centers: Vec<bool> = (0..4)
             .map(|index| {
-                build_row(&layout, index, 0, &(0..0), 0, 0, &mut ImageCache::default())
-                    .table_action_center
+                build_row(
+                    &layout,
+                    index,
+                    0,
+                    &(0..0),
+                    0,
+                    0,
+                    None,
+                    &mut ImageCache::default(),
+                )
+                .table_action_center
             })
             .collect();
         assert_eq!(centers, vec![false, false, false, true]);
-        let anchor = build_row(&layout, 3, 0, &(0..0), 0, 0, &mut ImageCache::default());
+        let anchor = build_row(
+            &layout,
+            3,
+            0,
+            &(0..0),
+            0,
+            0,
+            None,
+            &mut ImageCache::default(),
+        );
         assert!(anchor.table_action_y < 0.0);
         assert!((anchor.table_action_height - 91.0).abs() < 0.01);
-        let header_row = build_row(&layout, 0, 0, &(0..0), 0, 0, &mut ImageCache::default());
+        let header_row = build_row(
+            &layout,
+            0,
+            0,
+            &(0..0),
+            0,
+            0,
+            None,
+            &mut ImageCache::default(),
+        );
         assert_eq!(header_row.table_action_table, anchor.table_action_table);
         assert!((header_row.table_action_height - 91.0).abs() < 0.01);
         assert!(!header_row.table_action_center);
@@ -3887,6 +4261,7 @@ mod tests {
             &(0..0),
             0,
             0,
+            None,
             &mut ImageCache::default(),
         );
         assert!(header.table_action_center);
@@ -3900,6 +4275,7 @@ mod tests {
                 &(0..0),
                 0,
                 0,
+                None,
                 &mut ImageCache::default()
             )
             .table_action_center
@@ -3960,13 +4336,13 @@ mod tests {
         let source = "~~done~~ and plain";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
         let row = &layout.rows[0];
-        let segments = strike_segments_for_line(row, 0, &[]);
+        let segments = strike_segments_for_line(row, 0, &[], None);
         assert_eq!(segments.len(), 1);
         assert!(segments[0].x2 > segments[0].x1);
         assert!(segments[0].x1 >= row.content_x);
 
         let visible = wysiwyg::visible_markers_for_caret(row, 0);
-        let active_segments = strike_segments_for_line(row, 0, &visible);
+        let active_segments = strike_segments_for_line(row, 0, &visible, None);
         assert_eq!(active_segments.len(), 1);
         assert!(active_segments[0].x2 > active_segments[0].x1);
     }
@@ -4359,7 +4735,7 @@ plain
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
         let mut cache = ImageCache::default();
         cache.set_document_path(Some(&document));
-        let row = build_row(&layout, 2, 0, &(0..0), 0, 0, &mut cache);
+        let row = build_row(&layout, 2, 0, &(0..0), 0, 0, None, &mut cache);
         assert!(row.show_image);
         assert!(!row.show_image_placeholder);
         assert!(row.image_row);
@@ -4369,7 +4745,7 @@ plain
 
         // Clicking the image row moves the caret there; the image is replaced
         // by its raw Markdown source, like other active Wysiwyg rows.
-        let active = build_row(&layout, 2, 0, &(0..0), 2, 0, &mut cache);
+        let active = build_row(&layout, 2, 0, &(0..0), 2, 0, None, &mut cache);
         assert!(!active.show_image);
         assert!(!active.show_image_placeholder);
         assert!(active.image_row);
@@ -4400,7 +4776,7 @@ plain
         let source = format!("# 标题\n\n![absolute](<{}>)\n", image.display());
         let layout = WysiwygLayout::build(&source, &markdown::parse(&source));
         let mut cache = ImageCache::default();
-        let row = build_row(&layout, 2, 0, &(0..0), 0, 0, &mut cache);
+        let row = build_row(&layout, 2, 0, &(0..0), 0, 0, None, &mut cache);
         assert!(row.show_image);
         assert!(!row.show_image_placeholder);
         assert!(row.image_row);
@@ -4417,7 +4793,7 @@ plain
             let layout = WysiwygLayout::build(&source, &markdown::parse(&source));
             let mut cache = ImageCache::default();
             cache.set_document_path(Some(&document));
-            let row = build_row(&layout, 2, 0, &(0..0), 0, 0, &mut cache);
+            let row = build_row(&layout, 2, 0, &(0..0), 0, 0, None, &mut cache);
             assert!(!row.show_image, "{destination}");
             assert!(row.show_image_placeholder, "{destination}");
             assert!(row.image_row, "{destination}");
@@ -4440,5 +4816,90 @@ plain
         // Stale offsets are clamped to the current scroll limit.
         let clamped = table_scroll_after_caret(900.0, 720.0, 300.0, 1000.0);
         assert!((clamped - 700.0).abs() < 0.01, "{clamped}");
+    }
+
+    #[test]
+    fn ime_composition_hides_the_text_it_replaces() {
+        let source = "one\nsay hello world\n";
+        let layout = Rc::new(WysiwygLayout::build(source, &markdown::parse(source)));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        let row_start = layout.rows[1].source_start;
+        let hello = source.find("hello").unwrap();
+        // The composition collapses the caret to the selection start.
+        model.reset(layout.clone(), 0..0, (1, hello - row_start));
+        model.set_ime_selection(Some(hello..hello + "hello".len()));
+
+        let row = model.row_data(1).expect("composing row");
+        let prefix: String = row
+            .prefix_spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        let suffix: String = row
+            .suffix_spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(prefix, "say ");
+        assert_eq!(suffix, " world");
+        // The hidden text is not rendered anywhere: the preedit box replaces it.
+        let visible: String = row.spans.iter().map(|span| span.text.to_string()).collect();
+        assert_eq!(visible, "say  world");
+
+        // Ending the composition restores the normal row spans.
+        model.set_ime_selection(None);
+        let row = model.row_data(1).expect("restored row");
+        let suffix: String = row
+            .suffix_spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(suffix, "hello world");
+    }
+
+    #[test]
+    fn reset_clears_a_pending_ime_replacement() {
+        let source = "say hello world\n";
+        let layout = Rc::new(WysiwygLayout::build(source, &markdown::parse(source)));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.set_ime_selection(Some(4..9));
+        model.reset(layout.clone(), 0..0, (0, 4));
+        let row = model.row_data(0).expect("row");
+        let visible: String = row.spans.iter().map(|span| span.text.to_string()).collect();
+        assert_eq!(visible, "say hello world");
+    }
+
+    #[test]
+    fn ime_composition_hides_the_selected_cell_text() {
+        let source = "| a | b |\n| - | - |\n| say hello world | x |\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let row_start = layout.rows[2].source_start;
+        let hello = source.find("hello").unwrap();
+        let rich = build_row(
+            &layout,
+            2,
+            0,
+            &(0..0),
+            2,
+            hello - row_start,
+            Some(&(hello..hello + "hello".len())),
+            &mut ImageCache::default(),
+        );
+        let cells: Vec<_> = rich.table_cells.iter().collect();
+        let prefix: String = cells[0]
+            .prefix_spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        let suffix: String = cells[0]
+            .suffix_spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert!(!prefix.contains("hello"), "{prefix:?}");
+        assert!(!suffix.contains("hello"), "{suffix:?}");
+        assert!(suffix.contains("world"), "{suffix:?}");
     }
 }

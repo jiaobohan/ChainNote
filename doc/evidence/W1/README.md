@@ -585,3 +585,33 @@ release，隔离 `APPDATA`）显示 `  > indented quote`、`- > quote in list`�
 - 完整门禁 `cargo fmt --check`、`cargo clippy --all-targets --all-features -D warnings`、
   `cargo test --all-targets`、`cargo build --release` 通过。本轮未新增 GUI 截图；
   布局深度、`content_x` 和引用竖线位置均由核心测试覆盖。
+
+## 21. 2026-11-11 IME 组合输入替换选中文本
+
+复现与修复：
+
+- 选中一段文本后直接用中文输入法打拼音时，隐藏 `TextInput` 的预编辑只插入在
+  光标（选区活动端）处，活动布局仍绘制选区文字，因此拼音框出现在选中文本之后；
+  只有提交后才由提交文本替换选区。
+- 现在 `ui/app-window.slint` 把隐藏输入框的 `preedit-text` 变化通过
+  `hidden-preedit-changed` 上报。桥接层在预编辑从空变为非空且存在可编辑选区时：
+  1. 记录原始 `cursor/anchor` 与选区，把控制器光标折叠到选区起点；
+  2. 让行模型在组合期间从渲染 spans 中剔除该选区文字，`prefix-spans` 结束于
+     选区起点，`suffix-spans` 从选区终点开始，使预编辑框占据选区位置；
+  3. 预编辑结束（Esc 取消或平台先发空预编辑）时恢复原选区；
+  4. 提交时按原选区做一次替换（撤销恢复原选区），Windows 正常路径复用既有
+     非空选区提交分支；直接从非空预编辑提交的平台由待处理选区分支处理；
+  5. 点击/拖拽/双击会丢弃待处理选区，避免之后误恢复。
+- 表格活动单元格走同一套行内偏移逻辑，选中单元格文字后组合输入同样隐藏旧文字。
+
+自动化覆盖：
+
+- `ui_bridge::wysiwyg::tests::ime_composition_hides_the_text_it_replaces`
+  （普通行：preedit 前缀/后缀切分、隐藏 spans、结束组合后恢复）；
+- `ui_bridge::wysiwyg::tests::reset_clears_a_pending_ime_replacement`
+  （重建行模型清除待处理选区）；
+- `ui_bridge::wysiwyg::tests::ime_composition_hides_the_selected_cell_text`
+  （表格单元格活动格的预编辑前后缀）。
+- 完整门禁 `cargo fmt --check`、`cargo clippy --all-targets --all-features -D warnings`、
+  `cargo test --all-targets` 通过。真实微软拼音的“选中→拼音→候选→提交/取消”
+  手工复核仍待项目所有者执行；本轮未新增 GUI 截图。

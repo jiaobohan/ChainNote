@@ -1185,6 +1185,20 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
+    ui.on_hidden_preedit_changed({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |text| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if shared.tabs.borrow().is_closing() {
+                return;
+            }
+            wysiwyg::handle_hidden_preedit(&ui, &shared, text.as_str());
+        }
+    });
+
     ui.on_edited({
         let weak = ui.as_weak();
         let shared = shared.clone();
