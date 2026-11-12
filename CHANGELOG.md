@@ -9,6 +9,11 @@ acceptance are deferred (2026-11-06 scope change).
 
 ### Added
 
+- New **按原边距居中** setting (`editor.center_layout`, default off): when word
+  wrap is on, Source and Wysiwyg both center an 860 px writing column inside
+  the same 28 px side margins; with word wrap off both editors use the full
+  pane. The option is shared by both modes and persisted with the other editor
+  settings.
 - Wysiwyg local image blocks (P7 first stage): standalone `![alt](local.png)`
   paragraphs and image-only lines folded into an adjacent paragraph (for example
   a link line directly followed by `![alt](path)` without a blank line) now
@@ -148,6 +153,10 @@ acceptance are deferred (2026-11-06 scope change).
 
 ### Changed
 
+- Wysiwyg and Source now use a full-width writing pane with a fixed 28 px
+  side margin in both word-wrap modes; the body-text left edge is exactly
+  28 px from the pane, and neither editor switches to a centered 860 px
+  column.
 - Default editor typography is now Maple Mono Normal NL NF CN 16 px
   (previously Cascadia Mono 14 px). The Wysiwyg layout baseline stays at 14 px
   (`DESIGN_FONT_SIZE`), so changing the default setting does not rescale row,
@@ -164,11 +173,12 @@ acceptance are deferred (2026-11-06 scope change).
 - The application shell now follows an Obsidian-inspired layout: a persistent
   activity rail, quieter document tabs, a breadcrumb/action row, a contextual
   formatting bar hidden by default, an overflow menu for secondary commands and
-  recent files, and a centered ~860 px writing column for both Wysiwyg and
-  Source. The light/dark palettes were retuned (white canvas, low-contrast grey
-  chrome, violet accent); a `shadow` token drives the new neutral white raised
-  cards for active tabs, sidebar rows, rail buttons and format toggles, replacing
-  the earlier purple fills. The folder sidebar uses chevron/folder/file glyphs
+  recent files, and a writing pane with fixed 28 px side margins for both
+  Wysiwyg and Source. The light/dark palettes were retuned (white canvas,
+  low-contrast grey chrome, violet accent); a `shadow` token drives the new
+  neutral white raised cards for active tabs, sidebar rows, rail buttons and
+  format toggles, replacing the earlier purple fills. The folder sidebar uses
+  chevron/folder/file glyphs
   and white raised cards; non-interactive logo/footer pills, the duplicate folder
   new-file action and the sidebar quick-search row were removed, and header
   icons/titles now share the tree's icon columns. The rail find button toggles

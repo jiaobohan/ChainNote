@@ -307,6 +307,7 @@ export component AppWindow inherits Window {
     in-out property <string> settings-editor-font: "Maple Mono Normal NL NF CN";
     in-out property <string> settings-editor-size: "16";
     in-out property <bool> settings-word-wrap: true;
+    in-out property <bool> settings-center-layout: false;
     in-out property <bool> settings-session-restore: true;
     in-out property <bool> settings-recovery-enabled: true;
     in-out property <string> settings-error: "";
@@ -1720,8 +1721,8 @@ export component AppWindow inherits Window {
                 clip: true;
 
                 VerticalLayout {
-                    padding-left: 28px;
-                    padding-right: 28px;
+                    padding-left: Theme.metrics.editor-side-margin;
+                    padding-right: Theme.metrics.editor-side-margin;
                     padding-top: 18px;
                     padding-bottom: 10px;
                     spacing: 0;
@@ -1741,8 +1742,18 @@ export component AppWindow inherits Window {
 
                         editor := TextInput {
                             accessible-label: "Markdown 源码编辑区";
-                            x: Theme.word-wrap ? max(0px, (scroll.visible-width - self.width) / 2) : 0px;
-                            width: Theme.word-wrap ? max(1px, min(scroll.visible-width - 96px, 860px)) : max(scroll.visible-width, editor.preferred-width);
+                            // Both wrap modes start on the shared 28 px layout
+                            // padding. The optional centered layout caps the
+                            // column and centers it inside the same padded
+                            // viewport instead of switching modes.
+                            x: (Theme.center-layout && Theme.word-wrap)
+                                ? max(0px, (scroll.visible-width - self.width) / 2)
+                                : 0px;
+                            width: Theme.word-wrap
+                                ? max(1px, Theme.center-layout
+                                    ? min(scroll.visible-width, Theme.metrics.editor-centered-width)
+                                    : scroll.visible-width)
+                                : max(scroll.visible-width, editor.preferred-width);
                             // Native PageUp/PageDown use page-height; TextInput's
                             // default is 0, which makes those keys no-ops.
                             page-height: scroll.visible-height;
@@ -1847,13 +1858,24 @@ export component AppWindow inherits Window {
                 }
 
                 editor-view := ListView {
-                    // A centered, readable writing column (Obsidian's measure)
-                    // while the outer pane keeps the full-height background.
-                    // Block backgrounds start on the body text edge; the
-                    // writing column itself remains centered in the pane.
-                    x: (parent.width - self.width) / 2;
+                    // The writing pane keeps the same 28 px minimum side
+                    // margin whether or not word wrap is on. The optional
+                    // centered layout caps the column and centers it, using
+                    // the same width for Source and Wysiwyg. The core
+                    // layout's leading PADDING_X is part of the row geometry,
+                    // so the viewport starts that much further left and
+                    // widens by the same amount; only the empty leading
+                    // padding moves out, leaving the body-text edge exactly
+                    // on the margin (or centered).
+                    private property <length> writing-width:
+                        (Theme.center-layout && Theme.word-wrap)
+                            ? max(1px, min(parent.width - 2 * Theme.metrics.editor-side-margin, Theme.metrics.editor-centered-width))
+                            : max(1px, parent.width - 2 * Theme.metrics.editor-side-margin);
+                    private property <length> writing-margin:
+                        (parent.width - self.writing-width) / 2;
+                    x: self.writing-margin - root.editor-block-left;
                     y: 0;
-                    width: max(1px, min(parent.width - 48px, 860px));
+                    width: self.writing-width + root.editor-block-left;
                     height: parent.height;
                     content-width: max(self.visible-width, root.wysiwyg-content-width);
                     vertical-scrollbar-policy: ScrollBarPolicy.always-off;
@@ -3376,6 +3398,14 @@ export component AppWindow inherits Window {
                     Rectangle {
                         height: Theme.border.width;
                         background: Theme.color.border;
+                    }
+
+                    AppButton {
+                        text: root.settings-center-layout ? "按原边距居中：开启" : "按原边距居中：关闭";
+                        horizontal-stretch: 1;
+                        checkable: true;
+                        checked <=> root.settings-center-layout;
+                        tooltip: "Source 与 Wysiwyg 相同；自动换行开启时居中 860 px，关闭后铺满编辑区";
                     }
 
                     AppButton {

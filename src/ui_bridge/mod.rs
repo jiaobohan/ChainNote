@@ -1547,6 +1547,7 @@ fn apply_settings_to_ui(ui: &AppWindow, settings: &Settings) {
     theme.set_configured_font_family(settings.editor.font_family.as_str().into());
     theme.set_configured_font_size(settings.editor.font_size);
     theme.set_word_wrap(settings.editor.word_wrap);
+    theme.set_center_layout(settings.editor.center_layout);
 }
 
 pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
@@ -1558,6 +1559,7 @@ pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
     ui.set_settings_editor_font(settings.editor.font_family.as_str().into());
     ui.set_settings_editor_size(format_font_size(settings.editor.font_size).into());
     ui.set_settings_word_wrap(settings.editor.word_wrap);
+    ui.set_settings_center_layout(settings.editor.center_layout);
     ui.set_settings_session_restore(settings.session.restore);
     ui.set_settings_recovery_enabled(settings.recovery.enabled);
     ui.set_settings_error("".into());
@@ -1571,6 +1573,7 @@ fn reset_settings_dialog(ui: &AppWindow) {
     ui.set_settings_editor_font(defaults.editor.font_family.as_str().into());
     ui.set_settings_editor_size(format_font_size(defaults.editor.font_size).into());
     ui.set_settings_word_wrap(defaults.editor.word_wrap);
+    ui.set_settings_center_layout(defaults.editor.center_layout);
     ui.set_settings_session_restore(defaults.session.restore);
     ui.set_settings_recovery_enabled(defaults.recovery.enabled);
     ui.set_settings_error("".into());
@@ -1614,6 +1617,7 @@ fn apply_settings_from_ui(ui: &AppWindow, shared: &Shared) {
             font_family: ui.get_settings_editor_font().to_string(),
             font_size,
             word_wrap: ui.get_settings_word_wrap(),
+            center_layout: ui.get_settings_center_layout(),
         },
         session: chainnote::app::settings::SessionSettings {
             restore: ui.get_settings_session_restore(),

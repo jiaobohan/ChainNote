@@ -88,6 +88,9 @@ pub struct EditorSettings {
     pub font_family: String,
     pub font_size: f32,
     pub word_wrap: bool,
+    /// Center the writing column at a readable width instead of stretching it
+    /// across the pane. Shared by Source and Wysiwyg.
+    pub center_layout: bool,
 }
 
 impl Default for EditorSettings {
@@ -96,6 +99,7 @@ impl Default for EditorSettings {
             font_family: DEFAULT_FONT_FAMILY.to_owned(),
             font_size: DEFAULT_FONT_SIZE,
             word_wrap: true,
+            center_layout: false,
         }
     }
 }
@@ -220,6 +224,7 @@ impl Settings {
                     font_family,
                     font_size,
                     word_wrap: self.editor.word_wrap,
+                    center_layout: self.editor.center_layout,
                 },
                 session: self.session,
                 recovery: RecoverySettings {
@@ -331,6 +336,7 @@ impl From<&Settings> for SettingsDto {
                 font_family: settings.editor.font_family.clone(),
                 font_size: settings.editor.font_size,
                 word_wrap: settings.editor.word_wrap,
+                center_layout: settings.editor.center_layout,
             },
             session: SessionDto {
                 restore: settings.session.restore,
@@ -363,6 +369,7 @@ impl SettingsDto {
                 font_family: self.editor.font_family,
                 font_size: self.editor.font_size,
                 word_wrap: self.editor.word_wrap,
+                center_layout: self.editor.center_layout,
             },
             session: SessionSettings {
                 restore: self.session.restore,
@@ -387,6 +394,7 @@ struct EditorDto {
     font_family: String,
     font_size: f32,
     word_wrap: bool,
+    center_layout: bool,
 }
 
 impl Default for EditorDto {
@@ -396,6 +404,7 @@ impl Default for EditorDto {
             font_family: editor.font_family,
             font_size: editor.font_size,
             word_wrap: editor.word_wrap,
+            center_layout: editor.center_layout,
         }
     }
 }
@@ -492,6 +501,7 @@ mod tests {
         assert_eq!(settings.editor.font_family, DEFAULT_FONT_FAMILY);
         assert_eq!(settings.editor.font_size, DEFAULT_FONT_SIZE);
         assert!(settings.editor.word_wrap);
+        assert!(!settings.editor.center_layout);
         assert!(settings.session.restore);
         assert!(settings.recovery.enabled);
         assert_eq!(settings.recovery.interval_ms(), 5_000);
@@ -506,6 +516,7 @@ mod tests {
                 font_family: "   ".to_owned(),
                 font_size: 200.0,
                 word_wrap: false,
+                center_layout: true,
             },
             session: SessionSettings { restore: false },
             recovery: RecoverySettings {
@@ -519,6 +530,7 @@ mod tests {
         assert_eq!(settings.editor.font_family, DEFAULT_FONT_FAMILY);
         assert_eq!(settings.editor.font_size, DEFAULT_FONT_SIZE);
         assert!(!settings.editor.word_wrap);
+        assert!(settings.editor.center_layout);
         assert!(!settings.session.restore);
         assert!(!settings.recovery.enabled);
         assert_eq!(
@@ -551,6 +563,7 @@ mod tests {
                 font_family: "Consolas".to_owned(),
                 font_size: 18.0,
                 word_wrap: false,
+                center_layout: true,
             },
             session: SessionSettings { restore: false },
             recovery: RecoverySettings {

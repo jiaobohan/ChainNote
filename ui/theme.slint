@@ -113,6 +113,10 @@ export struct ThemeMetrics {
     rail-width: length,
     icon-button-size: length,
     breadcrumb-height: length,
+    // Fixed horizontal inset for the Source and Wysiwyg editor panes.
+    editor-side-margin: length,
+    // Maximum text-column width when the optional centered layout is on.
+    editor-centered-width: length,
     dialog-width-sm: length,
     dialog-width-md: length,
     dialog-width-lg: length,
@@ -243,6 +247,9 @@ export global Theme {
     in-out property <string> configured-font-family: "Maple Mono Normal NL NF CN";
     in-out property <length> configured-font-size: 16px;
     in-out property <bool> word-wrap: true;
+    // Center the editor text column at `editor-centered-width` (Source and
+    // Wysiwyg share the same setting).
+    in-out property <bool> center-layout: false;
 
     out property <ThemeSpace> space: {
         xxs: 2px,
@@ -296,6 +303,8 @@ export global Theme {
         rail-width: 44px,
         icon-button-size: 30px,
         breadcrumb-height: 38px,
+        editor-side-margin: 28px,
+        editor-centered-width: 860px,
         dialog-width-sm: 480px,
         dialog-width-md: 520px,
         dialog-width-lg: 660px,

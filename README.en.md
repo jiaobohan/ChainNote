@@ -64,8 +64,8 @@ Current implementation status:
   Packaging, CI and three-platform release acceptance are deferred per the
   2026-11-06 scope change.
 - **Obsidian-style UI refresh (2026-11-08)**: persistent activity rail, quieter
-  tabs, breadcrumb/action row, contextual formatting bar, overflow menu, centered
-  writing column and retuned light/dark palettes; the sidebar uses folder/file
+  tabs, breadcrumb/action row, contextual formatting bar, overflow menu, a
+  writing surface and retuned light/dark palettes; the sidebar uses folder/file
   glyphs and white raised selection cards, while active tabs, rail buttons and
   format toggles use the same neutral raised treatment. The rail find button
   toggles the find bar open/closed, the find/replace panel only occupies the
@@ -142,7 +142,9 @@ full document paths:
 
 Open settings from the toolbar or `Primary+,`. Available: light/dark/system theme,
 editor font family and size (10–32, default Maple Mono Normal NL NF CN 16),
-word wrap for Source and Wysiwyg, session restore and
+word wrap for Source and Wysiwyg, a shared “center with original margins” option
+(off by default; when word wrap is on it centers an 860 px column inside the
+28 px margins), session restore and
 crash-recovery toggles; `recent.max` (1–50) is config-file only. Invalid values and
 corrupt/unsupported files fall back to defaults with a warning. Wysiwyg wraps at the
 editor viewport width; wrap points use measured glyph-class advances (ASCII/space/

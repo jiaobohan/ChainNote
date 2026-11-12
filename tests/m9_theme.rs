@@ -94,6 +94,8 @@ fn runtime_theme_and_font_hooks_exist() {
         "in-out property <string> configured-font-family",
         "in-out property <length> configured-font-size",
         "in-out property <bool> word-wrap",
+        "in-out property <bool> center-layout",
+        "editor-centered-width",
         "editor-family: configured-font-family",
         "editor-size: configured-font-size",
     ] {

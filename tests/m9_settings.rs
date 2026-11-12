@@ -25,6 +25,7 @@ fn save_and_load_roundtrip() {
             font_family: "Consolas".to_owned(),
             font_size: 18.0,
             word_wrap: false,
+            center_layout: true,
         },
         session: SessionSettings { restore: false },
         recovery: RecoverySettings {
@@ -38,6 +39,7 @@ fn save_and_load_roundtrip() {
     assert!(text.contains("\"version\": 1"));
     assert!(text.contains("\"theme\": \"dark\""));
     assert!(text.contains("\"font_size\": 18.0"));
+    assert!(text.contains("\"center_layout\": true"));
     assert!(!text.to_lowercase().contains("document text"));
 
     let loaded = settings::load_from(&path).unwrap().unwrap();
