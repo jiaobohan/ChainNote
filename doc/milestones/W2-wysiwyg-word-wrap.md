@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 待验收（实现、Windows 自动化/截图、2026-11-07 字体度量修复、英文行 CJK 行抖动修复、非等宽警告与预览面板移除完成；真实微软拼音续行复核待项目所有者；三平台随 M9 发布收尾） |
+| 状态 | 待验收（实现、Windows 自动化/截图、2026-11-07 字体度量修复、英文行 CJK 行抖动修复、非等宽警告与预览面板移除完成；2026-11-13 局部 CJK 避头尾自动化通过，UAX #14 暂缓；真实微软拼音续行复核待项目所有者；三平台随 M9 发布收尾） |
 | 阶段 | v1.0（M9 发布收尾前置） |
 | 依赖 | W1、M9 设置/字体/宽度 |
 | 验收方式 | headless 测试 + Windows GUI 冒烟 + 性能记录 |
@@ -24,6 +24,7 @@ Wysiwyg 编辑区按编辑区宽度自动软换行，光标/选区/IME/大纲与
 
 - `editor.word_wrap` 默认开启时，Wysiwyg 按视口宽度换行，无横向滚动；
 - 段落、标题、列表、任务、引用、代码、原始 HTML 占位换行；
+- CJK 避头尾：闭标点不开始可视行、开标点不结束可视行；
 - 光标/选区/点击/拖选/双击选词/链接悬停按可视行命中；
 - 上/下方向键跨可视行移动，Home/End 保持逻辑行语义；
 - IME 预编辑框、候选窗锚点、隐藏输入桥在换行行上正确；
@@ -58,6 +59,7 @@ Wysiwyg 编辑区按编辑区宽度自动软换行，光标/选区/IME/大纲与
 | W2-AC9 | 800×600 与 150%/200% 缩放截图；长行、CJK、emoji、代码、列表续行可读 | 截图 |
 | W2-AC10 | README/CHANGELOG/M9 限制与设置说明已更新，证据归档 | 文档审查 |
 | W2-AC11 | 视口顶部源偏移/行内像素锚点映射正确，rewrap 后可恢复；连续 resize 不出现过期锚点覆盖 | 单元 + 手工 |
+| W2-AC12 | CJK 避头尾：闭标点不得开始可视行，开标点不得结束可视行；ASCII/Markdown 换行无回归 | 单元 + 手工 |
 
 > **2026-11-09 左缘稳定性补充**：活动行显示块级前缀（标题 `#…`、列表
 > `- `/`1. `、引用 `> ` 链）时，标题/列表/引用的第 0 条可视行从纯文本列
@@ -303,10 +305,38 @@ Windows GUI 复核（隔离 `APPDATA`）：`shift-key-box-before.png`（Shift �
 patch femtovg、换 CJK 等宽字体）见 `doc/evidence/W2/README.md` 7.5，归入
 roadmap P5/渲染器后续，未排期。W2 仍待真实微软拼音复核。
 
+## 4.10 2026-11-13 CJK 避头尾（局部规则，UAX #14 暂缓）
+
+项目所有者反馈：开启自动换行后，中文闭标点可能出现在新可视行的第一个位置；
+英文 `.` `,` 因单词边界通常仍粘在前一个单词上。根因是 `wrap_ranges` 把所有
+宽字符都当作断点候选，未区分开/闭标点；ASCII 标点窄且靠空白断点粘附。
+
+修复（`core::wysiwyg.rs`，Source/Wysiwyg 共用 `apply_wrap`）：
+
+- 行首禁则：`。，、；：？！）》」』】”’…—` 等不得开始可视行；
+- 行尾禁则：`（《「『【“‘` 等不得结束可视行；
+- 断点候选先于溢出判断记录，允许在闭标点后断行；
+- 闭标点本身放不下且没有更早候选时采用标点悬挂，避免下一行以标点开头；
+- 代码块仍按字素强制换行；ASCII 标点与 Markdown 标记内部不新增断点，
+  仅允许在闭标点之后断行。
+
+自动化：
+
+- `core::wysiwyg::tests::soft_wrap_keeps_cjk_closing_punctuation_off_line_start`；
+- `core::wysiwyg::tests::soft_wrap_keeps_cjk_opening_punctuation_off_line_end`；
+- `core::wysiwyg::tests::soft_wrap_keeps_ascii_words_and_hangs_an_unplaceable_closing_mark`；
+- `core::wysiwyg::tests::source_soft_wrap_applies_the_same_cjk_prohibitions`；
+- `scripts/check.ps1` 通过；release `rewrap_1mb` p95 19.0 ms（目标 < 50 ms）。
+
+未采用完整 UAX #14：它会在 URL、`C++` 等 ASCII 符号或 Markdown 标记附近新增
+断点，改变 W2 既有换行与标记稳定性；迁移条件和回归范围记录在 ADR-0007 第 3 节。
+Windows GUI 手工复核待项目所有者；W2 仍保持“待验收”。
+
 ## 5. 完成定义
 
 - [x] W2-AC1、W2-AC3–W2-AC11 通过（Windows；三平台随 M9 发布收尾）；
 - [ ] W2-AC2 的真实微软拼音续行复核通过（当前仅预编辑探针）；
+- [ ] W2-AC12 的 Windows GUI 手工复核通过（自动化已通过；UAX #14 暂缓）；
 - [x] `scripts/check.ps1` 通过；
 - [x] 性能/内存数据记录到 `doc/evidence/W2/`；
 - [x] roadmap/M9/README/CHANGELOG 状态更新；

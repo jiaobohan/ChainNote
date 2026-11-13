@@ -153,7 +153,10 @@ word wrap for Source and Wysiwyg, a shared “center with original margins” op
 crash-recovery toggles; `recent.max` (1–50) is config-file only. Invalid values and
 corrupt/unsupported files fall back to defaults with a warning. Wysiwyg wraps at the
 editor viewport width; wrap points use measured glyph-class advances (ASCII/space/
-CJK/emoji/ZWJ/flag/VS16). A proportional editor font shows a dismissible warning;
+CJK/emoji/ZWJ/flag/VS16). CJK closing punctuation never starts a wrapped line and
+opening punctuation never ends one (local 避头尾; full UAX #14 is deferred because
+it would add breaks in URLs, ASCII symbols and Markdown markers). A proportional
+editor font shows a dismissible warning;
 Source mode remains usable, while arbitrary ZWJ variants, non-monospace fonts and
 bold/italic runs remain approximate in Wysiwyg. CJK text without an italic face
 uses a muted tint rather than a true oblique; true CJK oblique is tracked as

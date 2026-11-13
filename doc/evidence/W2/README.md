@@ -1,6 +1,6 @@
 # W2 证据（Wysiwyg 软换行）
 
-> 日期：2026-11-06（2026-11-07 增补字体度量修复；2026-11-13 记录 CJK hinting 可见字高差异）
+> 日期：2026-11-06（2026-11-07 增补字体度量修复；2026-11-13 记录 CJK hinting 可见字高差异与 CJK 避头尾）
 > 平台：Windows 11 专业版 10.0.26100 x64
 > 机器：AMD Ryzen 5 7500F（6C/12T），32 GB RAM
 > 工具链：rustc/cargo 1.99.1
@@ -11,7 +11,7 @@
 | 项目 | 结果 |
 | --- | --- |
 | 换行模型 | 每个源行保存 `visual_lines`；Slint `ListView` 按可视行实例化，源行通过 `visual_start` 映射 |
-| 换行规则 | 单词边界（空白后、CJK/宽字符前）；超宽单词按字素断开；代码块按字素换行 |
+| 换行规则 | 单词边界（空白后、CJK/宽字符前）；CJK 行首/行尾禁则与闭标点悬挂；超宽单词按字素断开；代码块按字素换行 |
 | 标记稳定性 | 换行按含 Markdown 标记的原始列宽计算，光标显隐标记不改变换行点 |
 | 光标/选区 | 按可视行命中、选择、拖选（按 y 映射到指针下的可视行）、双击选词；上下方向键跨可视行，Home/End 保持逻辑行 |
 | IME | 隐藏输入按可视行文本与行内偏移同步；预编辑框画在光标所在可视行 |
@@ -34,6 +34,7 @@
 | W2-AC9 | 通过（Windows） | `scale-150.png`、`scale-200.png`、`wrap-on-800.png`：800×600 与 150%/200% 下换行可读 |
 | W2-AC10 | 通过 | README/README.en/CHANGELOG/M9/roadmap 与 ADR-0007 已更新 |
 | W2-AC11 | 通过 | `content_y_anchor_maps_to_visual_lines_and_survives_rewrap`；`scroll-anchor-before/after-outline.png`；代际 generation 取消过期恢复 |
+| W2-AC12 | 自动化通过；Windows GUI 待复核 | `soft_wrap_keeps_cjk_closing_punctuation_off_line_start`、`soft_wrap_keeps_cjk_opening_punctuation_off_line_end`、`soft_wrap_keeps_ascii_words_and_hangs_an_unplaceable_closing_mark`、`source_soft_wrap_applies_the_same_cjk_prohibitions`；完整 UAX #14 暂缓，见第 16 节 |
 
 ## 3. 自动化命令
 
@@ -54,7 +55,7 @@ cargo test --release --test m9_performance twenty_thousand_lines_release -- --ig
 
 - `core::wysiwyg`：软换行覆盖/单词边界/CJK/代码、光标与命中往返、跨可视行上下移动、
   逐行选区、拖选 y 映射、标记显隐稳定性、rewrap 可逆、可视索引映射、
-  内容 y → 可视行 → rewrap 锚点往返；
+  内容 y → 可视行 → rewrap 锚点往返、CJK 行首/行尾禁则与闭标点悬挂；
 - `ui_bridge::wysiwyg`：可视行模型按需构建、续行无 bullet、续行 IME 前缀/后缀；
 - `tests/m9_reliability.rs`：任意 Unicode + 宽度下可视行范围/光标位置合法。
 
@@ -457,6 +458,9 @@ ShiftR `U+0015`、CapsLock `U+0014`，F1–F24 等为 `U+F700..=U+F748`。
   一行以内的像素级偏差，但不会跳回顶部。
 - 为保持光标显隐标记时不重排，换行按含标记的原始列宽计算；含隐藏标记的可视行
   可能在行尾少用标记占用的列宽（表现为留白），行内不会出现空洞。
+- 软换行使用局部 CJK 避头尾表，不是完整 UAX #14；泰文/高棉文等复杂上下文
+  断行未覆盖。完整 UAX #14 会新增 URL、ASCII 符号或 Markdown 标记断点，暂缓；
+  迁移条件见 ADR-0007 第 3 节和第 16 节。
 - 表格/图片/分隔线占位保持单行；代码块按字素换行。
 - 非等宽字体显示警告但 WYSIWYG 仍按单一 cell 近似，不保证比例字体的光标/选区；
   Source 模式不受影响。
@@ -615,3 +619,55 @@ ShiftR `U+0015`、CapsLock `U+0014`，F1–F24 等为 `U+F700..=U+F748`。
 4. 在表格行/标题行/图片行与正文行之间上下移动光标，确认锚点跟随。
 
 > W2 仍保持“待验收”；本修复不改变文档、选区、撤销或保存语义。
+
+## 16. 2026-11-13 CJK 避头尾（局部规则；UAX #14 暂缓）
+
+项目所有者反馈：开启自动换行后，中文闭标点可能出现在新可视行的第一个位置；
+英文 `.` `,` 通常不会。复核确认不是 IME 或 Slint 换行：换行点由
+`core::wysiwyg::wrap_ranges` 计算，旧规则只认“空白后”和“宽字符前”，没有区分
+CJK 开/闭标点。
+
+旧行为示例（6 列宽）：
+
+```text
+测试。后续
+→ 测试 / 。后续
+```
+
+修复（Source/Wysiwyg 共用 `apply_wrap`）：
+
+- 行首禁则：`。，、；：？！）》」』】”’…—` 等不得开始可视行；
+- 行尾禁则：`（《「『【“‘` 等不得结束可视行；
+- 断点候选在溢出判断前记录，允许在闭标点后断行；
+- 闭标点本身放不下且没有更早候选时采用标点悬挂，留在当前行；
+- 空白不作为断点候选（空白自身溢出的极端情况仍沿用兜底）；ASCII 标点与
+  Markdown 标记内部不新增断点，仅允许在闭标点之后断行。
+
+修复后示例（6 列宽）：
+
+```text
+测试。后续
+→ 测试。 / 后续
+
+中文（引用内容）后续
+→ 中文 / （引用 / 内容） / 后续
+```
+
+自动化：
+
+- `core::wysiwyg::tests::soft_wrap_keeps_cjk_closing_punctuation_off_line_start`；
+- `core::wysiwyg::tests::soft_wrap_keeps_cjk_opening_punctuation_off_line_end`；
+- `core::wysiwyg::tests::soft_wrap_keeps_ascii_words_and_hangs_an_unplaceable_closing_mark`；
+- `core::wysiwyg::tests::source_soft_wrap_applies_the_same_cjk_prohibitions`；
+- `scripts/check.ps1` 通过（fmt/clippy/test/release 均通过）；
+- release `rewrap_1mb`：median 17.6 ms，p95 19.0 ms，目标 < 50 ms；
+- 证据：[`cjk-kinsoku.txt`](cjk-kinsoku.txt)。
+
+未采用完整 UAX #14（`unicode-linebreak`）：它会在 URL、`C++` 等 ASCII 符号或
+Markdown 标记附近新增断点，改变 W2 既有换行、标记显隐稳定性和行内代码布局；
+本轮问题只需 CJK 避头尾，故使用局部表。后续若需要泰文/高棉文等完整断行，
+再以独立变更引入 UAX #14，并补 URL、行内代码、Markdown 标记回归和 1 MB
+性能记录；决策与迁移条件见 ADR-0007 第 3 节、第 5 节。
+
+> 本轮未新增 Windows GUI 截图；W2-AC12 的 GUI 手工复核待项目所有者，W2 仍保持
+> “待验收”（真实微软拼音续行复核也仍未完成）。

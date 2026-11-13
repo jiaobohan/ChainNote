@@ -222,6 +222,15 @@ acceptance are deferred (2026-11-06 scope change).
 
 ### Fixed
 
+- Wysiwyg soft wrap now applies local CJK 避头尾: closing punctuation
+  (`。，、；：？！）》」』】”’…—`) never starts a visual line, opening
+  punctuation (`（《「『【“‘`) never ends one, and a closing mark that cannot
+  fit is hung on the previous line instead of starting the next. Break
+  candidates are recorded before the overflow check so a closing mark can be
+  followed by the break, while ASCII punctuation and Markdown marker wrapping
+  keep the existing word-boundary behavior. Full UAX #14 is recorded as a
+  deferred option in ADR-0007; see `doc/evidence/W2/README.md` section 16.
+
 - “以纯文本复制” now produces rendered table cell text instead of the raw
   Markdown table source: rows become tab-separated cell text, the delimiter row
   is omitted, inline markers are stripped, and selecting a whole table via
@@ -502,7 +511,9 @@ acceptance are deferred (2026-11-06 scope change).
   for UTF-8 text.
 - Soft wrap boundaries use measured glyph-class advances (ASCII/space/CJK/
   emoji/ZWJ/flag/VS16); arbitrary ZWJ variants, non-monospace fonts and
-  bold/italic runs still use representative widths.
+  bold/italic runs still use representative widths. CJK punctuation now uses a
+  local 避头尾 table rather than full UAX #14; full UAX #14 would add breaks in
+  URLs/ASCII symbols/Markdown markers and is deferred (see ADR-0007 section 3).
 - Font-family alignment is calibrated for monospace fonts. A proportional font
   shows a dismissible warning and remains approximate in Wysiwyg; Source mode is
   still usable. Full proportional-font layout is tracked as roadmap P5 (unscheduled).

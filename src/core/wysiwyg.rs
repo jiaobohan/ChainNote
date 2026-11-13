@@ -6476,6 +6476,12 @@ fn marker_span(range: Range<usize>) -> StyleSpan {
 /// included. Wrapping therefore stays stable when the caret reveals markers on
 /// the active line; the only visible cost is trailing space on lines that
 /// contain hidden markers.
+///
+/// Word wrapping is intentionally a small, local rule set rather than the full
+/// UAX #14 algorithm: keeping Markdown markers and ASCII punctuation on the
+/// existing word boundaries avoids changing URL, inline-code and marker
+/// wrapping. CJK closing punctuation is still forbidden at the start of a
+/// visual line (行首禁则), and CJK opening punctuation at the end (行尾禁则).
 fn wrap_ranges(
     text: &str,
     columns: f32,
@@ -6499,40 +6505,110 @@ fn wrap_ranges(
     let mut line_columns = 0.0f32;
     // (byte position, columns from line start to that position)
     let mut last_break: Option<(usize, f32)> = None;
+    let mut previous: Option<&str> = None;
 
     for (start, grapheme) in text.grapheme_indices(true) {
         let width = grapheme_columns(grapheme, metrics);
-        if start > line_start && line_columns + width > max_columns + 0.01 {
-            let (break_at, break_columns) =
-                match last_break.filter(|(position, _)| *position > line_start) {
-                    Some((position, columns)) if break_words => (position, columns),
-                    _ => (start, line_columns),
-                };
-            ranges.push(line_start..break_at);
-            line_start = break_at;
-            line_columns = (line_columns - break_columns).max(0.0);
-            last_break = None;
+
+        // Record the boundary before this grapheme before the overflow check.
+        // A candidate exactly at `start` would otherwise be one grapheme late
+        // and the line would fall back to an earlier break.
+        let boundary_here = (break_words && start > line_start)
+            .then(|| previous.filter(|previous| can_break_between(previous, grapheme, width)))
+            .flatten()
+            .map(|_| (start, line_columns));
+        if boundary_here.is_some() {
+            last_break = boundary_here;
         }
 
-        if break_words && start > line_start {
-            let wide = width > 1.0 + 0.001;
-            let previous_is_space = text[line_start..start]
+        if start > line_start && line_columns + width > max_columns + 0.01 {
+            let candidate = last_break.filter(|(position, _)| *position > line_start);
+            if let Some((break_at, break_columns)) = candidate {
+                ranges.push(line_start..break_at);
+                line_start = break_at;
+                line_columns = (line_columns - break_columns).max(0.0);
+                last_break = boundary_here
+                    .filter(|(position, _)| *position > line_start)
+                    .map(|(position, _)| (position, line_columns));
+            } else if grapheme
                 .chars()
-                .next_back()
-                .is_some_and(char::is_whitespace);
-            if wide || previous_is_space {
-                last_break = Some((start, line_columns));
+                .next()
+                .is_some_and(is_cjk_line_start_forbidden)
+                || (grapheme.chars().all(char::is_whitespace) && line_columns > max_columns + 0.01)
+            {
+                // Hanging punctuation: when a closing mark itself does not
+                // fit and there is no earlier break, keep it on the overfull
+                // line instead of starting the next line with it. Whitespace
+                // after a hanging mark stays as trailing space so the next
+                // line still starts with real text.
+                last_break = None;
+            } else {
+                ranges.push(line_start..start);
+                line_start = start;
+                line_columns = 0.0;
+                last_break = None;
             }
         }
 
         line_columns += width;
-        if break_words && grapheme.chars().all(char::is_whitespace) {
-            last_break = Some((start + grapheme.len(), line_columns));
-        }
+        previous = Some(grapheme);
     }
 
     ranges.push(line_start..text.len());
     ranges
+}
+
+/// CJK punctuation that must not start a visual line (行首禁则).
+///
+/// ASCII punctuation is deliberately absent: English wrapping already keeps it
+/// attached to the preceding word through the whitespace break rule, and a
+/// generic ASCII rule would change URL and identifier wrapping.
+const CJK_LINE_START_FORBIDDEN: &str = "。，、；：？！．）〕］｝〉》」』】”’…—";
+
+/// CJK punctuation that must not end a visual line (行尾禁则).
+const CJK_LINE_END_FORBIDDEN: &str = "（〔［｛〈《「『【“‘";
+
+fn is_cjk_line_start_forbidden(character: char) -> bool {
+    CJK_LINE_START_FORBIDDEN.contains(character)
+}
+
+fn is_cjk_line_end_forbidden(character: char) -> bool {
+    CJK_LINE_END_FORBIDDEN.contains(character)
+}
+
+/// Whether a visual line may break between two grapheme clusters.
+///
+/// This keeps the pre-existing word-boundary rules and adds CJK 避头尾:
+/// - break after whitespace or before a wide glyph;
+/// - break after a closing mark, but never before one;
+/// - never break after an opening mark.
+///
+/// Whitespace is never offered as a break candidate, so a candidate cannot
+/// start the next line with whitespace; the no-candidate fallback can still
+/// split before whitespace at extreme widths. `wrap_ranges` may append
+/// trailing whitespace after a hanging closing mark so the following line
+/// starts with real text.
+fn can_break_between(previous: &str, current: &str, current_width: f32) -> bool {
+    let previous_is_space = previous.chars().all(char::is_whitespace);
+    let current_is_space = current.chars().all(char::is_whitespace);
+    let current_is_wide = current_width > 1.0 + 0.001;
+    let current_is_closing = current
+        .chars()
+        .next()
+        .is_some_and(is_cjk_line_start_forbidden);
+    let previous_is_closing = previous
+        .chars()
+        .next()
+        .is_some_and(is_cjk_line_start_forbidden);
+    let previous_is_opening = previous
+        .chars()
+        .next()
+        .is_some_and(is_cjk_line_end_forbidden);
+
+    !current_is_space
+        && !current_is_closing
+        && !previous_is_opening
+        && (previous_is_space || current_is_wide || previous_is_closing)
 }
 
 /// Columns occupied by one grapheme cluster.
@@ -8533,6 +8609,13 @@ Sub
         PADDING_X * 2.0 + columns * 14.0 * FontMetrics::default().cell
     }
 
+    fn visual_texts(row: &Row) -> Vec<&str> {
+        row.visual_lines
+            .iter()
+            .map(|line| &row.text[line.start..line.end])
+            .collect()
+    }
+
     #[test]
     fn soft_wrap_covers_every_byte_without_empty_lines() {
         let source = "one two three four five six seven eight nine";
@@ -8583,6 +8666,71 @@ Sub
             assert!(source.is_char_boundary(line.start));
             assert!(source.is_char_boundary(line.end));
         }
+    }
+
+    #[test]
+    fn soft_wrap_keeps_cjk_closing_punctuation_off_line_start() {
+        let source = "测试。后续内容继续延伸";
+        let layout = wrapped(source, width_for_columns(6.0));
+        let row = &layout.rows[0];
+        assert_eq!(
+            visual_texts(row),
+            vec!["测试。", "后续内", "容继续", "延伸"]
+        );
+        for text in visual_texts(row).into_iter().skip(1) {
+            assert!(
+                !text.chars().next().is_some_and(is_cjk_line_start_forbidden),
+                "visual line starts with closing punctuation: {text:?}"
+            );
+        }
+
+        let source = "中。」后续";
+        let layout = wrapped(source, width_for_columns(4.0));
+        let row = &layout.rows[0];
+        assert_eq!(visual_texts(row), vec!["中。」", "后续"]);
+    }
+
+    #[test]
+    fn soft_wrap_keeps_cjk_opening_punctuation_off_line_end() {
+        let source = "中文（引用内容）后续";
+        let layout = wrapped(source, width_for_columns(6.0));
+        let row = &layout.rows[0];
+        assert_eq!(visual_texts(row), vec!["中文", "（引用", "内容）", "后续"]);
+        for text in visual_texts(row) {
+            assert!(
+                !text
+                    .chars()
+                    .next_back()
+                    .is_some_and(is_cjk_line_end_forbidden),
+                "visual line ends with opening punctuation: {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn soft_wrap_keeps_ascii_words_and_hangs_an_unplaceable_closing_mark() {
+        let source = "alpha beta.";
+        let layout = wrapped(source, width_for_columns(6.0));
+        let row = &layout.rows[0];
+        assert_eq!(visual_texts(row), vec!["alpha ", "beta."]);
+
+        let source = "test 。next";
+        let layout = wrapped(source, width_for_columns(6.0));
+        let row = &layout.rows[0];
+        assert_eq!(visual_texts(row), vec!["test 。", "next"]);
+
+        let source = "test 。 next";
+        let layout = wrapped(source, width_for_columns(6.0));
+        let row = &layout.rows[0];
+        assert_eq!(visual_texts(row), vec!["test 。 ", "next"]);
+    }
+
+    #[test]
+    fn source_soft_wrap_applies_the_same_cjk_prohibitions() {
+        let source = "测试。后续";
+        let layout = source_layout(source, Some(width_for_columns(6.0)));
+        let row = &layout.rows[0];
+        assert_eq!(visual_texts(row), vec!["测试。", "后续"]);
     }
 
     #[test]

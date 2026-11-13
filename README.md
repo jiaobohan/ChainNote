@@ -55,8 +55,9 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   `doc/evidence/M10/`，手工脚本见 `doc/milestones/M10-folder-sidebar.md`。
 - **M6 源码语法高亮**：已取消，保留 G5 验证记录。
 - **W2 Wysiwyg 软换行（实现完成，待真实 IME 复核）**：按编辑区宽度软换行，
-  光标/选区/IME/大纲仍按源字节定位；关闭自动换行恢复单行横向滚动；证据见
-  `doc/evidence/W2/`。
+  光标/选区/IME/大纲仍按源字节定位；关闭自动换行恢复单行横向滚动；2026-11-13
+  增加局部 CJK 避头尾（闭标点不开始可视行、开标点不结束可视行；完整 UAX #14
+  暂缓，见 ADR-0007）；证据见 `doc/evidence/W2/`。
 - **S1 Source 模式虚拟化（实现完成，待验收）**：Source 改用 Wysiwyg 的
   `ListView` + lazy 行模型 + 隐藏 IME 输入；移除 500 行窗口提示；全文选择/复制、
   跨行拖选、软换行、查找/撤销/模式切换通过 Windows GUI 冒烟；真实微软拼音待复核。
@@ -219,6 +220,8 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 CJK 回退字体在部分字号（尤其默认 16 px）会受渲染器 hinting/整像素取整影响，同样式的
 不同汉字可见墨迹高度可能相差 1–3 px（例如 `没` 比 `有` 矮、`做` 偏上），但布局 advance
 与行盒一致，不影响光标/选区；暂未修复，见 `doc/evidence/W2/README.md` 7.5；
+CJK 标点采用局部避头尾表而非完整 UAX #14，泰文/高棉文等复杂上下文断行未覆盖；
+完整 UAX #14 会新增 URL/ASCII 符号或 Markdown 标记断点，暂缓（ADR-0007）；
 无斜体字形的 CJK 仅用色调区分，不是真正倾斜（真正倾斜列为 roadmap P6，未排期）；
 行内图片仍显示原始 Markdown；独立本地图片按文档目录显示只读缩略图（P7 第一阶段，待验收），
 缺失/远程/损坏图片降级为占位；图片刷新、自然尺寸与插入仍在 roadmap P7 后续阶段；
