@@ -270,7 +270,7 @@ fn visible_text_omits_markdown_markers_and_preserves_placeholders() {
     let table_end = table + "| a | b |".len();
     assert_eq!(
         layout.visible_text_for_range(source, &(table..table_end)),
-        "| a | b |"
+        "a\tb"
     );
 }
 

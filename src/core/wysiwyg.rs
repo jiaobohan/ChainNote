@@ -1189,6 +1189,57 @@ impl Row {
         }
     }
 
+    /// Append the visible text of selected cells from one rendered table row.
+    ///
+    /// A table row's source contains pipes, padding and inline Markdown. Plain
+    /// text copy exposes the painted cell text instead: cells are separated by
+    /// tabs, and the caller omits the delimiter row. Fully selected cells use
+    /// the parser's visible text (so escaped pipes and inline placeholders
+    /// match the renderer); partial selections use the row's marker spans.
+    fn push_table_visible_text(&self, output: &mut String, range: Range<usize>) {
+        let Some(info) = self.table.as_ref() else {
+            return;
+        };
+        let Some(table_row) = info.grid.rows.get(info.row) else {
+            return;
+        };
+        if table_row.kind == TableRowKind::Delimiter {
+            return;
+        }
+        let range = range.start.max(self.source_start)..range.end.min(self.source_end);
+        if range.start >= range.end {
+            return;
+        }
+        let mut first = true;
+        for cell in &table_row.cells {
+            let content = &cell.content;
+            let selected = if content.start == content.end {
+                range.start <= content.start && range.end > content.start
+            } else {
+                range.start < content.end && range.end > content.start
+            };
+            if !selected {
+                continue;
+            }
+            if !first {
+                output.push('\t');
+            }
+            first = false;
+            if range.start <= content.start && range.end >= content.end {
+                output.push_str(&cell.text);
+            } else {
+                let start = range
+                    .start
+                    .max(content.start)
+                    .saturating_sub(self.source_start);
+                let end = range.end.min(content.end).saturating_sub(self.source_start);
+                if start < end {
+                    self.push_visible_text(output, start..end);
+                }
+            }
+        }
+    }
+
     /// Number of visual lines after soft wrapping.
     pub fn line_count(&self) -> usize {
         self.visual_lines.len().max(1)
@@ -2395,9 +2446,11 @@ impl WysiwygLayout {
     /// Plain text that is actually painted for a source selection.
     ///
     /// Markdown syntax spans are omitted regardless of whether the caret is
-    /// currently revealing them on the active row. Read-only placeholder rows
-    /// have one non-marker span, so their raw source text is preserved. Source
-    /// mode keeps its own exact-source clipboard path.
+    /// currently revealing them on the active row. Table rows contribute the
+    /// painted cell text, tab-separated with the delimiter row omitted, so
+    /// “copy as plain text” matches what the grid shows. Read-only placeholder
+    /// rows have one non-marker span, so their raw source text is preserved.
+    /// Source mode keeps its own exact-source clipboard path.
     pub fn visible_text_for_range(&self, source: &str, selection: &Range<usize>) -> String {
         let start = selection.start.min(selection.end).min(self.source_len);
         let end = selection.end.max(selection.start).min(self.source_len);
@@ -2409,6 +2462,15 @@ impl WysiwygLayout {
         let mut output = String::new();
         for index in first..=last {
             let row = &self.rows[index];
+            // The delimiter row has no painted cell content, so plain text
+            // skips it instead of emitting a row of `---` or a blank line.
+            if row
+                .table
+                .as_ref()
+                .is_some_and(|info| info.kind() == TableRowKind::Delimiter)
+            {
+                continue;
+            }
             let local_start = start.saturating_sub(row.source_start).min(row.text.len());
             let local_end = end
                 .min(row.source_end)
@@ -2416,13 +2478,10 @@ impl WysiwygLayout {
                 .min(row.text.len());
             if local_start < local_end {
                 if row.table.is_some() {
-                    // Rendered table cells expose raw Markdown while editing,
-                    // and existing table copy behaviour keeps the source bytes.
-                    if let Some(text) =
-                        source.get(row.source_start + local_start..row.source_start + local_end)
-                    {
-                        output.push_str(text);
-                    }
+                    row.push_table_visible_text(
+                        &mut output,
+                        row.source_start + local_start..row.source_start + local_end,
+                    );
                 } else {
                     row.push_visible_text(&mut output, local_start..local_end);
                 }
@@ -7648,7 +7707,7 @@ mod tests {
         );
         assert_eq!(
             layout.visible_text_for_range(source, &(0..header.source_end)),
-            "| **a** | `b` |"
+            "a\tb"
         );
         assert_eq!(
             layout.markdown_text_for_range(source, &(0..header.source_end)),
@@ -7657,6 +7716,26 @@ mod tests {
         let link = source.find("link").unwrap();
         assert_eq!(layout.link_at(link), Some("https://example.com"));
         assert!(layout.is_editable_range(&(link..link + "link".len())));
+    }
+
+    #[test]
+    fn visible_text_renders_table_cells_as_tab_separated_rows() {
+        let source =
+            "before\n\n| **a** | `b` |\n| - | - |\n| [x](https://example.com) | 2 |\n\nafter\n";
+        let layout = layout(source);
+        let first = source.find("**a**").unwrap();
+        let last = source.find('2').unwrap() + 1;
+        assert_eq!(
+            layout.visible_text_for_range(source, &(first..last)),
+            "a\tb\nx\t2"
+        );
+
+        // A full-document selection keeps the surrounding rows but replaces
+        // the Markdown table with its painted cells and drops the delimiter.
+        assert_eq!(
+            layout.visible_text_for_range(source, &(0..source.len())),
+            "before\n\na\tb\nx\t2\n\nafter\n"
+        );
     }
 
     #[test]

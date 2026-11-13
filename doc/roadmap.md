@@ -222,7 +222,8 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   复核仍待项目所有者，W2 保持“待验收”。
 - 2026-11-12：**Wysiwyg 选区右键复制菜单（W1 follow-up）**。选中文本后在选区内
   右键弹出上下文菜单，提供“复制”和“以纯文本复制”；“复制”沿用 Markdown 源文本，纯文本复用
-  `selected_display_text`（跳过隐藏标记，表格/只读占位沿用原行为），右键不改动
+  `selected_display_text`（跳过隐藏标记；表格按可见单元格输出 Tab 分隔文本并
+  跳过对齐行，只读占位沿用原文），右键不改动
   选区，菜单外点击或 `Esc` 关闭。新增 bridge 纯文本断言与 UI 静态接线测试；
   fmt/clippy/test 通过，隔离 `APPDATA` 的 Windows GUI 冒烟将选中 `粗体` 以纯文本
   复制为 `粗体`，证据见 `doc/evidence/W1/README.md` 第 24 节。

@@ -3818,14 +3818,24 @@ fn table_cells_for_row(
             } else {
                 (Vec::new(), Vec::new())
             };
+            let width = info.widths.get(column).copied().unwrap_or(0.0);
+            // A selection that starts before or ends after this cell spans more
+            // than one cell, so the whole cell is covered even when
+            // `cell_selection` returns None because the endpoints leave the
+            // table (for example document-wide Ctrl+A). An exact same-cell
+            // content selection keeps the partial active-cell highlight below.
+            let cell_fully_selected = !selection.is_empty()
+                && selection.start <= cell.content.start
+                && selection.end >= cell.content.end
+                && (selection.start < cell.content.start || selection.end > cell.content.end);
             let selected = if table_selection.is_some() {
                 in_rectangle
             } else {
-                active && !selection.is_empty()
+                cell_fully_selected || (active && !selection.is_empty())
             };
-            let selection = if selected {
-                if in_rectangle {
-                    Some((0.0, info.widths.get(column).copied().unwrap_or(0.0)))
+            let highlight = if selected {
+                if in_rectangle || cell_fully_selected {
+                    Some((0.0, width))
                 } else {
                     let content_len = content_local.len();
                     let max_local = cell.range.end.saturating_sub(cell.content.start);
@@ -3864,16 +3874,16 @@ fn table_cells_for_row(
                 spans: ModelRc::new(VecModel::from(spans)),
                 prefix_spans: ModelRc::new(VecModel::from(prefix_spans)),
                 suffix_spans: ModelRc::new(VecModel::from(suffix_spans)),
-                width: info.widths.get(column).copied().unwrap_or(0.0),
+                width,
                 alignment: match cell.alignment {
                     markdown::TableAlignment::Center => 1,
                     markdown::TableAlignment::Right => 2,
                     markdown::TableAlignment::None | markdown::TableAlignment::Left => 0,
                 },
                 active,
-                sel_x1: selection.map_or(0.0, |value| value.0),
-                sel_x2: selection.map_or(0.0, |value| value.1),
-                sel_visible: selection.is_some(),
+                sel_x1: highlight.map_or(0.0, |value| value.0),
+                sel_x2: highlight.map_or(0.0, |value| value.1),
+                sel_visible: highlight.is_some(),
             }
         })
         .collect()
@@ -4180,6 +4190,32 @@ mod tests {
     }
 
     #[test]
+    fn selected_display_text_renders_table_cells_without_markup() {
+        let source = "| a | b |\n| - | - |\n| 1 | 2 |\n";
+        let mut tabs = chainnote::app::tab_manager::TabManager::new();
+        let inserted = tabs.active_mut().replace_source_range(0..0, source, 0, 0);
+        assert!(inserted);
+        let first = source.find('a').unwrap();
+        let last = source.find('2').unwrap() + 1;
+        tabs.active_mut().update_cursor(last, first);
+        let shared = crate::ui_bridge::Shared::new(
+            tabs,
+            app_settings::Settings::default(),
+            chainnote::app::folder_tree::FolderTree::default(),
+            None,
+        );
+        shared.wysiwyg.borrow_mut().layout = Some(Rc::new(WysiwygLayout::build(
+            source,
+            &markdown::parse(source),
+        )));
+
+        assert_eq!(
+            selected_display_text(&shared).as_deref(),
+            Some("a\tb\n1\t2")
+        );
+    }
+
+    #[test]
     fn table_rows_expose_rendered_cells_without_raw_pipes() {
         let source = "| Left | Center |
 | :--- | :---: |
@@ -4465,6 +4501,67 @@ mod tests {
         assert!(cells[0].sel_visible);
         assert!(!cells[1].sel_visible);
         assert!(cells[0].sel_x1 > 0.0);
+    }
+
+    #[test]
+    fn document_selection_highlights_every_table_cell() {
+        let source = "intro\n\n| a | b |\n| - | - |\n| 1 | 20 |\n\noutro\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let selection = 0..source.len();
+        let caret_row = layout.row_for_offset(source.len());
+        let caret_local = source.len() - layout.rows[caret_row].source_start;
+
+        let mut saw_table_row = false;
+        for index in 0..layout.rows.len() {
+            let row = build_row(
+                &layout,
+                index,
+                0,
+                &selection,
+                caret_row,
+                caret_local,
+                None,
+                &mut ImageCache::default(),
+            );
+            if !row.table || row.table_delimiter {
+                continue;
+            }
+            saw_table_row = true;
+            let cells: Vec<_> = row.table_cells.iter().collect();
+            assert_eq!(cells.len(), 2);
+            for (column, cell) in cells.iter().enumerate() {
+                assert!(
+                    cell.sel_visible,
+                    "row {index} cell {column} is not selected"
+                );
+                assert_eq!(cell.sel_x1, 0.0);
+                assert!((cell.sel_x2 - cell.width).abs() < 0.01);
+            }
+        }
+        assert!(saw_table_row);
+
+        // A selection that starts before the table still fully highlights the
+        // cells it covers; the endpoint cell keeps the partial highlight.
+        let two = source.find('2').unwrap();
+        let selection = 0..two + 1;
+        let row = build_row(
+            &layout,
+            4,
+            0,
+            &selection,
+            4,
+            two + 1 - layout.rows[4].source_start,
+            None,
+            &mut ImageCache::default(),
+        );
+        let cells: Vec<_> = row.table_cells.iter().collect();
+        assert!(cells[0].sel_visible);
+        assert_eq!(cells[0].sel_x1, 0.0);
+        assert!((cells[0].sel_x2 - cells[0].width).abs() < 0.01);
+        assert!(cells[1].sel_visible);
+        assert!(cells[1].sel_x1 > 0.0);
+        assert!(cells[1].sel_x2 > cells[1].sel_x1);
+        assert!(cells[1].sel_x2 < cells[1].width);
     }
 
     #[test]

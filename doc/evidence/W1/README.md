@@ -688,8 +688,8 @@ Windows GUI 冒烟（隔离 `APPDATA`，release）：用 `Ctrl+Home`、右箭头
 - 在 Wysiwyg 的当前选区内右键弹出上下文菜单，提供“复制”和“以纯文本复制”；
   右键本身不移动光标或破坏选区。
 - “复制”沿用第 23 节的 `selected_clipboard_text`；“以纯文本复制”
-  复用 `selected_display_text`，跳过隐藏语法标记，只读占位和表格选区沿用原有
-  原文路径。
+  复用 `selected_display_text`，跳过隐藏语法标记；表格按可见单元格输出 Tab
+  分隔文本并跳过对齐行，只读占位沿用原文路径。
 - 菜单在选区外点击或 `Esc` 时关闭；复制后恢复隐藏输入焦点。选区清空、切换
   Source 模式或加载其他标签时由状态刷新关闭菜单。
 - UI 使用全窗口透明遮罩 + 定位卡片，位置按窗口边界夹取；卡片高度直接取
@@ -700,6 +700,9 @@ Windows GUI 冒烟（隔离 `APPDATA`，release）：用 `Ctrl+Home`、右箭头
 
 - `ui_bridge::wysiwyg::tests::clipboard_text_uses_markdown_source_only_in_wysiwyg_mode`
   增加 `selected_display_text` 的纯文本断言（Wysiwyg 为 `bold`，Source 为精确源）；
+- `core::wysiwyg::tests::visible_text_renders_table_cells_as_tab_separated_rows`
+  与 `ui_bridge::wysiwyg::tests::selected_display_text_renders_table_cells_without_markup`
+  覆盖整表纯文本复制（单元格 Tab 分隔、跳过对齐行、不含管道/行内标记）；
 - `tests/wysiwyg_editing.rs::plain_text_copy_context_menu_is_wired_in_the_ui`
   检查右键 callback、菜单开关、“复制”/“以纯文本复制”文本、`Icons.copy` 和
   复制 callback 接线。

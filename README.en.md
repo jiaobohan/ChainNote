@@ -165,7 +165,9 @@ HTML entities are not decoded. Wysiwyg copy/cut returns the selected Markdown
 source as plain text, completing marker runs around whole visible runs;
 partial selections keep their exact source bytes, Source mode keeps exact
 source, and rich/HTML clipboard output is not implemented. Right-clicking inside
-a Wysiwyg selection opens a copy menu with **Copy** and **Copy as plain text**.
+a Wysiwyg selection opens a copy menu with **Copy** and **Copy as plain text**;
+plain text strips Markdown markers, and tables become tab-separated cell text
+without the delimiter row.
 
 ## Tests and quality gates
 

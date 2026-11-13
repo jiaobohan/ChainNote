@@ -111,9 +111,9 @@ acceptance are deferred (2026-11-06 scope change).
   to seed from painted visible text.
 - Right-clicking inside a Wysiwyg selection opens a copy menu with **复制** and
   **以纯文本复制**. **复制** uses the Markdown source path with a copy icon;
-  plain text uses the painted path (Markdown
-  markers omitted; read-only placeholders and table selections keep their
-  existing raw-source behavior), preserves the selection and caret, and returns
+  plain text uses the painted path (Markdown markers omitted; table rows become
+  tab-separated cell text without the delimiter row; read-only placeholders keep
+  their raw-source behavior), preserves the selection and caret, and returns
   focus to the hidden input. Clicking elsewhere or pressing Escape dismisses the
   menu. The popup height follows its layout's preferred height so the top and
   bottom padding match.
@@ -221,6 +221,19 @@ acceptance are deferred (2026-11-06 scope change).
 - `Primary+,` opens settings in both Wysiwyg and Source modes.
 
 ### Fixed
+
+- “以纯文本复制” now produces rendered table cell text instead of the raw
+  Markdown table source: rows become tab-separated cell text, the delimiter row
+  is omitted, inline markers are stripped, and selecting a whole table via
+  `Ctrl+A` no longer yields a truncated source slice. **复制** still uses the
+  exact Markdown source path, and read-only placeholders remain raw source.
+
+- Wysiwyg document-wide selection now paints every table cell it covers.
+  `Ctrl+A` from outside a table, and the second `Ctrl+A` inside a table that
+  falls back to document select-all, previously left the table without a
+  visible selection. A selection that crosses a table boundary now highlights
+  fully covered cells as whole-cell selections, while a same-cell text
+  selection keeps its partial highlight.
 
 - The Wysiwyg IME candidate/preedit anchor now follows the painted caret on
   lower lines. `ListView` places rows at their real heights while `caret-y`
