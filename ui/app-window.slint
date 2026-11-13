@@ -259,6 +259,9 @@ export component AppWindow inherits Window {
     in-out property <int> caret-row: 0;
     in-out property <length> caret-x: 0px;
     in-out property <length> caret-height: 18px;
+    // Painted task checkbox size. The row pointer hit test reuses this value
+    // so the visual box and its click target stay identical.
+    private property <length> task-box-size: 14px;
     // Measured prefix of the caret's visual line. Slint lays this hidden
     // layout out with the same spans/font/weight/italic as the painted row,
     // so caret x follows the actual fallback/shaping instead of Unicode width
@@ -1850,6 +1853,14 @@ export component AppWindow inherits Window {
                         // narrower viewport cannot park content off-screen.
                         private property <length> table-scroll-x:
                             clamp(root.table-scroll-offset(row.table-scroll-index), 0px, row.table-scroll-limit);
+                        // The row TouchArea owns hover/drag; derive the checkbox
+                        // hover from its pointer so no second hit surface is
+                        // needed around the small target.
+                        private property <bool> task-hovered:
+                            row.show-task
+                            && row-touch.has-hover
+                            && row-touch.mouse-x >= row.task-x
+                            && row-touch.mouse-x <= row.task-x + root.task-box-size;
 
                         // The writing-column background starts on the body
                         // text edge so code/quote cards line up with headings;
@@ -2144,20 +2155,28 @@ export component AppWindow inherits Window {
 
                         if row.show-task : Rectangle {
                             x: row.task-x;
-                            y: (parent.height - 12px) / 2;
-                            width: 12px;
-                            height: 12px;
+                            y: (parent.height - root.task-box-size) / 2;
+                            width: root.task-box-size;
+                            height: root.task-box-size;
                             border-width: Theme.border.width;
-                            border-color: Theme.color.border-strong;
-                            border-radius: Theme.radius.xs;
-                            background: row.task-checked ? Theme.color.accent : Theme.color.editor-background;
+                            border-color: row.task-checked
+                                ? (row-item.task-hovered ? Theme.color.accent-hover : Theme.color.accent)
+                                : (row-item.task-hovered ? Theme.color.accent : Theme.color.border-strong);
+                            border-radius: Theme.radius.sm;
+                            background: row.task-checked
+                                ? (row-item.task-hovered ? Theme.color.accent-hover : Theme.color.accent)
+                                : (row-item.task-hovered ? Theme.color.accent-subtle : Theme.color.editor-background);
 
-                            if row.task-checked : Text {
-                                text: "✓";
+                            animate background { duration: Theme.motion.fast; easing: ease-out; }
+                            animate border-color { duration: Theme.motion.fast; easing: ease-out; }
+
+                            if row.task-checked : AppIcon {
+                                x: (parent.width - self.icon-size) / 2;
+                                y: (parent.height - self.icon-size) / 2 - 0.5px;
+                                commands: Icons.check;
+                                icon-size: 11px;
                                 color: Theme.color.on-accent;
-                                font-size: Theme.font.small-size;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                                stroke-thickness: 2.8px;
                             }
                         }
 
@@ -2335,7 +2354,8 @@ export component AppWindow inherits Window {
                         }
 
                         row-touch := TouchArea {
-                            mouse-cursor: root.link-hover-row == index ? MouseCursor.pointer : MouseCursor.text;
+                            mouse-cursor: (root.link-hover-row == index || row-item.task-hovered)
+                                ? MouseCursor.pointer : MouseCursor.text;
                             pointer-event(event) => {
                                 // Table content may be panned horizontally. The
                                 // bridge hit-tests in unpanned content space, so
@@ -2344,7 +2364,7 @@ export component AppWindow inherits Window {
                                 if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
                                     if (row.show-task
                                         && self.mouse-x >= row.task-x
-                                        && self.mouse-x <= row.task-x + 12px) {
+                                        && self.mouse-x <= row.task-x + root.task-box-size) {
                                         root.task-toggle-requested(index);
                                     } else {
                                         root.row-pointer(index, content-x, self.mouse-y, event.modifiers.shift, event.modifiers.control);

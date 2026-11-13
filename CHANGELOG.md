@@ -208,6 +208,11 @@ acceptance are deferred (2026-11-06 scope change).
   the find bar open/closed. Tab labels render dirtiness as
   a separate dot; the `* ` marker stays in the window title only. Evidence:
   `doc/evidence/UI-obsidian-refresh/`.
+- Wysiwyg task checkboxes now use a 14 px rounded box with a vector check
+  mark, accent hover fill/border and a pointer cursor over the box. The
+  painting and pointer hit test share the bridge-provided `task-x` origin and
+  the UI `task-box-size`, so the larger target cannot drift from the glyph.
+
 - Wysiwyg plain-text typing/deletion now updates only the edited row and
   notifies the affected Slint rows. It no longer reparses Markdown, rebuilds the
   whole `WysiwygLayout`, or resets the `ListView` model on every keystroke.

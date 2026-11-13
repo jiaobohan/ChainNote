@@ -512,7 +512,9 @@ fn task_checkbox_hit_area_is_wired_in_the_ui() {
     // `row.indent - 16px` hit box sat to the right of the painted checkbox.
     assert!(ui.contains("x: row.task-x;"));
     assert!(ui.contains("self.mouse-x >= row.task-x"));
-    assert!(ui.contains("self.mouse-x <= row.task-x + 12px"));
+    assert!(ui.contains("self.mouse-x <= row.task-x + root.task-box-size"));
+    assert!(ui.contains("commands: Icons.check;"));
+    assert!(ui.contains("row-item.task-hovered"));
     assert!(!ui.contains("row.indent - 16px"));
 }
 
