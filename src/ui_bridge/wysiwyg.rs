@@ -34,6 +34,13 @@ const IMAGE_CACHE_ENTRIES: usize = 8;
 const IMAGE_CACHE_SOURCE_BYTES: u64 = 32 * 1024 * 1024;
 /// Decoded-pixel limit used to reject decompression bombs after decoding.
 const IMAGE_MAX_PIXELS: u64 = 32 * 1024 * 1024;
+/// Maximum caret prefix measured by the hidden Slint layout.
+///
+/// Measuring a very long single-line prefix on every keystroke would make the
+/// hidden Text re-layout the whole line. Typical wrapped lines are far below
+/// this; longer prefixes fall back to the row geometry until the unified
+/// layout source (ADR-0008 §6) lands.
+const MEASURE_PREFIX_MAX_BYTES: usize = 8 * 1024;
 
 /// One decoded image (or one typed load failure) for a row model.
 #[derive(Clone)]
@@ -521,14 +528,21 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool) {
             controller.path().map(Path::to_path_buf),
         )
     };
-    let doc = markdown::parse(&source);
     ui.set_link_hover_row(-1);
     let (font_scale, metrics) = layout_metrics(shared);
     let wrap_width = current_wrap_width(ui, shared);
     let previous_layout = shared.wysiwyg.borrow().layout.clone();
-    let layout = Rc::new(WysiwygLayout::build_owned_with_font_wrap(
-        &source, doc, font_scale, metrics, wrap_width,
-    ));
+    let layout = Rc::new(if mode == ViewMode::Source {
+        WysiwygLayout::build_source(&source, font_scale, metrics, wrap_width)
+    } else {
+        WysiwygLayout::build_owned_with_font_wrap(
+            &source,
+            markdown::parse(&source),
+            font_scale,
+            metrics,
+            wrap_width,
+        )
+    });
     // Preserve one horizontal offset per table across the row-model reset.
     // Tables are matched by their source start, so inserting another table
     // before them cannot hand one table's offset to a different table.
@@ -689,9 +703,6 @@ fn schedule_scroll_restore(ui: &AppWindow, shared: &Shared, anchor: ScrollAnchor
         let Some(ui) = weak.upgrade() else {
             return;
         };
-        if shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
-            return;
-        }
         restore_scroll_anchor(&ui, &shared, anchor);
     });
 }
@@ -713,9 +724,6 @@ fn schedule_scroll_caret_sync(
         let Some(ui) = weak.upgrade() else {
             return;
         };
-        if shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
-            return;
-        }
         restore_scroll_anchor(&ui, &shared, anchor);
         sync_caret(&ui, &shared);
     });
@@ -949,14 +957,26 @@ fn reveal_table_caret(
     }
 }
 
+/// Vertical height of the painted caret for one row.
+///
+/// Wysiwyg text is painted at `font-size * 0.15` inside a 1.5x line box, so a
+/// 1.2x caret centered in that box starts on the text top. Source rows use a
+/// 1.25x line box and must keep the same text-top factor; otherwise the caret
+/// is taller than the glyphs and visibly shifted.
+fn caret_height_for_row(row: &LayoutRow) -> f32 {
+    // Match the reference editor: the caret spans the line box and extends a
+    // few pixels above/below the glyph ink. Source rows now start text at 0,
+    // so a 1.2x caret centered in the 1.25x box no longer looks shifted up.
+    row.font_size * 1.2
+}
+
 /// Update the visible caret and the hidden IME input for the current line.
 pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
-    let (cursor, anchor, mode, selection) = {
+    let (cursor, anchor, selection) = {
         let controller = shared.tabs.borrow();
         (
             controller.cursor(),
             controller.anchor(),
-            controller.view_mode(),
             controller.selection(),
         )
     };
@@ -965,9 +985,6 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
     // state after the layout lookup below.
     ui.set_table_delete_row_enabled(false);
     ui.set_table_delete_column_enabled(false);
-    if mode == ViewMode::Source {
-        return;
-    }
 
     let (
         visual,
@@ -1005,7 +1022,7 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         let visual_line = row.visual_line(line);
         let local_cursor = position.local;
         let local_anchor = anchor.clamp(row.source_start, row.source_end) - row.source_start;
-        let caret_height = row.font_size * 1.2;
+        let caret_height = caret_height_for_row(row);
         let visual = row.visual_start + line;
         let caret_row_top = listview_row_height(ui, layout) * visual as f32;
 
@@ -1145,9 +1162,38 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         .rows_model
         .update(selection, (caret_row, local_cursor), &[]);
 
+    let (measure_spans, measure_start, measure_font_size, measure_heading, measure_enabled) = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        let row = &layout.rows[caret_row];
+        if row.table.is_some() || local_cursor > MEASURE_PREFIX_MAX_BYTES {
+            // Table caret geometry is cell-local; very long prefixes use the
+            // row geometry to avoid re-laying out the whole line per key.
+            (Vec::new(), 0.0, row.font_size, false, false)
+        } else {
+            let line = row.line_for_local(local_cursor);
+            let visible = wysiwyg::visible_markers_for_caret(row, local_cursor);
+            let visual = row.visual_line(line);
+            (
+                ui_spans_for_range(row, visual.start..local_cursor, &visible),
+                row.visible_text_start(&visible, line),
+                row.font_size,
+                matches!(row.kind, RowKind::Heading(_)),
+                true,
+            )
+        }
+    };
+
     ui.set_caret_row(visual as i32);
     ui.set_caret_table_index(caret_table_index);
     ui.set_caret_x(caret_x);
+    ui.set_measure_prefix_spans(ModelRc::new(VecModel::from(measure_spans)));
+    ui.set_measure_prefix_start(measure_start);
+    ui.set_measure_prefix_font_size(measure_font_size);
+    ui.set_measure_prefix_heading(measure_heading);
+    ui.set_measure_prefix_enabled(measure_enabled);
     ui.set_caret_y(caret_y);
     ui.set_caret_row_top(caret_row_top);
     ui.set_caret_height(caret_height);
@@ -1277,6 +1323,14 @@ pub(crate) fn handle_key(
         }
     }
     if super::close_search_on_escape(ui, shared, text) {
+        return true;
+    }
+    // Source mode keeps the application shortcuts it had with the native
+    // `TextInput` (Ctrl+N/W select tabs, Ctrl+Shift+K/B fold the workspace,
+    // etc.) before the Wysiwyg-specific key handling below.
+    if shared.tabs.borrow().view_mode() == ViewMode::Source
+        && super::handle_shortcut(ui, shared, text, control, shift)
+    {
         return true;
     }
     if control {
@@ -1546,16 +1600,15 @@ fn begin_ime_replacement(ui: &AppWindow, shared: &Shared) {
     if ui.get_suppress_input() {
         return;
     }
-    let (mode, selection, cursor, anchor) = {
+    let (selection, cursor, anchor) = {
         let controller = shared.tabs.borrow();
         (
-            controller.view_mode(),
             controller.selection(),
             controller.cursor(),
             controller.anchor(),
         )
     };
-    if mode != ViewMode::Wysiwyg || selection.is_empty() {
+    if selection.is_empty() {
         return;
     }
     {
@@ -1601,9 +1654,6 @@ fn end_ime_replacement(ui: &AppWindow, shared: &Shared) {
         return;
     };
     shared.wysiwyg.borrow().rows_model.set_ime_selection(None);
-    if shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
-        return;
-    }
     let still_at_start = {
         let controller = shared.tabs.borrow();
         controller.cursor() == pending.selection.start
@@ -1670,16 +1720,15 @@ fn ime_selection_replacement(
 
 /// Apply the hidden input's line text to the controller.
 pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) {
-    let (mode, selection, cursor, anchor) = {
+    let (selection, cursor, anchor) = {
         let controller = shared.tabs.borrow();
         (
-            controller.view_mode(),
             controller.selection(),
             controller.cursor(),
             controller.anchor(),
         )
     };
-    if mode != ViewMode::Wysiwyg || ui.get_suppress_input() {
+    if ui.get_suppress_input() {
         return;
     }
     if !selection.is_empty() {
@@ -2822,7 +2871,48 @@ pub(crate) fn selection_touches_code_block(shared: &Shared) -> bool {
     layout_touches_code_block(layout, &selection)
 }
 
+/// Source-mode Backspace/Delete: plain grapheme or selection removal.
+///
+/// Wysiwyg additionally removes whole list prefixes and table cells; Source
+/// must stay byte-literal like the native editor it replaces.
+fn source_delete(ui: &AppWindow, shared: &Shared, forward: bool) {
+    let (selection, cursor, source) = {
+        let controller = shared.tabs.borrow();
+        (
+            controller.selection(),
+            controller.cursor(),
+            controller.document().text().to_owned(),
+        )
+    };
+    let range = if !selection.is_empty() {
+        selection
+    } else {
+        let motion = if forward {
+            CaretMotion::Right
+        } else {
+            CaretMotion::Left
+        };
+        let next = {
+            let state = shared.wysiwyg.borrow();
+            state
+                .layout
+                .as_ref()
+                .map_or(cursor, |layout| layout.move_caret(&source, cursor, motion))
+        };
+        if next == cursor {
+            return;
+        }
+        if forward { cursor..next } else { next..cursor }
+    };
+    let cursor_after = range.start;
+    apply_range(ui, shared, range, "", cursor_after, cursor_after);
+}
+
 fn delete_backward(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().view_mode() == ViewMode::Source {
+        source_delete(ui, shared, false);
+        return;
+    }
     let selection = shared.tabs.borrow().selection();
     if !selection.is_empty() && delete_table_cell_selection(ui, shared, &selection) {
         return;
@@ -2896,6 +2986,10 @@ fn delete_backward(ui: &AppWindow, shared: &Shared) {
 }
 
 fn delete_forward(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().view_mode() == ViewMode::Source {
+        source_delete(ui, shared, true);
+        return;
+    }
     let selection = shared.tabs.borrow().selection();
     if !selection.is_empty() && delete_table_cell_selection(ui, shared, &selection) {
         return;
@@ -3021,6 +3115,20 @@ fn insert_text(ui: &AppWindow, shared: &Shared, text: &str) {
 }
 
 fn insert_newline(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().view_mode() == ViewMode::Source {
+        let (selection, cursor) = {
+            let controller = shared.tabs.borrow();
+            (controller.selection(), controller.cursor())
+        };
+        let range = if selection.is_empty() {
+            cursor..cursor
+        } else {
+            selection
+        };
+        let cursor_after = range.start + 1;
+        apply_range(ui, shared, range, "\n", cursor_after, cursor_after);
+        return;
+    }
     if cursor_in_table_row(shared) {
         if cursor_in_table_cell(shared) {
             move_or_select(ui, shared, CaretMotion::Down, false);
@@ -3580,6 +3688,7 @@ fn build_row(
         level: row.level as i32,
         font_size: row.font_size,
         height: row.line_height,
+        text_top: if row.plain { 0.0 } else { row.font_size * 0.15 },
         indent: row.content_x,
         prefix_start,
         bullet_offset: row.list_indent(),
@@ -3865,8 +3974,17 @@ fn ui_spans_for_range(
                 return None;
             }
             let text = row.text.get(start..end)?;
+            // Slint's `Text` paints a literal tab as a missing-glyph box.
+            // Source rows geometrically count a tab as four cells, so expand
+            // it for painting only; the document and hidden IME input keep the
+            // original tab byte.
+            let text: slint::SharedString = if row.plain {
+                text.replace('\t', "    ").into()
+            } else {
+                text.into()
+            };
             Some(RichSpan {
-                text: text.into(),
+                text,
                 bold: span.bold,
                 italic: span.italic,
                 strike: span.strikethrough,
@@ -5244,5 +5362,19 @@ plain
         // starts/ends with the line around the selection.
         assert_eq!(ime_selection_replacement("abc", "abd", 0, &(1..2)), None);
         assert_eq!(ime_selection_replacement("abc", "xabc", 0, &(1..2)), None);
+    }
+
+    #[test]
+    fn source_caret_height_matches_text_top_and_rich_keeps_the_wysiwyg_height() {
+        let source = "text";
+        let plain = WysiwygLayout::build_source(source, 1.0, FontMetrics::default(), None);
+        let row = &plain.rows[0];
+        let caret = caret_height_for_row(row);
+        assert!((caret - row.font_size * 1.2).abs() < 1e-4);
+        assert!(caret < row.line_height);
+
+        let rich = WysiwygLayout::build(source, &markdown::parse(source));
+        let rich_row = &rich.rows[0];
+        assert!((caret_height_for_row(rich_row) - rich_row.font_size * 1.2).abs() < 1e-4);
     }
 }

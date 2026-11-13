@@ -1,6 +1,6 @@
 # ChainNote 实现步骤
 
-> 状态：M0–M5 已完成（Windows 本地验收）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；W2 Wysiwyg 软换行实现完成、待真实 IME 复核；W3 Wysiwyg 表格渲染、单元格内联编辑与快速增行/增列实现完成、待验收；P7 Wysiwyg 本地图片显示第一阶段实现完成、待验收；M9 非发布部分（设置/主题/性能/可靠性/文档）已完成；M10 文件夹侧边栏实现完成、待 Windows GUI 验收；M6 已取消；CI 门禁暂缓，打包/CI/三平台验收按 2026-11-06 范围变更暂缓
+> 状态：M0–M5 已完成（Windows 本地验收）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；W2 Wysiwyg 软换行实现完成、待真实 IME 复核；W3 Wysiwyg 表格渲染、单元格内联编辑与快速增行/增列实现完成、待验收；S1 Source 虚拟化实现完成、待验收；P7 Wysiwyg 本地图片显示第一阶段实现完成、待验收；M9 非发布部分（设置/主题/性能/可靠性/文档）已完成；M10 文件夹侧边栏实现完成、待 Windows GUI 验收；M6 已取消；CI 门禁暂缓，打包/CI/三平台验收按 2026-11-06 范围变更暂缓
 >
 > 更新日期：2026-11-10
 > 依据：[roadmap.md](roadmap.md)、[verification.md](verification.md)  
@@ -380,6 +380,25 @@ fmt/clippy/test/release 门禁通过；Windows GUI 手工验收待项目所有�
 **2026-11-08 状态**：实现完成，自动化门禁与 Windows GUI 冒烟通过；单元格可在
 Wysiwyg 内联编辑，Source 仍可编辑原始 Markdown；真实微软拼音复核待项目所有者；
 状态为“待验收”。
+
+### Step 10.7：S1 Source 模式虚拟化
+
+**目标**：Source 复用 Wysiwyg 的 `ListView`/lazy 行模型，移除 500 行窗口提示，
+恢复全文选择/复制。
+
+任务：
+
+- 新增 `WysiwygLayout::build_source`：每源行一个 plain row，所有 Markdown 标记可见；
+- Source 复用 `WysiwygRowsModel`、隐藏 IME 输入、光标/选区/软换行/命中/滚动；
+- Source 专用 Enter/Backspace/Delete 与共享应用快捷键分派；
+- 移除旧原生 `TextInput` pane、窗口化提示和上一窗/下一窗；
+- core/bridge 测试、1 MB release 基准、Windows GUI 冒烟与证据归档。
+
+**验证**：S1-AC 全部通过；真实微软拼音复核后改为“已完成”。
+
+**2026-11-12 状态**：实现完成，fmt/clippy/test/release 与 Windows GUI 冒烟通过；
+真实微软拼音复核待项目所有者；状态为“待验收”。证据见
+`doc/evidence/S1-virtual-source/`。
 
 ## 4. 每个步骤的固定动作
 

@@ -1,6 +1,6 @@
 # ChainNote 路标总表
 
-> 状态：M0–M5 已完成（Windows 本地验收）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；W2 Wysiwyg 软换行实现完成、待真实微软拼音续行复核（2026-11-06；三平台随 M9 发布收尾）；W3 Wysiwyg 表格渲染、单元格内联编辑、增删行/列与框选清空/结构删除/表头提升/整表删除实现完成、待验收；P7 Wysiwyg 本地图片显示（第一阶段）实现完成、待验收；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；M9 非发布部分完成（M9 整体进行中；打包与 CI 暂缓；W2 待验收，发布收尾待启动）；M10 文件夹侧边栏实现完成、待 Windows GUI 验收；M6 已取消；CI 门禁暂缓
+> 状态：M0–M5 已完成（Windows 本地验收）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；W2 Wysiwyg 软换行实现完成、待真实微软拼音续行复核（2026-11-06；三平台随 M9 发布收尾）；W3 Wysiwyg 表格渲染、单元格内联编辑、增删行/列与框选清空/结构删除/表头提升/整表删除实现完成、待验收；S1 Source 虚拟化实现完成、待验收（真实微软拼音待复核）；P7 Wysiwyg 本地图片显示（第一阶段）实现完成、待验收；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；M9 非发布部分完成（M9 整体进行中；打包与 CI 暂缓；W2 待验收，发布收尾待启动）；M10 文件夹侧边栏实现完成、待 Windows GUI 验收；M6 已取消；CI 门禁暂缓
 >
 > 更新日期：2026-11-12
 
@@ -20,11 +20,12 @@
 | W1 | [WYSIWYG MVP](milestones/W1-wysiwyg-mvp.md) | 自定义富文本编辑、每页 Wysiwyg/Source 切换、Markdown 往返 | M5.5 | v0.2 | 已完成 |
 | W2 | [Wysiwyg 软换行](milestones/W2-wysiwyg-word-wrap.md) | 按视口宽度软换行；光标/选区/IME/大纲仍字节精确；可关闭回单行横向滚动 | W1, M9 设置/宽度 | v1.0 | 待验收 |
 | W3 | [Wysiwyg 表格渲染](milestones/W3-table-rendering.md) | GFM 浅灰网格；单元格内联编辑/光标/选区/IME；表格右侧/下方各一条 16 px 操作条带与居中 `+`；删除通过菜单/快捷键/框选；框选清空/整行或整列结构删除/表头提升/整表删除/Ctrl+A 整表选择 | W1, W2 | v1.0 | 待验收 |
+| S1 | [Source 模式虚拟化](milestones/S1-virtual-source.md) | Source 复用 Wysiwyg 的 `ListView`/lazy 行模型；移除 500 行窗口与提示；全文选择/复制、软换行、查找/撤销/模式切换 | W1, W2, W3 | v1.0 | 实现完成、待验收 |
 | M6 | [Markdown 源码语法高亮](milestones/M6-syntax-highlighting.md) | 增量高亮（已取消，保留 G5 记录） | M2, M3, M5 | 已取消 | 已取消 |
 | M7 | [导航与写作辅助](milestones/M7-navigation-formatting.md) | 大纲跳转、格式化快捷键、字数统计（按 WYSIWYG 模型） | W1 | v0.2 | 已完成 |
 | M8 | [多标签与会话恢复](milestones/M8-tabs-session.md) | 多标签、最近文件、会话/崩溃恢复 | M4, M7 | v1.0 | 已完成 |
 | M8.5 | [UI 打磨与鼠标光标](milestones/M8.5-ui-polish.md) | 设计 token、统一组件状态、光标语义、缩放视觉基线 | M8 | v1.0 | 已完成 |
-| M9 | [性能、可靠性与发布](milestones/M9-release-hardening.md) | 设置/主题/性能/可靠性/文档；发布包与三平台验收暂缓；W2 待验收 | M8.5, W2 | v1.0 | 进行中 |
+| M9 | [性能、可靠性与发布](milestones/M9-release-hardening.md) | 设置/主题/性能/可靠性/文档；发布包与三平台验收暂缓；W2/S1 待验收 | M8.5, W2, S1 | v1.0 | 进行中 |
 | M10 | [文件夹侧边栏](milestones/M10-folder-sidebar.md) | 打开本地文件夹；左侧懒加载树展示所有可见文件；点击文件打开；关闭后 Reopen；会话恢复 | M8, M8.5 | v1.0 | 待验收 |
 
 > M6 源码高亮已取消；W1 交付 WYSIWYG MVP，M7 的大纲/格式化在 W1 之后按富文本模型实现。
@@ -67,8 +68,13 @@
 > 工作集峰值约 265 MB。证据见 `doc/evidence/M9/`。按项目所有者 2026-11-06 范围变更，
 > 打包、CI、三平台安装验收与 LICENSE 决策保留为发布收尾项。
 >
-> **跨窗选择/复制（2026-11-02）**：继续作为当前窗口化编辑器的已知限制；
-> WYSIWYG 架构若替换编辑器，再在 M5.5/ADR-0006 中重新定义全文选择和复制边界。
+> **S1 Source 虚拟化（2026-11-12）**：Source 已从 500 行原生 `TextInput` 切换为
+> `WysiwygLayout::build_source` + `WysiwygRowsModel` + 共享 `ListView`/隐藏 IME
+> 输入；移除窗口化提示和旧原生 pane。全文选择/复制、跨行拖选、软换行、查找、
+> 撤销/重做和模式切换已通过 Windows GUI 冒烟；真实微软拼音复核待项目所有者。
+> 旧 500 行控制器窗口代码仅保留给 headless 测试/旧会话兼容。
+> 详见 [ADR-0008](decisions/ADR-0008-virtualized-source.md) 与
+> [`evidence/S1-virtual-source/`](evidence/S1-virtual-source/README.md)。
 
 ## 2. 依赖图
 
@@ -87,6 +93,7 @@ graph TD
     W1 --> M7[M7 导航/写作辅助]
     W1 --> W2[W2 Wysiwyg 软换行]
     W2 --> W3[W3 表格渲染]
+    W3 --> S1[S1 Source 虚拟化]
     M8_5 --> W2
     M4 --> M8[M8 多标签/会话]
     M7 --> M8
@@ -97,7 +104,7 @@ graph TD
     W3 --> M9
 ```
 
-关键路径：`M0 → (M1 ∥ M2) → M3 → M5 → M5.5 → W1 → M7 → M8 → M8.5 → W2 → W3 → M9`。
+关键路径：`M0 → (M1 ∥ M2) → M3 → M5 → M5.5 → W1 → M7 → M8 → M8.5 → W2 → W3 → S1 → M9`。
 M10 文件夹侧边栏在 M8 之后可并行，不阻塞 M9 发布收尾。
 M6 源码高亮已取消，不进入关键路径。W2 是 2026-11-06 新增的 v1.0 发布前置；
 W3 表格渲染是 2026-11-08 新增的 v1.0 增强，包含单元格内联编辑；P7 第一阶段已把独立本地图片升级为只读缩略图（待验收），行内图片/HTML 仍保持只读占位。
@@ -132,6 +139,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 - 打开文件夹与左侧工作区树（M10，会话恢复文件夹/侧边栏状态）；
 - Wysiwyg 自动换行（W2，2026-11-06 新增为 v1.0 必须项）；
 - Wysiwyg 表格网格渲染、单元格内联编辑与快速增行/增列（W3，2026-11-08）；
+- Source 模式复用 Wysiwyg 虚拟化行模型，移除 500 行窗口/提示（S1，2026-11-12，待验收）；
 - UI 设计 token、统一组件状态和鼠标光标语义（M8.5）；
 - 设置与主题；
 - 性能/可访问性/可靠性加固；
@@ -195,6 +203,14 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-12：**S1 Source 虚拟化实现完成（Windows；待真实 IME 复核）**。
+  Source 改用 `WysiwygLayout::build_source` + `WysiwygRowsModel` + 共享
+  `ListView`/隐藏 IME 输入；移除 500 行窗口提示、上一窗/下一窗与旧原生
+  `TextInput` pane。新增 plain row/软换行/增量编辑/选区 core 测试与
+  `source_1mb_build_and_incremental_edit` release 基准（1 MB/55,291 行构建
+  12.1 ms，增量 p95 0.284 ms）；Windows GUI 冒烟覆盖输入、跨行拖选、Ctrl+A
+  全文选择、查找、粘贴/撤销、制表符、800×600 软换行与模式切换。真实微软拼音
+  复核待项目所有者；同日修复 Source 光标对齐（字体度量变化同时重建 Source；plain 行 `text-top = 0`、光标高 `1.2 × font_size`、宽度 1 px）；2026-11-13 修复带圈数字 `①` 的 East Asian Ambiguous 宽度（JetBrains Mono 缺字时按 CJK fallback 2 cell 计算，Source/Wysiwyg 共用）；同日按 ADR-0008 方案 A 将非表格行光标 x 改为可见行前缀的 Slint 实测宽度，并在 ADR-0008 第 6 节记录方案 C（统一布局源，未排期），证据见 `doc/evidence/S1-virtual-source/`。
 - 2026-11-12：**Wysiwyg IME 候选窗跟随真实行高（W2 follow-up）**。隐藏
   `TextInput` 此前用 `ListView` 的平均行高坐标系（`caret-y + content-y`）定位，
   标题/表格/图片使平均行高与真实行高产生累计偏差，行越靠下候选窗/预编辑框
@@ -516,7 +532,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 | P2 | 文档内锚点链接 `#标题` | v1.1 | 复用 M7 标题/源范围；定义标题 ID 与重复标题规则 | 未排期 |
 | P3 | ~~WYSIWYG 编辑器~~ | 已提升为主线 | 由 M5.5 决策；不再是候选需求 | 已提升 |
 | P4 | 源码语法高亮（实验） | 待定 | 仅在 WYSIWYG 架构允许或 Slint 提供可编辑富文本后评估 | 未排期 |
-| P5 | 非等宽/比例字体与 fallback 基线的完整 WYSIWYG 排版 | v1.1 | Slint 提供逐字形/簇几何，或引入与渲染一致的 shaping/度量层（含 ascent/descent 基线）；定义光标、命中、换行、IME 锚点与粗斜体验收 | 未排期 |
+| P5 | 非等宽/比例字体与 fallback 基线的完整 WYSIWYG 排版 | v1.1 | 方案 C：统一渲染/布局源（Slint 前缀测量扩展到换行/选区/命中，或引入 shaping 引擎）；S1 已实现可见光标前缀实测，剩余项未排期 | 未排期 |
 | P6 | WYSIWYG CJK/无 italic 字形的真正倾斜 | 待定（依赖 P5） | 字形 shaping/合成斜切能力；保持 advance/基线/光标/选区/IME 不变；ADR 与验收基线 | 未排期 |
 | P7 | [WYSIWYG 本地图片显示](milestones/P7-local-images.md) | v0.3+（待定） | Markdown 图片目标保留；app 路径解析/加载与缓存；固定高度只读图片行；本地安全规则 | 第一阶段实现完成、待验收 |
 

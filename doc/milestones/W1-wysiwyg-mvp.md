@@ -108,7 +108,7 @@
 
 ```text
 ViewMode::Wysiwyg  // 默认；富文本编辑/预览一体
-ViewMode::Source   // 现有窗口化 TextInput
+ViewMode::Source   // 2026-11-12 S1 后复用虚拟化行模型；旧窗口化 TextInput 已移除
 ```
 
 - 每个文档一份模式状态；切换不修改文本、光标历史、脏状态或保存点；

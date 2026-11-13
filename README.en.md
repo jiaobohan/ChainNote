@@ -25,6 +25,11 @@ Current implementation status:
   checkboxes, Markdown-source copy/cut, quote continuation/exit and per-level quote bars.
   See `doc/evidence/W1/`;
   M7 navigation/formatting is also complete and accepted.
+- **S1 Source virtualization (implemented, pending acceptance)**: Source now reuses
+  the Wysiwyg `ListView`/lazy row model/hidden IME bridge, removes the 500-line
+  window notice, and supports full-document selection/copy, cross-row drag,
+  soft wrap, search, undo and mode switching. Real Microsoft Pinyin verification
+  remains pending. See `doc/evidence/S1-virtual-source/`.
 - **P7 local image display (first stage implemented, pending acceptance)**: a
   standalone `![alt](local.png)` block and image-only lines folded into an
   adjacent paragraph render a read-only thumbnail at a fixed 180 px row height,

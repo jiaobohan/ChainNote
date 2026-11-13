@@ -154,6 +154,45 @@ fn edit_1mb_incremental_layout() {
 
 #[test]
 #[ignore = "manual release benchmark; not part of the default gate"]
+fn source_1mb_build_and_incremental_edit() {
+    let mut source = sample_markdown();
+    let started = Instant::now();
+    let mut layout = WysiwygLayout::build_source(&source, 1.0, FontMetrics::default(), None);
+    let build_ms = started.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "source_initial_1mb: bytes={} rows={} build_ms={build_ms:.3}",
+        source.len(),
+        layout.row_count()
+    );
+    assert!(layout.row_count() > 1000);
+
+    let mut samples = Vec::with_capacity(16);
+    for _ in 0..16 {
+        let position = editable_insert_position(&layout);
+        let started = Instant::now();
+        let edit = layout
+            .apply_local_edit(position..position, "x")
+            .expect("plain source text insert");
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(edit.byte_delta, 1);
+        source.insert(position, 'x');
+    }
+    samples.sort_by(f64::total_cmp);
+    let median = samples[samples.len() / 2];
+    let p95 = samples[(samples.len() * 95 / 100).min(samples.len() - 1)];
+    println!(
+        "source_edit_1mb_incremental: samples={} median_ms={median:.3} p95_ms={p95:.3} rows={}",
+        samples.len(),
+        layout.row_count()
+    );
+    assert!(
+        p95 < 5.0,
+        "1 MB incremental Source layout p95 exceeded 5 ms: {p95:.3} ms"
+    );
+}
+
+#[test]
+#[ignore = "manual release benchmark; not part of the default gate"]
 fn edit_10mb_incremental_layout() {
     let mut source = sample_10mb();
     let doc = markdown::parse(&source);

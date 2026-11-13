@@ -77,6 +77,11 @@ pub struct FontMetrics {
     pub narrow: f32,
     /// Advance of a wide (CJK) glyph.
     pub wide: f32,
+    /// Advance of an enclosed alphanumeric (①, ⑴, ㈠, ...). These are East
+    /// Asian Ambiguous characters that programming fonts often lack, so the
+    /// CJK fallback renders them full-width even though `unicode-width`
+    /// reports one cell.
+    pub enclosed: f32,
     /// Advance of a single emoji code point.
     pub emoji: f32,
     /// Advance of a complete ZWJ emoji sequence (one grapheme cluster).
@@ -107,6 +112,7 @@ impl Default for FontMetrics {
             space: CHAR_WIDTH_RATIO,
             narrow: CHAR_WIDTH_RATIO,
             wide: 1.0,
+            enclosed: 1.0,
             emoji: 1.0,
             zwj: 1.0,
             flag: 1.0,
@@ -121,18 +127,19 @@ impl Default for FontMetrics {
 
 impl FontMetrics {
     /// Build em ratios from advances measured at `size` (all values in logical
-    /// pixels). `advances` order: cell, space, narrow, wide, emoji, zwj, flag,
-    /// vs16.
-    pub fn from_advances(size: f32, advances: [f32; 8]) -> Self {
+    /// pixels). `advances` order: cell, space, narrow, wide, enclosed, emoji,
+    /// zwj, flag, vs16.
+    pub fn from_advances(size: f32, advances: [f32; 9]) -> Self {
         if !size.is_finite() || size <= 0.0 {
             return Self::default();
         }
-        let [cell, space, narrow, wide, emoji, zwj, flag, vs16] = advances;
+        let [cell, space, narrow, wide, enclosed, emoji, zwj, flag, vs16] = advances;
         Self {
             cell: cell / size,
             space: space / size,
             narrow: narrow / size,
             wide: wide / size,
+            enclosed: enclosed / size,
             emoji: emoji / size,
             zwj: zwj / size,
             flag: flag / size,
@@ -154,6 +161,7 @@ impl FontMetrics {
             space: sanitized_ratio(self.space, cell),
             narrow: sanitized_ratio(self.narrow, cell),
             wide: sanitized_ratio(self.wide, default.wide),
+            enclosed: sanitized_ratio(self.enclosed, default.enclosed),
             emoji: sanitized_ratio(self.emoji, default.emoji),
             zwj: sanitized_ratio(self.zwj, default.zwj),
             flag: sanitized_ratio(self.flag, default.flag),
@@ -184,6 +192,7 @@ impl FontMetrics {
             (self.space, other.space),
             (self.narrow, other.narrow),
             (self.wide, other.wide),
+            (self.enclosed, other.enclosed),
             (self.emoji, other.emoji),
             (self.zwj, other.zwj),
             (self.flag, other.flag),
@@ -392,6 +401,10 @@ pub struct Row {
     pub quote_depth: usize,
     pub list_depth: usize,
     pub readonly: bool,
+    /// True for the plain Source-mode layout. Such rows are always editable
+    /// prose; marker/blank-line heuristics from Markdown layout must not force
+    /// a full-document rebuild after every keystroke.
+    pub plain: bool,
     pub font_size: f32,
     /// Layout scale relative to the design baseline (for indent geometry).
     pub font_scale: f32,
@@ -1578,6 +1591,114 @@ impl WysiwygLayout {
         )
     }
 
+    /// Build a plain source layout without parsing Markdown.
+    ///
+    /// Source mode uses the same lazy `ListView`/row geometry as Wysiwyg, but
+    /// every source line is one unstyled row: all Markdown markers stay
+    /// visible, no block is read-only, and there are no tables or images.
+    /// Reusing [`Row`] keeps caret, selection, soft-wrap and hit-testing code
+    /// shared with the rich layout while the controller remains the only
+    /// owner of the full document.
+    pub fn build_source(
+        source: &str,
+        font_scale: f32,
+        metrics: FontMetrics,
+        wrap_width: Option<f32>,
+    ) -> Self {
+        let font_scale = if font_scale.is_finite() && font_scale > 0.0 {
+            font_scale
+        } else {
+            1.0
+        };
+        let metrics = metrics.sanitized();
+        let line_index = LineIndex::new(source);
+        let line_starts = line_index.line_starts().to_vec();
+        let wrap_width = wrap_width.filter(|width| width.is_finite() && *width > 1.0);
+        let right_padding = PADDING_X * font_scale;
+        let content_x = PADDING_X * font_scale;
+        let (design_font_size, _) = row_metrics(RowKind::Paragraph);
+        let font_size = design_font_size * font_scale;
+        // The native source editor uses `line-height-factor: 1.25`; keep the
+        // virtual row grid on the same factor so entering Source mode does not
+        // change the visible line pitch.
+        let line_height = font_size * 1.25;
+        let char_width = font_size * metrics.cell;
+        let mut rows: Vec<Row> = Vec::with_capacity(line_starts.len());
+        let mut content_width = PADDING_X * 2.0 * font_scale;
+        let mut top = 0.0f32;
+        let mut visual_start = 0usize;
+
+        for line in 1..=line_starts.len() {
+            let start = line_starts[line - 1];
+            let end = if line < line_starts.len() {
+                line_starts[line].saturating_sub(1)
+            } else {
+                source.len()
+            };
+            let text = source.get(start..end).unwrap_or_default().to_owned();
+            let spans = if text.is_empty() {
+                Box::new([])
+            } else {
+                vec![StyleSpan {
+                    range: 0..text.len(),
+                    bold: false,
+                    italic: false,
+                    strikethrough: false,
+                    code: false,
+                    link: false,
+                    url: None,
+                    marker: false,
+                }]
+                .into_boxed_slice()
+            };
+            let raw_columns = columns_of(&text, &metrics);
+            let mut row = Row {
+                source_start: start,
+                source_end: end,
+                text,
+                kind: RowKind::Paragraph,
+                level: 0,
+                quote_depth: 0,
+                list_depth: 0,
+                readonly: false,
+                plain: true,
+                font_size,
+                font_scale,
+                char_width,
+                metrics,
+                line_height,
+                top,
+                height: line_height,
+                raw_columns,
+                visual_lines: Box::new([VisualLine { start: 0, end: 0 }]),
+                visual_start,
+                content_x,
+                setext_underline: false,
+                table: None,
+                table_after: None,
+                table_add_row: false,
+                image: None,
+                spans,
+            };
+            row.apply_wrap(wrap_width, right_padding);
+            content_width = content_width.max(row_right_edge(&row, right_padding));
+            top += row.height;
+            visual_start += row.line_count();
+            rows.push(row);
+        }
+
+        Self {
+            rows,
+            total_height: top,
+            content_width,
+            wrap_width,
+            right_padding,
+            block_left: PADDING_X * font_scale,
+            table_count: 0,
+            source_len: source.len(),
+        }
+    }
+
     fn from_parts(
         source: &str,
         block_spans: Vec<BlockSpan>,
@@ -1920,6 +2041,7 @@ impl WysiwygLayout {
                 quote_depth,
                 list_depth,
                 readonly,
+                plain: false,
                 font_size,
                 font_scale,
                 char_width: font_size * metrics.cell,
@@ -2089,8 +2211,10 @@ impl WysiwygLayout {
             return None;
         }
         if !replacement.is_empty()
-            && (replacement.contains(['\n', '\r'])
-                || !replacement.chars().all(is_plain_insert_char))
+            && (replacement.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
+                || replacement
+                    .chars()
+                    .any(|character| character.is_control() && character != '\t'))
         {
             return None;
         }
@@ -2100,15 +2224,22 @@ impl WysiwygLayout {
         if range.start < row.source_start || range.end > row.source_end {
             return None;
         }
+        // Rich rows treat Markdown markers as structural. Plain Source rows
+        // accept every printable character so typing `#`, `*` or `|` stays on
+        // the incremental path instead of rebuilding a large document.
+        if !row.plain && !replacement.is_empty() && !replacement.chars().all(is_plain_insert_char) {
+            return None;
+        }
         if row.readonly
             || row.setext_underline
-            || row.text.is_empty()
-            || row.text.trim().is_empty()
             || matches!(
                 row.kind,
                 RowKind::Rule | RowKind::Table | RowKind::Image | RowKind::RawHtml | RowKind::Blank
             )
         {
+            return None;
+        }
+        if !row.plain && (row.text.is_empty() || row.text.trim().is_empty()) {
             return None;
         }
 
@@ -2131,11 +2262,27 @@ impl WysiwygLayout {
 
         let mut new_text = row.text.clone();
         new_text.replace_range(local.clone(), replacement);
-        if new_text.trim().is_empty() || block_prefix_changed(&row.text, &new_text, row.kind) {
+        if !row.plain
+            && (new_text.trim().is_empty() || block_prefix_changed(&row.text, &new_text, row.kind))
+        {
             return None;
         }
 
-        let new_spans = if replacement.is_empty() {
+        let new_spans = if row.plain && row.spans.is_empty() {
+            // The first character on an empty Source line has no existing span
+            // to inherit from; create the single plain span directly.
+            vec![StyleSpan {
+                range: 0..new_text.len(),
+                bold: false,
+                italic: false,
+                strikethrough: false,
+                code: false,
+                link: false,
+                url: None,
+                marker: false,
+            }]
+            .into_boxed_slice()
+        } else if replacement.is_empty() {
             plan_delete_spans(&row.spans, local.clone())?
         } else {
             plan_insert_spans(&row.spans, local.start, replacement.len())?
@@ -6511,6 +6658,7 @@ fn character_em(character: char, metrics: &FontMetrics) -> f32 {
         ' ' => metrics.space,
         '\u{200D}' | '\u{FE0E}' | '\u{FE0F}' => 0.0,
         _ if is_emoji_presentation(character) => metrics.emoji,
+        _ if is_enclosed_alphanumeric(character) => metrics.enclosed,
         _ => match character.width() {
             Some(2) => metrics.wide,
             Some(1) => metrics.cell,
@@ -6522,6 +6670,19 @@ fn character_em(character: char, metrics: &FontMetrics) -> f32 {
 
 fn is_regional_indicator(character: char) -> bool {
     matches!(character as u32, 0x1F1E6..=0x1F1FF)
+}
+
+/// East Asian Ambiguous enclosed alphanumerics that fall back to a CJK face.
+///
+/// The configured programming font usually has no glyph for ①/⑴/㈠, so Slint
+/// renders them with the CJK fallback at full width. `unicode-width` reports
+/// one cell for these; using its narrow width makes every following caret
+/// drift left by one half-cell.
+fn is_enclosed_alphanumeric(character: char) -> bool {
+    matches!(
+        character as u32,
+        0x2460..=0x24FF | 0x3200..=0x32FF | 0x1F100..=0x1F1FF
+    )
 }
 
 /// Unicode `Emoji_Presentation=Yes` code points (plus regional indicators).
@@ -7034,12 +7195,15 @@ mod tests {
         };
         assert_eq!(invalid.sanitized(), defaults);
 
-        let measured =
-            FontMetrics::from_advances(14.0, [f32::NAN, -1.0, -1.0, 14.0, 19.2, 19.2, 12.9, 19.2]);
+        let measured = FontMetrics::from_advances(
+            14.0,
+            [f32::NAN, -1.0, -1.0, 14.0, 14.0, 19.2, 19.2, 12.9, 19.2],
+        );
         assert!((measured.cell - defaults.cell).abs() < 0.001);
         assert!((measured.space - defaults.cell).abs() < 0.001);
         assert!((measured.narrow - defaults.cell).abs() < 0.001);
         assert!((measured.wide - 1.0).abs() < 0.001);
+        assert!((measured.enclosed - 1.0).abs() < 0.001);
         assert!((measured.emoji - 19.2 / 14.0).abs() < 0.001);
         assert!((measured.ascent - defaults.ascent).abs() < 0.001);
         assert!((measured.x_height - defaults.x_height).abs() < 0.001);
@@ -8281,6 +8445,10 @@ Sub
         )
     }
 
+    fn source_layout(source: &str, width: Option<f32>) -> WysiwygLayout {
+        WysiwygLayout::build_source(source, 1.0, FontMetrics::default(), width)
+    }
+
     /// Width in pixels that fits `columns` raw character cells after padding.
     fn width_for_columns(columns: f32) -> f32 {
         PADDING_X * 2.0 + columns * 14.0 * FontMetrics::default().cell
@@ -8831,6 +8999,112 @@ Sub
                 let visual = info.visual_start + line;
                 assert_eq!(layout.row_for_visual(visual), Some((row, line)));
                 assert_eq!(layout.visual_for_row(row), info.visual_start);
+            }
+        }
+    }
+
+    #[test]
+    fn source_layout_keeps_markdown_markers_and_source_offsets() {
+        let source = "# 标题\n\n- [ ] task **bold**\n| a | b |\n";
+        let layout = source_layout(source, None);
+        assert_eq!(layout.rows.len(), 5);
+        assert_eq!(layout.rows[0].text, "# 标题");
+        assert_eq!(layout.rows[0].kind, RowKind::Paragraph);
+        assert!(!layout.rows[0].readonly);
+        assert_eq!(layout.rows[0].spans.len(), 1);
+        assert_eq!(layout.rows[0].spans[0].range, 0.."# 标题".len());
+        assert!(!layout.rows[0].spans[0].marker);
+        assert_eq!(layout.rows[1].source_start, "# 标题\n".len());
+        assert_eq!(layout.rows[2].source_start, "# 标题\n\n".len());
+        assert!(layout.readonly_ranges().is_empty());
+        assert_eq!(layout.table_count(), 0);
+        assert!(layout.rows.iter().all(|row| row.table.is_none()));
+    }
+
+    #[test]
+    fn source_layout_uses_the_enclosed_advance_for_circled_numbers() {
+        let metrics = FontMetrics {
+            cell: 0.5,
+            space: 0.5,
+            wide: 1.0,
+            enclosed: 1.0,
+            ..FontMetrics::default()
+        };
+        let layout = WysiwygLayout::build_source("①a", 1.0, metrics, None);
+        let row = &layout.rows[0];
+        assert!((row.column_at_local("①".len()) - 2.0).abs() < 1e-4);
+        assert!((row.column_at_local(row.text.len()) - 3.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn source_layout_wraps_and_round_trips_caret_offsets() {
+        let source = "one two three four five six seven\nsecond line";
+        let layout = source_layout(source, Some(width_for_columns(10.0)));
+        assert!(layout.rows[0].line_count() > 1);
+        for (offset, _) in source
+            .char_indices()
+            .chain(std::iter::once((source.len(), ' ')))
+        {
+            let position = layout.caret_position(offset).unwrap();
+            let round_trip =
+                layout.offset_for_line_col(position.row, position.line, position.column);
+            assert_eq!(round_trip, offset, "offset {offset} via {position:?}");
+        }
+        assert_eq!(
+            layout.visual_line_count(),
+            layout.rows.iter().map(Row::line_count).sum::<usize>()
+        );
+    }
+
+    #[test]
+    fn source_layout_local_edit_keeps_later_rows_in_sync() {
+        let mut layout = source_layout("abc\ndef\n", None);
+        let edit = layout.apply_local_edit(1..1, "X").unwrap();
+        assert_eq!(layout.rows[0].text, "aXbc");
+        assert_eq!(layout.rows[1].source_start, 5);
+        assert_eq!(layout.rows[1].source_end, 8);
+        assert_eq!(edit.visual, 0);
+        assert_eq!(edit.byte_delta, 1);
+    }
+
+    #[test]
+    fn source_layout_local_edit_allows_markers_and_empty_lines() {
+        let mut layout = source_layout(
+            "## heading
+
+",
+            None,
+        );
+        assert!(layout.rows[0].plain);
+        let marker = layout.apply_local_edit(0..0, "#").unwrap();
+        assert_eq!(marker.byte_delta, 1);
+        assert_eq!(layout.rows[0].text, "### heading");
+
+        let empty = layout.rows[1].source_start;
+        let first = layout.apply_local_edit(empty..empty, "x").unwrap();
+        assert_eq!(first.byte_delta, 1);
+        assert_eq!(layout.rows[1].text, "x");
+        assert_eq!(layout.rows[1].spans.len(), 1);
+        assert_eq!(layout.rows[1].spans[0].range, 0..1);
+        assert!(!layout.rows[1].spans[0].marker);
+    }
+
+    #[test]
+    fn source_layout_selection_segments_cover_each_visual_line() {
+        let source = "first line\nsecond line with more words\nthird";
+        let layout = source_layout(source, Some(width_for_columns(12.0)));
+        let selection = 2..source.len() - 2;
+        for (row, info) in layout.rows.iter().enumerate() {
+            let segments = layout.selection_segments_for_row_visible(row, &selection, &[]);
+            let expected = if selection.start < info.source_end && selection.end > info.source_start
+            {
+                info.line_count()
+            } else {
+                0
+            };
+            assert_eq!(segments.len(), expected, "row {row}");
+            for segment in segments {
+                assert!(segment.x2 >= segment.x1);
             }
         }
     }

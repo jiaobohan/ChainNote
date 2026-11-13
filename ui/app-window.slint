@@ -26,6 +26,7 @@ export struct EditorFontMetrics {
     space: length,
     narrow: length,
     wide: length,
+    enclosed: length,
     emoji: length,
     zwj: length,
     flag: length,
@@ -77,6 +78,9 @@ export struct RichRow {
     level: int,
     font-size: length,
     height: length,
+    // Painted text top inside the row. Source plain rows have a 1.25x line
+    // box and start at 0; Wysiwyg keeps its 0.15em visual offset.
+    text-top: length,
     // Rich-text indent (bullets, tables, block backgrounds).
     indent: length,
     // Start of the painted text flow. Inactive rows use `indent`; the first
@@ -180,7 +184,6 @@ export component AppWindow inherits Window {
     background: Theme.color.background;
 
     in-out property <string> window-title: "Untitled — ChainNote";
-    in-out property <string> editor-text;
     in-out property <string> status-path: "Untitled";
     in-out property <string> status-position: "Ln 1, Col 1";
     in-out property <string> status-selection: "Sel 0";
@@ -193,11 +196,6 @@ export component AppWindow inherits Window {
     in-out property <bool> error-visible: false;
     in-out property <string> font-warning: "";
     in-out property <bool> font-warning-visible: false;
-    in-out property <string> notice-message;
-    in-out property <bool> notice-visible: false;
-    in-out property <bool> notice-suppressed: false;
-    in-out property <bool> can-previous-window: false;
-    in-out property <bool> can-next-window: false;
     in-out property <bool> can-undo: false;
     in-out property <bool> can-redo: false;
     in-out property <bool> search-visible: false;
@@ -249,6 +247,20 @@ export component AppWindow inherits Window {
     in-out property <int> caret-row: 0;
     in-out property <length> caret-x: 0px;
     in-out property <length> caret-height: 18px;
+    // Measured prefix of the caret's visual line. Slint lays this hidden
+    // layout out with the same spans/font/weight/italic as the painted row,
+    // so caret x follows the actual fallback/shaping instead of Unicode width
+    // guesses (①/★/proportional fonts).
+    in-out property <[RichSpan]> measure-prefix-spans;
+    in-out property <length> measure-prefix-start: 0px;
+    in-out property <length> measure-prefix-font-size: Theme.font.editor-size;
+    in-out property <bool> measure-prefix-heading: false;
+    in-out property <bool> measure-prefix-enabled: false;
+    out property <length> measured-caret-x:
+        root.measure-prefix-start + measure-prefix-layout.preferred-width;
+    property <length> painted-caret-x:
+        root.measure-prefix-enabled && measure-prefix-layout.preferred-width > 0.5px
+            ? root.measured-caret-x : root.caret-x;
     // Actual viewport y of the visible caret, reported by the caret row.
     // `caret-y` lives in the ListView's average-height scroll space, while
     // rows are painted at their real cumulative heights. Positioning the
@@ -340,13 +352,13 @@ export component AppWindow inherits Window {
         space: measured-editor-space,
         narrow: max(0px, measure-narrow.preferred-width / 100),
         wide: max(0px, measure-wide.preferred-width / 100),
+        enclosed: max(0px, measure-enclosed.preferred-width / 40),
         emoji: max(0px, measure-emoji.preferred-width / 20),
         zwj: max(0px, measure-zwj.preferred-width / 10),
         flag: max(0px, measure-flag.preferred-width / 10),
         vs16: max(0px, measure-vs16.preferred-width / 10),
     };
 
-    in-out property <length> source-scroll-y <=> scroll.content-y;
     in-out property <length> wysiwyg-scroll-y <=> editor-view.content-y;
     in-out property <length> tabs-scroll-x <=> tabs-view.content-x;
     out property <length> tabs-visible-width: tabs-view.visible-width;
@@ -360,8 +372,6 @@ export component AppWindow inherits Window {
     out property <length> editor-scroll-y: editor-view.content-y;
     out property <length> wysiwyg-viewport-width: editor-view.visible-width;
 
-    out property <int> editor-cursor: editor.cursor-position-byte-offset;
-    out property <int> editor-anchor: editor.anchor-position-byte-offset;
 
     callback new-requested();
     callback open-requested();
@@ -400,16 +410,11 @@ export component AppWindow inherits Window {
     callback replace-key-pressed(string, bool, bool) -> bool;
     callback error-dismissed();
     callback font-warning-dismissed();
-    callback notice-dismissed();
     callback unsaved-save();
     callback unsaved-discard();
     callback unsaved-cancel();
     callback link-open-confirmed();
     callback link-cancel();
-    callback shortcut(string, bool, bool) -> bool;
-    callback edited(string);
-    callback cursor-changed();
-    callback scroll-changed(length, length, length);
 
     // W1 rich-text callbacks.
     callback mode-toggled();
@@ -475,9 +480,6 @@ export component AppWindow inherits Window {
 
     // Bridge -> UI helpers. Keeping these as callbacks avoids exposing the
     // internal TextInput element to Rust.
-    callback apply-selection(int, int);
-    callback editor-copy();
-    callback editor-paste();
     callback focus-editor();
     callback focus-search();
     callback focus-search-input();
@@ -487,9 +489,30 @@ export component AppWindow inherits Window {
     callback scroll-bottom();
     callback scroll-to-caret();
     callback scroll-wysiwyg-to(length);
-    callback previous-window-requested();
-    callback next-window-requested();
     callback focus-settings();
+
+    measure-prefix-layout := HorizontalLayout {
+        x: -10000px;
+        y: -10000px;
+        width: 10000px;
+        height: max(1px, root.measure-prefix-font-size * 1.5);
+        spacing: 0px;
+        alignment: start;
+
+        for span in root.measure-prefix-spans : Text {
+            text: span.text + root.baseline-sentinel;
+            font-family: Theme.font.editor-family;
+            font-size: root.measure-prefix-font-size;
+            font-weight: (span.bold || (root.measure-prefix-heading && !span.marker)) ? 700 : 400;
+            font-italic: span.italic;
+            wrap: TextWrap.no-wrap;
+            vertical-alignment: top;
+            horizontal-stretch: 0;
+            vertical-stretch: 0;
+            height: parent.height;
+            opacity: 0;
+        }
+    }
 
     measure-text := Text {
         x: -10000px;
@@ -533,6 +556,18 @@ export component AppWindow inherits Window {
         width: 1000px;
         height: 20px;
         text: "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中";
+        font-family: Theme.font.editor-family;
+        font-size: Theme.font.editor-size;
+        wrap: TextWrap.no-wrap;
+        opacity: 0;
+    }
+
+    measure-enclosed := Text {
+        x: -10000px;
+        y: -10000px;
+        width: 1000px;
+        height: 20px;
+        text: "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳⑴⑵⑶⑷⑸⑹⑺⑻⑼⑽㈠㈡㈢㈣㈤㈥㈦㈧㈨㈩";
         font-family: Theme.font.editor-family;
         font-size: Theme.font.editor-size;
         wrap: TextWrap.no-wrap;
@@ -1013,51 +1048,6 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Windowed-editing notice (large documents).
-        if root.notice-visible : Rectangle {
-            height: Theme.metrics.banner-height;
-            background: Theme.color.notice-background;
-            border-color: Theme.color.notice-border;
-            border-width: Theme.border.width;
-
-            HorizontalLayout {
-                cross-axis-alignment: center;
-                padding-left: Theme.space.ms;
-                padding-right: Theme.space.sm;
-                spacing: Theme.space.md;
-
-                Text {
-                    text: root.notice-message;
-                    color: Theme.color.notice;
-                    font-size: Theme.font.caption-size;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    wrap: TextWrap.no-wrap;
-                    horizontal-stretch: 1;
-                }
-
-                AppButton {
-                    text: "上一窗";
-                    width: 62px;
-                    enabled: root.can-previous-window;
-                    clicked => { root.previous-window-requested(); }
-                }
-                AppButton {
-                    text: "下一窗";
-                    width: 62px;
-                    enabled: root.can-next-window;
-                    clicked => { root.next-window-requested(); }
-                }
-
-                AppButton {
-                    text: "×";
-                    width: 32px;
-                    tooltip: "关闭提示";
-                    clicked => { root.notice-dismissed(); }
-                }
-            }
-        }
-
         // Non-blocking error strip.
         if root.error-visible : Rectangle {
             height: Theme.metrics.banner-height;
@@ -1090,9 +1080,9 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Non-blocking non-monospace font warning. WYSIWYG caret and
-        // selection geometry assumes a monospace grid; Source mode is still
-        // usable, so this is a dismissible warning rather than an error.
+        // Non-blocking non-monospace font warning. Both Source and Wysiwyg
+        // caret/selection geometry assume a monospace grid; this is a
+        // dismissible warning rather than an error.
         if root.font-warning-visible : Rectangle {
             height: Theme.metrics.banner-height;
             background: Theme.color.warning-background;
@@ -1725,124 +1715,26 @@ export component AppWindow inherits Window {
                 }
             }
 
-            editor-pane := Rectangle {
-                x: root.folder-offset;
-                y: root.search-bar-height;
-                width: max(0px, root.width - root.folder-offset - root.outline-offset);
-                height: max(0px, parent.height - root.search-bar-height);
-                visible: root.source-mode;
-                background: Theme.color.editor-background;
-                clip: true;
-
-                VerticalLayout {
-                    padding-left: Theme.metrics.editor-side-margin;
-                    padding-right: Theme.metrics.editor-side-margin;
-                    padding-top: 18px;
-                    padding-bottom: 10px;
-                    spacing: 0;
-
-                    Rectangle {
-                        vertical-stretch: 1;
-                        background: transparent;
-
-                        scroll := ScrollView {
-                            x: 0;
-                            y: 0;
-                            width: parent.width;
-                            height: parent.height;
-                            content-width: Theme.word-wrap ? scroll.visible-width : max(scroll.visible-width, editor.preferred-width);
-                            content-height: editor.preferred-height;
-                            vertical-scrollbar-policy: ScrollBarPolicy.always-off;
-
-                        editor := TextInput {
-                            accessible-label: "Markdown 源码编辑区";
-                            // Both wrap modes start on the shared 28 px layout
-                            // padding. The optional centered layout caps the
-                            // column and centers it inside the same padded
-                            // viewport instead of switching modes.
-                            x: (Theme.center-layout && Theme.word-wrap)
-                                ? max(0px, (scroll.visible-width - self.width) / 2)
-                                : 0px;
-                            width: Theme.word-wrap
-                                ? max(1px, Theme.center-layout
-                                    ? min(scroll.visible-width, Theme.metrics.editor-centered-width)
-                                    : scroll.visible-width)
-                                : max(scroll.visible-width, editor.preferred-width);
-                            // Native PageUp/PageDown use page-height; TextInput's
-                            // default is 0, which makes those keys no-ops.
-                            page-height: scroll.visible-height;
-                            enabled: !root.unsaved-visible;
-                            text <=> root.editor-text;
-                            single-line: false;
-                            wrap: Theme.word-wrap ? TextWrap.word-wrap : TextWrap.no-wrap;
-                            font-family: Theme.font.editor-family;
-                            font-size: Theme.font.editor-size;
-                            line-height-factor: Theme.font.line-height-editor;
-                            edited => { root.edited(editor.text); }
-                            key-pressed(event) => {
-                                if (event.text == Key.Insert && event.modifiers.control && !event.modifiers.shift) {
-                                    root.editor-copy();
-                                    accept
-                                } else if (event.text == Key.Insert && event.modifiers.shift && !event.modifiers.control) {
-                                    root.editor-paste();
-                                    accept
-                                } else if (root.shortcut(event.text, event.modifiers.control, event.modifiers.shift)) {
-                                    accept
-                                } else {
-                                    reject
-                                }
-                            }
-                            cursor-position-changed(cpos) => {
-                                root.caret-y = cpos.y;
-                                // Keep the caret visible inside the window.
-                                if (cpos.y + scroll.content-y < 0px) {
-                                    scroll.content-y = min(0px, -cpos.y);
-                                } else if (cpos.y + scroll.content-y > scroll.visible-height - 24px) {
-                                    scroll.content-y = min(0px, scroll.visible-height - cpos.y - 24px);
-                                }
-                                root.cursor-changed();
-                            }
-                        }
-
-                        scrolled => {
-                            root.scroll-changed(scroll.content-y, scroll.content-height, scroll.visible-height);
-                        }
-                        }
-                    }
-                }
-
-                // Keep the document scrollbar adjacent to the outline pane
-                // instead of at the padded source viewport edge.
-                AppScrollBar {
-                    x: parent.width - 12px;
-                    y: 4px;
-                    width: 10px;
-                    height: max(1px, parent.height - 8px);
-                    content-y <=> scroll.content-y;
-                    content-height: scroll.content-height;
-                    viewport-height: scroll.visible-height;
-                }
-            }
-
-            // W1 Wysiwyg pane. It uses the same Markdown source as Source mode;
-            // the list only instantiates visible rows, while a hidden native
-            // TextInput handles IME composition for the current line.
+            // Virtualized editor pane used by both modes. The list only
+            // instantiates visible rows, while a hidden native TextInput
+            // handles IME composition for the current line. Source mode feeds
+            // plain source rows; Wysiwyg feeds rich Markdown rows.
             wysiwyg-pane := Rectangle {
                 x: root.folder-offset;
                 y: root.search-bar-height;
                 width: max(0px, root.width - root.folder-offset - root.outline-offset);
                 height: max(0px, parent.height - root.search-bar-height);
-                visible: !root.source-mode;
                 background: Theme.color.editor-background;
                 clip: true;
 
                 hidden := TextInput {
+                    accessible-label: root.source-mode ? "Markdown 源码编辑区" : "富文本编辑区";
                     // Keep the hidden IME bridge inside the clipped pane. If it
                     // is fully clipped, Slint treats it as invisible and drops
                     // keyboard focus on the next key press; a few pixels of
                     // drift at the end of a variable-height ListView must not
                     // make arrows/Enter stop working.
-                    x: clamp(editor-view.x + root.caret-x - root.caret-table-offset() - root.hidden-offset, 0px, max(0px, parent.width - root.hidden-width));
+                    x: clamp(editor-view.x + root.painted-caret-x - root.caret-table-offset() - root.hidden-offset, 0px, max(0px, parent.width - root.hidden-width));
                     y: clamp(root.caret-viewport-y, 0px, max(0px, editor-view.height - root.hidden-height));
                     width: max(2px, root.hidden-width);
                     height: max(2px, root.hidden-height);
@@ -1851,7 +1743,9 @@ export component AppWindow inherits Window {
                     wrap: TextWrap.no-wrap;
                     font-family: Theme.font.editor-family;
                     font-size: root.hidden-font-size;
-                    line-height-factor: Theme.font.line-height-ime;
+                    // Source rows use the native editor's 1.25 line pitch;
+                    // Wysiwyg keeps its IME/preedit pitch.
+                    line-height-factor: root.source-mode ? 1.25 : Theme.font.line-height-ime;
                     read-only: root.hidden-readonly;
                     text <=> root.hidden-text;
                     edited => {
@@ -2263,7 +2157,7 @@ export component AppWindow inherits Window {
                             && !row.show-image-placeholder
                             && (hidden.preedit-text != "" || root.preedit-preview != "") : HorizontalLayout {
                             x: row.prefix-start;
-                            y: row.image-source ? (parent.height - row.font-size * 1.5) / 2 : row.font-size * 0.15;
+                            y: row.image-source ? (parent.height - row.font-size * 1.5) / 2 : row.text-top;
                             width: parent.width - row.prefix-start;
                             height: row.image-source ? row.font-size * 1.5 : parent.height;
                             spacing: 0px;
@@ -2327,7 +2221,7 @@ export component AppWindow inherits Window {
                             && hidden.preedit-text == ""
                             && root.preedit-preview == "" : HorizontalLayout {
                             x: row.prefix-start;
-                            y: row.image-source ? (parent.height - row.font-size * 1.5) / 2 : row.font-size * 0.15;
+                            y: row.image-source ? (parent.height - row.font-size * 1.5) / 2 : row.text-top;
                             width: parent.width - row.prefix-start;
                             height: row.image-source ? row.font-size * 1.5 : parent.height;
                             spacing: 0px;
@@ -2354,7 +2248,7 @@ export component AppWindow inherits Window {
                             && !row.show-image
                             && !row.show-image-placeholder : HorizontalLayout {
                             x: row.prefix-start;
-                            y: row.image-source ? (parent.height - row.font-size * 1.5) / 2 : row.font-size * 0.15;
+                            y: row.image-source ? (parent.height - row.font-size * 1.5) / 2 : row.text-top;
                             width: parent.width - row.prefix-start;
                             height: row.image-source ? row.font-size * 1.5 : parent.height;
                             spacing: 0px;
@@ -2404,9 +2298,12 @@ export component AppWindow inherits Window {
                             && (!row.table
                                 || (root.caret-x - row-item.table-scroll-x >= row.indent
                                     && root.caret-x - row-item.table-scroll-x <= row.indent + row.table-visible-width)) : Rectangle {
-                            x: root.caret-x - row-item.table-scroll-x;
+                            x: root.painted-caret-x - row-item.table-scroll-x;
                             y: (parent.height - root.caret-height) / 2;
-                            width: 1.5px;
+                            // A 1.5 px bar straddles the cell edge and can
+                            // overlap the ink of a full-width CJK glyph in
+                            // Source mode; Wysiwyg keeps the softer bar.
+                            width: root.source-mode ? 1px : 1.5px;
                             height: root.caret-height;
                             background: Theme.color.text;
                         }
@@ -3601,21 +3498,8 @@ export component AppWindow inherits Window {
         settings-focus.focus();
         font-family-input.focus();
     }
-    apply-selection(anchor, focus) => {
-        editor.set-selection-offsets(anchor, focus);
-    }
-    editor-copy => {
-        editor.copy();
-    }
-    editor-paste => {
-        editor.paste();
-    }
     focus-editor => {
-        if (root.source-mode) {
-            editor.focus();
-        } else {
-            hidden.focus();
-        }
+        hidden.focus();
     }
     focus-hidden => {
         hidden.focus();
@@ -3628,7 +3512,7 @@ export component AppWindow inherits Window {
         link-text-input.select-all();
     }
     ensure-caret-visible(y, h) => {
-        if (!root.source-mode && !root.suppress-caret-scroll && editor-view.height > 1px) {
+        if (!root.suppress-caret-scroll && editor-view.height > 1px) {
             if (y + editor-view.content-y < 0px) {
                 editor-view.content-y = min(0px, 0px - y);
             } else if (y + h + editor-view.content-y > editor-view.height) {
@@ -3664,18 +3548,10 @@ export component AppWindow inherits Window {
         link-cancel-button.focus();
     }
     scroll-top => {
-        if (root.source-mode) {
-            scroll.content-y = 0px;
-        } else {
-            editor-view.content-y = 0px;
-        }
+        editor-view.content-y = 0px;
     }
     scroll-bottom => {
-        if (root.source-mode) {
-            scroll.content-y = min(0px, scroll.visible-height - scroll.content-height);
-        } else {
-            editor-view.content-y = min(0px, editor-view.visible-height - editor-view.content-height);
-        }
+        editor-view.content-y = min(0px, editor-view.visible-height - editor-view.content-height);
     }
     scroll-wysiwyg-to(y) => {
         // Clamp to the real scroll range; aligning a heading near the end at
@@ -3684,18 +3560,10 @@ export component AppWindow inherits Window {
         editor-view.content-y = min(0px, max(editor-view.visible-height - editor-view.content-height, -y));
     }
     scroll-to-caret => {
-        if (root.source-mode) {
-            if (root.caret-y + scroll.content-y < 0px) {
-                scroll.content-y = min(0px, -root.caret-y);
-            } else if (root.caret-y + scroll.content-y > scroll.visible-height - 24px) {
-                scroll.content-y = min(0px, scroll.visible-height - root.caret-y - 24px);
-            }
-        } else {
-            if (root.caret-y + editor-view.content-y < 0px) {
-                editor-view.content-y = min(0px, -root.caret-y);
-            } else if (root.caret-y + editor-view.content-y > editor-view.visible-height - 24px) {
-                editor-view.content-y = min(0px, editor-view.visible-height - root.caret-y - 24px);
-            }
+        if (root.caret-y + editor-view.content-y < 0px) {
+            editor-view.content-y = min(0px, -root.caret-y);
+        } else if (root.caret-y + editor-view.content-y > editor-view.visible-height - 24px) {
+            editor-view.content-y = min(0px, editor-view.visible-height - root.caret-y - 24px);
         }
     }
 
@@ -3703,7 +3571,7 @@ export component AppWindow inherits Window {
     // changes, not when the input moves. Re-announce the same caret after a
     // scroll/layout move so the native candidate window follows the anchor.
     changed caret-viewport-y => {
-        if (!root.source-mode && hidden.has-focus) {
+        if (hidden.has-focus) {
             hidden.set-selection-offsets(
                 hidden.anchor-position-byte-offset,
                 hidden.cursor-position-byte-offset
@@ -3728,10 +3596,6 @@ export component AppWindow inherits Window {
 
     init => {
         root.compact-toolbar = root.width < 1120px;
-        if (root.source-mode) {
-            editor.focus();
-        } else {
-            hidden.focus();
-        }
+        hidden.focus();
     }
 }

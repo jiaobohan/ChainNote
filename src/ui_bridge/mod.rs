@@ -41,11 +41,6 @@ const DOCUMENT_META_DEBOUNCE_MS: u64 = 200;
 pub(crate) struct Shared {
     tabs: Rc<RefCell<TabManager>>,
     wysiwyg: Rc<RefCell<wysiwyg::WysiwygState>>,
-    suppress: Rc<Cell<bool>>,
-    load_generation: Rc<Cell<u64>>,
-    edge_swap_scheduled: Rc<Cell<bool>>,
-    rebalance_scheduled: Rc<Cell<bool>>,
-    last_scroll_y: Rc<Cell<f32>>,
     outline: Rc<RefCell<Vec<OutlineItem>>>,
     outline_collapsed: Rc<RefCell<HashSet<usize>>>,
     outline_model: Rc<VecModel<OutlineEntry>>,
@@ -90,11 +85,6 @@ impl Shared {
         Self {
             tabs: Rc::new(RefCell::new(tabs)),
             wysiwyg: Rc::new(RefCell::new(wysiwyg::WysiwygState::new())),
-            suppress: Rc::new(Cell::new(false)),
-            load_generation: Rc::new(Cell::new(0)),
-            edge_swap_scheduled: Rc::new(Cell::new(false)),
-            rebalance_scheduled: Rc::new(Cell::new(false)),
-            last_scroll_y: Rc::new(Cell::new(0.0)),
             outline: Rc::new(RefCell::new(Vec::new())),
             outline_collapsed: Rc::new(RefCell::new(HashSet::new())),
             outline_model: Rc::new(VecModel::<OutlineEntry>::default()),
@@ -125,7 +115,6 @@ impl Shared {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScrollTarget {
     Top,
-    Bottom,
     Caret,
 }
 
@@ -692,9 +681,6 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                 return;
             }
             let previous = shared.wysiwyg_viewport_width.replace(width);
-            if shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
-                return;
-            }
             if !shared.settings.borrow().editor.word_wrap {
                 return;
             }
@@ -714,9 +700,6 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
                     let Some(ui) = weak.upgrade() else {
                         return;
                     };
-                    if shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
-                        return;
-                    }
                     let width = shared.wysiwyg_viewport_width.get();
                     wysiwyg::rewrap(&ui, &shared, Some(width));
                 },
@@ -772,18 +755,6 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
-    ui.on_notice_dismissed({
-        let weak = ui.as_weak();
-        let shared = shared.clone();
-        move || {
-            if let Some(ui) = weak.upgrade() {
-                ui.set_notice_suppressed(true);
-                ui.invoke_focus_editor();
-                refresh_ui_status(&ui, &shared);
-            }
-        }
-    });
-
     ui.on_unsaved_save({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -810,134 +781,6 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 resolve_cancel(&ui, &shared);
-            }
-        }
-    });
-
-    ui.on_shortcut({
-        let weak = ui.as_weak();
-        let shared = shared.clone();
-        move |text, control, shift| {
-            let Some(ui) = weak.upgrade() else {
-                return false;
-            };
-            if text == "\u{9}" && control {
-                switch_tab(&ui, &shared, shift);
-                return true;
-            }
-            if shared.tabs.borrow().is_closing() {
-                return true;
-            }
-            if text == "\u{9}" && !control {
-                apply_indent(&ui, &shared, shift);
-                return true;
-            }
-            if shortcut::is_primary(control) {
-                let lowered = text.to_lowercase();
-                if let Some(style) = block_shortcut(&lowered, shift) {
-                    apply_block_style(&ui, &shared, style);
-                    return true;
-                }
-                match lowered.as_str() {
-                    "," if !shift => {
-                        open_settings(&ui, &shared);
-                        true
-                    }
-                    "n" if !shift => {
-                        new_tab(&ui, &shared);
-                        true
-                    }
-                    "o" if shift => {
-                        toggle_outline(&ui);
-                        true
-                    }
-                    "o" => {
-                        request_action(&ui, &shared, PendingAction::Open);
-                        true
-                    }
-                    "k" if shift => {
-                        choose_workspace_folder(&ui, &shared);
-                        true
-                    }
-                    "b" if shift => {
-                        toggle_folder_sidebar(&ui, &shared);
-                        true
-                    }
-                    "s" if shift => {
-                        save_as_current(&ui, &shared);
-                        true
-                    }
-                    "s" => {
-                        save_current(&ui, &shared);
-                        true
-                    }
-                    "w" if !shift => {
-                        request_close_active_tab(&ui, &shared);
-                        true
-                    }
-                    "q" if !shift => {
-                        request_window_close(&ui, &shared);
-                        true
-                    }
-                    "e" if shift => {
-                        toggle_mode(&ui, &shared);
-                        true
-                    }
-                    "e" => {
-                        wysiwyg::toggle_format(&ui, &shared, InlineStyle::Code);
-                        true
-                    }
-                    "`" if !shift => {
-                        wysiwyg::toggle_format(&ui, &shared, InlineStyle::Code);
-                        true
-                    }
-                    "b" if !shift => {
-                        wysiwyg::toggle_format(&ui, &shared, InlineStyle::Bold);
-                        true
-                    }
-                    "i" if !shift => {
-                        wysiwyg::toggle_format(&ui, &shared, InlineStyle::Italic);
-                        true
-                    }
-                    "x" if shift => {
-                        wysiwyg::toggle_format(&ui, &shared, InlineStyle::Strikethrough);
-                        true
-                    }
-                    "k" if !shift => {
-                        wysiwyg::prepare_link_edit(&ui, &shared);
-                        true
-                    }
-                    "z" if shift => {
-                        redo(&ui, &shared);
-                        true
-                    }
-                    "z" => {
-                        undo(&ui, &shared);
-                        true
-                    }
-                    "y" => {
-                        redo(&ui, &shared);
-                        true
-                    }
-                    "f" if !shift => {
-                        open_search(&ui, &shared, false);
-                        true
-                    }
-                    "h" if !shift => {
-                        open_search(&ui, &shared, true);
-                        true
-                    }
-                    _ => false,
-                }
-            } else if text.as_str() == "\u{F706}" {
-                if ui.get_search_visible() {
-                    step_search(&ui, &shared, shift);
-                    true
-                } else {
-                    false
-                }
-            } else {
-                close_search_on_escape(&ui, &shared, text.as_str())
             }
         }
     });
@@ -1229,164 +1072,6 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
-    ui.on_edited({
-        let weak = ui.as_weak();
-        let shared = shared.clone();
-        move |text| {
-            if shared.suppress.get() {
-                return;
-            }
-            if shared.tabs.borrow().view_mode() != ViewMode::Source {
-                return;
-            }
-            let text = text.to_string();
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            if shared.tabs.borrow().is_closing() || ui.get_unsaved_visible() {
-                return;
-            }
-            let (cursor, anchor) = (
-                ui.get_editor_cursor().max(0) as usize,
-                ui.get_editor_anchor().max(0) as usize,
-            );
-            let (changed, oversized, needs_reload) = {
-                let mut controller = shared.tabs.borrow_mut();
-                let changed = controller.on_text_edited_with_cursor(text.clone(), cursor, anchor);
-                let oversized =
-                    changed && controller.window_line_count() > controller.window_capacity();
-                // `on_text_edited` normalizes CRLF/CR to LF; if the UI text
-                // still contains carriage returns, reload so offsets and the
-                // displayed text stay in sync even when the normalized text is
-                // otherwise unchanged.
-                let needs_reload = controller.window_text() != text;
-                (changed, oversized, needs_reload)
-            };
-            if !changed {
-                if needs_reload {
-                    load_window(&ui, &shared, ScrollTarget::Caret);
-                }
-                return;
-            }
-            if oversized {
-                refresh_ui_status(&ui, &shared);
-                schedule_rebalance(&ui, &shared);
-            } else if needs_reload {
-                load_window(&ui, &shared, ScrollTarget::Caret);
-            } else {
-                refresh_ui_status(&ui, &shared);
-                schedule_edge_swap(&ui, &shared);
-            }
-            schedule_document_meta(&ui, &shared);
-            schedule_recovery(&ui, &shared);
-        }
-    });
-
-    ui.on_cursor_changed({
-        let weak = ui.as_weak();
-        let shared = shared.clone();
-        move || {
-            if shared.suppress.get()
-                || shared.tabs.borrow().pending_action().is_some()
-                || shared.tabs.borrow().view_mode() != ViewMode::Source
-            {
-                return;
-            }
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            let cursor = ui.get_editor_cursor().max(0) as usize;
-            let anchor = ui.get_editor_anchor().max(0) as usize;
-            shared
-                .tabs
-                .borrow_mut()
-                .update_cursor_from_window(cursor, anchor);
-            refresh_ui_status(&ui, &shared);
-            refresh_outline_active(&ui, &shared);
-            if shared.tabs.borrow().window_line_count() > shared.tabs.borrow().window_capacity() {
-                schedule_rebalance(&ui, &shared);
-            } else {
-                schedule_edge_swap(&ui, &shared);
-            }
-        }
-    });
-
-    ui.on_scroll_changed({
-        let weak = ui.as_weak();
-        let shared = shared.clone();
-        move |scroll_y, content_height, visible_height| {
-            let previous = shared.last_scroll_y.replace(scroll_y);
-            if shared.suppress.get() || shared.tabs.borrow().view_mode() != ViewMode::Source {
-                return;
-            }
-            if content_height <= visible_height + 0.5 {
-                return;
-            }
-
-            // `ScrollView.content-y` is zero at the top and becomes more
-            // negative when scrolling down. Keep that direction explicit:
-            // down = decreasing content-y; up = increasing content-y.
-            let at_top = scroll_y >= -0.5;
-            let at_bottom = scroll_y <= visible_height - content_height + 0.5;
-            let target = {
-                let mut controller = shared.tabs.borrow_mut();
-                if !controller.selection().is_empty() {
-                    None
-                } else if scroll_y > previous + 0.01 && at_top && controller.can_previous_window() {
-                    controller.previous_window().then_some(ScrollTarget::Bottom)
-                } else if scroll_y < previous - 0.01 && at_bottom && controller.can_next_window() {
-                    controller.next_window().then_some(ScrollTarget::Top)
-                } else {
-                    None
-                }
-            };
-
-            if let Some(target) = target
-                && let Some(ui) = weak.upgrade()
-            {
-                load_window(&ui, &shared, target);
-                shared.last_scroll_y.set(match target {
-                    ScrollTarget::Top | ScrollTarget::Caret => 0.0,
-                    ScrollTarget::Bottom => f32::NEG_INFINITY,
-                });
-            }
-        }
-    });
-
-    ui.on_previous_window_requested({
-        let weak = ui.as_weak();
-        let shared = shared.clone();
-        move || {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            if shared.tabs.borrow().view_mode() != ViewMode::Source {
-                return;
-            }
-            if shared.tabs.borrow_mut().previous_window() {
-                load_window(&ui, &shared, ScrollTarget::Bottom);
-                shared.last_scroll_y.set(f32::NEG_INFINITY);
-            }
-        }
-    });
-
-    ui.on_next_window_requested({
-        let weak = ui.as_weak();
-        let shared = shared.clone();
-        move || {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            if shared.tabs.borrow().view_mode() != ViewMode::Source {
-                return;
-            }
-            if shared.tabs.borrow_mut().next_window() {
-                load_window(&ui, &shared, ScrollTarget::Top);
-                shared.last_scroll_y.set(0.0);
-            }
-        }
-    });
-
     ui.invoke_scroll_top();
     refresh_ui_status(ui, shared);
 }
@@ -1514,6 +1199,7 @@ fn apply_measured_metrics(ui: &AppWindow, shared: &Shared, measured: EditorFontM
             measured.space,
             measured.narrow,
             measured.wide,
+            measured.enclosed,
             measured.emoji,
             measured.zwj,
             measured.flag,
@@ -1545,7 +1231,11 @@ fn apply_measured_metrics(ui: &AppWindow, shared: &Shared, measured: EditorFontM
     }
     let previous = shared.font_metrics.replace(metrics);
     refresh_font_warning(ui, shared, &metrics);
-    if metrics.differs(&previous) && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
+    // Both modes use the measured advances for their row geometry. Rebuilding
+    // only Wysiwyg left Source on the design fallback metrics, so the painted
+    // glyphs and the caret drifted apart along the line (most visible on CJK
+    // text because the first frame is built before Slint reports the probe).
+    if metrics.differs(&previous) {
         wysiwyg::rebuild(ui, shared);
         true
     } else {
@@ -1564,7 +1254,7 @@ fn refresh_font_warning(ui: &AppWindow, shared: &Shared, metrics: &FontMetrics) 
         return;
     }
     ui.set_font_warning(
-        "当前字体不是等宽字体，Wysiwyg 光标/选区可能错位；建议改用 Cascadia Mono 或 Consolas。"
+        "当前字体不是等宽字体，Source/Wysiwyg 的光标/选区可能错位；建议改用 Cascadia Mono 或 Consolas。"
             .into(),
     );
     ui.set_font_warning_visible(true);
@@ -1711,11 +1401,10 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
         }
         // Rebuild with the previous measured metrics so a size/theme change is
         // immediate. The hidden probes then report the new font's advances and
-        // trigger one more rebuild (even when only the family changed).
-        if !ui.get_source_mode() {
-            wysiwyg::rebuild(ui, shared);
-        }
-    } else if wrap_changed && !ui.get_source_mode() {
+        // trigger one more rebuild (even when only the family changed). Both
+        // Source and Wysiwyg use the virtualized row layout now.
+        wysiwyg::rebuild(ui, shared);
+    } else if wrap_changed {
         // Width is unchanged; only the visual-line model needs recomputing.
         wysiwyg::rewrap_current(ui, shared);
     }
@@ -1782,9 +1471,12 @@ fn apply_window_bounds(ui: &AppWindow, bounds: WindowBounds) {
 }
 
 fn capture_view(ui: &AppWindow, shared: &Shared) {
+    // Both modes now paint through the same `ListView`; the old
+    // `ScrollView` source offset is kept only for session compatibility.
+    let scroll = normalize_scroll(ui.get_wysiwyg_scroll_y());
     let view = TabViewState {
-        editor_scroll: normalize_scroll(ui.get_source_scroll_y()),
-        wysiwyg_scroll: normalize_scroll(ui.get_wysiwyg_scroll_y()),
+        editor_scroll: scroll,
+        wysiwyg_scroll: scroll,
         outline_visible: ui.get_outline_visible(),
     };
     shared.tabs.borrow_mut().update_active_view(view);
@@ -1817,7 +1509,6 @@ fn new_tab(ui: &AppWindow, shared: &Shared) {
     capture_view(ui, shared);
     shared.tabs.borrow_mut().new_tab();
     reset_search_ui(ui, shared);
-    ui.set_notice_suppressed(false);
     load_active_tab_keep_layout(ui, shared);
     refresh_recent(ui, shared);
     ui.invoke_focus_editor();
@@ -1838,7 +1529,6 @@ fn select_tab(ui: &AppWindow, shared: &Shared, index: i32) {
         return;
     }
     reset_search_ui(ui, shared);
-    ui.set_notice_suppressed(false);
     load_active_tab_keep_layout(ui, shared);
     ui.invoke_focus_editor();
 }
@@ -1855,7 +1545,6 @@ fn switch_tab(ui: &AppWindow, shared: &Shared, backwards: bool) {
     };
     if changed {
         reset_search_ui(ui, shared);
-        ui.set_notice_suppressed(false);
         load_active_tab_keep_layout(ui, shared);
         ui.invoke_focus_editor();
     }
@@ -1876,14 +1565,18 @@ fn load_active_tab(ui: &AppWindow, shared: &Shared) {
     refresh_folder_active(shared);
     load_window(ui, shared, ScrollTarget::Top);
     let weak = ui.as_weak();
-    let source_scroll = view.editor_scroll;
-    let wysiwyg_scroll = view.wysiwyg_scroll;
+    let scroll = if view.wysiwyg_scroll.abs() > 0.5 {
+        view.wysiwyg_scroll
+    } else {
+        // Sessions written before Source used the virtual row model only
+        // stored `editor_scroll`.
+        view.editor_scroll
+    };
     Timer::single_shot(Duration::from_millis(0), move || {
         let Some(ui) = weak.upgrade() else {
             return;
         };
-        ui.set_source_scroll_y(source_scroll);
-        ui.set_wysiwyg_scroll_y(wysiwyg_scroll);
+        ui.set_wysiwyg_scroll_y(scroll);
     });
     refresh_tabs(ui, shared);
     refresh_ui_status(ui, shared);
@@ -1919,7 +1612,6 @@ fn open_recent(ui: &AppWindow, shared: &Shared, index: i32) {
     match shared.tabs.borrow_mut().open_in_new_tab(&path) {
         Ok(_) => {
             reset_search_ui(ui, shared);
-            ui.set_notice_suppressed(false);
             load_active_tab_keep_layout(ui, shared);
             refresh_recent(ui, shared);
             ui.invoke_focus_editor();
@@ -1973,7 +1665,6 @@ fn open_path(ui: &AppWindow, shared: &Shared, path: &Path) {
     match result {
         Ok(_) => {
             reset_search_ui(ui, shared);
-            ui.set_notice_suppressed(false);
             load_active_tab_keep_layout(ui, shared);
             refresh_recent(ui, shared);
             ui.invoke_focus_editor();
@@ -2170,25 +1861,14 @@ pub(crate) fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {
     }
     ui.invoke_focus_search();
     if !was_visible {
-        // Showing the find bar changes the editor's layout. Re-apply the
-        // selection after that layout pass; otherwise a prefilled match can be
-        // present in the controller but not painted until the next F3/Enter.
+        // Showing the find bar changes the editor's layout. The virtualized
+        // row model already paints the controller selection; only the scroll
+        // position needs a post-layout pass.
         let weak = ui.as_weak();
-        let shared = shared.clone();
         Timer::single_shot(Duration::from_millis(0), move || {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            if shared.tabs.borrow().view_mode() == ViewMode::Source {
-                let (cursor, anchor) = {
-                    let controller = shared.tabs.borrow();
-                    (
-                        controller.global_to_window_local(controller.cursor()),
-                        controller.global_to_window_local(controller.anchor()),
-                    )
-                };
-                ui.invoke_apply_selection(cursor as i32, anchor as i32);
-            }
             ui.invoke_scroll_to_caret();
         });
     }
@@ -2683,12 +2363,141 @@ pub(crate) fn apply_indent(ui: &AppWindow, shared: &Shared, outdent: bool) {
     }
 }
 
-pub(crate) fn after_edit(ui: &AppWindow, shared: &Shared) {
-    if shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
-        wysiwyg::after_document_change(ui, shared);
-    } else {
-        load_window(ui, shared, ScrollTarget::Caret);
+/// Application-level keyboard shortcuts shared by the native source input and
+/// the virtualized editor's hidden IME input.
+///
+/// Keeping this in one function prevents Source mode from changing Ctrl+N/W
+/// (tab vs. document) or losing folder/settings shortcuts when it moves from a
+/// native `TextInput` to the Wysiwyg input bridge.
+pub(crate) fn handle_shortcut(
+    ui: &AppWindow,
+    shared: &Shared,
+    text: &str,
+    control: bool,
+    shift: bool,
+) -> bool {
+    if text == "\u{9}" && control {
+        switch_tab(ui, shared, shift);
+        return true;
     }
+    if shared.tabs.borrow().is_closing() {
+        return true;
+    }
+    if text == "\u{9}" && !control {
+        apply_indent(ui, shared, shift);
+        return true;
+    }
+    if shortcut::is_primary(control) {
+        let lowered = text.to_lowercase();
+        if let Some(style) = block_shortcut(&lowered, shift) {
+            apply_block_style(ui, shared, style);
+            return true;
+        }
+        match lowered.as_str() {
+            "," if !shift => {
+                open_settings(ui, shared);
+                true
+            }
+            "n" if !shift => {
+                new_tab(ui, shared);
+                true
+            }
+            "o" if shift => {
+                toggle_outline(ui);
+                true
+            }
+            "o" => {
+                request_action(ui, shared, PendingAction::Open);
+                true
+            }
+            "k" if shift => {
+                choose_workspace_folder(ui, shared);
+                true
+            }
+            "b" if shift => {
+                toggle_folder_sidebar(ui, shared);
+                true
+            }
+            "s" if shift => {
+                save_as_current(ui, shared);
+                true
+            }
+            "s" => {
+                save_current(ui, shared);
+                true
+            }
+            "w" if !shift => {
+                request_close_active_tab(ui, shared);
+                true
+            }
+            "q" if !shift => {
+                request_window_close(ui, shared);
+                true
+            }
+            "e" if shift => {
+                toggle_mode(ui, shared);
+                true
+            }
+            "e" => {
+                wysiwyg::toggle_format(ui, shared, InlineStyle::Code);
+                true
+            }
+            "`" if !shift => {
+                wysiwyg::toggle_format(ui, shared, InlineStyle::Code);
+                true
+            }
+            "b" if !shift => {
+                wysiwyg::toggle_format(ui, shared, InlineStyle::Bold);
+                true
+            }
+            "i" if !shift => {
+                wysiwyg::toggle_format(ui, shared, InlineStyle::Italic);
+                true
+            }
+            "x" if shift => {
+                wysiwyg::toggle_format(ui, shared, InlineStyle::Strikethrough);
+                true
+            }
+            "k" if !shift => {
+                wysiwyg::prepare_link_edit(ui, shared);
+                true
+            }
+            "z" if shift => {
+                redo(ui, shared);
+                true
+            }
+            "z" => {
+                undo(ui, shared);
+                true
+            }
+            "y" => {
+                redo(ui, shared);
+                true
+            }
+            "f" if !shift => {
+                open_search(ui, shared, false);
+                true
+            }
+            "h" if !shift => {
+                open_search(ui, shared, true);
+                true
+            }
+            _ => false,
+        }
+    } else if text == "\u{F706}" {
+        if ui.get_search_visible() {
+            step_search(ui, shared, shift);
+            true
+        } else {
+            false
+        }
+    } else {
+        close_search_on_escape(ui, shared, text)
+    }
+}
+
+pub(crate) fn after_edit(ui: &AppWindow, shared: &Shared) {
+    wysiwyg::after_document_change(ui, shared);
     schedule_recovery(ui, shared);
 }
 
@@ -2936,7 +2745,6 @@ fn open_folder_file(ui: &AppWindow, shared: &Shared, path: &Path) {
     match result {
         Ok(_) => {
             reset_search_ui(ui, shared);
-            ui.set_notice_suppressed(false);
             load_active_tab_keep_layout(ui, shared);
             refresh_recent(ui, shared);
             ui.invoke_focus_editor();
@@ -3181,7 +2989,6 @@ fn restore_recovery(ui: &AppWindow, shared: &Shared, index: i32) {
             }
             remove_recovery_entry(ui, shared, index);
             reset_search_ui(ui, shared);
-            ui.set_notice_suppressed(false);
             load_active_tab_keep_layout(ui, shared);
             refresh_recent(ui, shared);
             schedule_recovery(ui, shared);
@@ -3268,7 +3075,7 @@ fn repeat_recovery(weak: slint::Weak<AppWindow>, shared: Shared, generation: u64
 }
 
 pub(crate) fn refresh_status(ui: &AppWindow, controller: &EditorController) {
-    if controller.selection().is_empty() || controller.view_mode() != ViewMode::Wysiwyg {
+    if controller.selection().is_empty() {
         ui.set_context_menu_visible(false);
     }
     let status = controller.status();
@@ -3279,8 +3086,6 @@ pub(crate) fn refresh_status(ui: &AppWindow, controller: &EditorController) {
     ui.set_status_chars(format!("{} chars", status.char_count).into());
     ui.set_status_encoding(status.encoding.into());
     ui.set_status_line_ending(status.line_ending.into());
-    ui.set_can_previous_window(controller.can_previous_window());
-    ui.set_can_next_window(controller.can_next_window());
     ui.set_can_undo(controller.can_undo());
     ui.set_can_redo(controller.can_redo());
     ui.set_search_count(controller.search_status().label().into());
@@ -3302,45 +3107,17 @@ pub(crate) fn refresh_status(ui: &AppWindow, controller: &EditorController) {
             ui.set_error_visible(false);
         }
     }
-
-    if controller.view_mode() == ViewMode::Source
-        && !ui.get_notice_suppressed()
-        && controller.line_count() > controller.window_line_count()
-    {
-        ui.set_notice_message(
-            format!(
-                "窗口化编辑：当前显示第 {}–{} 行，共 {} 行；全选/复制仅作用于当前窗口；撤销/重做由编辑器历史处理。",
-                controller.window_start_line(),
-                controller.window_last_line(),
-                controller.line_count()
-            )
-            .into(),
-        );
-        ui.set_notice_visible(true);
-    } else {
-        ui.set_notice_message("".into());
-        ui.set_notice_visible(false);
-    }
 }
 
 pub(crate) fn toggle_mode(ui: &AppWindow, shared: &Shared) {
-    let mode = {
-        let mut controller = shared.tabs.borrow_mut();
-        let mode = controller.toggle_view_mode();
-        if mode == ViewMode::Source {
-            let line = controller.line_col().line;
-            controller.relocate_window_to_line(line);
-        }
-        mode
-    };
+    let mode = shared.tabs.borrow_mut().toggle_view_mode();
     ui.set_source_mode(mode == ViewMode::Source);
-    match mode {
-        ViewMode::Source => load_window(ui, shared, ScrollTarget::Caret),
-        ViewMode::Wysiwyg => {
-            wysiwyg::rebuild(ui, shared);
-            ui.invoke_focus_hidden();
-        }
-    }
+    // Both modes share the virtualized row surface. Switching only swaps the
+    // layout builder (plain source rows vs. rich Markdown rows), so the full
+    // document is never handed to a monolithic native text control.
+    wysiwyg::rebuild(ui, shared);
+    ui.invoke_scroll_to_caret();
+    ui.invoke_focus_hidden();
 }
 
 fn load_window(ui: &AppWindow, shared: &Shared, target: ScrollTarget) {
@@ -3353,134 +3130,17 @@ fn load_window_with_focus(
     target: ScrollTarget,
     focus_editor: bool,
 ) {
-    if shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
-        let generation = shared.load_generation.get().wrapping_add(1);
-        shared.load_generation.set(generation);
-        shared.suppress.set(false);
-        ui.set_source_mode(false);
-        wysiwyg::rebuild(ui, shared);
-        match target {
-            ScrollTarget::Top => ui.invoke_reset_wysiwyg_scroll(),
-            ScrollTarget::Bottom => ui.invoke_scroll_bottom(),
-            ScrollTarget::Caret => ui.invoke_scroll_to_caret(),
-        }
-        if focus_editor {
-            ui.invoke_focus_hidden();
-        }
-        refresh_document_meta(ui, shared);
-        return;
+    let mode = shared.tabs.borrow().view_mode();
+    ui.set_source_mode(mode == ViewMode::Source);
+    wysiwyg::rebuild(ui, shared);
+    match target {
+        ScrollTarget::Top => ui.invoke_reset_wysiwyg_scroll(),
+        ScrollTarget::Caret => ui.invoke_scroll_to_caret(),
     }
-
-    let generation = shared.load_generation.get().wrapping_add(1);
-    shared.load_generation.set(generation);
-    shared.suppress.set(true);
-
-    let (text, cursor, anchor) = {
-        let controller = shared.tabs.borrow();
-        (
-            controller.window_text().to_owned(),
-            controller.global_to_window_local(controller.cursor()),
-            controller.global_to_window_local(controller.anchor()),
-        )
-    };
-    ui.set_editor_text(text.into());
-    ui.invoke_apply_selection(cursor as i32, anchor as i32);
     if focus_editor {
         ui.invoke_focus_editor();
     }
-    refresh_ui_status(ui, shared);
     refresh_document_meta(ui, shared);
-
-    let weak = ui.as_weak();
-    let shared = shared.clone();
-    Timer::single_shot(Duration::from_millis(0), move || {
-        if shared.load_generation.get() != generation {
-            return;
-        }
-        if let Some(ui) = weak.upgrade() {
-            match target {
-                ScrollTarget::Top => ui.invoke_scroll_top(),
-                ScrollTarget::Bottom => ui.invoke_scroll_bottom(),
-                ScrollTarget::Caret => {}
-            }
-            if target == ScrollTarget::Caret {
-                ui.invoke_scroll_to_caret();
-            }
-        }
-        shared.suppress.set(false);
-    });
-}
-
-fn schedule_rebalance(ui: &AppWindow, shared: &Shared) {
-    if shared.suppress.get() || shared.rebalance_scheduled.replace(true) {
-        return;
-    }
-    let weak = ui.as_weak();
-    let shared = shared.clone();
-    Timer::single_shot(Duration::from_millis(0), move || {
-        shared.rebalance_scheduled.set(false);
-        let Some(ui) = weak.upgrade() else {
-            return;
-        };
-        if shared.suppress.get() {
-            return;
-        }
-        let (cursor, anchor) = (
-            ui.get_editor_cursor().max(0) as usize,
-            ui.get_editor_anchor().max(0) as usize,
-        );
-        let rebalanced = {
-            let mut controller = shared.tabs.borrow_mut();
-            controller.update_cursor_from_window(cursor, anchor);
-            controller.rebalance_window()
-        };
-        if rebalanced {
-            load_window(&ui, &shared, ScrollTarget::Caret);
-        } else {
-            refresh_ui_status(&ui, &shared);
-        }
-    });
-}
-
-fn schedule_edge_swap(ui: &AppWindow, shared: &Shared) {
-    if shared.suppress.get() || shared.edge_swap_scheduled.replace(true) {
-        return;
-    }
-    let weak = ui.as_weak();
-    let shared = shared.clone();
-    Timer::single_shot(Duration::from_millis(0), move || {
-        shared.edge_swap_scheduled.set(false);
-        let Some(ui) = weak.upgrade() else {
-            return;
-        };
-        if shared.suppress.get() || shared.tabs.borrow().pending_action().is_some() {
-            return;
-        }
-
-        let (line, start, last, can_previous, can_next, has_selection) = {
-            let controller = shared.tabs.borrow();
-            (
-                controller.line_col().line,
-                controller.window_start_line(),
-                controller.window_last_line(),
-                controller.can_previous_window(),
-                controller.can_next_window(),
-                !controller.selection().is_empty(),
-            )
-        };
-        if has_selection {
-            return;
-        }
-
-        if line >= last && can_next {
-            if shared.tabs.borrow_mut().next_window() {
-                load_window(&ui, &shared, ScrollTarget::Top);
-                shared.last_scroll_y.set(0.0);
-            }
-        } else if line <= start && can_previous && shared.tabs.borrow_mut().previous_window() {
-            load_window(&ui, &shared, ScrollTarget::Bottom);
-        }
-    });
 }
 
 #[cfg(test)]

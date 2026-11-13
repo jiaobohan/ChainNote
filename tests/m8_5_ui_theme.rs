@@ -158,14 +158,33 @@ fn tab_strip_maps_an_unhandled_wheel_delta_to_horizontal_scroll() {
 }
 
 #[test]
+fn caret_x_uses_the_measured_prefix_layout() {
+    // The painted caret must use the same Slint text layout as the row spans;
+    // otherwise ambiguous/fallback glyphs (①, ★, proportional fonts) drift.
+    for needle in [
+        "measure-prefix-layout := HorizontalLayout {",
+        "in-out property <[RichSpan]> measure-prefix-spans;",
+        "root.painted-caret-x",
+        "root.measure-prefix-spans",
+        "root.measure-prefix-font-size",
+        "root.measure-prefix-heading",
+    ] {
+        assert!(
+            WINDOW.contains(needle),
+            "measured caret prefix wiring is missing: {needle}"
+        );
+    }
+}
+
+#[test]
 fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
     // Slint's centered text line box follows the fallback font's ascent, which
     // moved a pure-English line down when Chinese was inserted. WYSIWYG rows
     // top-align their text and offset the layout instead.
     assert_eq!(
-        WINDOW.matches("row.font-size * 0.15").count(),
-        4,
-        "all WYSIWYG row text layouts and the strike line must keep the fixed top offset"
+        WINDOW.matches("row.text-top").count(),
+        3,
+        "all WYSIWYG row text layouts must use the row DTO text-top offset"
     );
     assert!(
         WINDOW.contains("row.font-size * 0.15 + row.strike-offset"),
@@ -193,12 +212,12 @@ fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
         WINDOW
             .matches("text: span.text + root.baseline-sentinel;")
             .count(),
-        7,
+        8,
         "every WYSIWYG span text must carry the baseline sentinel"
     );
     assert_eq!(
         WINDOW.matches("+ root.baseline-sentinel;").count(),
-        9,
+        10,
         "both preedit texts must carry the baseline sentinel too"
     );
 }

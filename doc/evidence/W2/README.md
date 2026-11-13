@@ -157,10 +157,11 @@ focus 探针（临时 `CHAINNOTE_FOCUS_TRACE=1`）在逐字 CJK 提交与 Backsp
 
 修复内容：
 
-- `core::wysiwyg::FontMetrics`：ASCII/space/CJK/emoji/ZWJ/flag/VS16 的 em 比例；
+- `core::wysiwyg::FontMetrics`：ASCII/space/CJK/带圈数字/emoji/ZWJ/flag/VS16 的 em 比例；
   `FontMetrics::from_advances` 负责从逻辑像素换算并降级非法值。
-- `ui/app-window.slint`：7 个隐藏 `Text` 探针（`M`×200、空格×100、`中`×100、
-  emoji×20、ZWJ/flag/VS16 各×10），字体族/字号变化后重新测量。
+- `ui/app-window.slint`：8 个隐藏 `Text` 探针（`M`×200、空格×100、`中`×100、
+  带圈数字×40、emoji×20、ZWJ/flag/VS16 各×10），字体族/字号变化后重新测量。
+  （带圈数字探针为 2026-11-13 S1 光标修复补充。）
 - `src/ui_bridge/mod.rs`：`editor-metrics-changed(EditorFontMetrics)` 应用测量值；
   字体变化不再把 metrics 清零，新探针会触发一次重建。
 - `core::wysiwyg`：按 grapheme 分类 ZWJ、regional-indicator pair、VS16；

@@ -38,7 +38,7 @@ Wysiwyg 编辑区按编辑区宽度自动软换行，光标/选区/IME/大纲与
 - Source 的滚动锚点（仅 Wysiwyg rewrap）；
 - 完整字形 shaping/逐字形度量（仍按 ASCII/space/CJK/emoji/ZWJ/flag/VS16 glyph class 近似；非等宽字体不保证）；
 - 表内单元格软换行、图片尺寸自适应；
-- Source 模式（已由 Slint `TextInput` 换行）。
+- Source 模式（S1 后与 Wysiwyg 共用虚拟化行模型的 `rewrap`；旧原生 `TextInput` 已移除）。
 
 > 2026-11-07：M5 分栏预览面板已移除；Wysiwyg/Source 单页模式为唯一编辑界面，
 > `core::markdown` 解析模型保留给 WYSIWYG/统计。
