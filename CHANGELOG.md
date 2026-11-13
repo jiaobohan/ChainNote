@@ -249,6 +249,17 @@ acceptance are deferred (2026-11-06 scope change).
   the page back to an off-screen caret. `- []` without the inner space remains
   literal GFM list text rather than a checkbox.
 
+- Wysiwyg soft wrap now follows the currently visible Markdown markers.
+  Inactive rows treat hidden markers as zero-width, so the first paragraph of
+  `kitchen-sink.md` renders on one line instead of wrapping early because of the
+  hidden link destination. The caret row counts the markers it reveals; a
+  visible link label stays atomic and its destination may break at any grapheme
+  at the viewport edge. Moving into or out of a link/inline style therefore
+  reflows only the affected source rows, while plain-text rows keep their wrap
+  points. Source mode is unchanged. This supersedes the fixed raw-column wrap
+  behavior and intentionally changes W2-AC4; see `doc/evidence/W2/README.md`
+  section 17.
+
 - Wysiwyg soft wrap now applies local CJK 避头尾: closing punctuation
   (`。，、；：？！）》」』】”’…—`) never starts a visual line, opening
   punctuation (`（《「『【“‘`) never ends one, and a closing mark that cannot

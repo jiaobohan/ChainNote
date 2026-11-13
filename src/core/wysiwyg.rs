@@ -388,6 +388,28 @@ impl TableRowInfo {
 /// editor font.
 pub const IMAGE_ROW_HEIGHT: f32 = 180.0;
 
+/// Wrap ranges derived from one inline link source.
+///
+/// `atomic` covers `[label](` so the label moves as one unit; `url` is the
+/// destination between `](` and `)`, which may break at any grapheme when the
+/// link source is visible on the active row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LinkWrapRanges {
+    atomic: Range<usize>,
+    url: Range<usize>,
+}
+
+/// Per-row wrap measurement state for the current marker visibility.
+#[derive(Debug, Default)]
+struct WrapMask {
+    /// Markdown markers that are currently hidden and therefore zero-width.
+    hidden: Vec<Range<usize>>,
+    /// Link label prefixes that must not be split.
+    atomic: Vec<Range<usize>>,
+    /// Visible link destinations that may break at any grapheme boundary.
+    break_anywhere: Vec<Range<usize>>,
+}
+
 /// A source line ready for rich rendering.
 #[derive(Debug, Clone)]
 pub struct Row {
@@ -1093,8 +1115,110 @@ impl Row {
         (self.raw_columns * self.char_width).ceil()
     }
 
+    /// Byte ranges of complete inline link sources (`[text](url)`).
+    ///
+    /// The label prefix moves as one unit. A visible destination may break
+    /// inside the URL at the viewport edge; a hidden destination is zero-width
+    /// and therefore does not push the rendered label to the next line.
+    fn link_wrap_ranges(&self) -> Vec<LinkWrapRanges> {
+        if self.spans.len() < 2 {
+            return Vec::new();
+        }
+        let block_prefix = block_prefix_span_index(self);
+        let mut ranges = Vec::new();
+        for index in 0..self.spans.len() {
+            let span = &self.spans[index];
+            if span.marker || !span.link {
+                continue;
+            }
+            let Some(spans) = link_source_spans(self, index, block_prefix) else {
+                continue;
+            };
+            // Multi-run links (for example `[**bold** text](url)`) produce
+            // several link spans for one source; handle the source once.
+            let first_link = (spans.start..spans.end)
+                .find(|index| !self.spans[*index].marker && self.spans[*index].link);
+            if first_link != Some(index) {
+                continue;
+            }
+            let Some(last_link) = (spans.start..spans.end)
+                .rev()
+                .find(|index| !self.spans[*index].marker && self.spans[*index].link)
+            else {
+                continue;
+            };
+            let Some(first) = self.spans.get(spans.start) else {
+                continue;
+            };
+            let Some(last) = self.spans.get(spans.end.saturating_sub(1)) else {
+                continue;
+            };
+            let start = first.range.start.min(self.text.len());
+            let label_end = self.spans[last_link].range.end.min(self.text.len());
+            let full_end = last.range.end.min(self.text.len());
+            let tail = self.text.get(label_end..full_end).unwrap_or_default();
+            let (atomic_end, url) = if let Some(offset) = tail.find("](") {
+                let url_start = label_end + offset + 2;
+                let url_end = if tail.ends_with(')') {
+                    full_end.saturating_sub(1)
+                } else {
+                    full_end
+                };
+                (url_start, url_start..url_end)
+            } else {
+                (full_end, 0..0)
+            };
+            let atomic = start..atomic_end.min(self.text.len());
+            if atomic.start < atomic.end {
+                ranges.push(LinkWrapRanges { atomic, url });
+            }
+        }
+        ranges.sort_by_key(|range| (range.atomic.start, range.atomic.end));
+        ranges.dedup();
+        ranges
+    }
+
+    /// Build the hidden/atomic/break-anywhere ranges for one visibility state.
+    fn wrap_mask(&self, visible_markers: &[Range<usize>]) -> WrapMask {
+        let mut mask = WrapMask::default();
+        if !self.readonly {
+            for span in &self.spans {
+                if !span.marker
+                    || visible_markers.iter().any(|visible| {
+                        visible.start <= span.range.start && visible.end >= span.range.end
+                    })
+                {
+                    continue;
+                }
+                mask.hidden.push(span.range.clone());
+            }
+        }
+        for link in self.link_wrap_ranges() {
+            mask.atomic.push(link.atomic);
+            if link.url.start < link.url.end {
+                mask.break_anywhere.push(link.url);
+            }
+        }
+        merge_ranges(&mut mask.hidden);
+        merge_ranges(&mut mask.atomic);
+        merge_ranges(&mut mask.break_anywhere);
+        mask
+    }
+
+    /// Whether this row's wrap points depend on marker visibility.
+    fn wrap_tracks_markers(&self) -> bool {
+        !self.readonly
+            && !self.setext_underline
+            && !matches!(self.kind, RowKind::Table | RowKind::Image | RowKind::Rule)
+    }
+
     /// Recompute visual lines for a wrap width (`None` disables wrapping).
-    fn apply_wrap(&mut self, wrap_width: Option<f32>, right_padding: f32) {
+    fn apply_wrap(
+        &mut self,
+        wrap_width: Option<f32>,
+        right_padding: f32,
+        visible_markers: &[Range<usize>],
+    ) {
         let full_line = || {
             vec![Range {
                 start: 0,
@@ -1113,11 +1237,13 @@ impl Row {
                 let available = width - self.content_x - right_padding;
                 let columns = (available / self.char_width()).max(1.0);
                 let break_words = self.kind != RowKind::CodeBlock;
+                let mask = self.wrap_mask(visible_markers);
                 wrap_ranges(
                     &self.text,
                     self.raw_columns,
                     columns,
                     break_words,
+                    &mask,
                     &self.metrics,
                 )
             }
@@ -1535,6 +1661,13 @@ impl LayoutEdit {
     }
 }
 
+/// Source caret that owns the currently revealed markers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ActiveCaret {
+    row: usize,
+    local: usize,
+}
+
 /// A parsed row/layout snapshot for one document revision.
 #[derive(Debug, Clone)]
 pub struct WysiwygLayout {
@@ -1555,6 +1688,11 @@ pub struct WysiwygLayout {
     /// Number of rendered GFM tables in this snapshot.
     table_count: usize,
     source_len: usize,
+    /// Caret row/local whose markers are currently revealed to the layout.
+    ///
+    /// Inactive rows treat hidden markers as zero-width; the active row counts
+    /// the markers it paints, so clicking a link can reflow that row.
+    active: Option<ActiveCaret>,
 }
 
 impl WysiwygLayout {
@@ -1585,9 +1723,10 @@ impl WysiwygLayout {
 
     /// Build with soft wrapping at `wrap_width` (editor viewport width).
     ///
-    /// `None` preserves the W1 single-line layout. Visual line ranges are
-    /// computed from the raw source columns (Markdown markers included) so
-    /// caret-driven marker visibility never reflows the text.
+    /// `None` preserves the W1 single-line layout. The initial layout treats
+    /// every source row as inactive (hidden markers are zero-width); callers
+    /// apply the caret row with [`WysiwygLayout::set_active_caret`] so it counts
+    /// the markers it reveals.
     pub fn build_with_font_wrap(
         source: &str,
         doc: &MarkdownDoc,
@@ -1731,7 +1870,7 @@ impl WysiwygLayout {
                 image: None,
                 spans,
             };
-            row.apply_wrap(wrap_width, right_padding);
+            row.apply_wrap(wrap_width, right_padding, &[]);
             content_width = content_width.max(row_right_edge(&row, right_padding));
             top += row.height;
             visual_start += row.line_count();
@@ -1747,6 +1886,7 @@ impl WysiwygLayout {
             block_left: PADDING_X * font_scale,
             table_count: 0,
             source_len: source.len(),
+            active: None,
         }
     }
 
@@ -2111,7 +2251,7 @@ impl WysiwygLayout {
                 image,
                 spans,
             };
-            row.apply_wrap(wrap_width, right_padding);
+            row.apply_wrap(wrap_width, right_padding, &[]);
             let right = row_right_edge(&row, right_padding);
             content_width = content_width.max(right);
             top += row.height;
@@ -2153,12 +2293,104 @@ impl WysiwygLayout {
             block_left: PADDING_X * font_scale,
             table_count: table_indices.len(),
             source_len: source.len(),
+            active: None,
         }
     }
 
     /// Active wrap width, if soft wrapping is enabled.
     pub fn wrap_width(&self) -> Option<f32> {
         self.wrap_width
+    }
+
+    /// Source caret currently used for marker-visibility wrapping.
+    pub fn active_caret(&self) -> Option<(usize, usize)> {
+        self.active.map(|active| (active.row, active.local))
+    }
+
+    /// Apply a new caret to marker-visibility wrapping.
+    ///
+    /// Only rows whose revealed marker set changed are re-wrapped. Returns
+    /// `true` when visual lines or row heights changed and the row model must
+    /// be refreshed.
+    pub fn set_active_caret(&mut self, row: usize, local: usize) -> bool {
+        if self.rows.is_empty() {
+            self.active = None;
+            return false;
+        }
+        let row = row.min(self.rows.len() - 1);
+        let local = local.min(self.rows[row].text.len());
+        let next = ActiveCaret { row, local };
+        if self.active == Some(next) {
+            return false;
+        }
+        let previous = self.active;
+        self.active = Some(next);
+        let Some(width) = self.wrap_width else {
+            return false;
+        };
+        let new_visible = visible_markers_for_caret(&self.rows[row], local);
+        let mut targets: Vec<(usize, Vec<Range<usize>>)> = Vec::new();
+        match previous {
+            Some(previous) if previous.row == row => {
+                if !self.rows[row].wrap_tracks_markers() {
+                    return false;
+                }
+                let old_local = previous.local.min(self.rows[row].text.len());
+                let old_visible = visible_markers_for_caret(&self.rows[row], old_local);
+                if old_visible == new_visible {
+                    return false;
+                }
+                targets.push((row, new_visible));
+            }
+            Some(previous) => {
+                if self.rows[previous.row].wrap_tracks_markers() {
+                    let old_local = previous.local.min(self.rows[previous.row].text.len());
+                    let old_visible =
+                        visible_markers_for_caret(&self.rows[previous.row], old_local);
+                    if !old_visible.is_empty() {
+                        targets.push((previous.row, Vec::new()));
+                    }
+                }
+                if self.rows[row].wrap_tracks_markers() && !new_visible.is_empty() {
+                    targets.push((row, new_visible));
+                }
+            }
+            None => {
+                if self.rows[row].wrap_tracks_markers() && !new_visible.is_empty() {
+                    targets.push((row, new_visible));
+                }
+            }
+        }
+        if targets.is_empty() {
+            return false;
+        }
+        targets.sort_by_key(|(row, _)| *row);
+        let from = targets[0].0;
+        for (row, visible) in targets {
+            self.rows[row].apply_wrap(Some(width), self.right_padding, &visible);
+        }
+        self.reflow_from(from);
+        true
+    }
+
+    /// Recompute row tops and visual indices from one row onward.
+    fn reflow_from(&mut self, from: usize) {
+        let (mut top, mut visual_start) = if from == 0 {
+            (0.0, 0)
+        } else {
+            let previous = &self.rows[from - 1];
+            (
+                previous.top + previous.height,
+                previous.visual_start + previous.line_count(),
+            )
+        };
+        for row in &mut self.rows[from..] {
+            row.top = top;
+            row.visual_start = visual_start;
+            top += row.height;
+            visual_start += row.line_count();
+        }
+        self.total_height = top;
     }
 
     /// Left edge of the visual writing column (body/heading text edge).
@@ -2228,8 +2460,16 @@ impl WysiwygLayout {
         self.wrap_width = wrap_width;
         let mut top = 0.0f32;
         let mut visual_start = 0usize;
-        for row in &mut self.rows {
-            row.apply_wrap(wrap_width, self.right_padding);
+        let active = self.active;
+        for (index, row) in self.rows.iter_mut().enumerate() {
+            let visible = match active {
+                Some(active) if active.row == index => {
+                    let local = active.local.min(row.text.len());
+                    visible_markers_for_caret(row, local)
+                }
+                _ => Vec::new(),
+            };
+            row.apply_wrap(wrap_width, self.right_padding, &visible);
             row.top = top;
             row.visual_start = visual_start;
             top += row.height;
@@ -2345,16 +2585,36 @@ impl WysiwygLayout {
         let old_row_width = row_right_edge(row, self.right_padding);
         let removed = local.end - local.start;
         let byte_delta = replacement.len() as isize - removed as isize;
+        let active = self.active.filter(|active| active.row == row_index);
 
         let row = &mut self.rows[row_index];
         row.text = new_text;
         row.spans = new_spans;
         row.source_end = (row.source_end as isize + byte_delta) as usize;
         row.raw_columns = columns_of(&row.text, &row.metrics);
-        row.apply_wrap(self.wrap_width, self.right_padding);
+        let next_active = active.map(|active| {
+            let local = if local.end <= active.local {
+                (active.local as isize + byte_delta).max(0) as usize
+            } else if local.start <= active.local {
+                local.start + replacement.len()
+            } else {
+                active.local
+            };
+            local.min(row.text.len())
+        });
+        let visible = next_active
+            .map(|local| visible_markers_for_caret(row, local))
+            .unwrap_or_default();
+        row.apply_wrap(self.wrap_width, self.right_padding, &visible);
         let new_visual_count = row.line_count();
         let new_height = row.height;
         let new_row_width = row_right_edge(row, self.right_padding);
+        if let Some(local) = next_active {
+            self.active = Some(ActiveCaret {
+                row: row_index,
+                local,
+            });
+        }
         let visual_delta = new_visual_count as isize - old_visual_count as isize;
         let height_delta = new_height - old_height;
 
@@ -3232,21 +3492,7 @@ pub enum CaretMotion {
 /// one unit: the caret anywhere in the link text shows the complete
 /// `[text](url)` source (see [`add_link_source_markers`]).
 pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usize>> {
-    let block_prefix = if matches!(
-        row.kind,
-        RowKind::Heading(_)
-            | RowKind::List
-            | RowKind::ListItem
-            | RowKind::BlockQuote
-            | RowKind::CodeBlock
-            | RowKind::Rule
-    ) {
-        row.spans
-            .iter()
-            .position(|span| span.marker && span.range.start == 0)
-    } else {
-        None
-    };
+    let block_prefix = block_prefix_span_index(row);
     let mut visible = Vec::new();
 
     if let Some(index) = block_prefix {
@@ -3293,6 +3539,28 @@ pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usi
     visible.sort_by(|left, right| left.start.cmp(&right.start).then(left.end.cmp(&right.end)));
     visible.dedup();
     visible
+}
+
+/// Span index of the structural block prefix (`# `, `- `, `> `), if any.
+///
+/// Shared by caret marker reveal and wrapping: neither may pull the prefix
+/// into a link source range.
+fn block_prefix_span_index(row: &Row) -> Option<usize> {
+    if matches!(
+        row.kind,
+        RowKind::Heading(_)
+            | RowKind::List
+            | RowKind::ListItem
+            | RowKind::BlockQuote
+            | RowKind::CodeBlock
+            | RowKind::Rule
+    ) {
+        row.spans
+            .iter()
+            .position(|span| span.marker && span.range.start == 0)
+    } else {
+        None
+    }
 }
 
 /// Whether the literal `>` prefix of a quote row is currently painted.
@@ -6491,30 +6759,67 @@ fn marker_span(range: Range<usize>) -> StyleSpan {
     }
 }
 
+/// Merge overlapping byte ranges in place.
+fn merge_ranges(ranges: &mut Vec<Range<usize>>) {
+    if ranges.len() < 2 {
+        return;
+    }
+    ranges.sort_by_key(|range| (range.start, range.end));
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+    for range in std::mem::take(ranges) {
+        if let Some(last) = merged.last_mut()
+            && range.start <= last.end
+        {
+            last.end = last.end.max(range.end);
+        } else {
+            merged.push(range);
+        }
+    }
+    *ranges = merged;
+}
+
+fn advance_range_index(ranges: &[Range<usize>], mut index: usize, start: usize) -> usize {
+    while ranges.get(index).is_some_and(|range| range.end <= start) {
+        index += 1;
+    }
+    index
+}
+
 /// Split a source line into visual line byte ranges.
 ///
-/// The width is measured in raw character cells with Markdown markers
-/// included. Wrapping therefore stays stable when the caret reveals markers on
-/// the active line; the only visible cost is trailing space on lines that
-/// contain hidden markers.
+/// Markers in [`WrapMask::hidden`] are zero-width and do not create break
+/// opportunities. This lets the inactive rich view wrap by rendered text,
+/// while the active row counts the markers it reveals.
 ///
 /// Word wrapping is intentionally a small, local rule set rather than the full
-/// UAX #14 algorithm: keeping Markdown markers and ASCII punctuation on the
-/// existing word boundaries avoids changing URL, inline-code and marker
-/// wrapping. CJK closing punctuation is still forbidden at the start of a
-/// visual line (行首禁则), and CJK opening punctuation at the end (行尾禁则).
+/// UAX #14 algorithm: keeping ASCII punctuation on the existing word
+/// boundaries avoids changing URL and identifier wrapping. CJK closing
+/// punctuation is still forbidden at the start of a visual line (行首禁则),
+/// and CJK opening punctuation at the end (行尾禁则). A visible link label is
+/// atomic, while a visible destination may break at any grapheme so a long URL
+/// fills the row instead of moving the whole link.
 fn wrap_ranges(
     text: &str,
     columns: f32,
     max_columns: f32,
     break_words: bool,
+    mask: &WrapMask,
     metrics: &FontMetrics,
 ) -> Vec<Range<usize>> {
     let max_columns = max_columns.max(1.0);
     if text.is_empty() {
         return vec![Range { start: 0, end: 0 }];
     }
-    if columns <= max_columns + 0.01 {
+    let hidden_columns: f32 = mask
+        .hidden
+        .iter()
+        .map(|range| {
+            let start = range.start.min(text.len());
+            let end = range.end.min(text.len()).max(start);
+            columns_of(&text[start..end], metrics)
+        })
+        .sum();
+    if (columns - hidden_columns).max(0.0) <= max_columns + 0.01 {
         return vec![Range {
             start: 0,
             end: text.len(),
@@ -6527,17 +6832,46 @@ fn wrap_ranges(
     // (byte position, columns from line start to that position)
     let mut last_break: Option<(usize, f32)> = None;
     let mut previous: Option<&str> = None;
+    let mut hidden_index = 0usize;
+    let mut atomic_index = 0usize;
+    let mut anywhere_index = 0usize;
 
     for (start, grapheme) in text.grapheme_indices(true) {
+        let end = start + grapheme.len();
+        hidden_index = advance_range_index(&mask.hidden, hidden_index, start);
+        let hidden_here = mask
+            .hidden
+            .get(hidden_index)
+            .is_some_and(|range| range.start <= start && end <= range.end);
+        if hidden_here {
+            continue;
+        }
         let width = grapheme_columns(grapheme, metrics);
+        atomic_index = advance_range_index(&mask.atomic, atomic_index, start);
+        let inside_atomic = mask
+            .atomic
+            .get(atomic_index)
+            .is_some_and(|range| range.start < start && start < range.end);
+        anywhere_index = advance_range_index(&mask.break_anywhere, anywhere_index, start);
+        let inside_anywhere = mask
+            .break_anywhere
+            .get(anywhere_index)
+            .is_some_and(|range| range.start < start && start < range.end);
 
         // Record the boundary before this grapheme before the overflow check.
         // A candidate exactly at `start` would otherwise be one grapheme late
         // and the line would fall back to an earlier break.
-        let boundary_here = (break_words && start > line_start)
-            .then(|| previous.filter(|previous| can_break_between(previous, grapheme, width)))
-            .flatten()
-            .map(|_| (start, line_columns));
+        let boundary_here = (break_words && start > line_start && !inside_atomic)
+            .then(|| {
+                if inside_anywhere {
+                    Some((start, line_columns))
+                } else {
+                    previous
+                        .filter(|previous| can_break_between(previous, grapheme, width))
+                        .map(|_| (start, line_columns))
+                }
+            })
+            .flatten();
         if boundary_here.is_some() {
             last_break = boundary_here;
         }
@@ -8747,6 +9081,76 @@ Sub
     }
 
     #[test]
+    fn soft_wrap_uses_rendered_width_and_reveals_the_link_on_the_active_row() {
+        let source = "普通段落：**粗体**、*斜体*、~~删除线~~、`行内代码`、[示例链接](https://example.com/docs)。";
+        let mut layout = wrapped(source, width_for_columns(62.0));
+        assert_eq!(visual_texts(&layout.rows[0]), vec![source]);
+
+        let caret = source.find("示例链接").unwrap() + 2;
+        assert!(layout.set_active_caret(0, caret));
+        assert_eq!(
+            visual_texts(&layout.rows[0]),
+            vec![
+                "普通段落：**粗体**、*斜体*、~~删除线~~、`行内代码`、[示例链接](https://example.c",
+                "om/docs)。",
+            ]
+        );
+
+        assert!(layout.set_active_caret(0, source.len()));
+        assert_eq!(visual_texts(&layout.rows[0]), vec![source]);
+    }
+
+    #[test]
+    fn rewrap_preserves_the_active_rows_revealed_markers() {
+        let source = "普通段落：**粗体**、*斜体*、~~删除线~~、`行内代码`、[示例链接](https://example.com/docs)。";
+        let mut layout = wrapped(source, width_for_columns(62.0));
+        let caret = source.find("示例链接").unwrap() + 2;
+        assert!(layout.set_active_caret(0, caret));
+        assert!(layout.rewrap(Some(width_for_columns(50.0))));
+        let texts = visual_texts(&layout.rows[0]);
+        assert!(texts.iter().any(|line| line.contains("[示例链接](https")));
+        assert_eq!(texts.concat(), source);
+        assert!(
+            texts
+                .iter()
+                .all(|line| !line.contains("https://example.com/docs")),
+            "the visible URL should wrap inside the active row: {texts:?}"
+        );
+
+        assert!(layout.rewrap(None));
+        assert_eq!(visual_texts(&layout.rows[0]), vec![source]);
+    }
+
+    #[test]
+    fn inactive_rows_ignore_hidden_inline_marker_widths() {
+        let source = "前缀 **粗体** 后缀";
+        let mut layout = wrapped(source, width_for_columns(15.0));
+        assert_eq!(visual_texts(&layout.rows[0]), vec![source]);
+
+        let caret = source.find("粗体").unwrap() + 1;
+        assert!(layout.set_active_caret(0, caret));
+        assert!(
+            layout.rows[0].line_count() > 1,
+            "revealed markers should reflow the active row: {:?}",
+            visual_texts(&layout.rows[0])
+        );
+    }
+
+    #[test]
+    fn soft_wrap_breaks_an_overlong_link_without_losing_bytes() {
+        let source = "[这是一个非常长的链接标签文本](https://example.com/a/very/long/path)";
+        let layout = wrapped(source, width_for_columns(8.0));
+        let row = &layout.rows[0];
+        assert!(row.line_count() > 2);
+        assert_eq!(row.visual_lines[0].start, 0);
+        assert_eq!(row.visual_lines.last().unwrap().end, source.len());
+        for pair in row.visual_lines.windows(2) {
+            assert_eq!(pair[0].end, pair[1].start);
+            assert!(pair[0].start < pair[0].end);
+        }
+    }
+
+    #[test]
     fn soft_wrap_keeps_ascii_words_and_hangs_an_unplaceable_closing_mark() {
         let source = "alpha beta.";
         let layout = wrapped(source, width_for_columns(6.0));
@@ -8960,18 +9364,23 @@ Sub
     }
 
     #[test]
-    fn wrap_boundaries_are_stable_when_markers_are_revealed() {
-        let source = "# 标题 **粗体** 后续文本继续延伸";
-        let layout = wrapped(source, width_for_columns(12.0));
-        let row = &layout.rows[0];
-        let before = row.visual_lines.to_vec();
-        let caret = source.find('标').unwrap() - row.source_start;
-        let visible = visible_markers_for_caret(row, caret);
+    fn active_row_rewraps_when_markers_are_revealed_and_restores_when_inactive() {
+        let source = "# 标题 **粗体** 后续文本继续延伸
+
+plain";
+        let mut layout = wrapped(source, width_for_columns(12.0));
+        let before = layout.rows[0].visual_lines.to_vec();
+        let caret = source.find('标').unwrap();
+        assert!(layout.set_active_caret(0, caret));
+        assert_ne!(layout.rows[0].visual_lines.to_vec(), before);
+        let visible = visible_markers_for_caret(&layout.rows[0], caret);
         assert!(!visible.is_empty());
-        for line in 0..row.line_count() {
-            let _ = row.x_at_local_in_line_visible(caret, line, &visible);
+        for line in 0..layout.rows[0].line_count() {
+            let _ = layout.rows[0].x_at_local_in_line_visible(caret, line, &visible);
         }
-        assert_eq!(row.visual_lines.to_vec(), before);
+
+        assert!(layout.set_active_caret(2, 0));
+        assert_eq!(layout.rows[0].visual_lines.to_vec(), before);
     }
 
     #[test]

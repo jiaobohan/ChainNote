@@ -155,7 +155,10 @@ corrupt/unsupported files fall back to defaults with a warning. Wysiwyg wraps at
 editor viewport width; wrap points use measured glyph-class advances (ASCII/space/
 CJK/emoji/ZWJ/flag/VS16). CJK closing punctuation never starts a wrapped line and
 opening punctuation never ends one (local 避头尾; full UAX #14 is deferred because
-it would add breaks in URLs, ASCII symbols and Markdown markers). A proportional
+it would add breaks in URLs, ASCII symbols and Markdown markers). Wrap width follows
+the markers currently visible: inactive rows treat hidden markers as zero-width,
+while the caret row counts revealed source; a link label stays atomic and a visible
+destination may break at the viewport edge. A proportional
 editor font shows a dismissible warning;
 Source mode remains usable, while arbitrary ZWJ variants, non-monospace fonts and
 bold/italic runs remain approximate in Wysiwyg. CJK text without an italic face

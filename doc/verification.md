@@ -38,7 +38,7 @@ cargo build --release
 | 性能基准 | `benches/` 或带标记的测试 | 大文件、解析、高亮、搜索 | M9 起作为发布门禁；各里程碑的局部性能 AC 仍阻塞该路标 |
 | UI 手工脚本 | 路标文档 | 真实窗口、IME、对话框、视觉 | 是 |
 | UI token 静态检查 | `tests/m8_5_ui_theme.rs`、`tests/m9_theme.rs` | 颜色/字号集中、光标矩阵、浅/深色 token 与 WCAG 对比度 | 是（M8.5/M9 起） |
-| Wysiwyg 软换行 | `core::wysiwyg` 单元测试、`tests/m9_reliability.rs` | 可视行覆盖/断点、光标/选区/拖选映射、标记稳定性、rewrap 可逆 | 是（W2 起） |
+| Wysiwyg 软换行 | `core::wysiwyg` 单元测试、`tests/m9_reliability.rs` | 可视行覆盖/断点、光标/选区/拖选映射、可见标记动态换行、rewrap 可逆 | 是（W2 起） |
 | 设置/可靠性属性测试 | `tests/m9_settings.rs`、`tests/m9_reliability.rs` | 设置降级、编辑/撤销/搜索不变量 | 是（M9 起） |
 | 文件夹树 | `app::folder_tree` 单元测试、`tests/m10_folder_sidebar.rs` | 排序/所有文件展示、展开/折叠、刷新、打开失败保留旧树、Reopen/会话往返 | 是（M10 起） |
 | UI 自动化（可选） | 视 Slint 测试能力 | 减少手工回归 | 否 |

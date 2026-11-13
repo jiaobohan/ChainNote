@@ -574,7 +574,7 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_
     let (font_scale, metrics) = layout_metrics(shared);
     let wrap_width = current_wrap_width(ui, shared);
     let previous_layout = shared.wysiwyg.borrow().layout.clone();
-    let layout = Rc::new(if mode == ViewMode::Source {
+    let mut layout = if mode == ViewMode::Source {
         WysiwygLayout::build_source(&source, font_scale, metrics, wrap_width)
     } else {
         WysiwygLayout::build_owned_with_font_wrap(
@@ -584,7 +584,13 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_
             metrics,
             wrap_width,
         )
-    });
+    };
+    // The initial layout is inactive. Apply the caret row once before the row
+    // model is installed so the first frame already uses revealed-marker wrap.
+    if let Some(position) = layout.caret_position(cursor) {
+        layout.set_active_caret(position.row, position.local);
+    }
+    let layout = Rc::new(layout);
     // Preserve one horizontal offset per table across the row-model reset.
     // Tables are matched by their source start, so inserting another table
     // before them cannot hand one table's offset to a different table.
@@ -1032,8 +1038,86 @@ fn caret_height_for_row(row: &LayoutRow) -> f32 {
     row.font_size * 1.2
 }
 
+/// Re-wrap the rows whose revealed marker set changed with the caret.
+///
+/// Inactive rows measure hidden Markdown markers as zero-width; the caret row
+/// counts what it paints. Moving into or out of a link therefore changes only
+/// that row's visual lines. The caller (`sync_caret`) re-reads the layout after
+/// this reset before positioning the caret.
+fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
+    let (cursor, selection) = {
+        let controller = shared.tabs.borrow();
+        (controller.cursor(), controller.selection())
+    };
+    let (row, local, needs_update) = {
+        let state = shared.wysiwyg.borrow();
+        // Replacing the row model would drop an active IME replacement mirror;
+        // leave the wrap state stable until the composition is committed or
+        // cancelled. The next caret sync applies it.
+        if state.ime.is_some() {
+            return false;
+        }
+        let Some(layout) = state.layout.as_ref() else {
+            return false;
+        };
+        let Some(position) = layout.caret_position(cursor) else {
+            return false;
+        };
+        (
+            position.row,
+            position.local,
+            layout.active_caret() != Some((position.row, position.local)),
+        )
+    };
+    if !needs_update {
+        return false;
+    }
+    let anchor = {
+        let state = shared.wysiwyg.borrow();
+        state
+            .layout
+            .as_ref()
+            .and_then(|layout| capture_scroll_anchor(ui, layout))
+    };
+    let (changed, content_width, generation) = {
+        let mut state = shared.wysiwyg.borrow_mut();
+        let Some(mut layout) = state.layout.take() else {
+            return false;
+        };
+        state.rows_model.detach_layout();
+        let changed = Rc::make_mut(&mut layout).set_active_caret(row, local);
+        let caret_position = layout
+            .caret_position(cursor)
+            .map_or((0, 0), |position| (position.row, position.local));
+        let content_width = layout.ui_content_width();
+        if changed {
+            state
+                .rows_model
+                .reset(layout.clone(), selection, caret_position);
+        } else {
+            state.rows_model.update_layout(layout.clone());
+        }
+        state.layout = Some(layout);
+        (
+            changed,
+            content_width,
+            shared.wysiwyg_scroll_generation.get().wrapping_add(1),
+        )
+    };
+    ui.set_wysiwyg_content_width(content_width);
+    if changed {
+        shared.wysiwyg_scroll_generation.set(generation);
+        if let Some(anchor) = anchor {
+            restore_scroll_anchor(ui, shared, anchor);
+            schedule_scroll_restore(ui, shared, anchor, generation);
+        }
+    }
+    changed
+}
+
 /// Update the visible caret and the hidden IME input for the current line.
 pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
+    refresh_active_wrap(ui, shared);
     let (cursor, anchor, selection) = {
         let controller = shared.tabs.borrow();
         (
@@ -3541,18 +3625,31 @@ fn try_apply_local_edit(
         return false;
     };
 
-    let caret_position = layout
+    let mut caret_position = layout
         .caret_position(caret)
         .map_or((0, 0), |position| (position.row, position.local));
+    let wrap_changed =
+        Rc::make_mut(&mut layout).set_active_caret(caret_position.0, caret_position.1);
+    if wrap_changed {
+        caret_position = layout
+            .caret_position(caret)
+            .map_or((0, 0), |position| (position.row, position.local));
+    }
     let content_width = layout.ui_content_width();
     state.rows_model.update_layout(layout.clone());
-    state.rows_model.notify_local_edit(
-        edit,
-        old_selection_rows,
-        old_caret_row,
-        selection,
-        caret_position,
-    );
+    if wrap_changed {
+        state
+            .rows_model
+            .reset(layout.clone(), selection, caret_position);
+    } else {
+        state.rows_model.notify_local_edit(
+            edit,
+            old_selection_rows,
+            old_caret_row,
+            selection,
+            caret_position,
+        );
+    }
     state.layout = Some(layout);
     drop(state);
 

@@ -1,0 +1,49 @@
+== W2 visible-marker dynamic wrap tests ==
+   Compiling chainnote v0.1.0 (D:\Code\语链\ChainNote)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.75s
+     Running unittests src\lib.rs (target\debug\deps\chainnote-3052d4d8fa60cef9.exe)
+
+running 1 test
+test core::wysiwyg::tests::soft_wrap_uses_rendered_width_and_reveals_the_link_on_the_active_row ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 261 filtered out; finished in 0.00s
+
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.27s
+     Running unittests src\lib.rs (target\debug\deps\chainnote-3052d4d8fa60cef9.exe)
+
+running 1 test
+test core::wysiwyg::tests::inactive_rows_ignore_hidden_inline_marker_widths ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 261 filtered out; finished in 0.00s
+
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.27s
+     Running unittests src\lib.rs (target\debug\deps\chainnote-3052d4d8fa60cef9.exe)
+
+running 1 test
+test core::wysiwyg::tests::active_row_rewraps_when_markers_are_revealed_and_restores_when_inactive ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 261 filtered out; finished in 0.00s
+
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.25s
+     Running unittests src\lib.rs (target\debug\deps\chainnote-3052d4d8fa60cef9.exe)
+
+running 1 test
+test core::wysiwyg::tests::rewrap_preserves_the_active_rows_revealed_markers ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 261 filtered out; finished in 0.00s
+
+
+== release rewrap_1mb (isolated target dir) ==
+   Compiling chainnote v0.1.0 (D:\Code\语链\ChainNote)
+    Finished `release` profile [optimized] target(s) in 43.90s
+     Running tests\wysiwyg_performance.rs (target/release-gate\release\deps\wysiwyg_performance-e21b8374f8ce6597.exe)
+
+running 1 test
+wysiwyg_rewrap_1mb: samples=16 median_ms=12.301 p95_ms=13.828 visual_lines=58977
+test rewrap_1mb ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.51s
+
