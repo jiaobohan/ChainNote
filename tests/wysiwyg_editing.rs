@@ -524,6 +524,58 @@ fn plain_text_copy_context_menu_is_wired_in_the_ui() {
 }
 
 #[test]
+fn context_menu_exposes_editing_and_context_actions() {
+    let ui = include_str!("../ui/app-window.slint");
+    for callback in [
+        "callback context-cut-requested();",
+        "callback context-paste-requested();",
+        "callback context-select-all-requested();",
+        "callback context-find-selected-requested();",
+        "callback context-open-link-requested();",
+        "callback context-copy-link-requested();",
+        "callback context-edit-link-requested();",
+        "callback context-remove-link-requested();",
+        "callback context-table-insert-row-requested();",
+        "callback context-table-insert-column-requested();",
+        "callback context-table-delete-row-requested();",
+        "callback context-table-delete-column-requested();",
+        "callback context-table-select-requested();",
+        "callback context-task-toggle-requested();",
+    ] {
+        assert!(ui.contains(callback), "missing {callback}");
+    }
+    for label in [
+        "剪切",
+        "粘贴",
+        "撤销",
+        "重做",
+        "全选",
+        "查找所选",
+        "格式…",
+        "打开链接",
+        "编辑链接…",
+        "复制链接地址",
+        "移除链接",
+        "在下方插入行",
+        "在右侧插入列",
+        "删除当前行",
+        "删除当前列",
+        "选中整表",
+    ] {
+        assert!(
+            ui.contains(&format!("text: \"{label}\"")),
+            "missing {label}"
+        );
+    }
+    assert!(ui.contains("\"标记为未完成\""));
+    assert!(ui.contains("\"标记为已完成\""));
+    assert!(ui.contains("context-menu-in-table"));
+    assert!(ui.contains("context-menu-on-link"));
+    assert!(ui.contains("context-menu-on-task"));
+    assert!(ui.contains("root.format-bar-visible = true;"));
+}
+
+#[test]
 fn block_quotes_keep_depth_and_render_nested_blocks() {
     use chainnote::core::markdown;
     use chainnote::core::wysiwyg::{

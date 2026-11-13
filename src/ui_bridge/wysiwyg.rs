@@ -467,6 +467,10 @@ pub(crate) struct WysiwygState {
     ime: Option<ImeReplacement>,
     /// Whether the hidden input currently reports preedit text.
     preedit_active: bool,
+    /// Hit-tested target captured when the row context menu opens. Menu
+    /// commands use this offset instead of the caret so right-clicking inside
+    /// a selection still acts on the clicked link/table cell/task row.
+    context: Option<ContextMenuTarget>,
 }
 
 struct ImeReplacement {
@@ -474,6 +478,24 @@ struct ImeReplacement {
     selection: Range<usize>,
     /// Caret/anchor to restore when the composition is cancelled.
     restore: (usize, usize),
+}
+
+#[derive(Clone, Debug)]
+struct ContextMenuTarget {
+    offset: usize,
+    visual: usize,
+    link: Option<String>,
+    /// `Some(checked)` only on the first visual line of a task row.
+    task: Option<bool>,
+    table: Option<TableMenuTarget>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TableMenuTarget {
+    /// Column under the pointer; used by "insert column to the right".
+    column: usize,
+    row_deletable: bool,
+    column_deletable: bool,
 }
 
 impl WysiwygState {
@@ -485,6 +507,7 @@ impl WysiwygState {
             dragging: false,
             ime: None,
             preedit_active: false,
+            context: None,
         }
     }
 }
@@ -492,6 +515,11 @@ impl WysiwygState {
 /// Rebuild the layout and all row DTOs from the controller document.
 pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
     rebuild_inner(ui, shared, false);
+}
+
+fn clear_context_menu(ui: &AppWindow, shared: &Shared) {
+    ui.set_context_menu_visible(false);
+    shared.wysiwyg.borrow_mut().context = None;
 }
 
 /// Rebuild after an edit and keep the current viewport top stable.
@@ -507,6 +535,9 @@ fn rebuild_preserving_scroll(ui: &AppWindow, shared: &Shared) {
 
 fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool) {
     let started = Instant::now();
+    // A rebuild can move rows, switch tabs or replace the context. The menu's
+    // hit-tested target is no longer valid after any of those operations.
+    clear_context_menu(ui, shared);
     // The reset below re-derives every row, so a pending IME replacement that
     // referred to the old layout must not survive a document/tab rebuild. The
     // preedit flag stays in sync with the still-running composition.
@@ -1923,17 +1954,7 @@ pub(crate) fn handle_row_pointer(
                 .map(str::to_owned)
         }
     {
-        let decision = shared.tabs.borrow_mut().request_link(&url);
-        match decision {
-            chainnote::app::editor_controller::LinkDecision::Confirm => {
-                ui.set_link_url(url.as_str().into());
-                ui.set_link_visible(true);
-                ui.invoke_focus_link();
-            }
-            chainnote::app::editor_controller::LinkDecision::Rejected => {
-                super::refresh_ui_status(ui, shared);
-            }
-        }
+        open_link(ui, shared, &url);
         return;
     }
 
@@ -1987,26 +2008,34 @@ pub(crate) fn toggle_task_at_visual(ui: &AppWindow, shared: &Shared, visual: i32
     ui.invoke_focus_hidden();
 }
 
+/// Toggle the task row captured by the context menu.
+pub(crate) fn toggle_context_task(ui: &AppWindow, shared: &Shared) {
+    let visual =
+        current_context_target(shared).and_then(|target| target.task.map(|_| target.visual));
+    close_context_menu(ui);
+    if let Some(visual) = visual {
+        toggle_task_at_visual(ui, shared, visual.min(i32::MAX as usize) as i32);
+    }
+}
+
+fn table_line_start_at_visual(shared: &Shared, visual: usize) -> Option<usize> {
+    let state = shared.wysiwyg.borrow();
+    let layout = state.layout.as_ref()?;
+    let (row, _) = layout.row_for_visual(visual)?;
+    let row = layout.rows.get(row)?;
+    row.table.as_ref()?;
+    Some(row.source_start)
+}
+
 /// Quick "add row" from a rendered table row.
 pub(crate) fn add_table_row(ui: &AppWindow, shared: &Shared, visual: i32) {
     if shared.tabs.borrow().is_closing() || shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
         return;
     }
-    let visual = visual.max(0) as usize;
-    let source = shared.tabs.borrow().document().text().to_owned();
-    let line_start = {
-        let state = shared.wysiwyg.borrow();
-        let Some(layout) = state.layout.as_ref() else {
-            return;
-        };
-        let Some((row, _)) = layout.row_for_visual(visual) else {
-            return;
-        };
-        if layout.rows[row].table.is_none() {
-            return;
-        }
-        layout.rows[row].source_start
+    let Some(line_start) = table_line_start_at_visual(shared, visual.max(0) as usize) else {
+        return;
     };
+    let source = shared.tabs.borrow().document().text().to_owned();
     let edit = table_grid_for_line(&source, line_start).and_then(|grid| {
         let row = grid.row_for_line_start(line_start)?;
         markdown::insert_row(&source, &grid, row)
@@ -2016,29 +2045,23 @@ pub(crate) fn add_table_row(ui: &AppWindow, shared: &Shared, visual: i32) {
     }
 }
 
-/// Quick "add column" from a rendered table header.
+/// Quick "add column" from a rendered table header. The column is appended at
+/// the right edge of the table.
 pub(crate) fn add_table_column(ui: &AppWindow, shared: &Shared, visual: i32) {
+    add_table_column_at(ui, shared, visual, usize::MAX);
+}
+
+/// Insert an empty column after `column` from a rendered table row.
+pub(crate) fn add_table_column_at(ui: &AppWindow, shared: &Shared, visual: i32, column: usize) {
     if shared.tabs.borrow().is_closing() || shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
         return;
     }
-    let visual = visual.max(0) as usize;
-    let source = shared.tabs.borrow().document().text().to_owned();
-    let line_start = {
-        let state = shared.wysiwyg.borrow();
-        let Some(layout) = state.layout.as_ref() else {
-            return;
-        };
-        let Some((row, _)) = layout.row_for_visual(visual) else {
-            return;
-        };
-        if layout.rows[row].table.is_none() {
-            return;
-        }
-        layout.rows[row].source_start
+    let Some(line_start) = table_line_start_at_visual(shared, visual.max(0) as usize) else {
+        return;
     };
-    let edit = table_grid_for_line(&source, line_start).and_then(|grid| {
-        markdown::insert_column(&source, &grid, grid.column_count.saturating_sub(1))
-    });
+    let source = shared.tabs.borrow().document().text().to_owned();
+    let edit = table_grid_for_line(&source, line_start)
+        .and_then(|grid| markdown::insert_column(&source, &grid, column));
     if let Some(edit) = edit {
         apply_table_edit(ui, shared, edit);
     }
@@ -2046,10 +2069,14 @@ pub(crate) fn add_table_column(ui: &AppWindow, shared: &Shared, visual: i32) {
 
 /// Delete the table row containing the caret (`Ctrl+Shift+Backspace`).
 pub(crate) fn delete_table_row_at_cursor(ui: &AppWindow, shared: &Shared) -> bool {
+    let cursor = shared.tabs.borrow().cursor();
+    delete_table_row_at_offset(ui, shared, cursor)
+}
+
+fn delete_table_row_at_offset(ui: &AppWindow, shared: &Shared, offset: usize) -> bool {
     if shared.tabs.borrow().is_closing() || shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
         return false;
     }
-    let cursor = shared.tabs.borrow().cursor();
     let line_start = {
         let state = shared.wysiwyg.borrow();
         let Some(layout) = state.layout.as_ref() else {
@@ -2058,7 +2085,7 @@ pub(crate) fn delete_table_row_at_cursor(ui: &AppWindow, shared: &Shared) -> boo
         if layout.rows.is_empty() {
             return false;
         }
-        let row = &layout.rows[layout.row_for_offset(cursor)];
+        let row = &layout.rows[layout.row_for_offset(offset)];
         if row.table.is_none() {
             return false;
         }
@@ -2093,10 +2120,14 @@ fn delete_table_row_at_line(ui: &AppWindow, shared: &Shared, line_start: usize) 
 
 /// Delete the table column containing the caret (`Ctrl+Shift+Delete`).
 pub(crate) fn delete_table_column_at_cursor(ui: &AppWindow, shared: &Shared) -> bool {
+    let cursor = shared.tabs.borrow().cursor();
+    delete_table_column_at_offset(ui, shared, cursor)
+}
+
+fn delete_table_column_at_offset(ui: &AppWindow, shared: &Shared, offset: usize) -> bool {
     if shared.tabs.borrow().is_closing() || shared.tabs.borrow().view_mode() != ViewMode::Wysiwyg {
         return false;
     }
-    let cursor = shared.tabs.borrow().cursor();
     let (line_start, column) = {
         let state = shared.wysiwyg.borrow();
         let Some(layout) = state.layout.as_ref() else {
@@ -2105,19 +2136,52 @@ pub(crate) fn delete_table_column_at_cursor(ui: &AppWindow, shared: &Shared) -> 
         if layout.rows.is_empty() {
             return false;
         }
-        let row = &layout.rows[layout.row_for_offset(cursor)];
+        let row = &layout.rows[layout.row_for_offset(offset)];
         let Some(info) = row.table.as_ref() else {
             return false;
         };
         if info.kind() == markdown::TableRowKind::Delimiter {
             return false;
         }
-        let Some((column, _)) = row.table_cell_at_offset(cursor) else {
+        let Some((column, _)) = row.table_cell_at_offset(offset) else {
             return false;
         };
         (row.source_start, column)
     };
     delete_table_column_at_line(ui, shared, line_start, column)
+}
+
+pub(crate) fn insert_table_row_from_menu(ui: &AppWindow, shared: &Shared) {
+    let visual = current_context_target(shared).map(|target| target.visual);
+    close_context_menu(ui);
+    if let Some(visual) = visual {
+        add_table_row(ui, shared, visual.min(i32::MAX as usize) as i32);
+    }
+}
+
+pub(crate) fn insert_table_column_from_menu(ui: &AppWindow, shared: &Shared) {
+    let target = current_context_target(shared)
+        .and_then(|target| target.table.map(|table| (target.visual, table.column)));
+    close_context_menu(ui);
+    if let Some((visual, column)) = target {
+        add_table_column_at(ui, shared, visual.min(i32::MAX as usize) as i32, column);
+    }
+}
+
+pub(crate) fn delete_table_row_from_menu(ui: &AppWindow, shared: &Shared) {
+    let offset = current_context_target(shared).map(|target| target.offset);
+    close_context_menu(ui);
+    if let Some(offset) = offset {
+        delete_table_row_at_offset(ui, shared, offset);
+    }
+}
+
+pub(crate) fn delete_table_column_from_menu(ui: &AppWindow, shared: &Shared) {
+    let offset = current_context_target(shared).map(|target| target.offset);
+    close_context_menu(ui);
+    if let Some(offset) = offset {
+        delete_table_column_at_offset(ui, shared, offset);
+    }
 }
 
 fn delete_table_column_at_line(
@@ -2237,6 +2301,31 @@ fn delete_table_cell_selection(ui: &AppWindow, shared: &Shared, selection: &Rang
     true
 }
 
+/// Source range covering every non-delimiter cell of the table at `offset`.
+fn table_range_at(layout: &WysiwygLayout, offset: usize) -> Option<Range<usize>> {
+    let position = layout.caret_position(offset)?;
+    let row = layout.rows.get(position.row)?;
+    let info = row.table.as_ref()?;
+    if info.kind() == markdown::TableRowKind::Delimiter {
+        return None;
+    }
+    row.table_cell_at_offset(offset)?;
+    let first = info
+        .grid
+        .rows
+        .iter()
+        .find(|row| row.kind != markdown::TableRowKind::Delimiter)
+        .and_then(|row| row.cells.first())?;
+    let last = info
+        .grid
+        .rows
+        .iter()
+        .rev()
+        .find(|row| row.kind != markdown::TableRowKind::Delimiter)
+        .and_then(|row| row.cells.last())?;
+    (first.content.start < last.content.end).then_some(first.content.start..last.content.end)
+}
+
 /// Select every cell of the table containing the caret.
 ///
 /// Returns false when the caret is outside a table or the table is already
@@ -2246,51 +2335,78 @@ fn select_table_at_cursor(ui: &AppWindow, shared: &Shared) -> bool {
         let controller = shared.tabs.borrow();
         (controller.cursor(), controller.selection())
     };
-    let (start, end) = {
+    let range = {
         let state = shared.wysiwyg.borrow();
-        let Some(layout) = state.layout.as_ref() else {
-            return false;
-        };
-        let Some(position) = layout.caret_position(cursor) else {
-            return false;
-        };
-        let row = &layout.rows[position.row];
-        let Some(info) = row.table.as_ref() else {
-            return false;
-        };
-        if info.kind() == markdown::TableRowKind::Delimiter {
-            return false;
-        }
-        if row.table_cell_at_offset(cursor).is_none() {
-            return false;
-        }
-        let Some(first) = info
-            .grid
-            .rows
-            .iter()
-            .find(|row| row.kind != markdown::TableRowKind::Delimiter)
-            .and_then(|row| row.cells.first())
-        else {
-            return false;
-        };
-        let Some(last) = info
-            .grid
-            .rows
-            .iter()
-            .rev()
-            .find(|row| row.kind != markdown::TableRowKind::Delimiter)
-            .and_then(|row| row.cells.last())
-        else {
-            return false;
-        };
-        (first.content.start, last.content.end)
+        state
+            .layout
+            .as_ref()
+            .and_then(|layout| table_range_at(layout, cursor))
     };
-    if start >= end || selection == (start..end) {
+    let Some(range) = range else {
+        return false;
+    };
+    if selection == range {
         return false;
     }
-    shared.tabs.borrow_mut().update_cursor(end, start);
+    shared
+        .tabs
+        .borrow_mut()
+        .update_cursor(range.end, range.start);
     finish_selection(ui, shared);
     true
+}
+
+/// Context-menu "select all": select the clicked table when there is one,
+/// otherwise select the whole document. This mirrors Ctrl+A's table-aware
+/// behavior without making a second menu click fall through to the document.
+pub(crate) fn select_all_from_menu(ui: &AppWindow, shared: &Shared) {
+    let offset = current_context_target(shared).map(|target| target.offset);
+    close_context_menu(ui);
+    let table_range = offset.and_then(|offset| {
+        let state = shared.wysiwyg.borrow();
+        state
+            .layout
+            .as_ref()
+            .and_then(|layout| table_range_at(layout, offset))
+    });
+    if let Some(range) = table_range {
+        if shared.tabs.borrow().selection() != range {
+            shared
+                .tabs
+                .borrow_mut()
+                .update_cursor(range.end, range.start);
+            finish_selection(ui, shared);
+        }
+        ui.invoke_focus_hidden();
+        return;
+    }
+    let end = shared.tabs.borrow().document().text().len();
+    shared.tabs.borrow_mut().update_cursor(end, 0);
+    finish_selection(ui, shared);
+    ui.invoke_focus_hidden();
+}
+
+/// Context-menu "select table" never falls back to the whole document.
+pub(crate) fn select_table_from_menu(ui: &AppWindow, shared: &Shared) {
+    let offset = current_context_target(shared).map(|target| target.offset);
+    close_context_menu(ui);
+    let range = offset.and_then(|offset| {
+        let state = shared.wysiwyg.borrow();
+        state
+            .layout
+            .as_ref()
+            .and_then(|layout| table_range_at(layout, offset))
+    });
+    if let Some(range) = range
+        && shared.tabs.borrow().selection() != range
+    {
+        shared
+            .tabs
+            .borrow_mut()
+            .update_cursor(range.end, range.start);
+        finish_selection(ui, shared);
+    }
+    ui.invoke_focus_hidden();
 }
 
 /// Rebuild the current table grid from the live source before a quick edit.
@@ -2404,6 +2520,22 @@ pub(crate) fn handle_row_release(shared: &Shared) {
     shared.wysiwyg.borrow_mut().dragging = false;
 }
 
+/// Queue/confirm an external link through the controller. Shared by
+/// Ctrl+click and the context menu so the protocol whitelist and confirmation
+/// dialog cannot diverge.
+fn open_link(ui: &AppWindow, shared: &Shared, url: &str) {
+    match shared.tabs.borrow_mut().request_link(url) {
+        chainnote::app::editor_controller::LinkDecision::Confirm => {
+            ui.set_link_url(url.into());
+            ui.set_link_visible(true);
+            ui.invoke_focus_link();
+        }
+        chainnote::app::editor_controller::LinkDecision::Rejected => {
+            super::refresh_ui_status(ui, shared);
+        }
+    }
+}
+
 /// Double-click selects one word (grapheme-safe, whitespace-delimited).
 pub(crate) fn handle_row_double_click(ui: &AppWindow, shared: &Shared, row: i32, x: f32) {
     let row = row.max(0) as usize;
@@ -2420,8 +2552,49 @@ pub(crate) fn handle_row_double_click(ui: &AppWindow, shared: &Shared, row: i32,
     ui.invoke_focus_hidden();
 }
 
-/// Open the copy context menu only when the right-click lands inside the
-/// current selection. The selection is never changed by the right click.
+/// Hit-test the editable/link/table/task affordances for a right-click.
+///
+/// The visual index determines whether a task toggle is valid (only the first
+/// visual line owns the checkbox), while the source offset determines the
+/// link and table cell.
+fn context_target_for_layout(
+    layout: &WysiwygLayout,
+    offset: usize,
+    visual: usize,
+) -> Option<ContextMenuTarget> {
+    let row_index = layout.row_for_offset(offset);
+    let row = layout.rows.get(row_index)?;
+    let link = layout.link_at(offset).map(str::to_owned);
+    let (visual_row, line) = layout.row_for_visual(visual).unwrap_or((row_index, 0));
+    let task = (!row.plain && visual_row == row_index && line == 0)
+        .then(|| task_state(&row.text))
+        .flatten();
+    let table = row.table.as_ref().and_then(|info| {
+        if info.kind() == markdown::TableRowKind::Delimiter {
+            return None;
+        }
+        let (column, _) = row.table_cell_at_offset(offset)?;
+        Some(TableMenuTarget {
+            column,
+            row_deletable: info.kind() == markdown::TableRowKind::Body,
+            column_deletable: info.grid.column_count > 1,
+        })
+    });
+    Some(ContextMenuTarget {
+        offset,
+        visual,
+        link,
+        task,
+        table,
+    })
+}
+
+/// Open the row context menu at a hit-tested source offset.
+///
+/// Right-clicking inside the current selection preserves it; right-clicking
+/// elsewhere collapses the selection at the click point before the menu is
+/// shown. The menu's target is captured separately from the caret so commands
+/// can still act on the clicked link/table cell while a selection exists.
 pub(crate) fn handle_row_context_menu(
     ui: &AppWindow,
     shared: &Shared,
@@ -2433,14 +2606,53 @@ pub(crate) fn handle_row_context_menu(
     if shared.tabs.borrow().is_closing() || ui.get_unsaved_visible() {
         return;
     }
-    let Some((offset, _)) = row_offset_at(shared, row.max(0) as usize, x) else {
+    let visual = row.max(0) as usize;
+    let Some((offset, _)) = row_offset_at(shared, visual, x) else {
         return;
     };
-    let selection = shared.tabs.borrow().selection();
-    if selection.is_empty() || offset < selection.start || offset > selection.end {
-        return;
-    }
+    // A context-menu click ends any composition, matching the old copy menu.
+    // Recompute the selection afterwards because cancelling a pending IME
+    // replacement can restore the previous selection.
     cancel_ime_replacement(shared);
+    let inside_selection = {
+        let selection = shared.tabs.borrow().selection();
+        !selection.is_empty() && offset >= selection.start && offset <= selection.end
+    };
+    if !inside_selection {
+        shared.tabs.borrow_mut().update_cursor(offset, offset);
+        finish_selection(ui, shared);
+    }
+
+    let context = {
+        let state = shared.wysiwyg.borrow();
+        state
+            .layout
+            .as_ref()
+            .and_then(|layout| context_target_for_layout(layout, offset, visual))
+    };
+    let Some(context) = context else {
+        return;
+    };
+    let (has_selection, editable) = {
+        let controller = shared.tabs.borrow();
+        let selection = controller.selection();
+        let state = shared.wysiwyg.borrow();
+        let editable = state
+            .layout
+            .as_ref()
+            .is_some_and(|layout| layout.is_editable_range(&selection));
+        (!selection.is_empty(), editable)
+    };
+    let table = context.table;
+    ui.set_context_menu_has_selection(has_selection);
+    ui.set_context_menu_editable(editable);
+    ui.set_context_menu_on_link(context.link.is_some());
+    ui.set_context_menu_in_table(table.is_some());
+    ui.set_context_menu_table_delete_row(table.is_some_and(|table| table.row_deletable));
+    ui.set_context_menu_table_delete_column(table.is_some_and(|table| table.column_deletable));
+    ui.set_context_menu_on_task(context.task.is_some());
+    ui.set_context_menu_task_checked(context.task == Some(true));
+    shared.wysiwyg.borrow_mut().context = Some(context);
     ui.set_context_menu_x(window_x.max(0.0));
     ui.set_context_menu_y(window_y.max(0.0));
     ui.set_context_menu_visible(true);
@@ -3392,33 +3604,112 @@ pub(crate) fn selected_clipboard_text(shared: &Shared) -> Option<String> {
     }
 }
 
-fn copy(ui: &AppWindow, shared: &Shared) {
-    if let Some(text) = selected_clipboard_text(shared)
-        && let Ok(mut clipboard) = arboard::Clipboard::new()
-    {
+fn set_clipboard_text(text: &str) {
+    if let Ok(mut clipboard) = arboard::Clipboard::new() {
         let _ = clipboard.set_text(text);
+    }
+}
+
+fn copy(ui: &AppWindow, shared: &Shared) {
+    if let Some(text) = selected_clipboard_text(shared) {
+        set_clipboard_text(&text);
     }
     sync_caret(ui, shared);
     super::refresh_ui_status(ui, shared);
+}
+
+fn close_context_menu(ui: &AppWindow) {
+    ui.set_context_menu_visible(false);
+}
+
+fn current_context_target(shared: &Shared) -> Option<ContextMenuTarget> {
+    shared.wysiwyg.borrow().context.clone()
 }
 
 /// Context-menu copy of the selected Markdown source (the normal Ctrl+C path).
 pub(crate) fn copy_markdown_from_menu(ui: &AppWindow, shared: &Shared) {
     copy(ui, shared);
-    ui.set_context_menu_visible(false);
+    close_context_menu(ui);
     ui.invoke_focus_hidden();
 }
 
 /// Context-menu copy of the painted text, without Markdown syntax markers.
 pub(crate) fn copy_plain_text(ui: &AppWindow, shared: &Shared) {
-    if let Some(text) = selected_display_text(shared)
-        && let Ok(mut clipboard) = arboard::Clipboard::new()
-    {
-        let _ = clipboard.set_text(text);
+    if let Some(text) = selected_display_text(shared) {
+        set_clipboard_text(&text);
     }
-    ui.set_context_menu_visible(false);
+    close_context_menu(ui);
     sync_caret(ui, shared);
     super::refresh_ui_status(ui, shared);
+    ui.invoke_focus_hidden();
+}
+
+/// Context-menu cut uses the same controller edit path as Ctrl+X.
+pub(crate) fn cut_from_menu(ui: &AppWindow, shared: &Shared) {
+    close_context_menu(ui);
+    cut(ui, shared);
+    ui.invoke_focus_hidden();
+}
+
+/// Context-menu paste uses the same clipboard/insert path as Ctrl+V.
+pub(crate) fn paste_from_menu(ui: &AppWindow, shared: &Shared) {
+    close_context_menu(ui);
+    paste(ui, shared);
+    ui.invoke_focus_hidden();
+}
+
+/// Open the link captured by the right-click, not the caret's link.
+pub(crate) fn open_link_from_menu(ui: &AppWindow, shared: &Shared) {
+    let url = current_context_target(shared).and_then(|target| target.link);
+    close_context_menu(ui);
+    if let Some(url) = url {
+        open_link(ui, shared, &url);
+    }
+}
+
+/// Copy the destination of the link captured by the right-click.
+pub(crate) fn copy_link_from_menu(ui: &AppWindow, shared: &Shared) {
+    let url = current_context_target(shared).and_then(|target| target.link);
+    close_context_menu(ui);
+    if let Some(url) = url {
+        set_clipboard_text(&url);
+    }
+    sync_caret(ui, shared);
+    super::refresh_ui_status(ui, shared);
+    ui.invoke_focus_hidden();
+}
+
+/// Prefill the link dialog for the link captured by the right-click.
+pub(crate) fn edit_link_from_menu(ui: &AppWindow, shared: &Shared) {
+    let offset = current_context_target(shared).map(|target| target.offset);
+    close_context_menu(ui);
+    let Some(offset) = offset else {
+        return;
+    };
+    shared.tabs.borrow_mut().update_cursor(offset, offset);
+    finish_selection(ui, shared);
+    prepare_link_edit(ui, shared);
+}
+
+/// Remove one link's Markdown syntax while keeping its text.
+pub(crate) fn remove_link_from_menu(ui: &AppWindow, shared: &Shared) {
+    let edit = current_context_target(shared).and_then(|target| {
+        let controller = shared.tabs.borrow();
+        wysiwyg::remove_link(controller.document().text(), target.offset)
+    });
+    close_context_menu(ui);
+    let Some(edit) = edit else {
+        ui.invoke_focus_hidden();
+        return;
+    };
+    apply_range(
+        ui,
+        shared,
+        edit.range,
+        &edit.replacement,
+        edit.cursor_after,
+        edit.anchor_after,
+    );
     ui.invoke_focus_hidden();
 }
 
@@ -4187,6 +4478,70 @@ mod tests {
             selected_clipboard_text(&shared).as_deref(),
             Some(&source[bold..bold + "bold".len()])
         );
+    }
+
+    #[test]
+    fn context_target_exposes_link_table_and_task_actions() {
+        let source = "- [ ] task
+
+[link](https://example.com)
+
+| a | b |
+| - | - |
+| 1 | 2 |
+";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+
+        let link_offset = source.find("link").unwrap();
+        let link =
+            context_target_for_layout(&layout, link_offset, layout.visual_for_offset(link_offset))
+                .expect("link target");
+        assert_eq!(link.link.as_deref(), Some("https://example.com"));
+        assert!(link.table.is_none());
+        assert!(link.task.is_none());
+
+        let task_offset = source.find("task").unwrap();
+        let task =
+            context_target_for_layout(&layout, task_offset, layout.visual_for_offset(task_offset))
+                .expect("task target");
+        assert_eq!(task.task, Some(false));
+        assert!(task.table.is_none());
+
+        let cell_offset = source.find('1').unwrap();
+        let cell =
+            context_target_for_layout(&layout, cell_offset, layout.visual_for_offset(cell_offset))
+                .expect("table target");
+        let table = cell.table.expect("table metadata");
+        assert_eq!(table.column, 0);
+        assert!(table.row_deletable);
+        assert!(table.column_deletable);
+
+        let header_offset = source.find("| a |").unwrap() + 2;
+        let header = context_target_for_layout(
+            &layout,
+            header_offset,
+            layout.visual_for_offset(header_offset),
+        )
+        .expect("header target");
+        let header_table = header.table.expect("header table metadata");
+        assert!(!header_table.row_deletable);
+        assert!(header_table.column_deletable);
+
+        // Source rows are literal text: a task-like line must not expose the
+        // Wysiwyg checkbox command there.
+        let source_layout = WysiwygLayout::build_source(
+            source,
+            1.0,
+            chainnote::core::wysiwyg::FontMetrics::default(),
+            None,
+        );
+        let task = context_target_for_layout(
+            &source_layout,
+            task_offset,
+            source_layout.visual_for_offset(task_offset),
+        )
+        .expect("source task target");
+        assert!(task.task.is_none());
     }
 
     #[test]

@@ -226,11 +226,19 @@ export component AppWindow inherits Window {
     // reading surface stays quiet; the overflow menu holds secondary actions.
     in-out property <bool> format-bar-visible: false;
     in-out property <bool> more-visible: false;
-    // Wysiwyg copy context menu. The bridge validates that the right-click is
-    // inside the current selection before showing this overlay.
+    // Row context menu. The bridge hit-tests the clicked offset and exposes
+    // only the commands that apply to that link/table/task context.
     in-out property <bool> context-menu-visible: false;
     in-out property <length> context-menu-x: 0px;
     in-out property <length> context-menu-y: 0px;
+    in-out property <bool> context-menu-has-selection: false;
+    in-out property <bool> context-menu-editable: false;
+    in-out property <bool> context-menu-on-link: false;
+    in-out property <bool> context-menu-in-table: false;
+    in-out property <bool> context-menu-table-delete-row: false;
+    in-out property <bool> context-menu-table-delete-column: false;
+    in-out property <bool> context-menu-on-task: false;
+    in-out property <bool> context-menu-task-checked: false;
     in-out property <[RichRow]> wysiwyg-rows;
     in-out property <length> wysiwyg-content-width: 800px;
     // Per-table horizontal offsets (one entry per rendered table). The bridge
@@ -435,6 +443,20 @@ export component AppWindow inherits Window {
     callback row-context-menu-requested(int, length, length, length);
     callback copy-markdown-requested();
     callback copy-plain-text-requested();
+    callback context-cut-requested();
+    callback context-paste-requested();
+    callback context-select-all-requested();
+    callback context-find-selected-requested();
+    callback context-open-link-requested();
+    callback context-copy-link-requested();
+    callback context-edit-link-requested();
+    callback context-remove-link-requested();
+    callback context-table-insert-row-requested();
+    callback context-table-insert-column-requested();
+    callback context-table-delete-row-requested();
+    callback context-table-delete-column-requested();
+    callback context-table-select-requested();
+    callback context-task-toggle-requested();
     callback table-add-row-requested(int);
     callback table-add-column-requested(int);
 
@@ -2771,9 +2793,9 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Wysiwyg text context menu. Right-clicking inside the current selection
-    // opens it; clicking outside the two copy commands dismisses it without
-    // changing the document or selection.
+    // Row context menu. The bridge decides which context groups are visible;
+    // commands that do not apply to the clicked row are omitted rather than
+    // shown as dead entries.
     if root.context-menu-visible : Rectangle {
         x: 0;
         y: 0;
@@ -2792,7 +2814,7 @@ export component AppWindow inherits Window {
             }
         }
 
-        copy-menu := Rectangle {
+        context-menu := Rectangle {
             x: clamp(
                 root.context-menu-x,
                 Theme.space.xs,
@@ -2803,8 +2825,8 @@ export component AppWindow inherits Window {
                 Theme.space.xs,
                 max(Theme.space.xs, root.height - self.height - Theme.space.xs)
             );
-            width: 226px;
-            height: copy-menu-content.preferred-height;
+            width: 252px;
+            height: context-menu-content.preferred-height;
             background: Theme.color.surface-raised;
             border-radius: Theme.radius.lg;
             border-width: Theme.border.width;
@@ -2813,11 +2835,21 @@ export component AppWindow inherits Window {
             drop-shadow-blur: 18px;
             drop-shadow-offset-y: 4px;
 
-            copy-menu-content := VerticalLayout {
+            context-menu-content := VerticalLayout {
                 padding: Theme.space.sm;
                 spacing: 1px;
 
-                MenuItem {
+                if root.context-menu-has-selection : MenuItem {
+                    icon: Icons.cut;
+                    text: "剪切";
+                    shortcut: "Ctrl+X";
+                    enabled: root.context-menu-editable;
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-cut-requested();
+                    }
+                }
+                if root.context-menu-has-selection : MenuItem {
                     icon: Icons.copy;
                     text: "复制";
                     shortcut: "Ctrl+C";
@@ -2826,12 +2858,178 @@ export component AppWindow inherits Window {
                         root.copy-markdown-requested();
                     }
                 }
-                MenuItem {
+                if root.context-menu-has-selection : MenuItem {
                     icon: Icons.format;
                     text: "以纯文本复制";
                     clicked => {
                         root.context-menu-visible = false;
                         root.copy-plain-text-requested();
+                    }
+                }
+                MenuItem {
+                    icon: Icons.paste;
+                    text: "粘贴";
+                    shortcut: "Ctrl+V";
+                    enabled: root.context-menu-editable;
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-paste-requested();
+                    }
+                }
+
+                Rectangle {
+                    height: Theme.border.width;
+                    background: Theme.color.border;
+                }
+
+                MenuItem {
+                    icon: Icons.undo;
+                    text: "撤销";
+                    shortcut: "Ctrl+Z";
+                    enabled: root.can-undo;
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.undo-requested();
+                    }
+                }
+                MenuItem {
+                    icon: Icons.redo;
+                    text: "重做";
+                    shortcut: "Ctrl+Shift+Z";
+                    enabled: root.can-redo;
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.redo-requested();
+                    }
+                }
+                MenuItem {
+                    icon: Icons.select-all;
+                    text: "全选";
+                    shortcut: "Ctrl+A";
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-select-all-requested();
+                    }
+                }
+                if root.context-menu-has-selection : MenuItem {
+                    icon: Icons.search;
+                    text: "查找所选";
+                    shortcut: "Ctrl+F";
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-find-selected-requested();
+                    }
+                }
+                if !root.source-mode : MenuItem {
+                    icon: Icons.format;
+                    text: "格式…";
+                    enabled: root.context-menu-editable;
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.format-bar-visible = true;
+                        root.focus-hidden();
+                    }
+                }
+
+                if root.context-menu-on-link : Rectangle {
+                    height: Theme.border.width;
+                    background: Theme.color.border;
+                }
+                if root.context-menu-on-link : MenuItem {
+                    icon: Icons.link;
+                    text: "打开链接";
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-open-link-requested();
+                    }
+                }
+                if root.context-menu-on-link : MenuItem {
+                    icon: Icons.link;
+                    text: "编辑链接…";
+                    enabled: root.context-menu-editable;
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-edit-link-requested();
+                    }
+                }
+                if root.context-menu-on-link : MenuItem {
+                    icon: Icons.copy;
+                    text: "复制链接地址";
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-copy-link-requested();
+                    }
+                }
+                if root.context-menu-on-link : MenuItem {
+                    icon: Icons.close;
+                    text: "移除链接";
+                    enabled: root.context-menu-editable;
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-remove-link-requested();
+                    }
+                }
+
+                if root.context-menu-in-table : Rectangle {
+                    height: Theme.border.width;
+                    background: Theme.color.border;
+                }
+                if root.context-menu-in-table : MenuItem {
+                    icon: Icons.plus;
+                    text: "在下方插入行";
+                    enabled: root.context-menu-editable;
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-table-insert-row-requested();
+                    }
+                }
+                if root.context-menu-in-table : MenuItem {
+                    icon: Icons.plus;
+                    text: "在右侧插入列";
+                    enabled: root.context-menu-editable;
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-table-insert-column-requested();
+                    }
+                }
+                if root.context-menu-in-table : MenuItem {
+                    icon: Icons.minus;
+                    text: "删除当前行";
+                    enabled: root.context-menu-table-delete-row;
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-table-delete-row-requested();
+                    }
+                }
+                if root.context-menu-in-table : MenuItem {
+                    icon: Icons.minus;
+                    text: "删除当前列";
+                    enabled: root.context-menu-table-delete-column;
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-table-delete-column-requested();
+                    }
+                }
+                if root.context-menu-in-table : MenuItem {
+                    icon: Icons.select-all;
+                    text: "选中整表";
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-table-select-requested();
+                    }
+                }
+
+                if root.context-menu-on-task : Rectangle {
+                    height: Theme.border.width;
+                    background: Theme.color.border;
+                }
+                if root.context-menu-on-task : MenuItem {
+                    icon: Icons.task;
+                    text: root.context-menu-task-checked ? "标记为未完成" : "标记为已完成";
+                    enabled: root.context-menu-editable;
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-task-toggle-requested();
                     }
                 }
             }

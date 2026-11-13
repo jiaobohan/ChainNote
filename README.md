@@ -160,9 +160,11 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
   深层 list→quote→list 前缀在 Enter 时保留完整链；空列表项 Enter
   退出列表；在列表/引用中按 Enter 续写前缀，空引用行再次 Enter
   退出引用；复制/剪切输出选区对应的 Markdown 源文本（完整可见片段自动补全
-  周边语法标记，部分选区保留精确源字节；Source 保持精确源码）；选区上右键可
-  选择“复制”或“以纯文本复制”（纯文本去掉 Markdown 标记，表格按单元格 Tab
-  分隔并跳过对齐行）
+  周边语法标记，部分选区保留精确源字节；Source 保持精确源码）；编辑区右键菜单
+  提供剪切/复制/纯文本复制/粘贴、撤销/重做/全选/查找所选与“格式…”；链接上可
+  打开/编辑/复制地址/移除，表格内可下方插行/右侧插列/删除行列/选中整表，任务行
+  可切换完成状态；右键在选区外会先定位光标，选区内保持选区（纯文本复制去掉
+  Markdown 标记，表格按单元格 Tab 分隔并跳过对齐行）
 - 行内格式：`Primary+B/I`、`Primary+Shift+X`、`Primary+E`（兼容 ``Primary+` ``）；
   插入/编辑链接：`Primary+K`；`Primary+Click` 链接需确认后打开
 - 块级快捷键：`Primary+1…6` 标题、`Primary+Shift+8` 无序列表、

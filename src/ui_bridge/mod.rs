@@ -990,6 +990,146 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
+    ui.on_context_cut_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::cut_from_menu(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_context_paste_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::paste_from_menu(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_context_select_all_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::select_all_from_menu(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_context_find_selected_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                find_selected_from_menu(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_context_open_link_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::open_link_from_menu(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_context_copy_link_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::copy_link_from_menu(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_context_edit_link_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::edit_link_from_menu(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_context_remove_link_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::remove_link_from_menu(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_context_table_insert_row_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::insert_table_row_from_menu(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_context_table_insert_column_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::insert_table_column_from_menu(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_context_table_delete_row_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::delete_table_row_from_menu(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_context_table_delete_column_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::delete_table_column_from_menu(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_context_table_select_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::select_table_from_menu(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_context_task_toggle_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::toggle_context_task(&ui, &shared);
+            }
+        }
+    });
+
     ui.on_table_add_row_requested({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -1871,6 +2011,21 @@ pub(crate) fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {
             };
             ui.invoke_scroll_to_caret();
         });
+    }
+}
+
+/// Context-menu “find selected” updates an already-open find bar instead of
+/// leaving its previous query in place. When the bar is hidden, defer to the
+/// normal `open_search` seeding path.
+fn find_selected_from_menu(ui: &AppWindow, shared: &Shared) {
+    if ui.get_search_visible() {
+        if let Some(selected) = wysiwyg::selected_display_text(shared) {
+            ui.set_search_query(to_single_line_search_display(&selected).into());
+            apply_search_query(ui, shared);
+        }
+        ui.invoke_focus_search();
+    } else {
+        open_search(ui, shared, false);
     }
 }
 

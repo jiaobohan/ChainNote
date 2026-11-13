@@ -35,7 +35,7 @@ ADR-0002 接受“块级布局 + 内联 `StyledText`”。M3 已完成，证据�
 真实微软拼音手工复核，证据见 [`evidence/M5.5/`](evidence/M5.5/README.md)。
 W1 WYSIWYG MVP 已完成并验收通过：每页 `Wysiwyg`/`Source` 切换、光标附近标记显示、
 格式化/链接事务、图片/HTML 只读占位、隐藏 IME 输入桥、查找/撤销/剪贴板
-（Markdown 源文本 / 右键纯文本复制）与 1 MB
+（Markdown 源文本 / 右键编辑菜单）与 1 MB
 性能路径；自动化、Windows GUI 冒烟与项目所有者真实微软拼音复核均通过。证据见
 [`evidence/W1/`](evidence/W1/README.md)。
 W3 Wysiwyg 表格渲染实现完成、待验收：GFM 表格按表头/分隔行/表体渲染为浅灰网格，

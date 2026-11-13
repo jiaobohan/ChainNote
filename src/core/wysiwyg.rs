@@ -5521,6 +5521,27 @@ pub fn line_diff(old: &str, new: &str) -> Option<(Range<usize>, String)> {
     Some((prefix_bytes..local_end, replacement))
 }
 
+/// Remove the Markdown link syntax around the whitelisted link at `offset`,
+/// keeping its text as ordinary Markdown.
+///
+/// The returned edit is one undoable source-range replacement. It returns
+/// `None` when `offset` is not inside a whitelisted link, so callers cannot
+/// accidentally turn an invalid/rejected destination into an edit.
+pub fn remove_link(source: &str, offset: usize) -> Option<FormatEdit> {
+    let range = link_source_range(source, offset)?;
+    let link = source.get(range.clone())?;
+    let close = link.find("](")?;
+    let text = link.get(1..close)?;
+    let replacement = text.to_owned();
+    let cursor_after = range.start + replacement.len();
+    Some(FormatEdit {
+        range,
+        replacement,
+        cursor_after,
+        anchor_after: cursor_after,
+    })
+}
+
 /// Full source range of the whitelisted link containing `offset`.
 pub fn link_source_range(source: &str, offset: usize) -> Option<Range<usize>> {
     let doc = super::markdown::parse(source);
@@ -7880,6 +7901,24 @@ mod tests {
         let edit = link_edit(linked, caret..caret, "new", "https://new.example").unwrap();
         assert_eq!(&linked[edit.range.clone()], "[text](https://old.example)");
         assert_eq!(edit.replacement, "[new](https://new.example)");
+    }
+
+    #[test]
+    fn remove_link_keeps_link_text_and_ignores_rejected_destinations() {
+        let source = "see [**text**](https://example.com) here";
+        let offset = source.find("text").unwrap();
+        let edit = remove_link(source, offset).unwrap();
+        assert_eq!(
+            source.get(edit.range.clone()),
+            Some("[**text**](https://example.com)")
+        );
+        assert_eq!(edit.replacement, "**text**");
+        assert_eq!(edit.cursor_after, edit.range.start + edit.replacement.len());
+        assert_eq!(edit.anchor_after, edit.cursor_after);
+
+        let rejected = "see [text](javascript:alert(1)) here";
+        let offset = rejected.find("text").unwrap();
+        assert!(remove_link(rejected, offset).is_none());
     }
 
     #[test]

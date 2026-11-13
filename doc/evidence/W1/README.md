@@ -22,8 +22,8 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
   引用（含嵌套）、围栏/缩进代码块、链接、分隔线；
 - 光标附近显示 Markdown 标记，其余标记隐藏；列表显示项目符号/序号，任务显示复选框；
   （2026-11-08 后续增强：复选框可点击切换，复制/剪切输出 Markdown 源文本
-  （2026-11-12 起；此前为可见文本），选区内右键可“以纯文本复制”，
-  列表/引用 Enter 续写）
+  （2026-11-12 起；此前为可见文本），右键菜单提供常用编辑命令并按链接/
+  表格/任务目标显示上下文命令（2026-11-13），列表/引用 Enter 续写）
 - 表格、图片、原始 HTML 在 Wysiwyg 中只读占位，点击时提示切到 Source；Source 可完整编辑；
   （2026-11-08 W3 后续增强：表格改为网格渲染、单元格内联编辑并提供快速增行/增列；
   本文件下方截图保留 W1 历史状态）
@@ -693,7 +693,7 @@ Windows GUI 冒烟（隔离 `APPDATA`，release）：用 `Ctrl+Home`、右箭头
 - 菜单在选区外点击或 `Esc` 时关闭；复制后恢复隐藏输入焦点。选区清空、切换
   Source 模式或加载其他标签时由状态刷新关闭菜单。
 - UI 使用全窗口透明遮罩 + 定位卡片，位置按窗口边界夹取；卡片高度直接取
-  `copy-menu-content.preferred-height`，顶部/底部内边距一致；菜单位于普通
+  `context-menu-content.preferred-height`，顶部/底部内边距一致；菜单位于普通
   编辑层之上、设置/未保存等对话框之下。
 
 自动化覆盖：
@@ -714,3 +714,52 @@ Windows GUI 冒烟（隔离 `APPDATA`，release）：选中渲染粗体 `粗体`
 [`copy-plain-text-clipboard.txt`](copy-plain-text-clipboard.txt)。
 
 本节暂不改变 W1 已完成状态。
+
+## 25. 2026-11-13 编辑区右键菜单扩展
+
+变更：
+
+- 右键菜单从“选区内复制”扩展为完整行菜单：剪切、复制、以纯文本复制、粘贴、
+  撤销、重做、全选、查找所选与“格式…”（仅 Wysiwyg；打开现有格式栏）。
+- 右键在选区外时先把光标折叠到点击处，再打开菜单；右键仍在选区内时保留原
+  选区。菜单位置与 Esc/外部点击关闭逻辑沿用第 24 节。
+- 链接目标增加“打开链接 / 编辑链接… / 复制链接地址 / 移除链接”。打开链接
+  复用 Ctrl+Click 的协议白名单与确认框；移除链接调用新增的
+  `core::wysiwyg::remove_link`，保留链接文字并作为一个撤销事务。
+- 表格目标增加“在下方插入行 / 在右侧插入列 / 删除当前行 / 删除当前列 /
+  选中整表”。插列按点击列插入；删除行列沿用表头/分隔行/仅剩一列保护；
+  全选在表格内选择整表，在普通文本处选择全文。
+- 任务行首条可视行增加“标记为已完成/未完成”，沿用复选框的
+  `toggle_task_at_visual` 事务。
+- 桥接层保存命中目标的 offset/visual/列号，命令不对当前选区起点误操作；
+  Source 模式不显示富文本格式、链接、表格与任务命令。
+- 任何文档重建（编辑、切标签、切模式）都会关闭菜单并清除命中目标。
+
+自动化覆盖：
+
+- `core::wysiwyg::tests::remove_link_keeps_link_text_and_ignores_rejected_destinations`
+  覆盖链接移除、文字保留、拒绝非白名单目标；
+- `ui_bridge::wysiwyg::tests::context_target_exposes_link_table_and_task_actions`
+  覆盖链接/表格/任务命中、表头行禁止删除、Source 不暴露任务命令；
+- `tests/wysiwyg_editing.rs::context_menu_exposes_editing_and_context_actions`
+  检查 14 个新 callback、菜单文案、条件分组与“格式…”接线。
+
+质量门禁：`fmt`、`clippy -D warnings`、`test --all-targets`、`build --release`
+通过，完整输出见 [`context-menu-quality-gate.txt`](context-menu-quality-gate.txt)。
+
+Windows GUI 冒烟（release，1200×800，显式打开 fixture）：
+
+- 用 `fixtures/markdown/context-menu.md` 在标题文字上拉选后右击，菜单保留选区并
+  显示剪切/复制/以纯文本复制/粘贴、撤销/重做/全选/查找所选/格式…，见
+  [`context-menu-selection.png`](context-menu-selection.png)；
+- 右击 `示例链接`，菜单追加打开/编辑/复制地址/移除链接，见
+  [`context-menu-link.png`](context-menu-link.png)；
+- 右击任务行，菜单追加“标记为已完成”，见
+  [`context-menu-task.png`](context-menu-task.png)；
+- 右击表格表体单元格，菜单追加下方插行/右侧插列/删除当前行/删除当前列/选中
+  整表，见 [`context-menu-table.png`](context-menu-table.png)。
+
+菜单命令的业务事务由上述自动化测试覆盖；真实微软拼音复核与项目所有者手工
+确认仍待完成。
+
+本节不改变 W1 已完成状态。

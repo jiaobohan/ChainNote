@@ -9,6 +9,17 @@ acceptance are deferred (2026-11-06 scope change).
 
 ### Added
 
+- Row context menu (editor and Source row surface): cut/copy/copy-as-plain-text/
+  paste, undo/redo, select-all (table-aware), find selected text, and
+  “格式…” to reveal the existing format bar. Right-clicking a link adds
+  open/edit/copy-address/remove; a rendered table adds insert row below,
+  insert column right, delete row/column (with header/delimiter/last-column
+  guards), and select table; a task row adds a checked/unchecked toggle.
+  Right-clicking outside the selection now collapses the caret at the click
+  point, while a click inside the selection preserves it. The hit-tested
+  link/table/task target is kept separately so commands act on the clicked
+  cell rather than the selection start.
+
 - New **按原边距居中** setting (`editor.center_layout`, default off): when word
   wrap is on, Source and Wysiwyg both center an 860 px writing column inside
   the same 28 px side margins; with word wrap off both editors use the full
