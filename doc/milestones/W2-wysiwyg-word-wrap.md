@@ -289,6 +289,20 @@ Windows GUI 复核（隔离 `APPDATA`）：`shift-key-box-before.png`（Shift �
 
 > 真实微软拼音复核仍待项目所有者；W2 保持“待验收”。
 
+## 4.9 2026-11-13 CJK hinting 可见字高差异（未修复）
+
+项目所有者反馈：默认 JetBrains Mono 16 px 下，`没有` 的 `没` 明显比 `有` 矮，
+`**正确做法**` 的 `做` 中心偏高。
+
+复核确认不是 advance、行盒或 span 拆分问题：所有汉字仍占 1em（16 px）列宽和
+24 px 行盒，光标/选区几何不受影响；差异来自默认 `renderer-femtovg` 的
+`.hint(true)` 与整像素 y 取整，同一文本在不同行 y 位置也会出现不同结果。
+
+本轮只记录，不修改字体或渲染路径；复现夹具为
+`fixtures/markdown/cjk-hinting.md`。像素测量、根因和候选方案（software 渲染器、
+patch femtovg、换 CJK 等宽字体）见 `doc/evidence/W2/README.md` 7.5，归入
+roadmap P5/渲染器后续，未排期。W2 仍待真实微软拼音复核。
+
 ## 5. 完成定义
 
 - [x] W2-AC1、W2-AC3–W2-AC11 通过（Windows；三平台随 M9 发布收尾）；

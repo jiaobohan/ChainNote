@@ -215,6 +215,9 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 
 **已知限制**：软换行按实测 glyph class（ASCII/space/CJK/emoji/ZWJ/flag/VS16）宽度计算；
 非等宽字体会显示可关闭警告，Source/Wysiwyg 均按等宽近似；粗体/斜体与任意 ZWJ 变体仍是近似；
+CJK 回退字体在部分字号（尤其默认 16 px）会受渲染器 hinting/整像素取整影响，同样式的
+不同汉字可见墨迹高度可能相差 1–3 px（例如 `没` 比 `有` 矮、`做` 偏上），但布局 advance
+与行盒一致，不影响光标/选区；暂未修复，见 `doc/evidence/W2/README.md` 7.5；
 无斜体字形的 CJK 仅用色调区分，不是真正倾斜（真正倾斜列为 roadmap P6，未排期）；
 行内图片仍显示原始 Markdown；独立本地图片按文档目录显示只读缩略图（P7 第一阶段，待验收），
 缺失/远程/损坏图片降级为占位；图片刷新、自然尺寸与插入仍在 roadmap P7 后续阶段；

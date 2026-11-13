@@ -494,6 +494,13 @@ acceptance are deferred (2026-11-06 scope change).
   shows a dismissible warning and remains approximate in Wysiwyg; Source mode is
   still usable. Full proportional-font layout is tracked as roadmap P5 (unscheduled).
   CJK/emoji widths are measured (see W2 evidence).
+- CJK fallback glyphs can show 1–3 px visible ink-height differences at the same
+  style and font size (notably the default 16 px) because the femtovg renderer
+  enables font hinting and rounds glyph y positions (for example `没` can be
+  shorter than `有`, and `做` can sit one pixel higher). Advances and line boxes
+  remain uniform, so caret/selection geometry is unaffected. Not fixed; see W2
+  evidence 7.5. Candidate fixes are an unhinted/software renderer, a patched
+  femtovg backend, or a CJK monospace font; tracked under roadmap P5 (unscheduled).
 - CJK text has no separate italic face; Wysiwyg keeps `font-italic` for Latin and
   uses a muted tint as the visible fallback for CJK. True CJK/no-italic oblique is
   tracked as roadmap P6 (unscheduled) and must preserve advances, baseline,

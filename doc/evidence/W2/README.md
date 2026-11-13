@@ -1,6 +1,6 @@
 # W2 证据（Wysiwyg 软换行）
 
-> 日期：2026-11-06（2026-11-07 增补字体度量修复）
+> 日期：2026-11-06（2026-11-07 增补字体度量修复；2026-11-13 记录 CJK hinting 可见字高差异）
 > 平台：Windows 11 专业版 10.0.26100 x64
 > 机器：AMD Ryzen 5 7500F（6C/12T），32 GB RAM
 > 工具链：rustc/cargo 1.99.1
@@ -330,6 +330,50 @@ CJK 回退字体成形，插入 ASCII 后主字体 run 参与，行盒 ascent �
   （`SendKeys` 输入 ASCII，无需 IME）；真实微软拼音复核仍待项目所有者执行，
   本轮未提交新的截图证据文件。
 
+### 7.5 2026-11-13 CJK hinting 可见字高差异（未修复）
+
+项目所有者反馈：默认 JetBrains Mono 16 px 下，`没有` 的 `没` 明显比 `有` 矮；
+`**正确做法**` 的 `做` 中心偏高。复核确认不是 advance、行盒或 span 拆分问题：
+所有汉字仍占 1em（16 px）列宽和 24 px 行盒，光标/选区几何不受影响；差异来自
+默认 `renderer-femtovg` 的字体 hinting 与整像素 y 取整。
+
+复现：`fixtures/markdown/cjk-hinting.md`，Windows 11，1216×800，默认
+JetBrains Mono 16，Wysiwyg，word wrap 开启。像素扫描（灰度阈值 170；不同行 y
+位置的结果会变化，下表为固定夹具中的代表行）：
+
+| 场景 | 默认 femtovg | software（`SLINT_BACKEND=winit-software`） |
+| --- | --- | --- |
+| 普通 `没有`（首行） | `没` h13 / `有` h14 | `没`/`有` 均 h15 |
+| `**没有**` | `没` h14（center 178.5）；`有` h17（center 179.0） | `没`/`有` 均 h15（center 180.0） |
+| `**正确做法**` | `做` h16（center 274.5）；`正/确` 275.0；`法` 275.5 | `做/确/法` h15（center 276.0）；`正` h14（276.5） |
+| 普通 `没有 没有 没有` | `没`/`有` 均 h14（center 226.5），说明同一文本换行后取整结果也会变 | 均 h15（center 228.0） |
+
+同一字体 16.5/17 px 下该例基本对齐（17 px 的 `**做 正 确 法**` 四字中心均为
+286.0），说明这是字号相关的栅格化取整，不是字体文件缺字或基线计算错误。
+
+根因：
+
+- `femtovg-0.27.0/src/text.rs` 的 `.hint(true)`（约第 762 行）和
+  `glyph.y.round()`（约第 550 行）；Slint 1.18 默认 `renderer-femtovg`。
+- hinting 会按字形把轮廓吸附到像素网格；CJK fallback（Microsoft YaHei）在
+  16 px 下 `没`/`有` 的调整量不同，且随行 y 位置变化。
+- 布局只负责 1em advance 与固定行盒；Slint `Text` 没有 per-glyph y 或墨迹框
+  属性，`vertical-alignment`/`line-height`/`font-size`/`letter-spacing` 都不能
+  只调整某个字形的栅格化结果。逐字固定 1em 盒子只保证布局空间（当前已经一致），
+  不改变可见墨迹高度。
+
+候选方案（均未采用）：
+
+- **software 渲染器**：上表已验证 `没/有` 均 h15；需要重跑 1 MB/10 MB 输入、
+  滚动、150%/200% 缩放和视觉基线，代价是 CPU 渲染、文字略柔。
+- **patch/fork femtovg**：`.hint(false)`，最好补 subpixel y；保留 GPU，但需要
+  vendor/上游变更或升级 Slint，不能只改 UI 属性。
+- **换 CJK 字体**：本机测试 SimSun 16 px 下 `没/有` 均 h15，但宋体风格且
+  Windows-only；DengXian/Noto Sans SC 约 1 px 且触发非等宽警告；只换
+  Cascadia/Consolas 等拉丁字体无效，因为中文仍回退 YaHei。不是通用解。
+
+结论：当前按已知限制记录，不修改字体或渲染路径；W2 仍待真实微软拼音复核。
+
 ## 8. 2026-11-07 跨源行/非首行选择高亮修复
 
 项目所有者反馈：鼠标左键长按拖选时，选区高亮与实际选中的内容不一致。
@@ -416,6 +460,8 @@ ShiftR `U+0015`、CapsLock `U+0014`，F1–F24 等为 `U+F700..=U+F748`。
 - 表格/图片/分隔线占位保持单行；代码块按字素换行。
 - 非等宽字体显示警告但 WYSIWYG 仍按单一 cell 近似，不保证比例字体的光标/选区；
   Source 模式不受影响。
+- 默认 femtovg 的 CJK hinting 会让同字号、同样式的可见墨迹高度/中心出现
+  1–3 px 差异（见 7.5）；布局 advance 与行盒一致，光标/选区不受影响。未修复。
 - 英文行插入/删除中文的行位移已按默认 Cascadia Mono 修复；Consolas 等 fallback
   ascent/descent 差异更大的字体仍可能有 1–2 px 行位移，归入 roadmap P5。
 - macOS/Linux 的字体度量、IME 与 150%/200% 缩放仍未在本轮验证；三平台验收仍属
