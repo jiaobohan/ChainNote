@@ -508,6 +508,12 @@ fn task_checkbox_hit_area_is_wired_in_the_ui() {
     assert!(ui.contains("callback task-toggle-requested(int);"));
     assert!(ui.contains("root.task-toggle-requested(index);"));
     assert!(ui.contains("row.show-task"));
+    // Painting and hit-testing must share the bridge-provided origin; the old
+    // `row.indent - 16px` hit box sat to the right of the painted checkbox.
+    assert!(ui.contains("x: row.task-x;"));
+    assert!(ui.contains("self.mouse-x >= row.task-x"));
+    assert!(ui.contains("self.mouse-x <= row.task-x + 12px"));
+    assert!(!ui.contains("row.indent - 16px"));
 }
 
 #[test]

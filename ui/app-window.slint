@@ -89,6 +89,10 @@ export struct RichRow {
     prefix-start: length,
     // Scaled list indent: left offset of the bullet box from the item text.
     bullet-offset: length,
+    // Left edge of the task checkbox. The bridge derives it from the same
+    // list geometry as the row, so the painted box and its hit target cannot
+    // drift apart.
+    task-x: length,
     quote: int,
     quote-bars: [length],
     readonly: bool,
@@ -2139,7 +2143,7 @@ export component AppWindow inherits Window {
                         }
 
                         if row.show-task : Rectangle {
-                            x: max(2px, row.indent - row.bullet-offset + 2px);
+                            x: row.task-x;
                             y: (parent.height - 12px) / 2;
                             width: 12px;
                             height: 12px;
@@ -2339,8 +2343,8 @@ export component AppWindow inherits Window {
                                 let content-x = self.mouse-x + row-item.table-scroll-x;
                                 if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
                                     if (row.show-task
-                                        && self.mouse-x >= max(2px, row.indent - 16px)
-                                        && self.mouse-x <= max(2px, row.indent - 16px) + 12px) {
+                                        && self.mouse-x >= row.task-x
+                                        && self.mouse-x <= row.task-x + 12px) {
                                         root.task-toggle-requested(index);
                                     } else {
                                         root.row-pointer(index, content-x, self.mouse-y, event.modifiers.shift, event.modifiers.control);

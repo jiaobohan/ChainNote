@@ -233,6 +233,17 @@ acceptance are deferred (2026-11-06 scope change).
 
 ### Fixed
 
+- Task-list checkboxes now stay inside the rich-text surface. Source rows are
+  literal Markdown again (a `- [ ]` line no longer paints or hit-tests a
+  checkbox there), and only parsed list rows can expose the checkbox, so
+  literal `- [ ]` text inside fenced code or raw HTML stays plain. The painted
+  box and its click target share one bridge-provided `task-x` origin; the old
+  hit box sat to the right of the visible checkbox. Toggling a checkbox keeps
+  the caret and viewport where they were instead of running the typing path's
+  caret-visibility scroll, so clicking a task after scrolling no longer jumps
+  the page back to an off-screen caret. `- []` without the inner space remains
+  literal GFM list text rather than a checkbox.
+
 - Wysiwyg soft wrap now applies local CJK 避头尾: closing punctuation
   (`。，、；：？！）》」』】”’…—`) never starts a visual line, opening
   punctuation (`（《「『【“‘`) never ends one, and a closing mark that cannot

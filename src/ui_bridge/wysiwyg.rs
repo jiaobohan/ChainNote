@@ -514,7 +514,7 @@ impl WysiwygState {
 
 /// Rebuild the layout and all row DTOs from the controller document.
 pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
-    rebuild_inner(ui, shared, false);
+    rebuild_inner(ui, shared, false, true);
 }
 
 fn clear_context_menu(ui: &AppWindow, shared: &Shared) {
@@ -530,10 +530,21 @@ fn clear_context_menu(ui: &AppWindow, shared: &Shared) {
 /// pixel before the reset and restoring it after the next layout pass keeps
 /// typing (including CJK/IME commits) visually anchored.
 fn rebuild_preserving_scroll(ui: &AppWindow, shared: &Shared) {
-    rebuild_inner(ui, shared, true);
+    rebuild_inner(ui, shared, true, true);
 }
 
-fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool) {
+/// Rebuild while keeping the viewport and the (possibly off-screen) caret in
+/// place.
+///
+/// A checkbox toggle deliberately does not move the document caret, so the
+/// deferred caret-visibility pass used for typing must not scroll back to it:
+/// clicking a task far from the caret would otherwise jump the page away from
+/// the row the user just clicked.
+fn rebuild_keeping_viewport(ui: &AppWindow, shared: &Shared) {
+    rebuild_inner(ui, shared, true, false);
+}
+
+fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_caret: bool) {
     let started = Instant::now();
     // A rebuild can move rows, switch tabs or replace the context. The menu's
     // hit-tested target is no longer valid after any of those operations.
@@ -620,7 +631,11 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool) {
         sync_caret(ui, shared);
         restore_scroll_anchor(ui, shared, anchor);
         ui.set_suppress_caret_scroll(false);
-        schedule_scroll_caret_sync(ui, shared, anchor, scroll_generation);
+        if reveal_caret {
+            schedule_scroll_caret_sync(ui, shared, anchor, scroll_generation);
+        } else {
+            schedule_scroll_restore(ui, shared, anchor, scroll_generation);
+        }
     } else {
         sync_caret(ui, shared);
     }
@@ -653,8 +668,24 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool) {
 
 /// Rebuild rows after an edit/history change and return focus to the rich
 /// editor. Source mode never calls this path.
+///
+/// This path reveals the caret after the new layout; checkbox toggles use
+/// [`after_task_toggle`] instead because they leave the caret untouched.
 pub(crate) fn after_document_change(ui: &AppWindow, shared: &Shared) {
     rebuild_preserving_scroll(ui, shared);
+    finish_document_change(ui, shared);
+}
+
+/// Rebuild after a task checkbox toggle and return focus to the editor.
+///
+/// The document caret is intentionally unchanged by the toggle; unlike a text
+/// edit, the viewport must not follow that old caret.
+fn after_task_toggle(ui: &AppWindow, shared: &Shared) {
+    rebuild_keeping_viewport(ui, shared);
+    finish_document_change(ui, shared);
+}
+
+fn finish_document_change(ui: &AppWindow, shared: &Shared) {
     super::schedule_document_meta(ui, shared);
     super::schedule_recovery(ui, shared);
     if !ui.get_hidden_focused() {
@@ -1981,8 +2012,10 @@ pub(crate) fn handle_row_pointer(
 /// Toggle the task checkbox of the visual row clicked in the UI.
 ///
 /// Only the first visual line of a task row owns the checkbox. The handler
-/// preserves the document caret and funnels the marker edit through the
-/// controller so it shares history and the Wysiwyg readonly guard.
+/// preserves the document caret and viewport, then funnels the marker edit
+/// through the controller so it shares history and the Wysiwyg readonly guard.
+/// Keeping the viewport is important when the old caret is off-screen: a
+/// deferred caret-visibility pass would jump away from the clicked task.
 pub(crate) fn toggle_task_at_visual(ui: &AppWindow, shared: &Shared, visual: i32) {
     let visual = visual.max(0) as usize;
     let offset = {
@@ -2000,7 +2033,7 @@ pub(crate) fn toggle_task_at_visual(ui: &AppWindow, shared: &Shared, visual: i32
     };
     let changed = shared.tabs.borrow_mut().toggle_task_at(offset);
     if changed {
-        super::after_edit(ui, shared);
+        after_task_toggle(ui, shared);
     } else {
         sync_caret(ui, shared);
         super::refresh_ui_status(ui, shared);
@@ -2566,8 +2599,8 @@ fn context_target_for_layout(
     let row = layout.rows.get(row_index)?;
     let link = layout.link_at(offset).map(str::to_owned);
     let (visual_row, line) = layout.row_for_visual(visual).unwrap_or((row_index, 0));
-    let task = (!row.plain && visual_row == row_index && line == 0)
-        .then(|| task_state(&row.text))
+    let task = (visual_row == row_index && line == 0)
+        .then(|| task_state_for_row(row))
         .flatten();
     let table = row.table.as_ref().and_then(|info| {
         if info.kind() == markdown::TableRowKind::Delimiter {
@@ -3903,7 +3936,7 @@ fn build_row(
     };
     let show_image = image_handle.is_some();
     let show_image_placeholder = image_info.is_some() && !image_active && !show_image;
-    let task = task_state(&row.text);
+    let task = task_state_for_row(row);
     let raw_prefix_visible = first_line
         && matches!(row.kind, RowKind::List | RowKind::ListItem)
         && leading_block_marker_visible(row, &visible_markers);
@@ -3926,6 +3959,9 @@ fn build_row(
         String::new()
     };
     let table = row.table.as_ref();
+    // The checkbox sits where the list bullet would be. Exposing one value for
+    // painting and pointer hit-testing keeps the two from drifting apart.
+    let task_x = (row.content_x - row.list_indent() + 2.0).max(2.0);
     let table_scroll_limit = table.map_or(0.0, |_| layout.table_scroll_limit(row));
     let table_visible_width = table.map_or(0.0, |_| layout.table_visible_width(row));
     let strike_segments = if table.is_some() || image_info.is_some() {
@@ -3993,6 +4029,7 @@ fn build_row(
             && (index == 0 || !layout.rows[index - 1].readonly),
         code_block: row.kind == RowKind::CodeBlock,
         bullet: bullet.into(),
+        task_x,
         task: task.is_some() && first_line,
         task_checked: task == Some(true),
         show_task: first_line && task.is_some() && !raw_prefix_visible && table.is_none(),
@@ -4326,6 +4363,17 @@ fn strip_quote_prefixes(text: &str) -> &str {
     rest
 }
 
+/// Checkbox state for a rich GFM list row.
+///
+/// Source rows and literal code/HTML blocks can contain text that looks like
+/// `- [ ]`; only parsed list rows may paint or hit-test a task checkbox.
+fn task_state_for_row(row: &LayoutRow) -> Option<bool> {
+    if row.plain || !matches!(row.kind, RowKind::List | RowKind::ListItem) {
+        return None;
+    }
+    task_state(&row.text)
+}
+
 /// Detect GFM task-list source lines. W1 keeps the checkbox read-only.
 fn task_state(text: &str) -> Option<bool> {
     let trimmed = strip_quote_prefixes(text);
@@ -4542,6 +4590,102 @@ mod tests {
         )
         .expect("source task target");
         assert!(task.task.is_none());
+    }
+
+    #[test]
+    fn source_rows_never_paint_a_task_checkbox() {
+        let source = "- [ ] task\n\n```\n- [ ] literal\n```\n";
+        let layout = WysiwygLayout::build_source(
+            source,
+            1.0,
+            chainnote::core::wysiwyg::FontMetrics::default(),
+            None,
+        );
+        let mut cache = ImageCache::default();
+        for index in 0..layout.rows.len() {
+            let row = build_row(&layout, index, 0, &(0..0), 0, 0, None, &mut cache);
+            assert!(!row.task, "source row {index} must not expose a task");
+            assert!(
+                !row.show_task,
+                "source row {index} must stay literal Markdown"
+            );
+        }
+
+        // The source row that contains the actual task marker also stays
+        // literal even when the caret sits in its text.
+        let caret = source.find("task").unwrap();
+        let row = build_row(&layout, 0, 0, &(caret..caret), 0, caret, None, &mut cache);
+        assert!(!row.task);
+        assert!(!row.show_task);
+        assert_eq!(row.text, "- [ ] task");
+    }
+
+    #[test]
+    fn empty_brackets_without_a_space_stay_literal_list_text() {
+        let source = "- []\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        // Keep the list row inactive so the decorative bullet is painted.
+        let row = build_row(
+            &layout,
+            0,
+            0,
+            &(0..0),
+            1,
+            0,
+            None,
+            &mut ImageCache::default(),
+        );
+        assert!(!row.task);
+        assert!(!row.show_task);
+        assert_eq!(row.bullet, "•");
+        assert_eq!(row.text, "- []");
+        let visible: String = row.spans.iter().map(|span| span.text.to_string()).collect();
+        assert_eq!(visible, "[]");
+    }
+
+    #[test]
+    fn code_block_task_like_lines_do_not_paint_a_checkbox() {
+        let source = "```\n- [ ] literal\n```\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let offset = source.find("literal").unwrap();
+        let index = layout.row_for_offset(offset);
+        let local = offset - layout.rows[index].source_start;
+        let row = build_row(
+            &layout,
+            index,
+            0,
+            &(offset..offset),
+            index,
+            local,
+            None,
+            &mut ImageCache::default(),
+        );
+        assert_eq!(row.text, "- [ ] literal");
+        assert!(!row.task);
+        assert!(!row.show_task);
+        let target = context_target_for_layout(&layout, offset, layout.visual_for_offset(offset))
+            .expect("code block target");
+        assert!(target.task.is_none());
+    }
+
+    #[test]
+    fn task_checkbox_origin_matches_the_list_geometry() {
+        let source = "- [ ] task\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let caret = source.find("task").unwrap();
+        let row = build_row(
+            &layout,
+            0,
+            0,
+            &(caret..caret),
+            0,
+            caret,
+            None,
+            &mut ImageCache::default(),
+        );
+        assert!(row.task);
+        assert!(row.show_task);
+        assert!((row.task_x - (row.indent - row.bullet_offset + 2.0)).abs() < 0.01);
     }
 
     #[test]
