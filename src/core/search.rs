@@ -53,6 +53,10 @@ pub struct SearchSession {
     query: SearchQuery,
     matches: Vec<Range<usize>>,
     current: Option<usize>,
+    /// Compiled literal pattern for the current query/options. Find refresh
+    /// runs on every edit while the bar is open; recompiling the regex there
+    /// was pure overhead.
+    compiled: Option<(SearchQuery, regex::Regex)>,
 }
 
 impl SearchSession {
@@ -164,7 +168,27 @@ impl SearchSession {
     }
 
     fn recompute(&mut self, text: &str) {
-        self.matches = find_all(text, &self.query);
+        if self.query.is_empty() {
+            self.matches.clear();
+            self.compiled = None;
+            return;
+        }
+        let regex = match self.compiled.take() {
+            Some((query, regex)) if query == self.query => {
+                self.compiled = Some((query, regex.clone()));
+                regex
+            }
+            _ => {
+                let Some(regex) = compile_regex(&self.query) else {
+                    self.matches.clear();
+                    self.compiled = None;
+                    return;
+                };
+                self.compiled = Some((self.query.clone(), regex.clone()));
+                regex
+            }
+        };
+        self.matches = find_all_with(&regex, text);
     }
 
     fn match_contains(&self, index: usize, offset: usize) -> bool {
@@ -188,26 +212,34 @@ impl SearchSession {
     }
 }
 
-/// Find all non-overlapping literal matches.
-pub fn find_all(text: &str, query: &SearchQuery) -> Vec<Range<usize>> {
-    if query.is_empty() {
-        return Vec::new();
-    }
+fn compile_regex(query: &SearchQuery) -> Option<regex::Regex> {
     let pattern = if query.whole_word {
         format!(r"\b(?:{})\b", regex::escape(&query.needle))
     } else {
         regex::escape(&query.needle)
     };
-    let Ok(regex) = RegexBuilder::new(&pattern)
+    RegexBuilder::new(&pattern)
         .case_insensitive(!query.case_sensitive)
         .build()
-    else {
-        return Vec::new();
-    };
+        .ok()
+}
+
+fn find_all_with(regex: &regex::Regex, text: &str) -> Vec<Range<usize>> {
     regex
         .find_iter(text)
         .map(|matched| matched.range())
         .collect()
+}
+
+/// Find all non-overlapping literal matches.
+pub fn find_all(text: &str, query: &SearchQuery) -> Vec<Range<usize>> {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let Some(regex) = compile_regex(query) else {
+        return Vec::new();
+    };
+    find_all_with(&regex, text)
 }
 
 /// Build literal replacement edits from matches, newest first.

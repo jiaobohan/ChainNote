@@ -476,3 +476,35 @@ fn local_enter_10mb() {
         "10 MB local Enter p95 exceeded 50 ms: {p95:.3} ms"
     );
 }
+
+#[test]
+#[ignore = "manual release benchmark; not part of the default gate"]
+fn rewrap_10mb() {
+    const WRAP_A: f32 = 1100.0;
+    const WRAP_B: f32 = 1050.0;
+    let source = sample_10mb();
+    let doc = markdown::parse(&source);
+    let mut layout = WysiwygLayout::build_with_font_wrap(
+        &source,
+        &doc,
+        1.0,
+        FontMetrics::default(),
+        Some(WRAP_A),
+    );
+    let mut samples = Vec::with_capacity(6);
+    for index in 0..6 {
+        let width = if index % 2 == 0 { WRAP_B } else { WRAP_A };
+        let started = Instant::now();
+        assert!(layout.rewrap(Some(width)));
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let median = samples[samples.len() / 2];
+    let p95 = samples[(samples.len() * 95 / 100).min(samples.len() - 1)];
+    println!(
+        "wysiwyg_rewrap_10mb: samples={} median_ms={median:.3} p95_ms={p95:.3} visual_lines={}",
+        samples.len(),
+        layout.visual_line_count()
+    );
+    assert!(p95 < 1000.0, "10 MB rewrap p95 exceeded 1 s: {p95:.3} ms");
+}

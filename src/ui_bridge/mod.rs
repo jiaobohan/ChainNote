@@ -4,9 +4,10 @@
 //! `AppWindow` type. The controller/tab state stays in the Slint-free library.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
 use slint::platform::{PointerEventButton, WindowEvent};
@@ -75,6 +76,78 @@ struct FolderNameDialog<'a> {
     confirm: &'a str,
 }
 
+/// One asynchronous recovery snapshot write.
+enum RecoveryJob {
+    Save {
+        directory: PathBuf,
+        snapshot: recovery::RecoverySnapshot,
+        revision: u64,
+    },
+    Flush(mpsc::Sender<()>),
+}
+
+static RECOVERY_JOBS: OnceLock<mpsc::Sender<RecoveryJob>> = OnceLock::new();
+static RECOVERY_RESULTS: OnceLock<Mutex<Vec<(u64, u64, bool)>>> = OnceLock::new();
+
+/// Lazily start the recovery writer thread.
+///
+/// Snapshots are built on the UI thread (the text clone is unavoidable), then
+/// serialized and written here. A single worker preserves write order; results
+/// are drained by the recovery timer so a failed write is retried next tick.
+fn recovery_jobs() -> &'static mpsc::Sender<RecoveryJob> {
+    RECOVERY_JOBS.get_or_init(|| {
+        let results = RECOVERY_RESULTS.get_or_init(|| Mutex::new(Vec::new()));
+        let (sender, receiver) = mpsc::channel::<RecoveryJob>();
+        let _ = std::thread::Builder::new()
+            .name("chainnote-recovery".to_owned())
+            .spawn(move || {
+                while let Ok(job) = receiver.recv() {
+                    match job {
+                        RecoveryJob::Save {
+                            directory,
+                            snapshot,
+                            revision,
+                        } => {
+                            let tab_id = snapshot.tab_id;
+                            let ok = recovery::save_snapshot_in(&directory, &snapshot).is_ok();
+                            if let Ok(mut results) = results.lock() {
+                                results.push((tab_id, revision, ok));
+                            }
+                        }
+                        RecoveryJob::Flush(ack) => {
+                            let _ = ack.send(());
+                        }
+                    }
+                }
+            });
+        sender
+    })
+}
+
+/// Wait until every queued snapshot write has finished.
+///
+/// Deletion must not race a queued write, otherwise a closed/saved tab's
+/// snapshot could reappear after the worker wakes up.
+fn flush_recovery_queue() {
+    let Some(sender) = RECOVERY_JOBS.get() else {
+        return;
+    };
+    let (ack, done) = mpsc::channel();
+    if sender.send(RecoveryJob::Flush(ack)).is_ok() {
+        let _ = done.recv_timeout(Duration::from_secs(5));
+    }
+}
+
+fn delete_recovery_snapshot(tab_id: u64) {
+    flush_recovery_queue();
+    let _ = recovery::delete_for_tab(tab_id);
+}
+
+fn clear_recovery_snapshots() {
+    flush_recovery_queue();
+    let _ = recovery::clear_all();
+}
+
 #[derive(Clone)]
 pub(crate) struct Shared {
     tabs: Rc<RefCell<TabManager>>,
@@ -108,6 +181,10 @@ pub(crate) struct Shared {
     recovery_entries: Rc<RefCell<Vec<recovery::StoredSnapshot>>>,
     recovery_generation: Rc<Cell<u64>>,
     recovery_refresh_scheduled: Rc<Cell<bool>>,
+    /// Last successfully written recovery revision per tab.
+    recovery_saved: Rc<RefCell<HashMap<u64, u64>>>,
+    /// Revision currently queued or being written by the recovery worker.
+    recovery_pending: Rc<RefCell<HashMap<u64, u64>>>,
     settings: Rc<RefCell<Settings>>,
     /// Measured advances (em ratios) of the configured editor font.
     font_metrics: Rc<Cell<FontMetrics>>,
@@ -152,6 +229,8 @@ impl Shared {
             recovery_entries: Rc::new(RefCell::new(Vec::new())),
             recovery_generation: Rc::new(Cell::new(0)),
             recovery_refresh_scheduled: Rc::new(Cell::new(false)),
+            recovery_saved: Rc::new(RefCell::new(HashMap::new())),
+            recovery_pending: Rc::new(RefCell::new(HashMap::new())),
             settings: Rc::new(RefCell::new(settings)),
             font_metrics: Rc::new(Cell::new(FontMetrics::default())),
             font_warning_dismissed: Rc::new(Cell::new(false)),
@@ -1616,7 +1695,7 @@ fn handle_close_step(ui: &AppWindow, shared: &Shared, step: CloseStep) -> bool {
             ui.set_unsaved_visible(false);
             match scope {
                 CloseScope::Tab(id) => {
-                    let _ = recovery::delete_for_tab(id.value());
+                    delete_recovery_snapshot(id.value());
                     load_active_tab_keep_layout(ui, shared);
                     refresh_ui_status(ui, shared);
                     ui.invoke_focus_editor();
@@ -1624,7 +1703,7 @@ fn handle_close_step(ui: &AppWindow, shared: &Shared, step: CloseStep) -> bool {
                 }
                 CloseScope::Tabs(ids) => {
                     for id in ids {
-                        let _ = recovery::delete_for_tab(id.value());
+                        delete_recovery_snapshot(id.value());
                     }
                     load_active_tab_keep_layout(ui, shared);
                     refresh_ui_status(ui, shared);
@@ -1633,7 +1712,7 @@ fn handle_close_step(ui: &AppWindow, shared: &Shared, step: CloseStep) -> bool {
                 }
                 CloseScope::Window => {
                     save_session(ui, shared);
-                    let _ = recovery::clear_all();
+                    clear_recovery_snapshots();
                     shared.recovery_entries.borrow_mut().clear();
                     refresh_recovery(ui, shared);
                     ui.set_recovery_visible(false);
@@ -1662,7 +1741,7 @@ fn cleanup_clean_tab_snapshots(shared: &Shared) {
         .map(|tab| tab.id().value())
         .collect();
     for id in clean_ids {
-        let _ = recovery::delete_for_tab(id);
+        delete_recovery_snapshot(id);
     }
 }
 
@@ -2175,7 +2254,7 @@ pub(crate) fn save_current(ui: &AppWindow, shared: &Shared) {
     let id = shared.tabs.borrow().active_id();
     let result = shared.tabs.borrow_mut().save_active();
     if result.is_ok() {
-        let _ = recovery::delete_for_tab(id.value());
+        delete_recovery_snapshot(id.value());
     }
     ui.invoke_focus_editor();
     refresh_ui_status(ui, shared);
@@ -2193,7 +2272,7 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
     };
     let result = shared.tabs.borrow_mut().save_active_as(&path);
     if result.is_ok() {
-        let _ = recovery::delete_for_tab(id.value());
+        delete_recovery_snapshot(id.value());
     }
     ui.invoke_focus_editor();
     refresh_ui_status(ui, shared);
@@ -2267,7 +2346,7 @@ fn resolve_save(ui: &AppWindow, shared: &Shared) {
             let result = shared.tabs.borrow_mut().save_active_as(&path);
             if result.is_ok() {
                 let id = shared.tabs.borrow().active_id();
-                let _ = recovery::delete_for_tab(id.value());
+                delete_recovery_snapshot(id.value());
                 if let Some(action) = shared.tabs.borrow_mut().take_pending_action() {
                     perform_action(ui, shared, action);
                     return;
@@ -3739,7 +3818,7 @@ fn confirm_folder_delete(ui: &AppWindow, shared: &Shared) {
                 }
             };
             for id in &removed {
-                let _ = recovery::delete_for_tab(id.value());
+                delete_recovery_snapshot(id.value());
             }
             shared.pending_folder_delete.borrow_mut().take();
             ui.set_folder_delete_visible(false);
@@ -4284,6 +4363,7 @@ fn discard_recovery(ui: &AppWindow, shared: &Shared, index: i32) {
     let Some(stored) = stored else {
         return;
     };
+    flush_recovery_queue();
     if let Err(error) = recovery::delete_snapshot(&stored) {
         shared
             .tabs
@@ -4317,6 +4397,28 @@ fn schedule_recovery(ui: &AppWindow, shared: &Shared) {
     );
 }
 
+fn drain_recovery_results(shared: &Shared) {
+    let Some(results) = RECOVERY_RESULTS.get() else {
+        return;
+    };
+    let Ok(mut results) = results.lock() else {
+        return;
+    };
+    if results.is_empty() {
+        return;
+    }
+    let mut saved = shared.recovery_saved.borrow_mut();
+    let mut pending = shared.recovery_pending.borrow_mut();
+    for (tab_id, revision, ok) in results.drain(..) {
+        if pending.get(&tab_id) == Some(&revision) {
+            pending.remove(&tab_id);
+        }
+        if ok {
+            saved.insert(tab_id, revision);
+        }
+    }
+}
+
 fn repeat_recovery(weak: slint::Weak<AppWindow>, shared: Shared, generation: u64) {
     if shared.recovery_generation.get() != generation {
         return;
@@ -4329,7 +4431,59 @@ fn repeat_recovery(weak: slint::Weak<AppWindow>, shared: Shared, generation: u64
         return;
     }
     let interval = shared.settings.borrow().recovery.interval_ms();
-    let _ = recovery::save_dirty_tabs(&shared.tabs.borrow());
+    drain_recovery_results(&shared);
+    {
+        let tabs = shared.tabs.borrow();
+        for tab in tabs.tabs() {
+            let controller = tab.controller();
+            if !controller.is_dirty() {
+                continue;
+            }
+            // Snapshot text only changes with the revision. Rewriting the same
+            // 10 MB JSON every five seconds burns disk and UI time without
+            // improving crash recovery.
+            let tab_id = tab.id().value();
+            let revision = controller.document().revision();
+            {
+                let saved = shared.recovery_saved.borrow();
+                let pending = shared.recovery_pending.borrow();
+                if saved.get(&tab_id) == Some(&revision) || pending.get(&tab_id) == Some(&revision)
+                {
+                    continue;
+                }
+            }
+            let Some(snapshot) = recovery::snapshot_for_tab(tab) else {
+                continue;
+            };
+            let directory = recovery::recovery_dir();
+            let job = RecoveryJob::Save {
+                directory: directory.clone(),
+                snapshot,
+                revision,
+            };
+            match recovery_jobs().send(job) {
+                Ok(()) => {
+                    shared
+                        .recovery_pending
+                        .borrow_mut()
+                        .insert(tab_id, revision);
+                }
+                Err(error) => {
+                    // The worker is unavailable; keep the old synchronous
+                    // behavior instead of dropping the snapshot.
+                    if let RecoveryJob::Save {
+                        directory,
+                        snapshot,
+                        revision,
+                    } = error.0
+                        && recovery::save_snapshot_in(&directory, &snapshot).is_ok()
+                    {
+                        shared.recovery_saved.borrow_mut().insert(tab_id, revision);
+                    }
+                }
+            }
+        }
+    }
     let dirty = shared
         .tabs
         .borrow()

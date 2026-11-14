@@ -1,0 +1,9 @@
+    Finished `release` profile [optimized] target(s) in 0.34s
+     Running `target\release\examples\m9_memprobe.exe`
+after source: live=10.0 MB (Block=112 StyledRun=72 Range=16)
+after parse: live=223.6 MB peak=345.1 MB blocks=398020 (228.872ms)
+after analyze: live=227.2 MB peak=345.1 MB headings=56860 words=1933240 (128.4295ms)
+after layout: live=188.6 MB layout_peak=233.3 MB global_peak=233.3 MB rows=568601 (358.62ms)
+row_struct=121.5 MB spans=47.7 MB text=9.5 MB (Row=224 StyleSpan=40)
+after drop layout: live=10.0 MB
+after drop source: live=0.0 MB peak=233.3 MB

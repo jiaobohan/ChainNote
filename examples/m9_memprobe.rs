@@ -101,12 +101,14 @@ fn main() {
         started.elapsed()
     );
     drop(analysis);
+    PEAK.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
     let started = Instant::now();
     let layout = WysiwygLayout::build_owned(&source, doc);
     println!(
-        "after layout: live={:.1} MB peak={:.1} MB rows={} ({:?})",
+        "after layout: live={:.1} MB layout_peak={:.1} MB global_peak={:.1} MB rows={} ({:?})",
         live_mb(),
         peak_mb(),
+        PEAK.load(Ordering::Relaxed) as f64 / (1024.0 * 1024.0),
         layout.row_count(),
         started.elapsed()
     );

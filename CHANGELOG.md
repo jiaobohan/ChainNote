@@ -6,6 +6,31 @@ P7 local-image-display, M8.6 tab-close menu, M10 folder-sidebar and M10.5
 folder-context-menu scope. Packaging and three-platform release acceptance are
 deferred (2026-11-06 scope change).
 
+## [Unreleased] — Performance phase 3 (2026-11-15)
+
+### Changed
+
+- 10 MB working-set peak drops from 309.9-318.7 MB to 250.3 MB, meeting the
+  M9 <=300 MB target in the headless benchmark. `Row` shrinks from 256 B to
+  224 B by boxing table metadata and inlining the common single visual line.
+- The owned layout path consumes the parsed `MarkdownDoc` one top-level block
+  at a time and drops leaf inline runs when their block ends, instead of holding
+  the full parsed document while all block/run spans are collected.
+
+### Added
+
+- Recovery snapshots skip unchanged document revisions and serialize/write on a
+  worker thread; delete/clear flushes pending writes first.
+- The find session caches its compiled regex while the query/options are
+  unchanged.
+- A 10 MB rewrap benchmark (about 64 ms p95 on the reference machine).
+
+### Fixed
+
+- The image cache now budgets decoded RGBA bytes (128 MB) instead of encoded
+  file bytes, preventing several 32 MP images from retaining close to 1 GB.
+- Evidence: `doc/evidence/PERF-phase3/`.
+
 ## [Unreleased] — Performance phase 2 (2026-11-15)
 
 ### Added

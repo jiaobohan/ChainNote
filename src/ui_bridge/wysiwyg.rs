@@ -30,8 +30,12 @@ use super::{Shared, set_clipboard_text};
 
 /// Maximum number of decoded images kept by the row model.
 const IMAGE_CACHE_ENTRIES: usize = 8;
-/// Maximum encoded bytes kept by the row model image cache.
-const IMAGE_CACHE_SOURCE_BYTES: u64 = 32 * 1024 * 1024;
+/// Maximum decoded RGBA bytes kept by the row model image cache.
+///
+/// Counting encoded bytes let a small PNG with a 32 MP decoded surface sit in
+/// the cache while eight entries could approach 1 GB. Count the decoded surface
+/// instead; one maximum-size image is still allowed.
+const IMAGE_CACHE_DECODED_BYTES: u64 = 128 * 1024 * 1024;
 /// Decoded-pixel limit used to reject decompression bombs after decoding.
 const IMAGE_MAX_PIXELS: u64 = 32 * 1024 * 1024;
 /// Maximum caret prefix measured by the hidden Slint layout.
@@ -47,6 +51,7 @@ const MEASURE_PREFIX_MAX_BYTES: usize = 8 * 1024;
 struct CachedImage {
     image: Option<slint::Image>,
     error: Option<String>,
+    /// Decoded RGBA bytes (`width * height * 4`), or 0 for a failed load.
     bytes: u64,
 }
 
@@ -72,7 +77,7 @@ struct ImageCache {
     document_path: Option<PathBuf>,
     entries: HashMap<String, CachedImage>,
     order: VecDeque<String>,
-    source_bytes: u64,
+    decoded_bytes: u64,
 }
 
 impl ImageCache {
@@ -84,7 +89,7 @@ impl ImageCache {
         self.document_path = path.map(Path::to_path_buf);
         self.entries.clear();
         self.order.clear();
-        self.source_bytes = 0;
+        self.decoded_bytes = 0;
     }
 
     /// Resolve and decode one image, or return the cached failure.
@@ -124,28 +129,28 @@ impl ImageCache {
         CachedImage {
             image: Some(image),
             error: None,
-            bytes: resolved.bytes,
+            bytes: pixels.saturating_mul(4),
         }
     }
 
     fn insert(&mut self, key: String, entry: CachedImage) {
         if let Some(previous) = self.entries.remove(&key) {
-            self.source_bytes = self.source_bytes.saturating_sub(previous.bytes);
+            self.decoded_bytes = self.decoded_bytes.saturating_sub(previous.bytes);
             if let Some(position) = self.order.iter().position(|existing| existing == &key) {
                 self.order.remove(position);
             }
         }
-        self.source_bytes = self.source_bytes.saturating_add(entry.bytes);
+        self.decoded_bytes = self.decoded_bytes.saturating_add(entry.bytes);
         self.entries.insert(key.clone(), entry);
         self.order.push_back(key);
         while self.entries.len() > IMAGE_CACHE_ENTRIES
-            || self.source_bytes > IMAGE_CACHE_SOURCE_BYTES
+            || self.decoded_bytes > IMAGE_CACHE_DECODED_BYTES
         {
             let Some(evicted) = self.order.pop_front() else {
                 break;
             };
             if let Some(entry) = self.entries.remove(&evicted) {
-                self.source_bytes = self.source_bytes.saturating_sub(entry.bytes);
+                self.decoded_bytes = self.decoded_bytes.saturating_sub(entry.bytes);
             }
         }
     }
@@ -6037,7 +6042,7 @@ plain
         // A different document must not reuse the previous thumbnail.
         cache.set_document_path(Some(&directory.path().join("other.md")));
         assert!(cache.entries.is_empty());
-        assert_eq!(cache.source_bytes, 0);
+        assert_eq!(cache.decoded_bytes, 0);
     }
 
     #[test]

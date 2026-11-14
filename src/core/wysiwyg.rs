@@ -306,6 +306,45 @@ pub struct VisualLine {
     pub end: usize,
 }
 
+/// Stored visual-line ranges for one row.
+///
+/// Most source rows have exactly one visual line. Keeping that line inline
+/// avoids one heap allocation per row, which dominated the 10 MB footprint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VisualLines {
+    One(VisualLine),
+    Many(Box<[VisualLine]>),
+}
+
+impl VisualLines {
+    fn from_vec(lines: Vec<VisualLine>) -> Self {
+        if lines.len() == 1 {
+            Self::One(lines[0])
+        } else {
+            Self::Many(lines.into_boxed_slice())
+        }
+    }
+}
+
+impl std::ops::Deref for VisualLines {
+    type Target = [VisualLine];
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::One(line) => std::slice::from_ref(line),
+            Self::Many(lines) => lines,
+        }
+    }
+}
+
+impl std::ops::Index<usize> for VisualLines {
+    type Output = VisualLine;
+
+    fn index(&self, index: usize) -> &Self::Output {
+        &std::ops::Deref::deref(self)[index]
+    }
+}
+
 /// Selection geometry on one visual line, relative to the row's content x.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SelectionSegment {
@@ -442,7 +481,7 @@ pub struct Row {
     /// Raw character-cell columns of `text` (Markdown markers included).
     pub raw_columns: f32,
     /// Soft-wrapped visual lines. Always non-empty.
-    pub visual_lines: Box<[VisualLine]>,
+    pub visual_lines: VisualLines,
     /// Index of the first visual line in the flat `ListView` model.
     pub visual_start: usize,
     /// Left content offset (padding + quote/list indentation).
@@ -450,7 +489,10 @@ pub struct Row {
     /// Whether this row is the underline of a Setext heading.
     pub setext_underline: bool,
     /// Table renderer metadata; `None` for ordinary source lines.
-    pub table: Option<TableRowInfo>,
+    ///
+    /// Boxed because only table physical rows need it; keeping the ~48-byte
+    /// struct inline in every row dominated the 10 MB document footprint.
+    pub table: Option<Box<TableRowInfo>>,
     /// Geometry for the "add row" control on the blank line after a table.
     pub table_after: Option<TableAfterInfo>,
     /// Fallback "add row" control on the last table row when no blank line
@@ -1230,10 +1272,10 @@ impl Row {
             }
         };
         if single_line {
-            self.visual_lines = Box::new([VisualLine {
+            self.visual_lines = VisualLines::One(VisualLine {
                 start: 0,
                 end: self.text.len(),
-            }]);
+            });
         } else if let Some(width) = wrap_width {
             let available = width - self.content_x - right_padding;
             let columns = (available / self.char_width()).max(1.0);
@@ -1247,14 +1289,15 @@ impl Row {
                 &mask,
                 &self.metrics,
             );
-            self.visual_lines = ranges
-                .into_iter()
-                .map(|range| VisualLine {
-                    start: range.start,
-                    end: range.end,
-                })
-                .collect::<Vec<_>>()
-                .into_boxed_slice();
+            self.visual_lines = VisualLines::from_vec(
+                ranges
+                    .into_iter()
+                    .map(|range| VisualLine {
+                        start: range.start,
+                        end: range.end,
+                    })
+                    .collect(),
+            );
         }
         self.height = self.line_height * self.line_count() as f32;
     }
@@ -1741,24 +1784,18 @@ impl WysiwygLayout {
         metrics: FontMetrics,
         wrap_width: Option<f32>,
     ) -> Self {
-        let (block_spans, inline_runs) = layout_parts(source, doc);
-        Self::from_parts(
-            source,
-            block_spans,
-            inline_runs,
-            font_scale,
-            metrics,
-            wrap_width,
-        )
+        let block_spans = layout_parts(source, doc);
+        Self::from_parts(source, block_spans, font_scale, metrics, wrap_width)
     }
 
-    /// Build from an owned Markdown document and release it before rows are
-    /// materialized.
+    /// Build from an owned Markdown document, consuming it one top-level block
+    /// at a time.
     ///
-    /// A 10 MB document's parsed `MarkdownDoc` can take ~190 MB. The Wysiwyg
-    /// layout only needs the block spans and inline styles, so the UI path
-    /// collects those, drops the document, and then builds rows. This keeps the
-    /// peak below the M9 300 MB budget instead of holding both models at once.
+    /// A 10 MB document's parsed `MarkdownDoc` can take ~220 MB. The Wysiwyg
+    /// layout only needs the block spans and inline styles; `layout_parts_owned`
+    /// drops each block's strings/children as soon as its spans are collected,
+    /// so the document and all block/run spans are never fully resident
+    /// together. This keeps the peak below the M9 300 MB budget.
     pub fn build_owned_with_font(
         source: &str,
         doc: MarkdownDoc,
@@ -1776,16 +1813,8 @@ impl WysiwygLayout {
         metrics: FontMetrics,
         wrap_width: Option<f32>,
     ) -> Self {
-        let (block_spans, inline_runs) = layout_parts(source, &doc);
-        drop(doc);
-        Self::from_parts(
-            source,
-            block_spans,
-            inline_runs,
-            font_scale,
-            metrics,
-            wrap_width,
-        )
+        let block_spans = layout_parts_owned(source, doc);
+        Self::from_parts(source, block_spans, font_scale, metrics, wrap_width)
     }
 
     /// Build a plain source layout without parsing Markdown.
@@ -1867,7 +1896,7 @@ impl WysiwygLayout {
                 top,
                 height: line_height,
                 raw_columns,
-                visual_lines: Box::new([VisualLine { start: 0, end: 0 }]),
+                visual_lines: VisualLines::One(VisualLine { start: 0, end: 0 }),
                 visual_start,
                 content_x,
                 setext_underline: false,
@@ -1899,8 +1928,7 @@ impl WysiwygLayout {
 
     fn from_parts(
         source: &str,
-        block_spans: Vec<BlockSpan>,
-        inline_runs: Vec<LayoutInline>,
+        mut block_spans: Vec<BlockSpan>,
         font_scale: f32,
         metrics: FontMetrics,
         wrap_width: Option<f32>,
@@ -1916,6 +1944,7 @@ impl WysiwygLayout {
 
         let mut rows: Vec<Row> = Vec::with_capacity(line_starts.len());
         let mut active: Vec<usize> = Vec::new();
+        let mut ended_spans: Vec<usize> = Vec::new();
         let mut span_cursor = 0usize;
         let mut top = 0.0f32;
         let mut visual_start = 0usize;
@@ -1929,9 +1958,10 @@ impl WysiwygLayout {
         let mut table_cursor = 0usize;
         // Image blocks are read from a separate cursor because a list/quote
         // marker can put the block's start after the line's probe offset.
-        let images: Vec<&BlockSpan> = block_spans
+        let images: Vec<usize> = block_spans
             .iter()
-            .filter(|span| span.image.is_some())
+            .enumerate()
+            .filter_map(|(index, span)| span.image.is_some().then_some(index))
             .collect();
         let mut image_cursor = 0usize;
         let mut previous: Option<BlockSpan> = None;
@@ -1959,11 +1989,40 @@ impl WysiwygLayout {
             } else {
                 start + line_parts.content_start
             };
-            while span_cursor < block_spans.len() && block_spans[span_cursor].range.start <= probe {
+            // Push spans that start anywhere on this source line. A list item
+            // marker or quote prefix can put a child paragraph's range start
+            // after `probe`; it still owns the line's inline runs.
+            while span_cursor < block_spans.len() && block_spans[span_cursor].range.start <= end {
                 active.push(span_cursor);
                 span_cursor += 1;
             }
-            active.retain(|index| block_spans[*index].range.end > probe);
+            ended_spans.clear();
+            active.retain(|index| {
+                let keep = block_spans[*index].range.end > probe;
+                if !keep {
+                    ended_spans.push(*index);
+                }
+                keep
+            });
+            for index in ended_spans.drain(..) {
+                block_spans[index].runs = None;
+            }
+            let line_runs = active
+                .iter()
+                .filter_map(|&index| {
+                    let span = &block_spans[index];
+                    span.runs
+                        .as_ref()
+                        .filter(|_| span.range.start <= end && span.range.end > start)
+                        .map(|runs| {
+                            (
+                                span.range.end.saturating_sub(span.range.start),
+                                runs.clone(),
+                            )
+                        })
+                })
+                .min_by_key(|(len, _)| *len)
+                .map(|(_, runs)| runs);
             let context = active
                 .iter()
                 .map(|index| block_spans[*index].clone())
@@ -1978,6 +2037,7 @@ impl WysiwygLayout {
                     readonly: false,
                     table: None,
                     image: None,
+                    runs: None,
                 });
             previous = Some(context.clone());
             // A list and its item can share one parser range, and nested list
@@ -2114,7 +2174,8 @@ impl WysiwygLayout {
                 RowKind::Paragraph | RowKind::List | RowKind::ListItem | RowKind::BlockQuote
             ) && text.contains("![")
             {
-                inline_image = is_single_image_line(&text, start, &inline_runs);
+                inline_image =
+                    is_single_image_line(&text, start, line_runs.as_deref().unwrap_or(&[]));
                 if inline_image.is_some() {
                     kind = RowKind::Image;
                 }
@@ -2122,14 +2183,15 @@ impl WysiwygLayout {
             // Attach local-image metadata only to the line that starts the
             // image. A multi-line alt text or a stale `previous` span must not
             // paint the same image on every line.
-            while let Some(span) = images.get(image_cursor)
-                && span.range.end <= start
+            while let Some(index) = images.get(image_cursor)
+                && block_spans[*index].range.end <= start
             {
                 image_cursor += 1;
             }
             let image = if kind == RowKind::Image {
                 images
                     .get(image_cursor)
+                    .map(|index| &block_spans[*index])
                     .filter(|span| span.range.start >= start && span.range.start <= end)
                     .and_then(|span| span.image.clone())
                     .or(inline_image)
@@ -2225,7 +2287,7 @@ impl WysiwygLayout {
                 kind,
                 readonly && kind != RowKind::Table,
                 start,
-                &inline_runs,
+                line_runs.as_deref().unwrap_or(&[]),
             );
             let raw_columns = columns_of(&text, &metrics);
             let mut row = Row {
@@ -2249,11 +2311,11 @@ impl WysiwygLayout {
                 top,
                 height: line_height,
                 raw_columns,
-                visual_lines: Box::new([VisualLine { start: 0, end: 0 }]),
+                visual_lines: VisualLines::One(VisualLine { start: 0, end: 0 }),
                 visual_start,
                 content_x,
                 setext_underline,
-                table: table_info,
+                table: table_info.map(Box::new),
                 table_after,
                 table_add_row: false,
                 image,
@@ -2828,13 +2890,13 @@ impl WysiwygLayout {
             let grid_row = &grid.rows[offset];
             layout_row.source_start = grid_row.range.start;
             layout_row.source_end = grid_row.range.end;
-            layout_row.table = Some(TableRowInfo {
+            layout_row.table = Some(Box::new(TableRowInfo {
                 grid: grid.clone(),
                 row: offset,
                 widths: widths.clone(),
                 total_width,
                 table_index,
-            });
+            }));
             if offset == table_ordinal {
                 layout_row.text = new_text.clone();
                 layout_row.spans = edited_spans.take()?;
@@ -6524,21 +6586,28 @@ impl From<&StyledRun> for LayoutInline {
     }
 }
 
-fn layout_parts(source: &str, doc: &MarkdownDoc) -> (Vec<BlockSpan>, Vec<LayoutInline>) {
+fn layout_parts(source: &str, doc: &MarkdownDoc) -> Vec<BlockSpan> {
     let mut block_spans = Vec::new();
     for block in &doc.blocks {
         collect_block_spans(source, block, 0, 0, &mut block_spans);
     }
     block_spans.sort_by_key(|span| (span.range.start, std::cmp::Reverse(span.range.end)));
+    block_spans
+}
 
-    // Keep only ranges/flags/URLs. The parsed run text is already present in
-    // the source string and must not be copied into the layout input.
-    let mut inline_runs = Vec::new();
-    for block in &doc.blocks {
-        collect_inline_runs(block, &mut inline_runs);
+/// Consume the parsed document one top-level block at a time.
+///
+/// The UI's owned path must not hold the complete `MarkdownDoc` while the
+/// layout input grows: for 10 MB that is ~220 MB of parsed blocks plus the
+/// block/run spans. Moving each block out of the document lets its strings and
+/// child vectors drop as soon as its spans are collected.
+fn layout_parts_owned(source: &str, doc: MarkdownDoc) -> Vec<BlockSpan> {
+    let mut block_spans = Vec::new();
+    for block in doc.blocks {
+        collect_block_spans(source, &block, 0, 0, &mut block_spans);
     }
-    inline_runs.sort_by_key(|run| run.range.start);
-    (block_spans, inline_runs)
+    block_spans.sort_by_key(|span| (span.range.start, std::cmp::Reverse(span.range.end)));
+    block_spans
 }
 
 #[derive(Debug, Clone)]
@@ -6550,6 +6619,10 @@ struct BlockSpan {
     readonly: bool,
     table: Option<Arc<TableGrid>>,
     image: Option<Arc<ImageInfo>>,
+    /// Inline runs owned by this leaf block. Container spans keep `None`;
+    /// `from_parts` takes the innermost covering leaf and drops its runs as
+    /// soon as the block ends, instead of holding every run in one global Vec.
+    runs: Option<Arc<[LayoutInline]>>,
 }
 
 fn collect_block_spans(
@@ -6568,6 +6641,7 @@ fn collect_block_spans(
             readonly: false,
             table: None,
             image: None,
+            runs: block_inline_runs(block),
         }),
         Block::Paragraph { range, .. } => out.push(BlockSpan {
             range: range.clone(),
@@ -6577,6 +6651,7 @@ fn collect_block_spans(
             readonly: false,
             table: None,
             image: None,
+            runs: block_inline_runs(block),
         }),
         Block::CodeBlock { range, .. } => out.push(BlockSpan {
             range: range.clone(),
@@ -6586,6 +6661,7 @@ fn collect_block_spans(
             readonly: false,
             table: None,
             image: None,
+            runs: None,
         }),
         Block::BlockQuote { blocks, range } => {
             out.push(BlockSpan {
@@ -6596,6 +6672,7 @@ fn collect_block_spans(
                 readonly: false,
                 table: None,
                 image: None,
+                runs: None,
             });
             for child in blocks {
                 collect_block_spans(source, child, quote + 1, list, out);
@@ -6610,6 +6687,7 @@ fn collect_block_spans(
                 readonly: false,
                 table: None,
                 image: None,
+                runs: None,
             });
             for item in items {
                 out.push(BlockSpan {
@@ -6620,6 +6698,7 @@ fn collect_block_spans(
                     readonly: false,
                     table: None,
                     image: None,
+                    runs: None,
                 });
                 for child in &item.blocks {
                     collect_block_spans(source, child, quote, list + 1, out);
@@ -6634,6 +6713,7 @@ fn collect_block_spans(
             readonly: true,
             table: TableGrid::from_block(source, block).map(Arc::new),
             image: None,
+            runs: block_inline_runs(block),
         }),
         Block::Rule { range } => out.push(BlockSpan {
             range: range.clone(),
@@ -6643,6 +6723,7 @@ fn collect_block_spans(
             readonly: false,
             table: None,
             image: None,
+            runs: None,
         }),
         Block::RawHtml { range, .. } => out.push(BlockSpan {
             range: range.clone(),
@@ -6652,6 +6733,7 @@ fn collect_block_spans(
             readonly: true,
             table: None,
             image: None,
+            runs: None,
         }),
         Block::Image {
             alt,
@@ -6672,47 +6754,37 @@ fn collect_block_spans(
                 title: title.clone(),
                 raw_destination: raw_destination.clone(),
             })),
+            runs: block_inline_runs(block),
         }),
     }
 }
 
-fn collect_inline_runs(block: &Block, out: &mut Vec<LayoutInline>) {
-    match block {
+fn block_inline_runs(block: &Block) -> Option<Arc<[LayoutInline]>> {
+    let runs: Vec<LayoutInline> = match block {
         Block::Heading { runs, .. } | Block::Paragraph { runs, .. } => {
-            out.extend(runs.iter().map(LayoutInline::from));
-        }
-        Block::BlockQuote { blocks, .. } => {
-            for child in blocks {
-                collect_inline_runs(child, out);
-            }
-        }
-        Block::List { items, .. } => {
-            for item in items {
-                for child in &item.blocks {
-                    collect_inline_runs(child, out);
-                }
-            }
+            runs.iter().map(LayoutInline::from).collect()
         }
         Block::Table { header, rows, .. } => {
-            out.extend(
+            let mut runs = Vec::new();
+            runs.extend(
                 header
                     .iter()
                     .flat_map(|cell| cell.runs.iter().map(LayoutInline::from)),
             );
             for row in rows {
                 for cell in row {
-                    out.extend(cell.runs.iter().map(LayoutInline::from));
+                    runs.extend(cell.runs.iter().map(LayoutInline::from));
                 }
             }
+            runs
         }
-        Block::CodeBlock { .. } | Block::Rule { .. } | Block::RawHtml { .. } => {}
         Block::Image {
             alt,
             destination,
             title,
             raw_destination,
             range,
-        } => out.push(LayoutInline {
+        } => vec![LayoutInline {
             range: range.clone(),
             bold: false,
             italic: false,
@@ -6726,8 +6798,10 @@ fn collect_inline_runs(block: &Block, out: &mut Vec<LayoutInline>) {
                 title: title.clone(),
                 raw_destination: raw_destination.clone(),
             })),
-        }),
-    }
+        }],
+        _ => return None,
+    };
+    (!runs.is_empty()).then(|| Arc::from(runs))
 }
 
 /// Byte range of a leading YAML front-matter block (`---` ... `---`/`...`).

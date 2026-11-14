@@ -210,6 +210,14 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-15：**性能第三阶段（非路标）**。`Row.table` 装箱、单可视行内联，
+  内联 run 归属叶子 block 并在 block 结束后释放；`build_owned_with_font_wrap`
+  逐块消费 `MarkdownDoc`，不再同时持有完整解析模型与全部 block/run span。
+  10 MB 工作集峰值 309.9–318.7 MB → **250.3 MB**（m9 ≤300 MB 达标），核心打开
+  约 625 ms，`Row` 256 B → 224 B。恢复快照按 revision 去重、序列化/原子写移到
+  worker；查找 session 缓存编译正则；图片缓存改为 128 MB 解码字节预算；新增
+  10 MB rewrap 基准（约 64 ms）。fmt/clippy/test/release 与 m9 基准通过；
+  真实 GUI 内存与恢复强杀时序待验收。证据见 `doc/evidence/PERF-phase3/`。
 - 2026-11-15：**性能第二阶段（非路标）**。Wysiwyg 表格单元格普通文本改为只
   重解析当前表格行并更新列宽/表格宽度/滚动几何，不再全文重建；顶层空行首字符、
   单 span 选区替换、普通段落/Source 行回车也进入局部路径。`LayoutEdit` 增加

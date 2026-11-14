@@ -14,7 +14,7 @@
 | 设置界面 | 工具栏“设置”与 `Primary+,`；主题、字体/字号、自动换行、会话/恢复开关 |
 | 主题 | 浅色/深色；跟随系统使用 Slint `Palette.color-scheme`（无法检测时浅色） |
 | 字体/字号 | 10–32；Source 与 Wysiwyg 同步缩放；M9 时只有 Source 自动换行（W2 起 Wysiwyg 也支持） |
-| 性能 | 10 MB 打开约 480–490 ms，工作集峰值约 261–272 MB；延迟行模型 |
+| 性能 | 2026-11-06 首测 10 MB 打开约 480–490 ms、工作集峰值 261–272 MB；2026-11-15 最终 625 ms / 250.3 MB，满足 ≤300 MB；延迟行模型 |
 | 可靠性 | 设置故障演练 + proptest 编辑/撤销/替换/Markdown/设置不变量 |
 | 可访问性 | 键盘快捷键、Tab 焦点、浅/深色 WCAG AA 对比度静态检查 |
 | 文档 | README/设置/隐私/已知限制/CHANGELOG 更新 |
@@ -76,23 +76,30 @@ cargo test --release --test m9_performance -- --ignored --nocapture --test-threa
 >
 > 2026-11-15 第二阶段（见 [`doc/evidence/PERF-phase2/`](../PERF-phase2/README.md)）：
 > 表格单元格普通文本、顶层空行首字符、单行选区替换和普通段落回车改为局部布局，
-> 不再走全量 parse + layout；10 MB 打开与内存不受影响（工作集峰值仍约
-> 310–319 MB，>300 MB 目标）。
+> 不再走全量 parse + layout。
+>
+> 2026-11-15 第三阶段（见 [`doc/evidence/PERF-phase3/`](../PERF-phase3/README.md)）：
+> 逐块消费 `MarkdownDoc`、叶子 run 随 block 释放、`Row.table` 装箱和单可视行
+> 内联，把 10 MB 核心打开降到约 625 ms、工作集峰值降到 **250.3 MB**，
+> 在本机 headless m9 基准中满足 ≤300 MB 目标（此前 309.9–318.7 MB 未达标）。
+> 真实 GUI 进程的内存仍需在 Windows GUI 验收时复核。
 >
 > 进程工作集通过 `GetProcessMemoryInfo` 采样；10 MB 峰值由后台线程在布局期间
-> 每 1 ms 采样 `WorkingSetSize`。分配明细可用
-> `cargo run --release --example m9_memprobe` 复现：10 MB 解析后 live 191.6 MB，
-> WYSIWYG 布局后 live 123.6 MB，峰值来自解析阶段（pulldown-cmark + MarkdownDoc）。
+> 每 1 ms 采样 `WorkingSetSize`。2026-11-06 探针为解析后 live 191.6 MB、
+> 布局后 live 123.6 MB；2026-11-15 最终探针为解析后 live 223.6 MB、
+> 布局后 live 188.6 MB、布局 allocator 峰值 233.3 MB（`Row` 224 B）。
 
 ### 3.1 10 MB 内存优化
 
 - `WysiwygLayout` 不再为全部行创建 Slint `RichRow`/嵌套 span 模型；改为惰性
   `WysiwygRowsModel`，`ListView` 请求哪一行才构建哪一行。
-- 布局输入改为轻量 `BlockSpan` + `LayoutInline`（仅范围/样式/共享 URL），在构建行
-  之前 `drop(MarkdownDoc)`；10 MB 文档的解析模型约 191.6 MB，若与行模型同时驻留
-  会超过 300 MB。
-- `Row.spans` 使用精确大小的 `Box<[StyleSpan]>`；`StyledRun.link` 使用 `Arc<str>`。
-- 优化前该基准工作集约 414 MB；优化后约 265 MB。
+- 布局输入改为轻量 `BlockSpan` + `LayoutInline`（仅范围/样式/共享 URL）；
+  2026-11-15 起逐块消费 `MarkdownDoc`，叶子 run 随 block 结束释放，不再在构建
+  全部 span 时同时持有完整解析模型。
+- `Row.table` 装箱、单可视行内联，`Row` 从 256 B 降到 224 B；`Row.spans` 使用
+  精确大小的 `Box<[StyleSpan]>`，`StyledRun.link` 使用 `Arc<str>`。
+- 优化前该基准工作集约 414 MB；2026-11-06 约 265 MB；2026-11-15 为 250.3 MB，
+  headless m9 基准满足 ≤300 MB 目标。
 
 ## 4. 手工验收与截图
 

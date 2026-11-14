@@ -101,13 +101,16 @@ pub fn save_for_tab(tab: &Tab) -> Result<(), RecoveryError> {
     save_for_tab_in(&recovery_dir(), tab)
 }
 
-/// Testable variant with an explicit directory.
-pub fn save_for_tab_in(directory: &Path, tab: &Tab) -> Result<(), RecoveryError> {
+/// Build one dirty tab's snapshot without touching the filesystem.
+///
+/// The UI builds this on its thread and hands serialization/writing to the
+/// recovery worker; simple synchronous callers use [`save_for_tab_in`].
+pub fn snapshot_for_tab(tab: &Tab) -> Option<RecoverySnapshot> {
     if !tab.controller().is_dirty() {
-        return Ok(());
+        return None;
     }
     let controller = tab.controller();
-    let snapshot = RecoverySnapshot {
+    Some(RecoverySnapshot {
         version: RECOVERY_VERSION,
         tab_id: tab.id().value(),
         path: controller
@@ -131,11 +134,26 @@ pub fn save_for_tab_in(directory: &Path, tab: &Tab) -> Result<(), RecoveryError>
         .to_owned(),
         saved_at_ms: now_ms(),
         original_modified_ms: controller.path().and_then(file_service::file_modified_ms),
-    };
-    let json = serde_json::to_string_pretty(&snapshot)?;
-    let file = directory.join(format!("{RECOVERY_PREFIX}{}.json", tab.id().value()));
+    })
+}
+
+/// Serialize and atomically write one already-built snapshot.
+pub fn save_snapshot_in(
+    directory: &Path,
+    snapshot: &RecoverySnapshot,
+) -> Result<(), RecoveryError> {
+    let json = serde_json::to_string_pretty(snapshot)?;
+    let file = directory.join(format!("{RECOVERY_PREFIX}{}.json", snapshot.tab_id));
     file_service::write_text_atomic(&file, &json)?;
     Ok(())
+}
+
+/// Testable variant with an explicit directory.
+pub fn save_for_tab_in(directory: &Path, tab: &Tab) -> Result<(), RecoveryError> {
+    let Some(snapshot) = snapshot_for_tab(tab) else {
+        return Ok(());
+    };
+    save_snapshot_in(directory, &snapshot)
 }
 
 /// Snapshot every dirty tab and return individual failures (best effort).

@@ -123,7 +123,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File spikes/capture-window.ps1 \
 `ui_bridge::ImageCache` 的上限：
 
 - 最多 8 个条目；
-- 最多 32 MB 编码图片字节；
+- 最多 128 MB 解码 RGBA 字节（`width * height * 4`；编码字节不再作为缓存预算，
+  2026-11-15 性能第三阶段修正，避免多张 32 MP 图片接近 1 GB）；
 - 单张解码像素上限 32 MP；
 - 单文件编码上限 16 MB（`app::image_service`）；
 - 文档路径变化时清空全部条目；

@@ -74,13 +74,17 @@ Current implementation status:
   session/recovery toggles, lazy Wysiwyg row model, 10 MB memory optimization,
   proptest invariants and settings fault drills. Evidence: `doc/evidence/M9/`.
   Performance phase 1 (2026-11-15) fixed a quadratic layout scan: 10 MB core
-  open (read + parse + layout) is about 0.68 s, a full in-app rebuild about
-  0.8 s, and the working-set peak is ~313 MB (still above the 300 MB target);
+  open (read + parse + layout) is about 0.63 s, a full in-app rebuild about
+  0.8 s, and the headless m9 working-set peak is ~250 MB (meets the 300 MB
+  target);
   see `doc/evidence/PERF-phase1/`. Phase 2 adds local layout paths for plain
   table-cell text, the first character on a top-level blank line, single-run
   selection replacement and plain paragraph Enter (1 MB table cells ~0.03-0.04 ms,
   10 MB ~0.07-0.08 ms; 1 MB Enter ~2.4-2.8 ms, 10 MB ~26 ms); see
-  `doc/evidence/PERF-phase2/`. Packaging, CI and three-platform release
+  `doc/evidence/PERF-phase2/`. Phase 3 (2026-11-15) lowers the 10 MB
+  working-set peak to ~250 MB, moves recovery serialization off the UI thread,
+  caches the find regex, and budgets image cache by decoded bytes; see
+  `doc/evidence/PERF-phase3/`. Packaging, CI and three-platform release
   acceptance are deferred per the 2026-11-06 scope change.
 - **Obsidian-style UI refresh (2026-11-08)**: persistent activity rail, quieter
   tabs, breadcrumb/action row, contextual formatting bar, overflow menu, a
