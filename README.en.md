@@ -172,7 +172,8 @@ source as plain text, completing marker runs around whole visible runs;
 partial selections keep their exact source bytes, Source mode keeps exact
 source, and rich/HTML clipboard output is not implemented. The row context menu
 provides cut/copy/copy-as-plain-text/paste, undo/redo, select-all (table-aware),
-find-selected and **Format…**; links add open/edit/copy-address/remove, tables
+find-selected and **Format**, which opens a two-column submenu for inline,
+paragraph and heading commands; links add open/edit/copy-address/remove, tables
 add insert-row-below/insert-column-right/delete-row/delete-column/select-table,
 and task rows add a checked toggle. Right-clicking outside a selection moves the
 caret to the click point first; a click inside the selection preserves it. Plain

@@ -519,6 +519,7 @@ pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
 
 fn clear_context_menu(ui: &AppWindow, shared: &Shared) {
     ui.set_context_menu_visible(false);
+    ui.set_context_format_menu_visible(false);
     shared.wysiwyg.borrow_mut().context = None;
 }
 
@@ -1462,7 +1463,15 @@ pub(crate) fn handle_key(
         return true;
     }
     if ui.get_context_menu_visible() {
+        // Esc backs out of the format flyout first, leaving the first-level
+        // menu available for another command.
+        if text == "\u{1b}" && ui.get_context_format_menu_visible() {
+            ui.set_context_format_menu_visible(false);
+            ui.invoke_focus_hidden();
+            return true;
+        }
         ui.set_context_menu_visible(false);
+        ui.set_context_format_menu_visible(false);
         if text == "\u{1b}" {
             ui.invoke_focus_hidden();
             return true;
@@ -2770,6 +2779,7 @@ pub(crate) fn handle_row_context_menu(
     ui.set_context_menu_on_task(context.task.is_some());
     ui.set_context_menu_task_checked(context.task == Some(true));
     shared.wysiwyg.borrow_mut().context = Some(context);
+    ui.set_context_format_menu_visible(false);
     ui.set_context_menu_x(window_x.max(0.0));
     ui.set_context_menu_y(window_y.max(0.0));
     ui.set_context_menu_visible(true);

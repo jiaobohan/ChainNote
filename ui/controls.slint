@@ -489,6 +489,8 @@ export component MenuItem {
     in property <string> text: "";
     in property <string> shortcut: "";
     in property <bool> enabled: true;
+    // Submenu flyouts anchor to the row that opened them.
+    out property <length> anchor-y: i-touch.absolute-position.y;
 
     callback clicked();
 

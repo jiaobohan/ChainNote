@@ -243,6 +243,20 @@ export component AppWindow inherits Window {
     in-out property <bool> context-menu-table-delete-column: false;
     in-out property <bool> context-menu-on-task: false;
     in-out property <bool> context-menu-task-checked: false;
+    in-out property <bool> context-format-menu-visible: false;
+    in-out property <length> context-format-menu-anchor-y: 0px;
+    // The format flyout is 472 px wide. Keep the first-level card at a stable
+    // clamped x so both menus can decide whether a side-by-side layout fits.
+    property <length> context-menu-card-x: clamp(
+        root.context-menu-x,
+        Theme.space.xs,
+        max(Theme.space.xs, root.width - 252px - Theme.space.xs)
+    );
+    property <bool> format-menu-opens-right:
+        root.context-menu-card-x + 252px + 4px + 472px + Theme.space.xs <= root.width;
+    property <bool> format-menu-side-fits:
+        root.format-menu-opens-right
+        || root.context-menu-card-x - 472px - 4px >= Theme.space.xs;
     in-out property <[RichRow]> wysiwyg-rows;
     in-out property <length> wysiwyg-content-width: 800px;
     // Per-table horizontal offsets (one entry per rendered table). The bridge
@@ -2839,11 +2853,8 @@ export component AppWindow inherits Window {
         }
 
         context-menu := Rectangle {
-            x: clamp(
-                root.context-menu-x,
-                Theme.space.xs,
-                max(Theme.space.xs, root.width - self.width - Theme.space.xs)
-            );
+            x: root.context-menu-card-x;
+            visible: !(root.context-format-menu-visible && !root.format-menu-side-fits);
             y: clamp(
                 root.context-menu-y,
                 Theme.space.xs,
@@ -2944,14 +2955,14 @@ export component AppWindow inherits Window {
                         root.context-find-selected-requested();
                     }
                 }
-                if !root.source-mode : MenuItem {
+                if !root.source-mode : format-menu-anchor := MenuItem {
                     icon: Icons.format;
-                    text: "格式…";
+                    text: "格式";
+                    shortcut: "›";
                     enabled: root.context-menu-editable;
                     clicked => {
-                        root.context-menu-visible = false;
-                        root.format-bar-visible = true;
-                        root.focus-hidden();
+                        root.context-format-menu-anchor-y = format-menu-anchor.anchor-y;
+                        root.context-format-menu-visible = !root.context-format-menu-visible;
                     }
                 }
 
@@ -3054,6 +3065,265 @@ export component AppWindow inherits Window {
                     clicked => {
                         root.context-menu-visible = false;
                         root.context-task-toggle-requested();
+                    }
+                }
+            }
+        }
+
+        // Second-level format menu. It opens beside the first-level card when
+        // there is room, otherwise it drills down in place and offers Back.
+        // Every entry invokes the same bridge callback as the format bar, so
+        // formatting transactions stay single-sourced.
+        if root.context-format-menu-visible : Rectangle {
+            x: root.format-menu-side-fits
+                ? (root.format-menu-opens-right
+                    ? root.context-menu-card-x + 252px + 4px
+                    : max(Theme.space.xs, root.context-menu-card-x - self.width - 4px))
+                : clamp(
+                    root.context-menu-card-x,
+                    Theme.space.xs,
+                    max(Theme.space.xs, root.width - self.width - Theme.space.xs)
+                );
+            y: root.format-menu-side-fits
+                ? clamp(
+                    root.context-format-menu-anchor-y,
+                    Theme.space.xs,
+                    max(Theme.space.xs, root.height - self.height - Theme.space.xs)
+                )
+                : clamp(
+                    root.context-menu-y,
+                    Theme.space.xs,
+                    max(Theme.space.xs, root.height - self.height - Theme.space.xs)
+                );
+            width: 472px;
+            height: format-menu-content.preferred-height;
+            background: Theme.color.surface-raised;
+            border-radius: Theme.radius.lg;
+            border-width: Theme.border.width;
+            border-color: Theme.color.border;
+            drop-shadow-color: Theme.color.overlay;
+            drop-shadow-blur: 18px;
+            drop-shadow-offset-y: 4px;
+
+            TouchArea {
+                width: parent.width;
+                height: parent.height;
+                mouse-cursor: MouseCursor.default;
+                clicked => {}
+            }
+
+            format-menu-content := VerticalLayout {
+                padding: Theme.space.sm;
+                spacing: Theme.space.sm;
+
+                if !root.format-menu-side-fits : MenuItem {
+                    text: "‹ 返回";
+                    shortcut: "Esc";
+                    clicked => {
+                        root.context-format-menu-visible = false;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.space.sm;
+
+                    VerticalLayout {
+                        width: 220px;
+                        spacing: 1px;
+
+                        Text {
+                            height: 24px;
+                            text: "行内格式";
+                            color: Theme.color.text-subtle;
+                            font-size: Theme.font.status-size;
+                            vertical-alignment: center;
+                            horizontal-alignment: left;
+                            wrap: TextWrap.no-wrap;
+                        }
+                        MenuItem {
+                            icon: Icons.bold;
+                            text: "加粗";
+                            shortcut: "Ctrl+B";
+                            clicked => {
+                                root.context-menu-visible = false;
+                                root.context-format-menu-visible = false;
+                                root.format-requested("bold");
+                            }
+                        }
+                        MenuItem {
+                            icon: Icons.italic;
+                            text: "斜体";
+                            shortcut: "Ctrl+I";
+                            clicked => {
+                                root.context-menu-visible = false;
+                                root.context-format-menu-visible = false;
+                                root.format-requested("italic");
+                            }
+                        }
+                        MenuItem {
+                            icon: Icons.strike;
+                            text: "删除线";
+                            shortcut: "Ctrl+Shift+X";
+                            clicked => {
+                                root.context-menu-visible = false;
+                                root.context-format-menu-visible = false;
+                                root.format-requested("strike");
+                            }
+                        }
+                        MenuItem {
+                            icon: Icons.code;
+                            text: "行内代码";
+                            shortcut: "Ctrl+E";
+                            clicked => {
+                                root.context-menu-visible = false;
+                                root.context-format-menu-visible = false;
+                                root.format-requested("code");
+                            }
+                        }
+                        MenuItem {
+                            icon: Icons.link;
+                            text: "链接…";
+                            shortcut: "Ctrl+K";
+                            clicked => {
+                                root.context-menu-visible = false;
+                                root.context-format-menu-visible = false;
+                                root.link-edit-requested();
+                            }
+                        }
+
+                        Rectangle {
+                            height: Theme.border.width;
+                            background: Theme.color.border;
+                        }
+
+                        Text {
+                            height: 24px;
+                            text: "段落格式";
+                            color: Theme.color.text-subtle;
+                            font-size: Theme.font.status-size;
+                            vertical-alignment: center;
+                            horizontal-alignment: left;
+                            wrap: TextWrap.no-wrap;
+                        }
+                        MenuItem {
+                            icon: Icons.list;
+                            text: "无序列表";
+                            shortcut: "Ctrl+Shift+8";
+                            clicked => {
+                                root.context-menu-visible = false;
+                                root.context-format-menu-visible = false;
+                                root.block-format-requested("ul");
+                            }
+                        }
+                        MenuItem {
+                            icon: Icons.ordered-list;
+                            text: "有序列表";
+                            shortcut: "Ctrl+Shift+7";
+                            clicked => {
+                                root.context-menu-visible = false;
+                                root.context-format-menu-visible = false;
+                                root.block-format-requested("ol");
+                            }
+                        }
+                        MenuItem {
+                            icon: Icons.task;
+                            text: "任务列表";
+                            shortcut: "Ctrl+Shift+T";
+                            clicked => {
+                                root.context-menu-visible = false;
+                                root.context-format-menu-visible = false;
+                                root.block-format-requested("task");
+                            }
+                        }
+                        MenuItem {
+                            icon: Icons.quote;
+                            text: "引用";
+                            shortcut: "Ctrl+Shift+9";
+                            clicked => {
+                                root.context-menu-visible = false;
+                                root.context-format-menu-visible = false;
+                                root.block-format-requested("quote");
+                            }
+                        }
+                        MenuItem {
+                            icon: Icons.fence;
+                            text: "代码块";
+                            shortcut: "Ctrl+Shift+`";
+                            clicked => {
+                                root.context-menu-visible = false;
+                                root.context-format-menu-visible = false;
+                                root.block-format-requested("fence");
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        width: 220px;
+                        spacing: 1px;
+
+                        Text {
+                            height: 24px;
+                            text: "标题";
+                            color: Theme.color.text-subtle;
+                            font-size: Theme.font.status-size;
+                            vertical-alignment: center;
+                            horizontal-alignment: left;
+                            wrap: TextWrap.no-wrap;
+                        }
+                        MenuItem {
+                            text: "一级标题";
+                            shortcut: "Ctrl+1";
+                            clicked => {
+                                root.context-menu-visible = false;
+                                root.context-format-menu-visible = false;
+                                root.block-format-requested("h1");
+                            }
+                        }
+                        MenuItem {
+                            text: "二级标题";
+                            shortcut: "Ctrl+2";
+                            clicked => {
+                                root.context-menu-visible = false;
+                                root.context-format-menu-visible = false;
+                                root.block-format-requested("h2");
+                            }
+                        }
+                        MenuItem {
+                            text: "三级标题";
+                            shortcut: "Ctrl+3";
+                            clicked => {
+                                root.context-menu-visible = false;
+                                root.context-format-menu-visible = false;
+                                root.block-format-requested("h3");
+                            }
+                        }
+                        MenuItem {
+                            text: "四级标题";
+                            shortcut: "Ctrl+4";
+                            clicked => {
+                                root.context-menu-visible = false;
+                                root.context-format-menu-visible = false;
+                                root.block-format-requested("h4");
+                            }
+                        }
+                        MenuItem {
+                            text: "五级标题";
+                            shortcut: "Ctrl+5";
+                            clicked => {
+                                root.context-menu-visible = false;
+                                root.context-format-menu-visible = false;
+                                root.block-format-requested("h5");
+                            }
+                        }
+                        MenuItem {
+                            text: "六级标题";
+                            shortcut: "Ctrl+6";
+                            clicked => {
+                                root.context-menu-visible = false;
+                                root.context-format-menu-visible = false;
+                                root.block-format-requested("h6");
+                            }
+                        }
                     }
                 }
             }

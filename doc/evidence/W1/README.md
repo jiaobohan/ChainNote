@@ -720,7 +720,12 @@ Windows GUI 冒烟（隔离 `APPDATA`，release）：选中渲染粗体 `粗体`
 变更：
 
 - 右键菜单从“选区内复制”扩展为完整行菜单：剪切、复制、以纯文本复制、粘贴、
-  撤销、重做、全选、查找所选与“格式…”（仅 Wysiwyg；打开现有格式栏）。
+  撤销、重做、全选、查找所选与“格式”二级菜单（仅 Wysiwyg；行内/段落格式）。
+- “格式”菜单展开两列二级菜单：左列行内格式与段落格式（加粗/斜体/删除线/
+  行内代码/链接、无序/有序/任务列表、引用、代码块），右列 H1–H6；复用格式栏
+  的 `format-requested`/`block-format-requested`/`link-edit-requested` 回调。
+- 宽窗口在父菜单旁显示二级菜单；左右空间不足时改为在父菜单位置下钻，并提供
+  “‹ 返回”，`Esc` 先关闭二级菜单、再关闭父菜单。
 - 右键在选区外时先把光标折叠到点击处，再打开菜单；右键仍在选区内时保留原
   选区。菜单位置与 Esc/外部点击关闭逻辑沿用第 24 节。
 - 链接目标增加“打开链接 / 编辑链接… / 复制链接地址 / 移除链接”。打开链接
@@ -742,7 +747,7 @@ Windows GUI 冒烟（隔离 `APPDATA`，release）：选中渲染粗体 `粗体`
 - `ui_bridge::wysiwyg::tests::context_target_exposes_link_table_and_task_actions`
   覆盖链接/表格/任务命中、表头行禁止删除、Source 不暴露任务命令；
 - `tests/wysiwyg_editing.rs::context_menu_exposes_editing_and_context_actions`
-  检查 14 个新 callback、菜单文案、条件分组与“格式…”接线。
+  检查 14 个新 callback、菜单文案、条件分组与“格式”二级菜单接线。
 
 质量门禁：`fmt`、`clippy -D warnings`、`test --all-targets`、`build --release`
 通过，完整输出见 [`context-menu-quality-gate.txt`](context-menu-quality-gate.txt)。
@@ -750,14 +755,20 @@ Windows GUI 冒烟（隔离 `APPDATA`，release）：选中渲染粗体 `粗体`
 Windows GUI 冒烟（release，1200×800，显式打开 fixture）：
 
 - 用 `fixtures/markdown/context-menu.md` 在标题文字上拉选后右击，菜单保留选区并
-  显示剪切/复制/以纯文本复制/粘贴、撤销/重做/全选/查找所选/格式…，见
+  显示剪切/复制/以纯文本复制/粘贴、撤销/重做/全选/查找所选/格式，见
   [`context-menu-selection.png`](context-menu-selection.png)；
 - 右击 `示例链接`，菜单追加打开/编辑/复制地址/移除链接，见
   [`context-menu-link.png`](context-menu-link.png)；
 - 右击任务行，菜单追加“标记为已完成”，见
   [`context-menu-task.png`](context-menu-task.png)；
 - 右击表格表体单元格，菜单追加下方插行/右侧插列/删除当前行/删除当前列/选中
-  整表，见 [`context-menu-table.png`](context-menu-table.png)。
+  整表，见 [`context-menu-table.png`](context-menu-table.png)；
+- 点击“格式”展开二级菜单；1200×800 为父菜单旁的双列浮层，见
+  [`context-format-submenu.png`](context-format-submenu.png)；800×600 空间不足时
+  下钻为单面板并显示“‹ 返回”，见
+  [`context-format-submenu-800.png`](context-format-submenu-800.png)；
+- 从二级菜单选择“行内代码”，选区变为 `` `右键` `` 风格并出现未保存标记，
+  菜单关闭，见 [`context-format-action.png`](context-format-action.png)。
 
 菜单命令的业务事务由上述自动化测试覆盖；真实微软拼音复核与项目所有者手工
 确认仍待完成。
