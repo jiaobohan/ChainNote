@@ -131,7 +131,16 @@ fn body_and_status_text_meet_wcag_aa_contrast() {
         assert_contrast(&palette, "text-muted", "background", 3.0);
         assert_contrast(&palette, "status-text", "status", 4.5);
         assert_contrast(&palette, "on-accent", "accent", 4.5);
+        // Primary buttons keep the label legible in hover and pressed states.
+        assert_contrast(&palette, "on-accent", "accent-hover", 4.5);
+        assert_contrast(&palette, "on-accent", "accent-pressed", 4.5);
+        // Links and inline accents are rendered as text on the editor canvas.
+        assert_contrast(&palette, "accent", "editor-background", 4.5);
+        // `AppButton.danger` paints its label on both the banner and pressed fills.
         assert_contrast(&palette, "danger", "danger-background", 4.5);
+        assert_contrast(&palette, "danger", "danger-border", 4.5);
+        // Focus rings are non-text UI: WCAG 1.4.11 requires 3:1.
+        assert_contrast(&palette, "focus-ring", "surface", 3.0);
         assert_contrast(&palette, "notice", "notice-background", 4.5);
         println!("{name} palette contrast checks passed");
     }

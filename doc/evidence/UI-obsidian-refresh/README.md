@@ -69,6 +69,10 @@
   `tests/m9_theme.rs` 的浅/深色 token 数量断言同步更新为 40：
   - 浅色：`#ffffff` 编辑画布、`#f2f2f4` 侧栏/页签底、`#7c3aed` 强调色；
   - 深色：`#1e1e1e` 画布、`#262626` 侧栏、`#2b2b2b` 浮起表面、`#a78bfa` 强调色。
+
+> 2026-11-15 更新：本节描述的紫色强调调色板已被
+> [`UI-crimson-palette`](../UI-crimson-palette/README.md) 的黑红调色板取代；
+> token 名称/数量（42）与控件绑定未变，本文件其余结论仍适用。
 - 新增 `Theme.metrics.rail-width`、`icon-button-size`、`breadcrumb-height`；圆角调为 3/4/6/10 px。
 - `ui/controls.slint` 新增：
   - `Icons`：24×24 viewbox 的内置矢量路径，不引入第三方图标字体或图片；
