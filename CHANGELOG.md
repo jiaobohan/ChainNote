@@ -2,8 +2,26 @@
 
 All notable changes to ChainNote are recorded here. The project is pre-1.0; the
 version below describes the M9 code-hardening, W2 soft-wrap, W3 table-rendering,
-P7 local-image-display, M10 folder-sidebar and M10.5 folder-context-menu scope. Packaging and three-platform release
-acceptance are deferred (2026-11-06 scope change).
+P7 local-image-display, M8.6 tab-close menu, M10 folder-sidebar and M10.5
+folder-context-menu scope. Packaging and three-platform release acceptance are
+deferred (2026-11-06 scope change).
+
+## [Unreleased] — Tab close context menu (2026-11-15)
+
+### Added
+
+- Right-clicking a tab or its close button opens a close-only context menu:
+  Close, Close Others, Close to the Left, Close to the Right, and Close All.
+  All five commands stay visible even when a direction or the single tab makes
+  them no-ops.
+- Right-click keeps the active document unchanged; the menu is anchored to the
+  pointer and clamped inside the window, with Escape/outside-click dismissal.
+- Batch closes reuse the existing per-tab Save/Discard/Cancel flow and only
+  remove tabs after every dirty tab is resolved. Cancel or a failed save aborts
+  the whole batch.
+- Close All keeps the window open and leaves one blank Untitled tab; closing the
+  last tab with the single Close command still closes the window.
+- Recovery snapshots are removed for tabs closed by a batch close.
 
 ## [Unreleased] — Folder context menu and file operations (2026-11-15)
 

@@ -142,9 +142,12 @@ impl Tab {
 }
 
 /// Which close operation a close flow is handling.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloseScope {
     Tab(TabId),
+    /// Close a batch of tabs while keeping the window open. The manager keeps
+    /// at least one empty Untitled tab after the batch completes.
+    Tabs(Vec<TabId>),
     Window,
 }
 
@@ -155,8 +158,9 @@ pub enum CloseStep {
     Prompt(TabId),
     /// Saving needs a path; the UI must show the Save As dialog.
     NeedsSaveAs(TabId),
-    /// All decisions are complete. A `Tab` scope removed the tab; `Window`
-    /// keeps the tabs in the manager so they can be persisted as the session.
+    /// All decisions are complete. A `Tab` scope removed one tab; `Tabs`
+    /// removed the listed tabs and kept the window open; `Window` keeps the
+    /// tabs in the manager so they can be persisted as the session.
     Done(CloseScope),
     /// A save failed or the Save As path is already open; the whole close flow
     /// was aborted and the window/tab stays open.
@@ -496,16 +500,16 @@ impl TabManager {
         self.close.is_some()
     }
 
-    /// Start closing one tab or the whole window. Clean tabs are skipped; the
-    /// first dirty tab produces a prompt.
+    /// Start closing one tab, a batch of tabs, or the whole window. Clean tabs
+    /// are skipped; the first dirty tab produces a prompt.
     pub fn begin_close(&mut self, scope: CloseScope) -> CloseStep {
         if self.close.is_some() {
             return CloseStep::Busy;
         }
-        if let CloseScope::Tab(id) = scope
-            && self.tab_index(id).is_none()
+        if let CloseScope::Tab(id) = &scope
+            && self.tab_index(*id).is_none()
         {
-            return CloseStep::Done(CloseScope::Tab(id));
+            return CloseStep::Done(CloseScope::Tab(*id));
         }
         self.close = Some(CloseFlow {
             scope,
@@ -513,6 +517,47 @@ impl TabManager {
             resolved: HashSet::new(),
         });
         self.advance_close()
+    }
+
+    /// Close every tab except `id`, keeping `id` open. The window stays open.
+    /// Clean tabs are skipped; dirty tabs are prompted in tab order.
+    pub fn begin_close_others(&mut self, id: TabId) -> CloseStep {
+        let ids = if self.tab_index(id).is_some() {
+            self.tabs
+                .iter()
+                .filter(|tab| tab.id != id)
+                .map(Tab::id)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.begin_close(CloseScope::Tabs(ids))
+    }
+
+    /// Close every tab to the left of `id`. The target tab and all tabs to
+    /// its right stay open, including when the target is not active.
+    pub fn begin_close_to_left(&mut self, id: TabId) -> CloseStep {
+        let ids = self
+            .tab_index(id)
+            .map(|index| self.tabs[..index].iter().map(Tab::id).collect())
+            .unwrap_or_default();
+        self.begin_close(CloseScope::Tabs(ids))
+    }
+
+    /// Close every tab to the right of `id`. The target tab and all tabs to
+    /// its left stay open, including when the target is not active.
+    pub fn begin_close_to_right(&mut self, id: TabId) -> CloseStep {
+        let ids = self
+            .tab_index(id)
+            .map(|index| self.tabs[index + 1..].iter().map(Tab::id).collect())
+            .unwrap_or_default();
+        self.begin_close(CloseScope::Tabs(ids))
+    }
+
+    /// Close all tabs while keeping the window open with one Untitled tab.
+    pub fn begin_close_all(&mut self) -> CloseStep {
+        let ids = self.tabs.iter().map(Tab::id).collect();
+        self.begin_close(CloseScope::Tabs(ids))
     }
 
     pub fn close_prompted_tab(&self) -> Option<TabId> {
@@ -607,11 +652,12 @@ impl TabManager {
     }
 
     fn advance_close(&mut self) -> CloseStep {
-        let Some(scope) = self.close.as_ref().map(|flow| flow.scope) else {
+        let Some(scope) = self.close.as_ref().map(|flow| flow.scope.clone()) else {
             return CloseStep::Cancelled;
         };
-        let ids: Vec<TabId> = match scope {
-            CloseScope::Tab(id) => vec![id],
+        let ids: Vec<TabId> = match &scope {
+            CloseScope::Tab(id) => vec![*id],
+            CloseScope::Tabs(ids) => ids.clone(),
             CloseScope::Window => self.tabs.iter().map(Tab::id).collect(),
         };
         for id in ids {
@@ -678,7 +724,31 @@ impl TabManager {
                 }
                 CloseStep::Done(CloseScope::Tab(id))
             }
+            CloseScope::Tabs(ids) => {
+                self.remove_tabs(&ids);
+                CloseStep::Done(CloseScope::Tabs(ids))
+            }
             CloseScope::Window => CloseStep::Done(CloseScope::Window),
+        }
+    }
+
+    /// Remove a batch of tabs and keep the manager invariant (at least one
+    /// tab). If the active tab was removed, prefer the tab at its old position;
+    /// otherwise preserve the active document identity.
+    fn remove_tabs(&mut self, ids: &[TabId]) {
+        if ids.is_empty() {
+            return;
+        }
+        let old_active = self.active;
+        let active_id = self.active_id();
+        self.tabs.retain(|tab| !ids.contains(&tab.id));
+        if self.tabs.is_empty() {
+            self.tabs.push(Tab::new_untitled());
+            self.active = 0;
+        } else if let Some(index) = self.tab_index(active_id) {
+            self.active = index;
+        } else {
+            self.active = old_active.min(self.tabs.len() - 1);
         }
     }
 

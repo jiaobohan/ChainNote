@@ -96,6 +96,8 @@ pub(crate) struct Shared {
     meta_key: Rc<Cell<Option<(u64, u64)>>>,
     top_scroll_generation: Rc<Cell<u64>>,
     tab_model: Rc<VecModel<TabEntry>>,
+    /// Tab targeted by the tab context menu; independent of the active tab.
+    tab_menu_target: Rc<RefCell<Option<TabId>>>,
     /// Last rendered tab title/dirty/active key. Avoids resetting the tab
     /// `VecModel` on every keystroke when nothing visible changed.
     tab_entries_key: Rc<RefCell<Vec<(String, bool, bool)>>>,
@@ -141,6 +143,7 @@ impl Shared {
             meta_key: Rc::new(Cell::new(None)),
             top_scroll_generation: Rc::new(Cell::new(0)),
             tab_model: Rc::new(VecModel::<TabEntry>::default()),
+            tab_menu_target: Rc::new(RefCell::new(None)),
             tab_entries_key: Rc::new(RefCell::new(Vec::new())),
             recent_model: Rc::new(VecModel::<SharedString>::default()),
             recovery_model: Rc::new(VecModel::<RecoveryEntry>::default()),
@@ -670,6 +673,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
             let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) else {
                 return;
             };
+            dismiss_tab_menu(&ui, &shared);
             if shared.tabs.borrow_mut().move_tab(from, to) {
                 refresh_tabs(&ui, &shared);
                 ui.invoke_focus_editor();
@@ -683,6 +687,76 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         move |index| {
             if let Some(ui) = weak.upgrade() {
                 request_close_tab_index(&ui, &shared, index);
+            }
+        }
+    });
+
+    ui.on_tab_context_menu_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |index, x, y| {
+            if let Some(ui) = weak.upgrade() {
+                show_tab_menu(&ui, &shared, index, x, y);
+            }
+        }
+    });
+
+    ui.on_tab_menu_dismissed({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                dismiss_tab_menu(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_tab_context_close({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                tab_menu_close(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_tab_context_close_others({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                tab_menu_close_others(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_tab_context_close_to_left({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                tab_menu_close_to_left(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_tab_context_close_to_right({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                tab_menu_close_to_right(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_tab_context_close_all({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                tab_menu_close_all(&ui, &shared);
             }
         }
     });
@@ -1480,6 +1554,7 @@ fn request_window_close(ui: &AppWindow, shared: &Shared) -> bool {
     if shared.tabs.borrow().is_closing() {
         return false;
     }
+    dismiss_tab_menu(ui, shared);
     capture_view(ui, shared);
     let step = shared.tabs.borrow_mut().begin_close(CloseScope::Window);
     handle_close_step(ui, shared, step)
@@ -1497,6 +1572,7 @@ fn request_close_tab_id(ui: &AppWindow, shared: &Shared, id: TabId) {
     if shared.tabs.borrow().is_closing() {
         return;
     }
+    dismiss_tab_menu(ui, shared);
     capture_view(ui, shared);
     let step = shared.tabs.borrow_mut().begin_close(CloseScope::Tab(id));
     handle_close_step(ui, shared, step);
@@ -1504,6 +1580,7 @@ fn request_close_tab_id(ui: &AppWindow, shared: &Shared, id: TabId) {
 
 /// Apply a close-flow step. Returns `true` only when the window should hide.
 fn handle_close_step(ui: &AppWindow, shared: &Shared, step: CloseStep) -> bool {
+    dismiss_tab_menu(ui, shared);
     cleanup_clean_tab_snapshots(shared);
     match step {
         CloseStep::Prompt(_) => {
@@ -1524,6 +1601,15 @@ fn handle_close_step(ui: &AppWindow, shared: &Shared, step: CloseStep) -> bool {
             match scope {
                 CloseScope::Tab(id) => {
                     let _ = recovery::delete_for_tab(id.value());
+                    load_active_tab_keep_layout(ui, shared);
+                    refresh_ui_status(ui, shared);
+                    ui.invoke_focus_editor();
+                    false
+                }
+                CloseScope::Tabs(ids) => {
+                    for id in ids {
+                        let _ = recovery::delete_for_tab(id.value());
+                    }
                     load_active_tab_keep_layout(ui, shared);
                     refresh_ui_status(ui, shared);
                     ui.invoke_focus_editor();
@@ -1891,6 +1977,7 @@ fn new_tab(ui: &AppWindow, shared: &Shared) {
     if shared.tabs.borrow().is_closing() {
         return;
     }
+    dismiss_tab_menu(ui, shared);
     capture_view(ui, shared);
     shared.tabs.borrow_mut().new_tab();
     reset_search_ui(ui, shared);
@@ -1903,6 +1990,7 @@ fn select_tab(ui: &AppWindow, shared: &Shared, index: i32) {
     if shared.tabs.borrow().is_closing() {
         return;
     }
+    dismiss_tab_menu(ui, shared);
     let Ok(index) = usize::try_from(index) else {
         return;
     };
@@ -1922,6 +2010,7 @@ fn switch_tab(ui: &AppWindow, shared: &Shared, backwards: bool) {
     if shared.tabs.borrow().is_closing() {
         return;
     }
+    dismiss_tab_menu(ui, shared);
     capture_view(ui, shared);
     let changed = if backwards {
         shared.tabs.borrow_mut().previous_tab()
@@ -3883,6 +3972,111 @@ fn request_close_tab_index(ui: &AppWindow, shared: &Shared, index: i32) {
     if let Some(id) = id {
         request_close_tab_id(ui, shared, id);
     }
+}
+
+/// Open the tab context menu without switching the active document.
+fn show_tab_menu(ui: &AppWindow, shared: &Shared, index: i32, x: f32, y: f32) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Ok(index) = usize::try_from(index) else {
+        return;
+    };
+    let id = {
+        let tabs = shared.tabs.borrow();
+        let Some(tab) = tabs.tabs().get(index) else {
+            return;
+        };
+        tab.id()
+    };
+    *shared.tab_menu_target.borrow_mut() = Some(id);
+    ui.set_tab_menu_x(x.max(0.0));
+    ui.set_tab_menu_y(y.max(0.0));
+    ui.set_tab_menu_visible(true);
+    // Only one context surface may be open at a time. The tab menu owns the
+    // target tab, so opening it must not leave a stale editor/folder target.
+    ui.set_more_visible(false);
+    wysiwyg::dismiss_context_menu(ui, shared);
+    dismiss_folder_menu(ui, shared);
+    ui.invoke_focus_tab_menu();
+}
+
+fn dismiss_tab_menu(ui: &AppWindow, shared: &Shared) {
+    let had_menu = ui.get_tab_menu_visible() || shared.tab_menu_target.borrow().is_some();
+    *shared.tab_menu_target.borrow_mut() = None;
+    ui.set_tab_menu_visible(false);
+    if had_menu {
+        ui.invoke_focus_editor();
+    }
+}
+
+fn take_tab_menu_target(ui: &AppWindow, shared: &Shared) -> Option<TabId> {
+    let target = shared.tab_menu_target.borrow_mut().take();
+    ui.set_tab_menu_visible(false);
+    target
+}
+
+fn tab_menu_close(ui: &AppWindow, shared: &Shared) {
+    let Some(id) = take_tab_menu_target(ui, shared) else {
+        ui.invoke_focus_editor();
+        return;
+    };
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    request_close_tab_id(ui, shared, id);
+}
+
+fn tab_menu_close_others(ui: &AppWindow, shared: &Shared) {
+    let Some(id) = take_tab_menu_target(ui, shared) else {
+        ui.invoke_focus_editor();
+        return;
+    };
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    capture_view(ui, shared);
+    let step = shared.tabs.borrow_mut().begin_close_others(id);
+    handle_close_step(ui, shared, step);
+}
+
+fn tab_menu_close_to_left(ui: &AppWindow, shared: &Shared) {
+    let Some(id) = take_tab_menu_target(ui, shared) else {
+        ui.invoke_focus_editor();
+        return;
+    };
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    capture_view(ui, shared);
+    let step = shared.tabs.borrow_mut().begin_close_to_left(id);
+    handle_close_step(ui, shared, step);
+}
+
+fn tab_menu_close_to_right(ui: &AppWindow, shared: &Shared) {
+    let Some(id) = take_tab_menu_target(ui, shared) else {
+        ui.invoke_focus_editor();
+        return;
+    };
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    capture_view(ui, shared);
+    let step = shared.tabs.borrow_mut().begin_close_to_right(id);
+    handle_close_step(ui, shared, step);
+}
+
+fn tab_menu_close_all(ui: &AppWindow, shared: &Shared) {
+    if take_tab_menu_target(ui, shared).is_none() {
+        ui.invoke_focus_editor();
+        return;
+    }
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    capture_view(ui, shared);
+    let step = shared.tabs.borrow_mut().begin_close_all();
+    handle_close_step(ui, shared, step);
 }
 
 fn show_recovery_if_needed(ui: &AppWindow, shared: &Shared) {

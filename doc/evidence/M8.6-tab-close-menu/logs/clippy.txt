@@ -1,0 +1,2 @@
+   Compiling chainnote v0.1.0 (D:\Code\语链\ChainNote)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 23.49s

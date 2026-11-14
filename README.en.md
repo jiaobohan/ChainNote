@@ -62,6 +62,13 @@ Current implementation status:
   and cursors; tab drag reordering was added for the cursor matrix; 800×600,
   150%/200% screenshots, cursor probes and 1 MB performance records are in
   `doc/evidence/M8.5/`.
+- **M8.6** tab close context menus are implemented and await Windows GUI
+  acceptance: right-clicking a tab or its close button offers Close, Close Others,
+  Close to the Left, Close to the Right, and Close All. All five commands stay
+  visible even when a direction or the single tab makes them no-ops. Right-click keeps the active document
+  unchanged. Batch closes reuse the Save/Discard/Cancel flow and remove tabs only
+  after every decision; Close All keeps the window open with one blank Untitled
+  tab. See `doc/evidence/M8.6-tab-close-menu/`.
 - **M9** settings/theme/performance/reliability/docs are complete (non-release scope):
   versioned `config.json`, light/dark/system themes, configurable font/size/wrap,
   session/recovery toggles, lazy Wysiwyg row model, 10 MB memory optimization,
