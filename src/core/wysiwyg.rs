@@ -3952,6 +3952,143 @@ fn toggle_inline_multiline(
     })
 }
 
+fn emphasis_marker_bytes_before(source: &str, offset: usize) -> usize {
+    let bytes = source.as_bytes();
+    let mut start = offset.min(bytes.len());
+    while start > 0 && matches!(bytes[start - 1], b'*' | b'_' | b'~') {
+        start -= 1;
+    }
+    offset - start
+}
+
+fn emphasis_marker_bytes_after(source: &str, offset: usize) -> usize {
+    let bytes = source.as_bytes();
+    let mut end = offset.min(bytes.len());
+    while end < bytes.len() && matches!(bytes[end], b'*' | b'_' | b'~') {
+        end += 1;
+    }
+    end - offset
+}
+
+/// Source range of one emphasis run including its marker groups, or `None`
+/// when the run is not emphasis-bearing.
+fn emphasis_full_range(source: &str, run: &StyledRun) -> Option<(usize, usize)> {
+    if run.code || !(run.bold || run.italic || run.strikethrough) {
+        return None;
+    }
+    let before = emphasis_marker_bytes_before(source, run.range.start);
+    let after = emphasis_marker_bytes_after(source, run.range.end);
+    Some((run.range.start - before, run.range.end + after))
+}
+
+/// Expand a selection boundary that cuts an emphasis marker group, or that
+/// keeps only one side of an existing marker pair inside the selection.
+///
+/// A selection strictly inside a styled run keeps its exact range so nested
+/// formatting still works (for example striking only one word of a bold
+/// sentence). Selecting text plus a closing `**` but not its opener expands to
+/// the complete run so the new marker pair cannot split the existing one.
+fn expand_emphasis_selection(
+    source: &str,
+    start: usize,
+    end: usize,
+    runs: &[StyledRun],
+) -> (usize, usize) {
+    let mut start = start;
+    let mut end = end;
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for run in runs {
+            let Some((full_start, full_end)) = emphasis_full_range(source, run) else {
+                continue;
+            };
+            if full_start >= end || full_end <= start {
+                continue;
+            }
+            let start_in_marker = start > full_start && start < run.range.start;
+            let end_in_marker = end > run.range.end && end < full_end;
+            let before_selected = start <= full_start && end >= run.range.start;
+            let after_selected = start <= run.range.end && end >= full_end;
+            if !start_in_marker && !end_in_marker && before_selected == after_selected {
+                continue;
+            }
+            if full_start < start {
+                start = full_start;
+                changed = true;
+            }
+            if full_end > end {
+                end = full_end;
+                changed = true;
+            }
+        }
+    }
+    (start, end)
+}
+
+/// Remove existing markers of `style` from a range before wrapping it again.
+///
+/// `~~a~~ ~~b~~` formatted with strikethrough becomes `~~a b~~` instead of
+/// `~~~~a~~ ~~b~~~~`; formatting a mixed selection similarly keeps one outer
+/// marker pair while preserving other inline styles.
+fn strip_style_markers(
+    source: &str,
+    start: usize,
+    end: usize,
+    runs: &[StyledRun],
+    style: InlineStyle,
+) -> String {
+    if style == InlineStyle::Code {
+        return source.get(start..end).unwrap_or_default().to_owned();
+    }
+    let remove = style.marker().len();
+    let marker = style.marker_char();
+    let mut ranges = Vec::new();
+    for run in runs {
+        if run.code || !style.matches(run) || run.range.end <= start || run.range.start >= end {
+            continue;
+        }
+        let before = run.range.start.saturating_sub(remove);
+        if before >= start
+            && source
+                .get(before..run.range.start)
+                .is_some_and(|text| text.chars().all(|character| character == marker))
+        {
+            ranges.push(before..run.range.start);
+        }
+        let after = (run.range.end + remove).min(end);
+        if after <= end
+            && source
+                .get(run.range.end..after)
+                .is_some_and(|text| text.chars().all(|character| character == marker))
+        {
+            ranges.push(run.range.end..after);
+        }
+    }
+    ranges.sort_by_key(|range| range.start);
+    let mut merged: Vec<Range<usize>> = Vec::new();
+    for range in ranges {
+        if let Some(last) = merged.last_mut()
+            && range.start <= last.end
+        {
+            last.end = last.end.max(range.end);
+            continue;
+        }
+        merged.push(range);
+    }
+    let mut output = String::new();
+    let mut cursor = start;
+    for range in merged {
+        if range.start < cursor || range.end > end {
+            continue;
+        }
+        output.push_str(source.get(cursor..range.start).unwrap_or_default());
+        cursor = range.end;
+    }
+    output.push_str(source.get(cursor..end).unwrap_or_default());
+    output
+}
+
 fn toggle_inline_range(
     source: &str,
     start: usize,
@@ -3959,6 +4096,11 @@ fn toggle_inline_range(
     runs: &[StyledRun],
     style: InlineStyle,
 ) -> Option<FormatEdit> {
+    let (start, end) = if start != end && style != InlineStyle::Code {
+        expand_emphasis_selection(source, start, end, runs)
+    } else {
+        (start, end)
+    };
     let active = if start == end {
         runs.iter()
             .find(|run| run.range.start <= start && start <= run.range.end && style.matches(run))
@@ -4032,15 +4174,15 @@ fn toggle_inline_range(
         });
     }
 
-    let selected = source.get(start..end)?;
+    let selected = strip_style_markers(source, start, end, runs, style);
     let leading = selected.len() - selected.trim_start().len();
     let trailing = selected.len() - selected.trim_end().len();
-    let inner_start = start + leading;
-    let inner_end = end.saturating_sub(trailing);
+    let inner_start = leading;
+    let inner_end = selected.len().saturating_sub(trailing);
     if inner_start >= inner_end {
         return None;
     }
-    let inner = source.get(inner_start..inner_end)?;
+    let inner = selected.get(inner_start..inner_end)?;
     let (wrapped, content_offset) = if style == InlineStyle::Code {
         wrap_code_span(inner)
     } else {
@@ -4049,14 +4191,14 @@ fn toggle_inline_range(
     };
     let replacement = format!(
         "{}{wrapped}{}",
-        source.get(start..inner_start)?,
-        source.get(inner_end..end)?
+        selected.get(..inner_start)?,
+        selected.get(inner_end..)?
     );
     Some(FormatEdit {
         range: start..end,
         replacement,
-        cursor_after: inner_start + content_offset + inner.len(),
-        anchor_after: inner_start + content_offset,
+        cursor_after: start + inner_start + content_offset + inner.len(),
+        anchor_after: start + inner_start + content_offset,
     })
 }
 
@@ -8211,6 +8353,60 @@ mod tests {
             ),
             "**text**"
         );
+    }
+
+    #[test]
+    fn emphasis_style_wraps_a_selection_that_includes_markers() {
+        fn apply(source: &str, edit: FormatEdit) -> String {
+            let mut text = source.to_owned();
+            text.replace_range(edit.range, &edit.replacement);
+            text
+        }
+
+        let source = "**bold** and *italic*";
+        let selection = source.find("bold").unwrap()..source.len();
+        let edit = toggle_inline_style(source, selection, InlineStyle::Strikethrough).unwrap();
+        assert_eq!(apply(source, edit), "~~**bold** and *italic*~~");
+
+        // Selecting text plus only the closing marker expands to the complete
+        // strike run before italic wraps it.
+        let source = "~~strike~~ text";
+        let selection = 0..source.find(" text").unwrap();
+        let edit = toggle_inline_style(source, selection, InlineStyle::Italic).unwrap();
+        assert_eq!(apply(source, edit), "*~~strike~~* text");
+    }
+
+    #[test]
+    fn emphasis_style_normalizes_existing_markers_when_wrapping() {
+        fn apply(source: &str, edit: FormatEdit) -> String {
+            let mut text = source.to_owned();
+            text.replace_range(edit.range, &edit.replacement);
+            text
+        }
+
+        let source = "~~a~~ ~~b~~";
+        let edit =
+            toggle_inline_style(source, 0..source.len(), InlineStyle::Strikethrough).unwrap();
+        assert_eq!(apply(source, edit), "~~a b~~");
+
+        let source = "**a** and **b**";
+        let edit = toggle_inline_style(source, 0..source.len(), InlineStyle::Bold).unwrap();
+        assert_eq!(apply(source, edit), "**a and b**");
+    }
+
+    #[test]
+    fn emphasis_style_keeps_nested_formatting_inside_a_long_run() {
+        fn apply(source: &str, edit: FormatEdit) -> String {
+            let mut text = source.to_owned();
+            text.replace_range(edit.range, &edit.replacement);
+            text
+        }
+
+        let source = "**hello world**";
+        let start = source.find("world").unwrap();
+        let edit =
+            toggle_inline_style(source, start..start + "world".len(), InlineStyle::Italic).unwrap();
+        assert_eq!(apply(source, edit), "**hello *world***");
     }
 
     #[test]

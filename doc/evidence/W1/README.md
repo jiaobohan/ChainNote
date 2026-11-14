@@ -774,3 +774,32 @@ Windows GUI 冒烟（release，1200×800，显式打开 fixture）：
 确认仍待完成。
 
 本节不改变 W1 已完成状态。
+
+## 26. 2026-11-14 行内格式包含 Markdown 标记
+
+问题：选区包含 Markdown 标记、或边界落在标记组内部时，删除线/斜体/加粗可能
+只在可见文字两侧插入标记，留下另一侧的旧标记，产生
+`**~~bold** and *italic*~~`、`~~~~a~~ ~~b~~~~` 等断裂或重复输出。
+
+变更：
+
+- 非空选区先按 `StyledRun` 的强调范围扩展：边界切到标记组、或只把一对标记的
+  一侧纳入选区时，扩展到完整 run/标记对；严格位于长样式 run 内部的选区保持
+  精确范围，仍允许嵌套。
+- 在最外层添加目标标记前，移除选区内已有的同风格标记，保证只有一个外层标记
+  对，并保留其他行内样式；例如 `~~a~~ ~~b~~` 应用删除线得到 `~~a b~~`。
+- 代码样式保持原路径；链接编辑、块级格式和表格不受影响。
+
+自动化覆盖：
+
+- `core::wysiwyg::tests::emphasis_style_wraps_a_selection_that_includes_markers`
+  覆盖包含完整标记、以及只包含闭合标记时的扩展；
+- `core::wysiwyg::tests::emphasis_style_normalizes_existing_markers_when_wrapping`
+  覆盖多段同风格标记归一化；
+- `core::wysiwyg::tests::emphasis_style_keeps_nested_formatting_inside_a_long_run`
+  确认长粗体 run 内部选词仍生成嵌套斜体。
+
+质量门禁：`fmt`、`clippy -D warnings`、`test --all-targets`、`build --release`
+通过，见 [`inline-format-markers-quality-gate.txt`](inline-format-markers-quality-gate.txt)。
+
+本节不改变 W1 已完成状态。

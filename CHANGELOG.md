@@ -238,6 +238,16 @@ acceptance are deferred (2026-11-06 scope change).
 
 ### Fixed
 
+- Wysiwyg inline formatting now treats a selection as one complete unit when it
+  includes Markdown markers. Boundaries that cut an emphasis marker group (or
+  leave only one side of an existing pair inside the selection) expand to the
+  complete run before the new markers are added; this prevents malformed output
+  such as `**~~bold** and *italic*~~`. When the selected text already contains
+  markers for the target style, those inner markers are normalized first so
+  strikethrough/italic/bold produce one outer pair (`~~a~~ ~~b~~` → `~~a b~~`)
+  while preserving other styles. A selection strictly inside a longer styled
+  run keeps its precise range and still nests (`**hello *world***`).
+
 - Task-list checkboxes now stay inside the rich-text surface. Source rows are
   literal Markdown again (a `- [ ]` line no longer paints or hit-tests a
   checkbox there), and only parsed list rows can expose the checkbox, so
