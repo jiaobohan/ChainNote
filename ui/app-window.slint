@@ -3219,16 +3219,6 @@ export component AppWindow inherits Window {
                             root.block-format-requested("quote");
                         }
                     }
-                    MenuItem {
-                        icon: Icons.fence;
-                        text: "代码块";
-                        shortcut: "Ctrl+Shift+`";
-                        clicked => {
-                            root.context-menu-visible = false;
-                            root.context-format-menu-visible = false;
-                            root.block-format-requested("fence");
-                        }
-                    }
                 }
             }
         }
@@ -3280,6 +3270,16 @@ export component AppWindow inherits Window {
                         root.context-menu-visible = false;
                         root.context-insert-menu-visible = false;
                         root.context-insert-table-requested();
+                    }
+                }
+                MenuItem {
+                    icon: Icons.fence;
+                    text: "代码块";
+                    shortcut: "Ctrl+Shift+`";
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-insert-menu-visible = false;
+                        root.block-format-requested("fence");
                     }
                 }
             }

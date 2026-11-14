@@ -590,13 +590,14 @@ fn context_menu_exposes_editing_and_context_actions() {
         "有序列表",
         "任务列表",
         "引用",
-        "代码块",
     ] {
         assert!(
             ui.contains(&format!("text: \"{label}\"")),
             "missing format item {label}"
         );
     }
+    assert!(ui.contains("text: \"代码块\""));
+    assert!(ui.contains("block-format-requested(\"fence\")"));
     assert!(ui.contains("context-menu-in-table"));
     assert!(ui.contains("context-menu-on-link"));
     assert!(ui.contains("context-menu-on-task"));
