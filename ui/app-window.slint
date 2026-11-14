@@ -6,10 +6,11 @@
 // controller and file dialogs.
 
 import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
-import { AppButton, AppHScrollBar, AppIcon, AppScrollBar, HoverAction, IconButton, Icons, MenuItem, TooltipAnchor, TooltipOverlay, TooltipPlacement } from "controls.slint";
+import { AppButton, AppHScrollBar, AppIcon, AppScrollBar, HoverAction, IconButton, Icons, MenuHost, MenuItem, TooltipAnchor, TooltipOverlay, TooltipPlacement } from "controls.slint";
 import { Theme } from "theme.slint";
 
 export { Theme } from "theme.slint";
+export { MenuHost } from "controls.slint";
 
 // Measured advances of the configured editor font at the current size.
 // Every field is an absolute logical-pixel advance for a representative run;
@@ -2821,6 +2822,14 @@ export component AppWindow inherits Window {
             width: parent.width;
             height: parent.height;
             mouse-cursor: MouseCursor.default;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                    MenuHost.retarget(
+                        self.absolute-position.x + self.mouse-x,
+                        self.absolute-position.y + self.mouse-y
+                    );
+                }
+            }
             clicked => { root.more-visible = false; }
         }
 
@@ -2992,6 +3001,14 @@ export component AppWindow inherits Window {
             width: parent.width;
             height: parent.height;
             mouse-cursor: MouseCursor.default;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                    MenuHost.retarget(
+                        self.absolute-position.x + self.mouse-x,
+                        self.absolute-position.y + self.mouse-y
+                    );
+                }
+            }
             clicked => {
                 root.context-menu-visible = false;
                 root.focus-hidden();
@@ -3253,6 +3270,14 @@ export component AppWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
                 mouse-cursor: MouseCursor.default;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                        MenuHost.retarget(
+                            self.absolute-position.x + self.mouse-x,
+                            self.absolute-position.y + self.mouse-y
+                        );
+                    }
+                }
                 clicked => {}
             }
 
@@ -3394,6 +3419,14 @@ export component AppWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
                 mouse-cursor: MouseCursor.default;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                        MenuHost.retarget(
+                            self.absolute-position.x + self.mouse-x,
+                            self.absolute-position.y + self.mouse-y
+                        );
+                    }
+                }
                 clicked => {}
             }
 
@@ -3450,6 +3483,14 @@ export component AppWindow inherits Window {
             width: parent.width;
             height: parent.height;
             mouse-cursor: MouseCursor.default;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                    MenuHost.retarget(
+                        self.absolute-position.x + self.mouse-x,
+                        self.absolute-position.y + self.mouse-y
+                    );
+                }
+            }
             clicked => {
                 root.folder-menu-visible = false;
                 root.folder-menu-dismissed();
@@ -3720,6 +3761,14 @@ export component AppWindow inherits Window {
             width: parent.width;
             height: parent.height;
             mouse-cursor: MouseCursor.default;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                    MenuHost.retarget(
+                        self.absolute-position.x + self.mouse-x,
+                        self.absolute-position.y + self.mouse-y
+                    );
+                }
+            }
             clicked => {
                 root.tab-menu-visible = false;
                 root.tab-menu-dismissed();

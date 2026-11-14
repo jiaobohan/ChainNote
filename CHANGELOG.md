@@ -6,6 +6,17 @@ P7 local-image-display, M8.6 tab-close menu, M10 folder-sidebar and M10.5
 folder-context-menu scope. Packaging and three-platform release acceptance are
 deferred (2026-11-06 scope change).
 
+## [Unreleased] — Context menu retarget
+
+### Fixed
+
+- Right-clicking another editor row, tree row, tab or menu item while a context
+  menu is open now closes the old menu and opens the menu for the new target.
+  Previously the window-sized dismissal backdrop swallowed the press. The
+  bridge hides every menu and replays the right-button sequence after that
+  visibility change, so the target still uses the normal hit-testing path and
+  a closing backdrop cannot keep the mouse grab.
+
 ## [Unreleased] — Tab close context menu (2026-11-15)
 
 ### Added

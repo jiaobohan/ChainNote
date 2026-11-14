@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{
     CloseRequestResponse, ComponentHandle, LogicalPosition, LogicalSize, Model, ModelRc,
     SharedString, Timer, VecModel,
@@ -28,7 +29,8 @@ use chainnote::core::analysis::{self, OutlineItem};
 use chainnote::core::wysiwyg::{BlockStyle, FontMetrics, InlineStyle};
 
 use crate::{
-    AppWindow, EditorFontMetrics, FolderEntry, OutlineEntry, RecoveryEntry, TabEntry, Theme,
+    AppWindow, EditorFontMetrics, FolderEntry, MenuHost, OutlineEntry, RecoveryEntry, TabEntry,
+    Theme,
 };
 
 mod wysiwyg;
@@ -1275,6 +1277,20 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         move |row, x, window_x, window_y| {
             if let Some(ui) = weak.upgrade() {
                 wysiwyg::handle_row_context_menu(&ui, &shared, row, x, window_x, window_y);
+            }
+        }
+    });
+
+    // A menu backdrop covers the window so an outside left click can dismiss
+    // it. Right clicks on that backdrop (or on a menu row) are routed here so
+    // the menu can close and the press can be replayed against the content
+    // underneath instead of being swallowed.
+    ui.global::<MenuHost>().on_retarget({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |x, y| {
+            if let Some(ui) = weak.upgrade() {
+                retarget_open_menu(&ui, &shared, x, y);
             }
         }
     });
@@ -4008,6 +4024,52 @@ fn dismiss_tab_menu(ui: &AppWindow, shared: &Shared) {
     if had_menu {
         ui.invoke_focus_editor();
     }
+}
+
+/// Close every context surface and replay the right-button press at the same
+/// window position on the next event-loop turn.
+///
+/// The replay is deferred so Slint has applied the visibility changes before
+/// hit-testing; delivering it synchronously would keep the event inside the
+/// closing backdrop's mouse handling. The closing backdrop still owns the
+/// right-button grab from the original press (the folder/tab overlays use
+/// `visible`, so their items stay alive), and Slint would route the replayed
+/// press back to that backdrop without hit-testing. Releasing the button first
+/// drops the grab. The press then hits the content underneath, and the final
+/// release clears the new target's grab even if the physical release already
+/// happened before this deferred replay. The content underneath decides which
+/// menu (row, tree or tab) to open, keeping the same single hit-testing path as
+/// a normal right click.
+fn retarget_open_menu(ui: &AppWindow, shared: &Shared, x: f32, y: f32) {
+    ui.set_more_visible(false);
+    wysiwyg::dismiss_context_menu(ui, shared);
+    dismiss_folder_menu(ui, shared);
+    dismiss_tab_menu(ui, shared);
+    let weak = ui.as_weak();
+    Timer::single_shot(Duration::from_millis(0), move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let position = LogicalPosition::new(x, y);
+        let _ = ui
+            .window()
+            .dispatch_event_with_result(WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Right,
+            });
+        let _ = ui
+            .window()
+            .dispatch_event_with_result(WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Right,
+            });
+        let _ = ui
+            .window()
+            .dispatch_event_with_result(WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Right,
+            });
+    });
 }
 
 fn take_tab_menu_target(ui: &AppWindow, shared: &Shared) -> Option<TabId> {

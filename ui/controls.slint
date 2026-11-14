@@ -489,6 +489,14 @@ export component HoverAction {
     }
 }
 
+// Right-click routing for open menus. A menu overlay covers the whole window
+// so it can dismiss on an outside left click; the app shell closes every menu
+// and re-dispatches the press so a right click on another surface retargets the
+// context menu instead of being swallowed by that overlay.
+export global MenuHost {
+    callback retarget(length, length);
+}
+
 // A single line in an overflow/context menu. Keeping this as a shared control
 // avoids the duplicated hover and shortcut styling in the shell.
 export component MenuItem {
@@ -547,6 +555,14 @@ export component MenuItem {
     i-touch := TouchArea {
         enabled: root.enabled;
         mouse-cursor: MouseCursor.default;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                MenuHost.retarget(
+                    self.absolute-position.x + self.mouse-x,
+                    self.absolute-position.y + self.mouse-y
+                );
+            }
+        }
         clicked => { root.clicked(); }
     }
 }
