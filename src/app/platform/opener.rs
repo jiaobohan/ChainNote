@@ -1,7 +1,11 @@
-//! Cross-platform external link opener.
+//! Cross-platform external link and local-path opener.
 //!
 //! The controller decides whether a link may be opened; this module rechecks
-//! the same whitelist before handing the URL to the operating system.
+//! the same whitelist before handing the URL to the operating system. Local
+//! paths are only opened after an explicit user action in the file tree and are
+//! never routed through a shell.
+
+use std::path::Path;
 
 use crate::core::markdown::is_allowed_link;
 
@@ -12,6 +16,8 @@ pub enum OpenError {
     Blocked,
     #[error("无法打开链接：{0}")]
     Failed(String),
+    #[error("无法打开文件：{0}")]
+    FileFailed(String),
 }
 
 /// Open an `http`/`https`/`mailto` link with the system default application.
@@ -20,6 +26,11 @@ pub fn open_external(url: &str) -> Result<(), OpenError> {
         return Err(OpenError::Blocked);
     }
     open::that_detached(url).map_err(|error| OpenError::Failed(error.to_string()))
+}
+
+/// Open a local file or folder with the system default application.
+pub fn open_local_path(path: &Path) -> Result<(), OpenError> {
+    open::that_detached(path).map_err(|error| OpenError::FileFailed(error.to_string()))
 }
 
 /// Testable variant with an injected opener.

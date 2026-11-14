@@ -1,0 +1,387 @@
+//! Safe create/rename/trash operations for the workspace folder tree.
+//!
+//! All names are validated here before touching the filesystem. The tree keeps
+//! its existing lazy-scanning responsibility; this module only performs one
+//! operation and returns the new path. Callers refresh the affected tree and
+//! update open-tab paths through `TabManager`.
+
+use std::fs::{self, OpenOptions};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use thiserror::Error;
+
+use crate::app::platform::{paths, trash};
+
+/// Longest accepted single path component (characters).
+const MAX_NAME_CHARS: usize = 255;
+/// Default extension for new notes that do not already have one.
+const DEFAULT_NOTE_EXTENSION: &str = "md";
+
+/// File-operation failures. Every message is user-facing and path-safe.
+#[derive(Debug, Error)]
+pub enum FileOpError {
+    #[error("名称不能为空")]
+    EmptyName,
+    #[error("名称不能是 “.” 或 “..”")]
+    RelativeName,
+    #[error("名称不能以 “.” 开头（隐藏项不会显示在文件结构中）")]
+    HiddenName,
+    #[error("名称“{0}”包含非法字符")]
+    InvalidCharacter(String),
+    #[error("名称“{0}”不能以点结尾")]
+    TrailingDot(String),
+    #[error("名称“{0}”是系统保留名称")]
+    ReservedName(String),
+    #[error("名称过长（最多 {MAX_NAME_CHARS} 个字符）")]
+    NameTooLong,
+    #[error("名称未改变")]
+    Unchanged,
+    #[error("目标已存在：{0}")]
+    AlreadyExists(PathBuf),
+    #[error("父目录不存在或不是文件夹：{0}")]
+    NotDirectory(PathBuf),
+    #[error("无法读取目录 {path}：{source}")]
+    ReadDirectory {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("无法创建 {path}：{source}")]
+    Create {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("无法重命名 {path}：{source}")]
+    Rename {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("无法删除 {path}：{source}")]
+    Remove {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error(transparent)]
+    Trash(#[from] trash::TrashError),
+}
+
+/// Create an empty file in `parent`.
+///
+/// A name without an extension gets `.md`; an explicit extension is preserved.
+pub fn create_file(parent: &Path, input: &str) -> Result<PathBuf, FileOpError> {
+    ensure_directory(parent)?;
+    let mut name = normalize_name(input)?;
+    if Path::new(&name).extension().is_none() {
+        name.push('.');
+        name.push_str(DEFAULT_NOTE_EXTENSION);
+    }
+    validate_length(&name)?;
+    let path = parent.join(&name);
+    ensure_available(parent, &path, None)?;
+    match OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(_) => Ok(path),
+        Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {
+            Err(FileOpError::AlreadyExists(path))
+        }
+        Err(source) => Err(FileOpError::Create { path, source }),
+    }
+}
+
+/// Create a directory in `parent`.
+pub fn create_folder(parent: &Path, input: &str) -> Result<PathBuf, FileOpError> {
+    ensure_directory(parent)?;
+    let name = normalize_name(input)?;
+    let path = parent.join(&name);
+    ensure_available(parent, &path, None)?;
+    match fs::create_dir(&path) {
+        Ok(()) => Ok(path),
+        Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {
+            Err(FileOpError::AlreadyExists(path))
+        }
+        Err(source) => Err(FileOpError::Create { path, source }),
+    }
+}
+
+/// Rename one file or directory in place (same parent, new name).
+pub fn rename(path: &Path, input: &str) -> Result<PathBuf, FileOpError> {
+    let name = normalize_name(input)?;
+    let Some(parent) = path.parent() else {
+        return Err(FileOpError::NotDirectory(path.to_path_buf()));
+    };
+    ensure_directory(parent)?;
+    if path
+        .file_name()
+        .is_some_and(|current| current == std::ffi::OsStr::new(&name))
+    {
+        return Err(FileOpError::Unchanged);
+    }
+    let new_path = parent.join(&name);
+    ensure_available(parent, &new_path, Some(path))?;
+    match fs::rename(path, &new_path) {
+        Ok(()) => Ok(new_path),
+        Err(source) => Err(FileOpError::Rename {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+/// Move a file or directory to the platform trash.
+///
+/// The workspace root is rejected by the bridge; this function refuses a path
+/// without a parent as a final guard.
+pub fn move_to_trash(path: &Path) -> Result<(), FileOpError> {
+    if path.parent().is_none() {
+        return Err(FileOpError::Trash(trash::TrashError::Refused));
+    }
+    if !path.exists() {
+        return Err(FileOpError::Trash(trash::TrashError::Missing(
+            path.to_path_buf(),
+        )));
+    }
+    trash::trash(path).map_err(FileOpError::Trash)
+}
+
+fn ensure_directory(path: &Path) -> Result<(), FileOpError> {
+    if path.is_dir() {
+        Ok(())
+    } else {
+        Err(FileOpError::NotDirectory(path.to_path_buf()))
+    }
+}
+
+/// Trim the input and enforce the cross-platform file-name rules.
+fn normalize_name(input: &str) -> Result<String, FileOpError> {
+    let name = input.trim();
+    if name.is_empty() {
+        return Err(FileOpError::EmptyName);
+    }
+    if name == "." || name == ".." {
+        return Err(FileOpError::RelativeName);
+    }
+    if name.starts_with('.') {
+        return Err(FileOpError::HiddenName);
+    }
+    if name.ends_with('.') {
+        return Err(FileOpError::TrailingDot(name.to_owned()));
+    }
+    if name.chars().any(|character| {
+        character.is_control()
+            || matches!(
+                character,
+                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+            )
+    }) {
+        return Err(FileOpError::InvalidCharacter(name.to_owned()));
+    }
+    if is_reserved_name(name) {
+        return Err(FileOpError::ReservedName(name.to_owned()));
+    }
+    validate_length(name)?;
+    Ok(name.to_owned())
+}
+
+fn validate_length(name: &str) -> Result<(), FileOpError> {
+    if name.chars().count() > MAX_NAME_CHARS {
+        Err(FileOpError::NameTooLong)
+    } else {
+        Ok(())
+    }
+}
+
+fn is_reserved_name(name: &str) -> bool {
+    // Windows reserves the base name even when an extension follows.
+    let base = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim()
+        .to_ascii_uppercase();
+    if matches!(
+        base.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "CLOCK$"
+            | "CONIN$"
+            | "CONOUT$"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    ) {
+        return true;
+    }
+    false
+}
+
+/// Reject an existing target, including case-insensitive collisions on
+/// Windows/macOS. A case-only rename of the same file is allowed.
+fn ensure_available(
+    parent: &Path,
+    candidate: &Path,
+    old_path: Option<&Path>,
+) -> Result<(), FileOpError> {
+    if candidate.exists() {
+        if let Some(old_path) = old_path
+            && candidate != old_path
+            && paths::path_key(candidate) == paths::path_key(old_path)
+        {
+            return Ok(());
+        }
+        return Err(FileOpError::AlreadyExists(candidate.to_path_buf()));
+    }
+
+    let candidate_key = paths::path_key(candidate);
+    let reader = fs::read_dir(parent).map_err(|source| FileOpError::ReadDirectory {
+        path: parent.to_path_buf(),
+        source,
+    })?;
+    for entry in reader {
+        let entry = entry.map_err(|source| FileOpError::ReadDirectory {
+            path: parent.to_path_buf(),
+            source,
+        })?;
+        if old_path.is_some_and(|old_path| entry.path() == old_path) {
+            continue;
+        }
+        if paths::path_key(&entry.path()) == candidate_key {
+            return Err(FileOpError::AlreadyExists(entry.path()));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn creates_a_markdown_file_when_no_extension_is_given() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = create_file(directory.path(), "note").unwrap();
+        assert_eq!(path, directory.path().join("note.md"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "");
+    }
+
+    #[test]
+    fn keeps_an_explicit_extension() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = create_file(directory.path(), "note.txt").unwrap();
+        assert_eq!(path, directory.path().join("note.txt"));
+    }
+
+    #[test]
+    fn creates_folders_and_rejects_collisions() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = create_folder(directory.path(), "drafts").unwrap();
+        assert!(path.is_dir());
+        assert!(matches!(
+            create_folder(directory.path(), "drafts"),
+            Err(FileOpError::AlreadyExists(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_invalid_names() {
+        let directory = tempfile::tempdir().unwrap();
+        for (input, expected) in [
+            ("", "empty"),
+            (".", "relative"),
+            ("..", "relative"),
+            (".hidden", "hidden"),
+            ("a/b", "character"),
+            ("a\\b", "character"),
+            ("a:b", "character"),
+            ("CON", "reserved"),
+            ("con.txt", "reserved"),
+            ("note.", "dot"),
+        ] {
+            let error = create_file(directory.path(), input).unwrap_err();
+            let message = error.to_string();
+            assert!(
+                match expected {
+                    "empty" => message.contains("不能为空"),
+                    "relative" => message.contains("不能是"),
+                    "hidden" => message.contains("不能以"),
+                    "character" => message.contains("非法字符"),
+                    "reserved" => message.contains("保留名称"),
+                    "dot" => message.contains("不能以点结尾"),
+                    _ => false,
+                },
+                "{input:?} produced unexpected error: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn renames_files_and_folders_without_touching_content() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("old.md");
+        fs::write(&file, b"# Note\n").unwrap();
+        let renamed = rename(&file, "new.md").unwrap();
+        assert_eq!(renamed, directory.path().join("new.md"));
+        assert_eq!(fs::read_to_string(&renamed).unwrap(), "# Note\n");
+        assert!(!file.exists());
+
+        let folder = create_folder(directory.path(), "old-folder").unwrap();
+        let renamed_folder = rename(&folder, "new-folder").unwrap();
+        assert!(renamed_folder.is_dir());
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn rename_rejects_an_unchanged_or_existing_name() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = create_file(directory.path(), "a.md").unwrap();
+        create_file(directory.path(), "b.md").unwrap();
+        assert!(matches!(
+            rename(&first, "a.md"),
+            Err(FileOpError::Unchanged)
+        ));
+        assert!(matches!(
+            rename(&first, "b.md"),
+            Err(FileOpError::AlreadyExists(_))
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_rejects_a_case_insensitive_create_collision() {
+        let directory = tempfile::tempdir().unwrap();
+        create_file(directory.path(), "Note.md").unwrap();
+        assert!(matches!(
+            create_file(directory.path(), "note.md"),
+            Err(FileOpError::AlreadyExists(_))
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_allows_a_case_only_rename() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = create_file(directory.path(), "note.md").unwrap();
+        let renamed = rename(&file, "Note.md").unwrap();
+        assert_eq!(renamed, directory.path().join("Note.md"));
+        assert!(renamed.exists());
+    }
+}

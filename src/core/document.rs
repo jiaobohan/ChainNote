@@ -408,6 +408,14 @@ impl Document {
         self.mark_saved();
     }
 
+    /// Change the path after a filesystem rename.
+    ///
+    /// Text, revision, dirty state and line-ending metadata are unchanged; only
+    /// subsequent saves use the new location.
+    pub fn rename_path(&mut self, path: PathBuf) {
+        self.path = Some(path);
+    }
+
     /// Set the revision used for history/save-point bookkeeping.
     ///
     /// Only [`crate::core::history::EditHistory`] should move the revision

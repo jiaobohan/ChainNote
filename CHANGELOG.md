@@ -1,9 +1,31 @@
 # Changelog
 
 All notable changes to ChainNote are recorded here. The project is pre-1.0; the
-version below describes the M9 code-hardening, W2 soft-wrap, W3 table-rendering
-and P7 local-image-display scope. Packaging and three-platform release
+version below describes the M9 code-hardening, W2 soft-wrap, W3 table-rendering,
+P7 local-image-display, M10 folder-sidebar and M10.5 folder-context-menu scope. Packaging and three-platform release
 acceptance are deferred (2026-11-06 scope change).
+
+## [Unreleased] — Folder context menu and file operations (2026-11-15)
+
+### Added
+
+- Workspace-tree context menus for files, folders and blank space. File rows
+  open in the editor or default application, reveal in the system file manager,
+  copy absolute/relative paths, rename, move to the system trash, or close an
+  already-open tab. Folder rows can create notes/folders.
+  Blank space targets the workspace root (new note/folder, refresh, reveal,
+  copy root path, close folder).
+- New/rename dialogs validate cross-platform names (reserved names, invalid
+  characters, hidden names, trailing dots, case-insensitive collisions) and
+  default new notes to `.md`. The dialog now has an action icon, target-location
+  pill, helper text, focus ring, keyboard hints and an inline error callout.
+- Rename rebases every affected tab, recent-file entry and the saved session
+  while preserving text and dirty state; folder renames keep nested expansion.
+- Delete moves the target to the platform trash (Windows `SHFileOperationW`,
+  macOS `~/.Trash`, Linux freedesktop Trash). Dirty affected tabs block the
+  operation; clean affected tabs close after a successful move.
+- Context-menu targeting is independent from the active file: right-clicking
+  never opens a file or switches tabs.
 
 ## [Unreleased] — M9 code hardening + W2 soft wrap (2026-11-06)
 

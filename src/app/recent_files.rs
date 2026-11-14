@@ -70,6 +70,21 @@ impl RecentFiles {
         self.paths.truncate(self.max);
     }
 
+    /// Rebase entries after a file or directory rename, preserving order.
+    pub fn rename_paths(&mut self, old_root: &Path, new_root: &Path) {
+        for path in &mut self.paths {
+            if let Some(rebased) = paths::rebase_path(path, old_root, new_root) {
+                *path = rebased;
+            }
+        }
+    }
+
+    /// Remove entries at or below a deleted file/folder.
+    pub fn remove_paths_under(&mut self, root: &Path) {
+        self.paths
+            .retain(|candidate| !paths::is_within(candidate, root));
+    }
+
     /// Remove one path by platform identity.
     pub fn remove(&mut self, path: &Path) {
         let key = paths::path_key(path);

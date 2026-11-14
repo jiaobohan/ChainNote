@@ -693,6 +693,95 @@ impl TabManager {
         })
     }
 
+    pub fn find_tab_id_by_path(&self, path: &Path) -> Option<TabId> {
+        self.find_tab_by_path(path).map(|index| self.tabs[index].id)
+    }
+
+    /// Whether any open tab lives at or below `root`.
+    pub fn has_tab_under(&self, root: &Path) -> bool {
+        self.tabs.iter().any(|tab| {
+            tab.controller
+                .path()
+                .is_some_and(|path| paths::is_within(path, root))
+        })
+    }
+
+    /// Paths of open tabs at or below `root` that have unsaved changes.
+    pub fn dirty_tabs_under(&self, root: &Path) -> Vec<PathBuf> {
+        self.tabs
+            .iter()
+            .filter(|tab| tab.controller.is_dirty())
+            .filter_map(|tab| tab.controller.path())
+            .filter(|path| paths::is_within(path, root))
+            .map(Path::to_path_buf)
+            .collect()
+    }
+
+    /// Rebase every open tab and recent-file entry after a rename.
+    ///
+    /// Document text, history and dirty state stay untouched; only the path
+    /// used by subsequent saves changes.
+    pub fn rename_paths(&mut self, old_root: &Path, new_root: &Path) {
+        for tab in &mut self.tabs {
+            let rebased = tab
+                .controller
+                .path()
+                .and_then(|path| paths::rebase_path(path, old_root, new_root));
+            if let Some(path) = rebased {
+                tab.controller.rename_path(path);
+            }
+        }
+        self.recent_files.rename_paths(old_root, new_root);
+    }
+
+    /// Remove clean tabs at or below `root` after a successful delete.
+    ///
+    /// Returns the removed tab ids, or the dirty paths that prevented the
+    /// operation. The caller must not have changed the filesystem yet when this
+    /// returns `Err`; deletion checks dirty tabs before moving the target to the
+    /// trash.
+    pub fn remove_clean_tabs_under(&mut self, root: &Path) -> Result<Vec<TabId>, Vec<PathBuf>> {
+        let dirty: Vec<PathBuf> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.controller.is_dirty())
+            .filter_map(|tab| tab.controller.path())
+            .filter(|path| paths::is_within(path, root))
+            .map(Path::to_path_buf)
+            .collect();
+        if !dirty.is_empty() {
+            return Err(dirty);
+        }
+        self.recent_files.remove_paths_under(root);
+
+        let indexes: Vec<usize> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, tab)| {
+                tab.controller
+                    .path()
+                    .is_some_and(|path| paths::is_within(path, root))
+                    .then_some(index)
+            })
+            .collect();
+        let mut removed = Vec::with_capacity(indexes.len());
+        for index in indexes.into_iter().rev() {
+            let tab = self.tabs.remove(index);
+            removed.push(tab.id);
+            if self.tabs.is_empty() {
+                self.tabs.push(Tab::new_untitled());
+                self.active = 0;
+            } else if index < self.active {
+                self.active -= 1;
+            } else if self.active >= self.tabs.len() {
+                self.active = self.tabs.len() - 1;
+            }
+        }
+        removed.reverse();
+        Ok(removed)
+    }
+
     fn remove_initial_untitled(&mut self) {
         if self.tabs.len() == 1 && self.tabs[0].is_reusable_untitled() {
             self.tabs.clear();

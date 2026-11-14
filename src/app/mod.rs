@@ -1,5 +1,6 @@
 pub mod diagnostics;
 pub mod editor_controller;
+pub mod file_ops;
 pub mod file_service;
 pub mod folder_tree;
 pub mod image_service;

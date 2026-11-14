@@ -87,6 +87,13 @@ Current implementation status:
   folders are revealed. Closing the folder keeps the last root behind a one-click
   **Reopen** toolbar button, including after a restart, and the root/visibility are
   restored with the session. Evidence: `doc/evidence/M10/`.
+- **M10.5** folder context menus and file operations are implemented and await
+  Windows GUI acceptance: file, folder and blank-area menus expose open/open with
+  the default app/reveal in the file manager/copy absolute or relative path; folders
+  also support new note/folder, rename, and moving the target to the system trash.
+  Right-click only sets a context highlight and never opens a file or switches tabs.
+  Rename rebases affected tabs and recent files; delete blocks dirty tabs and closes
+  clean affected tabs. Evidence: `doc/evidence/M10.5-folder-context-menu/`.
 - **M6** source highlighting is cancelled.
 - Cross-platform CI gating is temporarily deferred (scope change 2026-11-02). Run the
   quality gates locally during development; packaging/CI and three-platform build/test

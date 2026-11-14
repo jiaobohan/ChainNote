@@ -5,7 +5,7 @@
 //! mapping and data-safety behaviour can be tested with `cargo test`.
 
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::app::file_service::{self, FileError, SaveError};
@@ -1211,6 +1211,12 @@ impl EditorController {
                 Err(error)
             }
         }
+    }
+
+    /// Update only the document path after an on-disk rename. Dirty state,
+    /// history and view state are intentionally preserved.
+    pub fn rename_path(&mut self, path: PathBuf) {
+        self.document.rename_path(path);
     }
 
     pub fn save(&mut self) -> Result<(), SaveError> {

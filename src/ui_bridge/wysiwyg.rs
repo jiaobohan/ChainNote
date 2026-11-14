@@ -26,7 +26,7 @@ use chainnote::core::wysiwyg::{
 
 use crate::{AppWindow, RichRow, RichSpan, RichStrike, RichTableCell};
 
-use super::Shared;
+use super::{Shared, set_clipboard_text};
 
 /// Maximum number of decoded images kept by the row model.
 const IMAGE_CACHE_ENTRIES: usize = 8;
@@ -522,6 +522,12 @@ fn clear_context_menu(ui: &AppWindow, shared: &Shared) {
     ui.set_context_format_menu_visible(false);
     ui.set_context_insert_menu_visible(false);
     shared.wysiwyg.borrow_mut().context = None;
+}
+
+/// Close the editor context menu when another surface (the file tree) opens
+/// its own menu. This keeps the two overlays mutually exclusive.
+pub(crate) fn dismiss_context_menu(ui: &AppWindow, shared: &Shared) {
+    clear_context_menu(ui, shared);
 }
 
 /// Rebuild after an edit and keep the current viewport top stable.
@@ -1461,6 +1467,10 @@ pub(crate) fn handle_key(
     alt: bool,
 ) -> bool {
     if shared.tabs.borrow().is_closing() || ui.get_unsaved_visible() {
+        return true;
+    }
+    if ui.get_folder_menu_visible() && text == "\u{1b}" {
+        super::dismiss_folder_menu(ui, shared);
         return true;
     }
     if ui.get_context_menu_visible() {
@@ -2750,6 +2760,7 @@ pub(crate) fn handle_row_context_menu(
     if shared.tabs.borrow().is_closing() || ui.get_unsaved_visible() {
         return;
     }
+    super::dismiss_folder_menu(ui, shared);
     let visual = row.max(0) as usize;
     let Some((offset, _)) = row_offset_at(shared, visual, x) else {
         return;
@@ -3760,12 +3771,6 @@ pub(crate) fn selected_clipboard_text(shared: &Shared) -> Option<String> {
             (!text.is_empty()).then_some(text)
         }
         None => controller.selected_text().map(str::to_owned),
-    }
-}
-
-fn set_clipboard_text(text: &str) {
-    if let Ok(mut clipboard) = arboard::Clipboard::new() {
-        let _ = clipboard.set_text(text);
     }
 }
 

@@ -95,6 +95,35 @@ pub fn storage_path(path: &Path) -> PathBuf {
     }
 }
 
+/// Whether `path` is `root` itself or a descendant of `root`.
+///
+/// Comparison uses [`path_key`] so Windows/macOS casing and separator
+/// differences cannot hide an open tab when a folder is renamed or deleted.
+pub fn is_within(path: &Path, root: &Path) -> bool {
+    let key = path_key(path);
+    let root_key = path_key(root);
+    key == root_key || key.starts_with(&root_key)
+}
+
+/// Rebase `path` from `old_root` to `new_root`.
+///
+/// Returns `None` when `path` is neither `old_root` nor a descendant. The
+/// suffix is taken by component count, not by string replacement, so mixed
+/// separators and Windows casing are preserved.
+pub fn rebase_path(path: &Path, old_root: &Path, new_root: &Path) -> Option<PathBuf> {
+    if !is_within(path, old_root) {
+        return None;
+    }
+    let absolute = absolute_path(path);
+    let old_components = old_root.components().count();
+    let suffix: PathBuf = absolute.components().skip(old_components).collect();
+    if suffix.as_os_str().is_empty() {
+        Some(new_root.to_path_buf())
+    } else {
+        Some(new_root.join(suffix))
+    }
+}
+
 /// Return an absolute path, canonicalizing it when the file exists.
 pub fn absolute_path(path: &Path) -> PathBuf {
     if let Ok(canonical) = std::fs::canonicalize(path) {
@@ -202,6 +231,35 @@ mod tests {
     fn missing_paths_still_produce_an_absolute_key() {
         let key = path_key(Path::new("definitely-missing-chainnote-file.md"));
         assert!(key.is_absolute() || key.to_string_lossy().contains("chainnote"));
+    }
+
+    #[test]
+    fn rebase_maps_exact_paths_and_descendants() {
+        let root = std::env::current_dir().unwrap().join("workspace");
+        let nested = root.join("notes").join("a.md");
+        assert_eq!(
+            rebase_path(&root, &root, Path::new("renamed")),
+            Some(PathBuf::from("renamed"))
+        );
+        assert_eq!(
+            rebase_path(&nested, &root, Path::new("renamed")),
+            Some(Path::new("renamed").join("notes").join("a.md"))
+        );
+        assert_eq!(
+            rebase_path(Path::new("other.md"), &root, Path::new("x")),
+            None
+        );
+    }
+
+    #[test]
+    fn within_uses_component_boundaries() {
+        let root = std::env::current_dir().unwrap().join("workspace");
+        assert!(is_within(&root, &root));
+        assert!(is_within(&root.join("a.md"), &root));
+        assert!(!is_within(
+            &std::env::current_dir().unwrap().join("workspace-2"),
+            &root
+        ));
     }
 
     #[cfg(target_os = "windows")]

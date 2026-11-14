@@ -182,6 +182,23 @@ impl FolderTree {
         rows
     }
 
+    /// One currently visible row by flat index.
+    pub fn row(&self, row_index: usize) -> Option<FolderRow> {
+        self.rows().into_iter().nth(row_index)
+    }
+
+    /// Rebase stored expansion state after a directory rename. `refresh` then
+    /// rescans the new paths and keeps nested folders open.
+    pub fn rebase_expanded(&mut self, old_root: &Path, new_root: &Path) {
+        self.expanded = self
+            .expanded
+            .iter()
+            .map(|path| {
+                paths::rebase_path(path, old_root, new_root).unwrap_or_else(|| path.clone())
+            })
+            .collect();
+    }
+
     /// Expand every ancestor directory of `path` that lies inside the
     /// workspace, so the active file can be shown and highlighted. This is the
     /// folder-tree counterpart of the outline's active-section highlight; it is

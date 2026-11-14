@@ -150,7 +150,8 @@ fn folder_rows_follow_the_outline_metrics() {
         "x: 26px + entry.depth * 12px;",
         "Icons.chevron-down : Icons.chevron-right",
         "entry.is-dir ? Icons.folder : Icons.file",
-        "entry.active ? Theme.color.surface-raised",
+        "background: entry.active",
+        "? Theme.color.surface-raised",
     ] {
         assert!(
             WINDOW.contains(needle),

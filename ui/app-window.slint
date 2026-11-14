@@ -161,6 +161,7 @@ export struct FolderEntry {
     is-dir: bool,
     expanded: bool,
     active: bool,
+    context: bool,
 }
 
 // M8 tab strip entry.
@@ -335,6 +336,38 @@ export component AppWindow inherits Window {
     in-out property <string> folder-root-name: "";
     in-out property <string> folder-root-path: "";
     in-out property <string> folder-last-path: "";
+
+    // File-tree context menu (M10.5). The row target and the blank-area target
+    // are separate so the menu can expose only commands that apply.
+    in-out property <bool> folder-menu-visible: false;
+    in-out property <length> folder-menu-x: 0px;
+    in-out property <length> folder-menu-y: 0px;
+    in-out property <bool> folder-menu-on-file: false;
+    in-out property <bool> folder-menu-on-dir: false;
+    in-out property <bool> folder-menu-on-root: false;
+    in-out property <bool> folder-menu-has-open-tab: false;
+    property <length> folder-menu-card-x: clamp(
+        root.folder-menu-x,
+        Theme.space.xs,
+        max(Theme.space.xs, root.width - 252px - Theme.space.xs)
+    );
+
+    in-out property <bool> folder-name-visible: false;
+    // 0 = new file, 1 = new folder, 2 = rename. Drives the header icon.
+    in-out property <int> folder-name-kind: 0;
+    in-out property <string> folder-name-title: "";
+    in-out property <string> folder-name-subtitle: "";
+    in-out property <string> folder-name-location: "";
+    in-out property <string> folder-name-label: "";
+    in-out property <string> folder-name-hint: "";
+    in-out property <string> folder-name-confirm-label: "创建";
+    in-out property <string> folder-name-value: "";
+    in-out property <string> folder-name-error: "";
+
+    in-out property <bool> folder-delete-visible: false;
+    in-out property <string> folder-delete-title: "";
+    in-out property <string> folder-delete-message: "";
+    in-out property <string> folder-delete-error: "";
     property <length> folder-offset: Theme.metrics.rail-width + (root.folder-visible && root.folder-sidebar-visible ? root.folder-width + 5px : 0px);
     property <length> outline-offset: root.outline-visible ? root.outline-width + 5px : 0px;
 
@@ -406,6 +439,26 @@ export component AppWindow inherits Window {
     callback folder-row-clicked(int);
     callback folder-refresh-requested();
     callback folder-close-requested();
+    // M10.5: file-tree context menu and file-operation dialogs.
+    callback folder-row-context-menu-requested(int, length, length);
+    callback folder-empty-context-menu-requested(length, length);
+    callback folder-menu-dismissed();
+    callback folder-context-open();
+    callback folder-context-open-external();
+    callback folder-context-reveal();
+    callback folder-context-copy-path();
+    callback folder-context-copy-relative-path();
+    callback folder-context-new-file();
+    callback folder-context-new-folder();
+    callback folder-context-rename();
+    callback folder-context-delete();
+    callback folder-context-close-tab();
+    callback folder-context-refresh();
+    callback folder-context-close-folder();
+    callback folder-name-confirm();
+    callback folder-name-cancel();
+    callback folder-delete-confirm();
+    callback folder-delete-cancel();
     callback save-requested();
     callback save-as-requested();
     callback close-requested();
@@ -531,6 +584,9 @@ export component AppWindow inherits Window {
     callback scroll-to-caret();
     callback scroll-wysiwyg-to(length);
     callback focus-settings();
+    callback focus-folder-menu();
+    callback focus-folder-name();
+    callback focus-folder-delete();
 
     measure-prefix-layout := HorizontalLayout {
         x: -10000px;
@@ -1445,6 +1501,23 @@ export component AppWindow inherits Window {
                 border-width: Theme.border.width;
                 clip: true;
 
+                // Right-clicking blank space targets the workspace root. Rows
+                // and the header sit above this touch area and keep their own
+                // handlers.
+                TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.down
+                            && event.button == PointerEventButton.right) {
+                            root.folder-empty-context-menu-requested(
+                                self.absolute-position.x + self.mouse-x,
+                                self.absolute-position.y + self.mouse-y
+                            );
+                        }
+                    }
+                }
+
                 VerticalLayout {
                     Rectangle {
                         height: Theme.metrics.panel-header-height;
@@ -1511,65 +1584,104 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    folder-view := ListView {
+                    Rectangle {
                         vertical-stretch: 1;
-                        for entry[index] in root.folder-items : Rectangle {
-                            x: 6px;
-                            width: max(0px, folder-view.visible-width - 12px);
-                            height: Theme.metrics.tree-row-height;
-                            border-radius: Theme.radius.md;
-                            background: entry.active ? Theme.color.surface-raised : (folder-row-touch.has-hover ? Theme.color.surface-muted : transparent);
-                            border-width: entry.active ? Theme.border.width : 0px;
-                            border-color: Theme.color.border;
-                            drop-shadow-color: Theme.color.shadow;
-                            drop-shadow-blur: entry.active ? 6px : 0px;
-                            drop-shadow-offset-y: entry.active ? 1px : 0px;
+                        background: transparent;
 
-                            // The chevron occupies the conventional 16 px
-                            // disclosure column; the folder/file glyph follows
-                            // it and the label starts after the glyph.
-                            if entry.is-dir : AppIcon {
-                                x: 8px + entry.depth * 12px;
-                                y: (parent.height - self.height) / 2;
-                                icon-size: 13px;
-                                commands: entry.expanded ? Icons.chevron-down : Icons.chevron-right;
-                                color: Theme.color.text-subtle;
+                        folder-view := ListView {
+                            width: parent.width;
+                            height: parent.height;
+                            for entry[index] in root.folder-items : Rectangle {
+                                x: 6px;
+                                width: max(0px, folder-view.visible-width - 12px);
+                                height: Theme.metrics.tree-row-height;
+                                border-radius: Theme.radius.md;
+                                background: entry.active
+                                    ? Theme.color.surface-raised
+                                    : (entry.context
+                                        ? Theme.color.accent-subtle
+                                        : (folder-row-touch.has-hover ? Theme.color.surface-muted : transparent));
+                                border-width: entry.active ? Theme.border.width : 0px;
+                                border-color: Theme.color.border;
+                                drop-shadow-color: Theme.color.shadow;
+                                drop-shadow-blur: entry.active ? 6px : 0px;
+                                drop-shadow-offset-y: entry.active ? 1px : 0px;
+
+                                // The chevron occupies the conventional 16 px
+                                // disclosure column; the folder/file glyph follows
+                                // it and the label starts after the glyph.
+                                if entry.is-dir : AppIcon {
+                                    x: 8px + entry.depth * 12px;
+                                    y: (parent.height - self.height) / 2;
+                                    icon-size: 13px;
+                                    commands: entry.expanded ? Icons.chevron-down : Icons.chevron-right;
+                                    color: Theme.color.text-subtle;
+                                }
+
+                                AppIcon {
+                                    x: 26px + entry.depth * 12px;
+                                    y: (parent.height - self.height) / 2;
+                                    icon-size: 14px;
+                                    commands: entry.is-dir ? Icons.folder : Icons.file;
+                                    color: entry.active ? Theme.color.text : Theme.color.text-muted;
+                                }
+
+                                Text {
+                                    x: 44px + entry.depth * 12px;
+                                    width: max(20px, parent.width - self.x - 8px);
+                                    height: parent.height;
+                                    text: entry.name;
+                                    color: Theme.color.text;
+                                    font-size: Theme.font.caption-size;
+                                    font-weight: entry.is-dir ? 500 : 400;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    wrap: TextWrap.no-wrap;
+                                }
+
+                                folder-row-touch := TouchArea {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    accessible-role: button;
+                                    accessible-label: entry.name;
+                                    accessible-checkable: entry.is-dir;
+                                    accessible-checked: entry.expanded;
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { root.folder-row-clicked(index); }
+                                    pointer-event(event) => {
+                                        if (event.kind == PointerEventKind.down
+                                            && event.button == PointerEventButton.right) {
+                                            root.folder-row-context-menu-requested(
+                                                index,
+                                                self.absolute-position.x + self.mouse-x,
+                                                self.absolute-position.y + self.mouse-y
+                                            );
+                                        }
+                                    }
+                                }
+
+                                Tooltip {
+                                    text: @markdown("\{entry.path}");
+                                }
                             }
+                        }
 
-                            AppIcon {
-                                x: 26px + entry.depth * 12px;
-                                y: (parent.height - self.height) / 2;
-                                icon-size: 14px;
-                                commands: entry.is-dir ? Icons.folder : Icons.file;
-                                color: entry.active ? Theme.color.text : Theme.color.text-muted;
-                            }
-
-                            Text {
-                                x: 44px + entry.depth * 12px;
-                                width: max(20px, parent.width - self.x - 8px);
-                                height: parent.height;
-                                text: entry.name;
-                                color: Theme.color.text;
-                                font-size: Theme.font.caption-size;
-                                font-weight: entry.is-dir ? 500 : 400;
-                                vertical-alignment: center;
-                                overflow: elide;
-                                wrap: TextWrap.no-wrap;
-                            }
-
-                            folder-row-touch := TouchArea {
-                                width: parent.width;
-                                height: parent.height;
-                                accessible-role: button;
-                                accessible-label: entry.name;
-                                accessible-checkable: entry.is-dir;
-                                accessible-checked: entry.expanded;
-                                mouse-cursor: MouseCursor.pointer;
-                                clicked => { root.folder-row-clicked(index); }
-                            }
-
-                            Tooltip {
-                                text: @markdown("\{entry.path}");
+                        // The ListView consumes pointer events over its whole
+                        // viewport. Cover the unused space below the last row
+                        // so a right-click there still targets the workspace
+                        // root, without stealing clicks from visible rows.
+                        if folder-view.content-height < folder-view.visible-height : TouchArea {
+                            y: max(0px, folder-view.content-height);
+                            width: parent.width;
+                            height: max(0px, folder-view.visible-height - folder-view.content-height);
+                            pointer-event(event) => {
+                                if (event.kind == PointerEventKind.down
+                                    && event.button == PointerEventButton.right) {
+                                    root.folder-empty-context-menu-requested(
+                                        self.absolute-position.x + self.mouse-x,
+                                        self.absolute-position.y + self.mouse-y
+                                    );
+                                }
                             }
                         }
                     }
@@ -3286,6 +3398,598 @@ export component AppWindow inherits Window {
         }
     }
 
+    // M10.5 file-tree context menu. It shares the visual language of the
+    // editor menu but keeps its own target state so right-clicking the tree
+    // never opens a file or changes the active tab.
+    Rectangle {
+        visible: root.folder-menu-visible;
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        z: 95;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            mouse-cursor: MouseCursor.default;
+            clicked => {
+                root.folder-menu-visible = false;
+                root.folder-menu-dismissed();
+            }
+        }
+
+        folder-menu-focus := FocusScope {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            focus-on-tab-navigation: false;
+
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.folder-menu-visible = false;
+                    root.folder-menu-dismissed();
+                    accept
+                } else {
+                    reject
+                }
+            }
+
+            folder-menu-card := Rectangle {
+                x: root.folder-menu-card-x;
+                y: clamp(
+                    root.folder-menu-y,
+                    Theme.space.xs,
+                    max(Theme.space.xs, root.height - self.height - Theme.space.xs)
+                );
+                width: 252px;
+                height: folder-menu-content.preferred-height;
+                background: Theme.color.surface-raised;
+                border-radius: Theme.radius.lg;
+                border-width: Theme.border.width;
+                border-color: Theme.color.border;
+                drop-shadow-color: Theme.color.overlay;
+                drop-shadow-blur: 18px;
+                drop-shadow-offset-y: 4px;
+
+                folder-menu-content := VerticalLayout {
+                    padding: Theme.space.sm;
+                    spacing: 1px;
+
+                    if root.folder-menu-on-file : MenuItem {
+                        icon: Icons.file;
+                        text: "打开";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-open();
+                        }
+                    }
+                    if root.folder-menu-on-file : MenuItem {
+                        icon: Icons.external-link;
+                        text: "用默认应用打开";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-open-external();
+                        }
+                    }
+                    if root.folder-menu-on-file : Rectangle {
+                        height: Theme.border.width;
+                        background: Theme.color.border;
+                    }
+                    if root.folder-menu-on-file : MenuItem {
+                        icon: Icons.folder-open;
+                        text: "在文件管理器中显示";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-reveal();
+                        }
+                    }
+                    if root.folder-menu-on-file : MenuItem {
+                        icon: Icons.copy;
+                        text: "复制路径";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-copy-path();
+                        }
+                    }
+                    if root.folder-menu-on-file : MenuItem {
+                        icon: Icons.copy;
+                        text: "复制相对路径";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-copy-relative-path();
+                        }
+                    }
+                    if root.folder-menu-on-file : Rectangle {
+                        height: Theme.border.width;
+                        background: Theme.color.border;
+                    }
+                    if root.folder-menu-on-file : MenuItem {
+                        icon: Icons.pencil;
+                        text: "重命名…";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-rename();
+                        }
+                    }
+                    if root.folder-menu-on-file : MenuItem {
+                        icon: Icons.trash;
+                        text: "删除…";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-delete();
+                        }
+                    }
+                    if root.folder-menu-on-file && root.folder-menu-has-open-tab : Rectangle {
+                        height: Theme.border.width;
+                        background: Theme.color.border;
+                    }
+                    if root.folder-menu-on-file && root.folder-menu-has-open-tab : MenuItem {
+                        icon: Icons.close;
+                        text: "关闭标签页";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-close-tab();
+                        }
+                    }
+
+                    if root.folder-menu-on-dir : MenuItem {
+                        icon: Icons.new-file;
+                        text: "新建文件…";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-new-file();
+                        }
+                    }
+                    if root.folder-menu-on-dir : MenuItem {
+                        icon: Icons.folder-plus;
+                        text: "新建文件夹…";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-new-folder();
+                        }
+                    }
+                    if root.folder-menu-on-dir : Rectangle {
+                        height: Theme.border.width;
+                        background: Theme.color.border;
+                    }
+                    if root.folder-menu-on-dir : MenuItem {
+                        icon: Icons.folder-open;
+                        text: "在文件管理器中打开";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-reveal();
+                        }
+                    }
+                    if root.folder-menu-on-dir : MenuItem {
+                        icon: Icons.copy;
+                        text: "复制路径";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-copy-path();
+                        }
+                    }
+                    if root.folder-menu-on-dir : MenuItem {
+                        icon: Icons.copy;
+                        text: "复制相对路径";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-copy-relative-path();
+                        }
+                    }
+                    if root.folder-menu-on-dir : MenuItem {
+                        icon: Icons.refresh;
+                        text: "刷新";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-refresh();
+                        }
+                    }
+                    if root.folder-menu-on-dir : Rectangle {
+                        height: Theme.border.width;
+                        background: Theme.color.border;
+                    }
+                    if root.folder-menu-on-dir : MenuItem {
+                        icon: Icons.pencil;
+                        text: "重命名…";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-rename();
+                        }
+                    }
+                    if root.folder-menu-on-dir : MenuItem {
+                        icon: Icons.trash;
+                        text: "删除…";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-delete();
+                        }
+                    }
+
+                    if root.folder-menu-on-root : MenuItem {
+                        icon: Icons.new-file;
+                        text: "新建文件…";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-new-file();
+                        }
+                    }
+                    if root.folder-menu-on-root : MenuItem {
+                        icon: Icons.folder-plus;
+                        text: "新建文件夹…";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-new-folder();
+                        }
+                    }
+                    if root.folder-menu-on-root : Rectangle {
+                        height: Theme.border.width;
+                        background: Theme.color.border;
+                    }
+                    if root.folder-menu-on-root : MenuItem {
+                        icon: Icons.refresh;
+                        text: "刷新";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-refresh();
+                        }
+                    }
+                    if root.folder-menu-on-root : MenuItem {
+                        icon: Icons.folder-open;
+                        text: "在文件管理器中打开";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-reveal();
+                        }
+                    }
+                    if root.folder-menu-on-root : MenuItem {
+                        icon: Icons.copy;
+                        text: "复制路径";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-copy-path();
+                        }
+                    }
+                    if root.folder-menu-on-root : Rectangle {
+                        height: Theme.border.width;
+                        background: Theme.color.border;
+                    }
+                    if root.folder-menu-on-root : MenuItem {
+                        icon: Icons.close;
+                        text: "关闭文件夹";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-close-folder();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // M10.5 name dialog for new files/folders and renames.
+    Rectangle {
+        visible: root.folder-name-visible;
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: Theme.color.overlay;
+        z: 150;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            mouse-cursor: MouseCursor.default;
+            clicked => {}
+        }
+
+        folder-name-focus := FocusScope {
+            focus-on-tab-navigation: false;
+
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.folder-name-cancel();
+                    accept
+                } else {
+                    reject
+                }
+            }
+
+            folder-name-dialog := Rectangle {
+                width: Theme.metrics.dialog-width-md;
+                height: folder-name-content.preferred-height + 2 * Theme.border.width;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                background: Theme.color.surface-raised;
+                border-radius: Theme.radius.lg;
+                border-width: Theme.border.width;
+                border-color: Theme.color.border;
+                drop-shadow-color: Theme.color.shadow;
+                drop-shadow-blur: 30px;
+                drop-shadow-offset-y: 8px;
+
+                folder-name-content := VerticalLayout {
+                    padding: Theme.space.xxl;
+                    spacing: Theme.space.lg;
+
+                    HorizontalLayout {
+                        cross-axis-alignment: center;
+                        spacing: Theme.space.md;
+
+                        Rectangle {
+                            width: 44px;
+                            height: 44px;
+                            border-radius: Theme.radius.lg;
+                            background: Theme.color.accent-subtle;
+
+                            AppIcon {
+                                icon-size: 21px;
+                                commands: root.folder-name-kind == 0
+                                    ? Icons.new-file
+                                    : (root.folder-name-kind == 1 ? Icons.folder-plus : Icons.pencil);
+                                color: Theme.color.accent;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+
+                            Text {
+                                text: root.folder-name-title;
+                                font-size: Theme.font.dialog-title-size;
+                                font-weight: 600;
+                                color: Theme.color.text;
+                            }
+                            Text {
+                                text: root.folder-name-subtitle;
+                                font-size: Theme.font.caption-size;
+                                color: Theme.color.text-muted;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        IconButton {
+                            button-size: 28px;
+                            icon-size: 14px;
+                            icon: Icons.close;
+                            tooltip: "取消 (Esc)";
+                            clicked => { root.folder-name-cancel(); }
+                        }
+                    }
+
+                    if root.folder-name-location != "" : Rectangle {
+                        height: 30px;
+                        border-radius: Theme.radius.md;
+                        background: Theme.color.surface-alt;
+                        border-width: Theme.border.width;
+                        border-color: Theme.color.border;
+
+                        HorizontalLayout {
+                            padding-left: Theme.space.md;
+                            padding-right: Theme.space.md;
+                            spacing: Theme.space.xs;
+                            cross-axis-alignment: center;
+
+                            AppIcon {
+                                icon-size: 13px;
+                                commands: Icons.folder;
+                                color: Theme.color.text-subtle;
+                            }
+                            Text {
+                                text: "位置";
+                                font-size: Theme.font.status-size;
+                                color: Theme.color.text-subtle;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: root.folder-name-location;
+                                font-size: Theme.font.caption-size;
+                                color: Theme.color.text-muted;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                                wrap: TextWrap.no-wrap;
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: Theme.space.xs;
+
+                        Text {
+                            text: root.folder-name-label;
+                            font-size: Theme.font.status-size;
+                            font-weight: 600;
+                            color: Theme.color.text-subtle;
+                        }
+
+                        Rectangle {
+                            height: 40px;
+                            background: transparent;
+
+                            folder-name-input := LineEdit {
+                                width: parent.width;
+                                height: parent.height;
+                                font-size: Theme.font.body-size;
+                                placeholder-text: "输入名称";
+                                text <=> root.folder-name-value;
+                                accessible-label: root.folder-name-label;
+                                accepted => { root.folder-name-confirm(); }
+                            }
+
+                            // A theme-driven focus ring: LineEdit keeps its own
+                            // text/selection behavior, while the ring uses the
+                            // same accent as the rest of the app.
+                            if folder-name-input.has-focus : Rectangle {
+                                x: -1px;
+                                y: -1px;
+                                width: parent.width + 2px;
+                                height: parent.height + 2px;
+                                background: transparent;
+                                border-radius: Theme.radius.md;
+                                border-width: Theme.border.focus-width;
+                                border-color: Theme.color.focus-ring;
+                            }
+                        }
+
+                        if root.folder-name-hint != "" : Text {
+                            text: root.folder-name-hint;
+                            font-size: Theme.font.status-size;
+                            color: Theme.color.text-muted;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    if root.folder-name-error != "" : Rectangle {
+                        background: Theme.color.danger-background;
+                        border-radius: Theme.radius.md;
+                        border-width: Theme.border.width;
+                        border-color: Theme.color.danger-border;
+
+                        HorizontalLayout {
+                            padding: Theme.space.ms;
+                            spacing: Theme.space.sm;
+                            cross-axis-alignment: center;
+
+                            AppIcon {
+                                icon-size: 14px;
+                                commands: Icons.alert-circle;
+                                color: Theme.color.danger;
+                            }
+                            Text {
+                                text: root.folder-name-error;
+                                font-size: Theme.font.caption-size;
+                                color: Theme.color.danger;
+                                horizontal-stretch: 1;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space.md;
+                        cross-axis-alignment: center;
+
+                        Text {
+                            text: "Enter " + root.folder-name-confirm-label + " · Esc 取消";
+                            font-size: Theme.font.status-size;
+                            color: Theme.color.text-subtle;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        AppButton {
+                            text: "取消";
+                            width: 84px;
+                            clicked => { root.folder-name-cancel(); }
+                        }
+                        AppButton {
+                            text: root.folder-name-confirm-label;
+                            width: 104px;
+                            primary: true;
+                            enabled: root.folder-name-value != "";
+                            clicked => { root.folder-name-confirm(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // M10.5 delete confirmation. The target always goes to the system trash;
+    // there is no permanent-delete path in the UI.
+    Rectangle {
+        visible: root.folder-delete-visible;
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: Theme.color.overlay;
+        z: 151;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            mouse-cursor: MouseCursor.default;
+            clicked => {}
+        }
+
+        folder-delete-focus := FocusScope {
+            focus-on-tab-navigation: false;
+
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.folder-delete-cancel();
+                    accept
+                } else {
+                    reject
+                }
+            }
+
+            folder-delete-dialog := Rectangle {
+                width: Theme.metrics.dialog-width-md;
+                height: 268px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                background: Theme.color.surface-raised;
+                border-radius: Theme.radius.lg;
+                border-width: Theme.border.width;
+                border-color: Theme.color.border;
+
+                VerticalLayout {
+                    padding: Theme.space.xxl;
+                    spacing: Theme.space.lg;
+
+                    Text {
+                        text: root.folder-delete-title;
+                        font-size: Theme.font.dialog-title-size;
+                        font-weight: 600;
+                        color: Theme.color.text;
+                    }
+                    Text {
+                        text: root.folder-delete-message;
+                        font-size: Theme.font.ui-size;
+                        color: Theme.color.text-muted;
+                        wrap: word-wrap;
+                    }
+                    if root.folder-delete-error != "" : Text {
+                        text: root.folder-delete-error;
+                        font-size: Theme.font.caption-size;
+                        color: Theme.color.danger;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: transparent;
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space.md;
+                        alignment: end;
+
+                        folder-delete-cancel-button := AppButton {
+                            text: "取消";
+                            width: 84px;
+                            clicked => { root.folder-delete-cancel(); }
+                        }
+                        AppButton {
+                            text: "移到回收站";
+                            width: 120px;
+                            danger: true;
+                            clicked => { root.folder-delete-confirm(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Unsaved-changes prompt. It is an in-app overlay so the button labels are
     // exactly Save / Discard / Cancel on every platform.
     Rectangle {
@@ -3945,6 +4649,18 @@ export component AppWindow inherits Window {
     focus-settings => {
         settings-focus.focus();
         font-family-input.focus();
+    }
+    focus-folder-menu => {
+        folder-menu-focus.focus();
+    }
+    focus-folder-name => {
+        folder-name-focus.focus();
+        folder-name-input.focus();
+        folder-name-input.select-all();
+    }
+    focus-folder-delete => {
+        folder-delete-focus.focus();
+        folder-delete-cancel-button.focus();
     }
     focus-editor => {
         hidden.focus();

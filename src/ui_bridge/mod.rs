@@ -17,8 +17,9 @@ use slint::{
 use chainnote::app::editor_controller::{
     ActionDecision, EditorController, PendingAction, UnsavedChoice, UnsavedResolution, ViewMode,
 };
+use chainnote::app::file_ops;
 use chainnote::app::folder_tree::{FolderActivation, FolderRow, FolderTree};
-use chainnote::app::platform::{file_dialog, opener, paths, shortcut};
+use chainnote::app::platform::{file_dialog, opener, paths, reveal, shortcut};
 use chainnote::app::recovery;
 use chainnote::app::session::{self, WindowBounds};
 use chainnote::app::settings::{self, Settings, ThemeChoice};
@@ -37,6 +38,41 @@ const WYSIWYG_RESIZE_DEBOUNCE_MS: u64 = 100;
 /// M7: outline and word statistics refresh after typing settles.
 const DOCUMENT_META_DEBOUNCE_MS: u64 = 200;
 
+/// The file-tree row or blank area that opened the folder context menu.
+#[derive(Clone, Debug)]
+struct FolderMenuTarget {
+    path: PathBuf,
+    is_dir: bool,
+    is_root: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FolderNameAction {
+    CreateFile,
+    CreateFolder,
+    Rename,
+}
+
+/// Name-dialog state retained until the user confirms or cancels.
+#[derive(Clone, Debug)]
+struct PendingFolderName {
+    action: FolderNameAction,
+    parent: PathBuf,
+    old_path: Option<PathBuf>,
+    is_dir: bool,
+}
+
+struct FolderNameDialog<'a> {
+    kind: i32,
+    title: &'a str,
+    subtitle: &'a str,
+    location: &'a str,
+    label: &'a str,
+    hint: &'a str,
+    value: &'a str,
+    confirm: &'a str,
+}
+
 #[derive(Clone)]
 pub(crate) struct Shared {
     tabs: Rc<RefCell<TabManager>>,
@@ -51,6 +87,11 @@ pub(crate) struct Shared {
     /// Last active file key used to avoid rebuilding the folder model on every
     /// cursor-only status refresh.
     folder_active_key: Rc<RefCell<Option<PathBuf>>>,
+    /// Row highlighted by the folder context menu; independent of `active`.
+    folder_context_key: Rc<RefCell<Option<PathBuf>>>,
+    folder_menu_target: Rc<RefCell<Option<FolderMenuTarget>>>,
+    pending_folder_name: Rc<RefCell<Option<PendingFolderName>>>,
+    pending_folder_delete: Rc<RefCell<Option<PathBuf>>>,
     meta_generation: Rc<Cell<u64>>,
     meta_key: Rc<Cell<Option<(u64, u64)>>>,
     top_scroll_generation: Rc<Cell<u64>>,
@@ -92,6 +133,10 @@ impl Shared {
             last_folder: Rc::new(RefCell::new(last_folder)),
             folder_model: Rc::new(VecModel::<FolderEntry>::default()),
             folder_active_key: Rc::new(RefCell::new(None)),
+            folder_context_key: Rc::new(RefCell::new(None)),
+            folder_menu_target: Rc::new(RefCell::new(None)),
+            pending_folder_name: Rc::new(RefCell::new(None)),
+            pending_folder_delete: Rc::new(RefCell::new(None)),
             meta_generation: Rc::new(Cell::new(0)),
             meta_key: Rc::new(Cell::new(None)),
             top_scroll_generation: Rc::new(Cell::new(0)),
@@ -352,6 +397,196 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 close_workspace_folder(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_row_context_menu_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |index, x, y| {
+            if let Some(ui) = weak.upgrade() {
+                show_folder_row_menu(&ui, &shared, index, x, y);
+            }
+        }
+    });
+
+    ui.on_folder_empty_context_menu_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |x, y| {
+            if let Some(ui) = weak.upgrade() {
+                show_folder_empty_menu(&ui, &shared, x, y);
+            }
+        }
+    });
+
+    ui.on_folder_menu_dismissed({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                dismiss_folder_menu(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_context_open({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                folder_context_open(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_context_open_external({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                folder_context_open_external(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_context_reveal({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                folder_context_reveal(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_context_copy_path({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                folder_context_copy_path(&ui, &shared, false);
+            }
+        }
+    });
+
+    ui.on_folder_context_copy_relative_path({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                folder_context_copy_path(&ui, &shared, true);
+            }
+        }
+    });
+
+    ui.on_folder_context_new_file({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                folder_context_new(&ui, &shared, FolderNameAction::CreateFile);
+            }
+        }
+    });
+
+    ui.on_folder_context_new_folder({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                folder_context_new(&ui, &shared, FolderNameAction::CreateFolder);
+            }
+        }
+    });
+
+    ui.on_folder_context_rename({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                folder_context_rename(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_context_delete({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                folder_context_delete(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_context_close_tab({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                folder_context_close_tab(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_context_refresh({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                refresh_workspace_folder(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_context_close_folder({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                close_workspace_folder(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_name_confirm({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                confirm_folder_name(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_name_cancel({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                cancel_folder_name(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_delete_confirm({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                confirm_folder_delete(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_delete_cancel({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                cancel_folder_delete(&ui, &shared);
             }
         }
     });
@@ -2799,6 +3034,12 @@ fn open_workspace_folder(ui: &AppWindow, shared: &Shared, path: &Path) {
     if shared.tabs.borrow().is_closing() {
         return;
     }
+    shared.folder_menu_target.borrow_mut().take();
+    shared.folder_context_key.borrow_mut().take();
+    ui.set_folder_menu_visible(false);
+    if shared.folder.borrow().is_open() {
+        refresh_folder_context(shared);
+    }
     let result = shared.folder.borrow_mut().open(path);
     match result {
         Ok(()) => {
@@ -2842,6 +3083,9 @@ fn refresh_workspace_folder(ui: &AppWindow, shared: &Shared) {
 }
 
 fn close_workspace_folder(ui: &AppWindow, shared: &Shared) {
+    shared.folder_menu_target.borrow_mut().take();
+    shared.folder_context_key.borrow_mut().take();
+    ui.set_folder_menu_visible(false);
     // Keep the root for the Reopen action and the next session.
     *shared.last_folder.borrow_mut() = shared.folder.borrow().root().map(Path::to_path_buf);
     shared.folder.borrow_mut().close();
@@ -2926,6 +3170,530 @@ fn open_folder_file(ui: &AppWindow, shared: &Shared, path: &Path) {
     }
 }
 
+fn show_folder_row_menu(ui: &AppWindow, shared: &Shared, index: i32, x: f32, y: f32) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Ok(index) = usize::try_from(index) else {
+        return;
+    };
+    let Some(row) = shared.folder.borrow().row(index) else {
+        return;
+    };
+    let has_open_tab = if row.is_dir {
+        shared.tabs.borrow().has_tab_under(&row.path)
+    } else {
+        shared.tabs.borrow().find_tab_by_path(&row.path).is_some()
+    };
+    *shared.folder_menu_target.borrow_mut() = Some(FolderMenuTarget {
+        path: row.path.clone(),
+        is_dir: row.is_dir,
+        is_root: false,
+    });
+    *shared.folder_context_key.borrow_mut() = Some(row.path);
+    ui.set_folder_menu_on_file(!row.is_dir);
+    ui.set_folder_menu_on_dir(row.is_dir);
+    ui.set_folder_menu_on_root(false);
+    ui.set_folder_menu_has_open_tab(has_open_tab);
+    ui.set_folder_menu_x(x.max(0.0));
+    ui.set_folder_menu_y(y.max(0.0));
+    ui.set_folder_menu_visible(true);
+    wysiwyg::dismiss_context_menu(ui, shared);
+    refresh_folder_context(shared);
+    ui.invoke_focus_folder_menu();
+}
+
+fn show_folder_empty_menu(ui: &AppWindow, shared: &Shared, x: f32, y: f32) {
+    if shared.tabs.borrow().is_closing() || ui.get_folder_menu_visible() {
+        return;
+    }
+    let Some(root) = shared.folder.borrow().root().map(Path::to_path_buf) else {
+        return;
+    };
+    *shared.folder_menu_target.borrow_mut() = Some(FolderMenuTarget {
+        path: root,
+        is_dir: true,
+        is_root: true,
+    });
+    shared.folder_context_key.borrow_mut().take();
+    ui.set_folder_menu_on_file(false);
+    ui.set_folder_menu_on_dir(false);
+    ui.set_folder_menu_on_root(true);
+    ui.set_folder_menu_has_open_tab(false);
+    ui.set_folder_menu_x(x.max(0.0));
+    ui.set_folder_menu_y(y.max(0.0));
+    ui.set_folder_menu_visible(true);
+    wysiwyg::dismiss_context_menu(ui, shared);
+    refresh_folder_context(shared);
+    ui.invoke_focus_folder_menu();
+}
+
+pub(crate) fn dismiss_folder_menu(ui: &AppWindow, shared: &Shared) {
+    let had_menu = ui.get_folder_menu_visible()
+        || shared.folder_menu_target.borrow().is_some()
+        || shared.folder_context_key.borrow().is_some();
+    shared.folder_menu_target.borrow_mut().take();
+    ui.set_folder_menu_visible(false);
+    if shared.folder_context_key.borrow_mut().take().is_some() {
+        refresh_folder_context(shared);
+    }
+    if had_menu {
+        ui.invoke_focus_editor();
+    }
+}
+
+fn take_folder_target(ui: &AppWindow, shared: &Shared) -> Option<FolderMenuTarget> {
+    let target = shared.folder_menu_target.borrow_mut().take();
+    ui.set_folder_menu_visible(false);
+    if shared.folder_context_key.borrow_mut().take().is_some() {
+        refresh_folder_context(shared);
+    }
+    if target.is_none() {
+        ui.invoke_focus_editor();
+    }
+    target
+}
+
+fn set_folder_error(ui: &AppWindow, shared: &Shared, message: String) {
+    shared.tabs.borrow_mut().active_mut().set_error(message);
+    refresh_ui_status(ui, shared);
+    ui.invoke_focus_editor();
+}
+
+fn folder_context_open(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Some(target) = take_folder_target(ui, shared) else {
+        return;
+    };
+    if target.is_dir {
+        ui.invoke_focus_editor();
+    } else {
+        open_folder_file(ui, shared, &target.path);
+    }
+}
+
+fn folder_context_open_external(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Some(target) = take_folder_target(ui, shared) else {
+        return;
+    };
+    if let Err(error) = opener::open_local_path(&target.path) {
+        set_folder_error(ui, shared, error.to_string());
+    } else {
+        ui.invoke_focus_editor();
+    }
+}
+
+fn folder_context_reveal(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Some(target) = take_folder_target(ui, shared) else {
+        return;
+    };
+    let result = if target.is_dir {
+        reveal::open_folder(&target.path)
+    } else {
+        reveal::show_in_folder(&target.path)
+    };
+    if let Err(error) = result {
+        set_folder_error(ui, shared, error.to_string());
+    } else {
+        ui.invoke_focus_editor();
+    }
+}
+
+fn folder_context_copy_path(ui: &AppWindow, shared: &Shared, relative: bool) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Some(target) = take_folder_target(ui, shared) else {
+        return;
+    };
+    let text = if relative {
+        let root = shared.folder.borrow().root().map(Path::to_path_buf);
+        match root
+            .as_deref()
+            .and_then(|root| relative_path_text(root, &target.path))
+        {
+            Some(text) => text,
+            None => {
+                set_folder_error(ui, shared, "无法计算相对路径。".to_owned());
+                return;
+            }
+        }
+    } else {
+        target.path.display().to_string()
+    };
+    set_clipboard_text(&text);
+    ui.invoke_focus_editor();
+}
+
+fn folder_context_new(ui: &AppWindow, shared: &Shared, action: FolderNameAction) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Some(target) = take_folder_target(ui, shared) else {
+        return;
+    };
+    if !target.is_dir {
+        return;
+    }
+    let location = folder_location_text(shared, &target.path);
+    let (kind, title, subtitle, label, hint, value, confirm) = match action {
+        FolderNameAction::CreateFile => (
+            0,
+            "新建文件",
+            "创建一个新的 Markdown 文件".to_owned(),
+            "文件名",
+            "未写扩展名时会自动添加 .md；不会覆盖已有文件。",
+            "未命名.md",
+            "创建",
+        ),
+        FolderNameAction::CreateFolder => (
+            1,
+            "新建文件夹",
+            "创建一个用于整理笔记的文件夹".to_owned(),
+            "文件夹名",
+            "不会覆盖已有文件夹；名称不能包含路径分隔符。",
+            "新建文件夹",
+            "创建",
+        ),
+        FolderNameAction::Rename => return,
+    };
+    *shared.pending_folder_name.borrow_mut() = Some(PendingFolderName {
+        action,
+        parent: target.path,
+        old_path: None,
+        is_dir: action == FolderNameAction::CreateFolder,
+    });
+    show_folder_name_dialog(
+        ui,
+        FolderNameDialog {
+            kind,
+            title,
+            subtitle: &subtitle,
+            location: &location,
+            label,
+            hint,
+            value,
+            confirm,
+        },
+    );
+}
+
+fn folder_context_rename(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Some(target) = take_folder_target(ui, shared) else {
+        return;
+    };
+    if target.is_root {
+        return;
+    }
+    let Some(parent) = target.path.parent().map(Path::to_path_buf) else {
+        return;
+    };
+    let value = target
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let location = folder_location_text(shared, &parent);
+    let subtitle = format!("给“{value}”起一个新名称");
+    *shared.pending_folder_name.borrow_mut() = Some(PendingFolderName {
+        action: FolderNameAction::Rename,
+        parent,
+        old_path: Some(target.path),
+        is_dir: target.is_dir,
+    });
+    show_folder_name_dialog(
+        ui,
+        FolderNameDialog {
+            kind: 2,
+            title: "重命名",
+            subtitle: &subtitle,
+            location: &location,
+            label: "新名称",
+            hint: "只修改名称；内容、位置和已打开的标签保持不变。",
+            value: &value,
+            confirm: "重命名",
+        },
+    );
+}
+
+fn show_folder_name_dialog(ui: &AppWindow, dialog: FolderNameDialog<'_>) {
+    ui.set_folder_name_kind(dialog.kind);
+    ui.set_folder_name_title(dialog.title.into());
+    ui.set_folder_name_subtitle(dialog.subtitle.into());
+    ui.set_folder_name_location(dialog.location.into());
+    ui.set_folder_name_label(dialog.label.into());
+    ui.set_folder_name_hint(dialog.hint.into());
+    ui.set_folder_name_confirm_label(dialog.confirm.into());
+    ui.set_folder_name_value(dialog.value.into());
+    ui.set_folder_name_error("".into());
+    ui.set_folder_name_visible(true);
+    ui.invoke_focus_folder_name();
+}
+
+fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Some(pending) = shared.pending_folder_name.borrow().clone() else {
+        ui.set_folder_name_visible(false);
+        return;
+    };
+    let value = ui.get_folder_name_value().to_string();
+    let result = match pending.action {
+        FolderNameAction::CreateFile => file_ops::create_file(&pending.parent, &value),
+        FolderNameAction::CreateFolder => file_ops::create_folder(&pending.parent, &value),
+        FolderNameAction::Rename => pending
+            .old_path
+            .as_deref()
+            .ok_or_else(|| file_ops::FileOpError::NotDirectory(pending.parent.clone()))
+            .and_then(|path| file_ops::rename(path, &value)),
+    };
+    let new_path = match result {
+        Ok(path) => path,
+        Err(error) => {
+            ui.set_folder_name_error(error.to_string().into());
+            ui.invoke_focus_folder_name();
+            return;
+        }
+    };
+    shared.pending_folder_name.borrow_mut().take();
+    ui.set_folder_name_visible(false);
+    match pending.action {
+        FolderNameAction::CreateFile | FolderNameAction::CreateFolder => {
+            shared.folder.borrow_mut().reveal(&new_path);
+            refresh_workspace_folder(ui, shared);
+            if pending.action == FolderNameAction::CreateFile {
+                open_folder_file(ui, shared, &new_path);
+            } else {
+                ui.invoke_focus_editor();
+            }
+            save_session(ui, shared);
+        }
+        FolderNameAction::Rename => {
+            let Some(old_path) = pending.old_path else {
+                ui.invoke_focus_editor();
+                return;
+            };
+            shared.tabs.borrow_mut().rename_paths(&old_path, &new_path);
+            let active_path = shared.tabs.borrow().path().map(Path::to_path_buf);
+            let active_changed = active_path
+                .as_deref()
+                .is_some_and(|path| paths::is_within(path, &new_path));
+            if pending.is_dir {
+                shared
+                    .folder
+                    .borrow_mut()
+                    .rebase_expanded(&old_path, &new_path);
+            }
+            let refresh = shared.folder.borrow_mut().refresh();
+            shared.folder.borrow_mut().reveal(&new_path);
+            match refresh {
+                Ok(()) => {
+                    refresh_folder(ui, shared);
+                    show_folder_warnings(ui, shared);
+                }
+                Err(error) => set_folder_error(ui, shared, format!("无法刷新文件夹：{error}")),
+            }
+            refresh_tabs(ui, shared);
+            refresh_recent(ui, shared);
+            refresh_ui_status(ui, shared);
+            if active_changed && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
+                wysiwyg::rebuild(ui, shared);
+            }
+            schedule_recovery(ui, shared);
+            save_session(ui, shared);
+            ui.invoke_focus_editor();
+        }
+    }
+}
+
+fn cancel_folder_name(ui: &AppWindow, shared: &Shared) {
+    shared.pending_folder_name.borrow_mut().take();
+    ui.set_folder_name_visible(false);
+    ui.set_folder_name_error("".into());
+    ui.invoke_focus_editor();
+}
+
+fn folder_context_delete(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Some(target) = take_folder_target(ui, shared) else {
+        return;
+    };
+    if target.is_root {
+        return;
+    }
+    let dirty = shared.tabs.borrow().dirty_tabs_under(&target.path);
+    if !dirty.is_empty() {
+        set_folder_error(
+            ui,
+            shared,
+            format!(
+                "无法删除：{} 个已打开文件有未保存修改，请先保存或关闭。",
+                dirty.len()
+            ),
+        );
+        return;
+    }
+    let name = target
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| target.path.display().to_string());
+    let has_open_tab = shared.tabs.borrow().has_tab_under(&target.path);
+    let message = if target.is_dir {
+        format!("将文件夹“{name}”及其中的内容移到回收站？")
+    } else {
+        format!("将“{name}”移到回收站？")
+    };
+    let message = if has_open_tab {
+        format!("{message} 相关的已打开标签页将被关闭。")
+    } else {
+        format!("{message} 可以从系统回收站恢复。")
+    };
+    *shared.pending_folder_delete.borrow_mut() = Some(target.path);
+    ui.set_folder_delete_title("删除到回收站".into());
+    ui.set_folder_delete_message(message.into());
+    ui.set_folder_delete_error("".into());
+    ui.set_folder_delete_visible(true);
+    ui.invoke_focus_folder_delete();
+}
+
+fn confirm_folder_delete(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Some(path) = shared.pending_folder_delete.borrow().clone() else {
+        ui.set_folder_delete_visible(false);
+        return;
+    };
+    let dirty = shared.tabs.borrow().dirty_tabs_under(&path);
+    if !dirty.is_empty() {
+        ui.set_folder_delete_error(
+            format!("{} 个已打开文件有未保存修改，请先保存或关闭。", dirty.len()).into(),
+        );
+        ui.invoke_focus_folder_delete();
+        return;
+    }
+    match file_ops::move_to_trash(&path) {
+        Ok(()) => {
+            let mut warning = None;
+            let removed = match shared.tabs.borrow_mut().remove_clean_tabs_under(&path) {
+                Ok(ids) => ids,
+                Err(dirty) => {
+                    warning = Some(format!(
+                        "文件已移到回收站，但 {} 个标签仍有未保存修改。",
+                        dirty.len()
+                    ));
+                    Vec::new()
+                }
+            };
+            for id in &removed {
+                let _ = recovery::delete_for_tab(id.value());
+            }
+            shared.pending_folder_delete.borrow_mut().take();
+            ui.set_folder_delete_visible(false);
+            ui.set_folder_delete_error("".into());
+            refresh_workspace_folder(ui, shared);
+            refresh_tabs(ui, shared);
+            refresh_recent(ui, shared);
+            if removed.is_empty() {
+                refresh_ui_status(ui, shared);
+            } else {
+                load_active_tab_keep_layout(ui, shared);
+            }
+            save_session(ui, shared);
+            if let Some(warning) = warning {
+                set_folder_error(ui, shared, warning);
+            } else {
+                ui.invoke_focus_editor();
+            }
+        }
+        Err(error) => {
+            ui.set_folder_delete_error(error.to_string().into());
+            ui.invoke_focus_folder_delete();
+        }
+    }
+}
+
+fn cancel_folder_delete(ui: &AppWindow, shared: &Shared) {
+    shared.pending_folder_delete.borrow_mut().take();
+    ui.set_folder_delete_visible(false);
+    ui.set_folder_delete_error("".into());
+    ui.invoke_focus_editor();
+}
+
+fn folder_context_close_tab(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Some(target) = take_folder_target(ui, shared) else {
+        return;
+    };
+    let Some(id) = shared.tabs.borrow().find_tab_id_by_path(&target.path) else {
+        ui.invoke_focus_editor();
+        return;
+    };
+    request_close_tab_id(ui, shared, id);
+}
+
+fn folder_location_text(shared: &Shared, path: &Path) -> String {
+    let root = shared.folder.borrow().root().map(Path::to_path_buf);
+    let Some(root) = root else {
+        return "工作区根目录".to_owned();
+    };
+    if let Some(relative) = relative_path_text(&root, path) {
+        return relative;
+    }
+    if paths::path_key(&root) == paths::path_key(path) {
+        "工作区根目录".to_owned()
+    } else {
+        path.display().to_string()
+    }
+}
+
+fn relative_path_text(root: &Path, path: &Path) -> Option<String> {
+    let relative = match path.strip_prefix(root) {
+        Ok(relative) => relative.to_path_buf(),
+        Err(_) => {
+            if !paths::is_within(path, root) {
+                return None;
+            }
+            let root_components = root.components().count();
+            path.components().skip(root_components).collect()
+        }
+    };
+    if relative.as_os_str().is_empty() {
+        return None;
+    }
+    let mut text = String::new();
+    for component in relative.components() {
+        if !text.is_empty() {
+            text.push('/');
+        }
+        text.push_str(&component.as_os_str().to_string_lossy());
+    }
+    (!text.is_empty()).then_some(text)
+}
+
+pub(crate) fn set_clipboard_text(text: &str) {
+    if let Ok(mut clipboard) = arboard::Clipboard::new() {
+        let _ = clipboard.set_text(text);
+    }
+}
+
 fn reveal_active_file(shared: &Shared) {
     let active_path = shared.tabs.borrow().active().path().map(Path::to_path_buf);
     if let Some(path) = active_path {
@@ -2952,10 +3720,16 @@ fn show_folder_warnings(ui: &AppWindow, shared: &Shared) {
 fn refresh_folder(ui: &AppWindow, shared: &Shared) {
     let active_path = shared.tabs.borrow().active().path().map(Path::to_path_buf);
     let active_key = active_path.as_deref().map(paths::path_key);
+    let context_path = shared.folder_context_key.borrow().clone();
     let (entries, root_name, root_path, open) = {
         let folder = shared.folder.borrow();
         (
-            build_folder_entries(&folder, active_path.as_deref(), active_key.as_ref()),
+            build_folder_entries(
+                &folder,
+                active_path.as_deref(),
+                active_key.as_ref(),
+                context_path.as_deref(),
+            ),
             folder.root_name().to_owned(),
             folder
                 .root()
@@ -2988,11 +3762,12 @@ fn build_folder_entries(
     folder: &FolderTree,
     active_path: Option<&Path>,
     active_key: Option<&PathBuf>,
+    context_path: Option<&Path>,
 ) -> Vec<FolderEntry> {
     folder
         .rows()
         .into_iter()
-        .map(|row| folder_entry(row, active_path, active_key))
+        .map(|row| folder_entry(row, active_path, active_key, context_path))
         .collect()
 }
 
@@ -3000,6 +3775,7 @@ fn folder_entry(
     row: FolderRow,
     active_path: Option<&Path>,
     active_key: Option<&PathBuf>,
+    context_path: Option<&Path>,
 ) -> FolderEntry {
     let active = match (active_path, active_key) {
         (Some(active_path), Some(active_key)) => {
@@ -3010,6 +3786,7 @@ fn folder_entry(
         }
         _ => false,
     };
+    let context = context_path.is_some_and(|context| row.path == context);
     FolderEntry {
         name: row.name.into(),
         path: row.path.to_string_lossy().into_owned().into(),
@@ -3017,6 +3794,7 @@ fn folder_entry(
         is_dir: row.is_dir,
         expanded: row.expanded,
         active,
+        context,
     }
 }
 
@@ -3038,16 +3816,22 @@ fn refresh_folder_active(shared: &Shared) {
         // expands its ancestor folders so the active row is visible.
         shared.folder.borrow_mut().reveal(path);
     }
+    let context_path = shared.folder_context_key.borrow().clone();
     let entries = {
         let folder = shared.folder.borrow();
-        build_folder_entries(&folder, active_path.as_deref(), active_key.as_ref())
+        build_folder_entries(
+            &folder,
+            active_path.as_deref(),
+            active_key.as_ref(),
+            context_path.as_deref(),
+        )
     };
     if shared.folder_model.row_count() == entries.len() {
         for (index, entry) in entries.into_iter().enumerate() {
             if shared
                 .folder_model
                 .row_data(index)
-                .is_none_or(|old| old.active != entry.active)
+                .is_none_or(|old| old.active != entry.active || old.context != entry.context)
             {
                 shared.folder_model.set_row_data(index, entry);
             }
@@ -3056,6 +3840,39 @@ fn refresh_folder_active(shared: &Shared) {
         shared.folder_model.set_vec(entries);
     }
     *shared.folder_active_key.borrow_mut() = active_key;
+}
+
+/// Update only the context-menu highlight. The active row and scroll position
+/// are untouched, so right-clicking never jumps the tree.
+fn refresh_folder_context(shared: &Shared) {
+    if !shared.folder.borrow().is_open() {
+        return;
+    }
+    let active_path = shared.tabs.borrow().active().path().map(Path::to_path_buf);
+    let active_key = active_path.as_deref().map(paths::path_key);
+    let context_path = shared.folder_context_key.borrow().clone();
+    let entries = {
+        let folder = shared.folder.borrow();
+        build_folder_entries(
+            &folder,
+            active_path.as_deref(),
+            active_key.as_ref(),
+            context_path.as_deref(),
+        )
+    };
+    if shared.folder_model.row_count() == entries.len() {
+        for (index, entry) in entries.into_iter().enumerate() {
+            if shared
+                .folder_model
+                .row_data(index)
+                .is_none_or(|old| old.context != entry.context)
+            {
+                shared.folder_model.set_row_data(index, entry);
+            }
+        }
+    } else {
+        shared.folder_model.set_vec(entries);
+    }
 }
 
 fn request_close_tab_index(ui: &AppWindow, shared: &Shared, index: i32) {
