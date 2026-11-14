@@ -1,7 +1,9 @@
 //! Table rendering and quick row/column insertion tests.
 
 use chainnote::app::editor_controller::EditorController;
-use chainnote::core::markdown::{self, Block, TableGrid, TableRowKind, insert_column, insert_row};
+use chainnote::core::markdown::{
+    self, Block, TableGrid, TableRowKind, insert_column, insert_row, insert_table,
+};
 use chainnote::core::wysiwyg::{FontMetrics, InlineStyle, RowKind, WysiwygLayout, enter_edit};
 
 fn find_table(blocks: &[Block]) -> Option<&Block> {
@@ -43,6 +45,45 @@ fn controller_with(text: &str) -> EditorController {
     let end = text.len();
     assert!(controller.on_full_text_edited_with_cursor(text.to_owned(), end, end));
     controller
+}
+
+#[test]
+fn inserting_a_table_from_the_menu_is_one_undoable_edit() {
+    let source = "before
+
+after
+";
+    let at = source
+        .find(
+            "
+
+",
+        )
+        .unwrap()
+        + 1;
+    let edit = insert_table(source, at, 2, 1).expect("insert table");
+    let mut controller = controller_with(source);
+    controller.update_cursor(at, at);
+    assert!(controller.replace_source_range(
+        edit.range,
+        &edit.replacement,
+        edit.cursor,
+        edit.anchor,
+    ));
+    let edited = "before
+
+|  |  |
+| --- | --- |
+|  |  |
+
+after
+";
+    assert_eq!(controller.document().text(), edited);
+    let grid = parse_grid(edited);
+    assert_eq!(grid.rows.len(), 3);
+    assert_eq!(controller.cursor(), grid.rows[0].cells[0].content.start);
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
 }
 
 #[test]

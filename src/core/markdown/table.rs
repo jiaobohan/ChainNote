@@ -221,6 +221,91 @@ pub struct TableEdit {
     pub anchor: usize,
 }
 
+fn containing_table_end(blocks: &[Block], at: usize) -> Option<usize> {
+    for block in blocks {
+        match block {
+            Block::Table { range, .. } if range.contains(&at) => return Some(range.end),
+            Block::BlockQuote { blocks, .. } => {
+                if let Some(end) = containing_table_end(blocks, at) {
+                    return Some(end);
+                }
+            }
+            Block::List { items, .. } => {
+                for item in items {
+                    if let Some(end) = containing_table_end(&item.blocks, at) {
+                        return Some(end);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Insert a new empty GFM table at the caret's line.
+///
+/// The table has a header, delimiter and `body_rows` empty body rows. On an
+/// empty line the line is replaced; on a non-empty line the table is inserted
+/// after it with blank lines on both sides. The cursor lands at the start of
+/// the first header cell.
+pub fn insert_table(
+    source: &str,
+    at: usize,
+    columns: usize,
+    body_rows: usize,
+) -> Option<TableEdit> {
+    if columns == 0 || body_rows == 0 {
+        return None;
+    }
+    let mut at = at.min(source.len());
+    while at > 0 && !source.is_char_boundary(at) {
+        at -= 1;
+    }
+    // Inserting inside an existing table must not split its physical rows.
+    // Move to the end of the containing table block first.
+    if let Some(end) = containing_table_end(&super::parse(source).blocks, at) {
+        at = end;
+    }
+    let line_start = source[..at].rfind('\n').map_or(0, |index| index + 1);
+    let line_end = source[at..]
+        .find('\n')
+        .map_or(source.len(), |index| at + index);
+    let line = source.get(line_start..line_end)?;
+    let header = format!("|{}", "  |".repeat(columns));
+    let delimiter = format!("|{}", " --- |".repeat(columns));
+    let body = format!("|{}", "  |".repeat(columns));
+    let mut table =
+        String::with_capacity((header.len() + delimiter.len() + body.len()) * (body_rows + 2));
+    table.push_str(&header);
+    table.push('\n');
+    table.push_str(&delimiter);
+    for _ in 0..body_rows {
+        table.push('\n');
+        table.push_str(&body);
+    }
+
+    let (range, replacement, table_start) = if line.trim().is_empty() {
+        let prefix = if line_start == 0 { "" } else { "\n" };
+        (
+            line_start..line_end,
+            format!("{prefix}{table}\n"),
+            line_start + prefix.len(),
+        )
+    } else {
+        (line_end..line_end, format!("\n\n{table}\n"), line_end + 2)
+    };
+    // Empty cells contain two padding spaces; the trimmed content starts
+    // after them, before the closing pipe.
+    let cursor = table_start + 3;
+    Some(TableEdit {
+        range,
+        replacement,
+        cursor,
+        anchor: cursor,
+    })
+}
+
 /// Insert an empty row after `after_row`.
 ///
 /// `after_row` is a physical row index (0 = header, 1 = delimiter). Inserting
@@ -846,6 +931,96 @@ mod tests {
         assert_eq!(grid.rows[2].cells[2].text, "c|d");
         assert_eq!(&source[grid.rows[2].cells[2].content.clone()], r"`c\|d`");
         assert_eq!(grid.rows[1].cells[0].text, "");
+    }
+
+    #[test]
+    fn insert_empty_table_at_blank_and_nonempty_lines() {
+        let source = "before
+
+after
+";
+        let at = source
+            .find(
+                "
+
+",
+            )
+            .unwrap()
+            + 1;
+        let edit = insert_table(source, at, 2, 1).expect("insert table");
+        let edited = apply(source, &edit);
+        assert_eq!(
+            edited,
+            "before
+
+|  |  |
+| --- | --- |
+|  |  |
+
+after
+"
+        );
+        let grid = parse_grid(&edited);
+        assert_eq!(grid.rows.len(), 3);
+        assert_eq!(grid.column_count, 2);
+        assert_eq!(grid.rows[0].kind, TableRowKind::Header);
+        assert_eq!(edit.cursor, grid.rows[0].cells[0].content.start);
+        assert_eq!(edit.anchor, edit.cursor);
+
+        let source = "before
+after
+";
+        let edit = insert_table(source, 2, 3, 2).expect("insert table after line");
+        let edited = apply(source, &edit);
+        assert_eq!(
+            edited,
+            "before
+
+|  |  |  |
+| --- | --- | --- |
+|  |  |  |
+|  |  |  |
+
+after
+"
+        );
+        let grid = parse_grid(&edited);
+        assert_eq!(grid.rows.len(), 4);
+        assert_eq!(grid.column_count, 3);
+        assert_eq!(edit.cursor, grid.rows[0].cells[0].content.start);
+
+        let source = "| a |
+| - |
+| 1 |
+
+after
+";
+        let inside = source.find('1').unwrap();
+        let edit = insert_table(source, inside, 2, 1).expect("insert after table");
+        let edited = apply(source, &edit);
+        assert!(edited.starts_with(
+            "| a |
+| - |
+| 1 |
+
+|  |  |
+| --- | --- |"
+        ));
+        assert!(edited.ends_with(
+            "|  |  |
+
+after
+"
+        ));
+        let first = parse_grid(&edited);
+        assert_eq!(first.rows.len(), 3);
+        assert_eq!(first.column_count, 1);
+        let second = parse_grid(&edited[edited.find("|  |  |").unwrap()..]);
+        assert_eq!(second.rows.len(), 3);
+        assert_eq!(second.column_count, 2);
+
+        assert!(insert_table(source, 0, 0, 1).is_none());
+        assert!(insert_table(source, 0, 2, 0).is_none());
     }
 
     #[test]

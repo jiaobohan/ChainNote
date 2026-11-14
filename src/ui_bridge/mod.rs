@@ -1030,6 +1030,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
+    ui.on_context_insert_table_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::insert_table_from_menu(&ui, &shared);
+            }
+        }
+    });
+
     ui.on_context_open_link_requested({
         let weak = ui.as_weak();
         let shared = shared.clone();

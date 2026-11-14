@@ -245,6 +245,8 @@ export component AppWindow inherits Window {
     in-out property <bool> context-menu-task-checked: false;
     in-out property <bool> context-format-menu-visible: false;
     in-out property <length> context-format-menu-anchor-y: 0px;
+    in-out property <bool> context-insert-menu-visible: false;
+    in-out property <length> context-insert-menu-anchor-y: 0px;
     // Keep the first-level card at a stable clamped x so the format flyout can
     // choose a side without recomputing the click position.
     property <length> context-menu-card-x: clamp(
@@ -463,6 +465,7 @@ export component AppWindow inherits Window {
     callback context-paste-requested();
     callback context-select-all-requested();
     callback context-find-selected-requested();
+    callback context-insert-table-requested();
     callback context-open-link-requested();
     callback context-copy-link-requested();
     callback context-edit-link-requested();
@@ -2957,6 +2960,18 @@ export component AppWindow inherits Window {
                     clicked => {
                         root.context-format-menu-anchor-y = format-menu-anchor.anchor-y;
                         root.context-format-menu-visible = !root.context-format-menu-visible;
+                        root.context-insert-menu-visible = false;
+                    }
+                }
+                insert-menu-anchor := MenuItem {
+                    icon: Icons.plus;
+                    text: "插入";
+                    shortcut: "›";
+                    enabled: root.context-menu-editable;
+                    clicked => {
+                        root.context-insert-menu-anchor-y = insert-menu-anchor.anchor-y;
+                        root.context-insert-menu-visible = !root.context-insert-menu-visible;
+                        root.context-format-menu-visible = false;
                     }
                 }
 
@@ -3150,17 +3165,6 @@ export component AppWindow inherits Window {
                             root.format-requested("code");
                         }
                     }
-                    MenuItem {
-                        icon: Icons.link;
-                        text: "链接…";
-                        shortcut: "Ctrl+K";
-                        clicked => {
-                            root.context-menu-visible = false;
-                            root.context-format-menu-visible = false;
-                            root.link-edit-requested();
-                        }
-                    }
-
                     Rectangle {
                         height: Theme.border.width;
                         background: Theme.color.border;
@@ -3224,6 +3228,58 @@ export component AppWindow inherits Window {
                             root.context-format-menu-visible = false;
                             root.block-format-requested("fence");
                         }
+                    }
+                }
+            }
+        }
+
+        if root.context-insert-menu-visible : Rectangle {
+            x: (root.context-menu-card-x + 252px + 4px + self.width + Theme.space.xs <= root.width)
+                ? root.context-menu-card-x + 252px + 4px
+                : max(Theme.space.xs, root.context-menu-card-x - self.width - 4px);
+            y: clamp(
+                root.context-insert-menu-anchor-y,
+                Theme.space.xs,
+                max(Theme.space.xs, root.height - self.height - Theme.space.xs)
+            );
+            width: 252px;
+            height: insert-menu-content.preferred-height;
+            background: Theme.color.surface-raised;
+            border-radius: Theme.radius.lg;
+            border-width: Theme.border.width;
+            border-color: Theme.color.border;
+            drop-shadow-color: Theme.color.overlay;
+            drop-shadow-blur: 18px;
+            drop-shadow-offset-y: 4px;
+
+            TouchArea {
+                width: parent.width;
+                height: parent.height;
+                mouse-cursor: MouseCursor.default;
+                clicked => {}
+            }
+
+            insert-menu-content := VerticalLayout {
+                padding: Theme.space.sm;
+                spacing: 1px;
+
+                MenuItem {
+                    icon: Icons.link;
+                    text: "链接…";
+                    shortcut: "Ctrl+K";
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-insert-menu-visible = false;
+                        root.link-edit-requested();
+                    }
+                }
+                MenuItem {
+                    icon: Icons.table;
+                    text: "表格";
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-insert-menu-visible = false;
+                        root.context-insert-table-requested();
                     }
                 }
             }

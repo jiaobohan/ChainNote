@@ -520,6 +520,7 @@ pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
 fn clear_context_menu(ui: &AppWindow, shared: &Shared) {
     ui.set_context_menu_visible(false);
     ui.set_context_format_menu_visible(false);
+    ui.set_context_insert_menu_visible(false);
     shared.wysiwyg.borrow_mut().context = None;
 }
 
@@ -1463,15 +1464,19 @@ pub(crate) fn handle_key(
         return true;
     }
     if ui.get_context_menu_visible() {
-        // Esc backs out of the format flyout first, leaving the first-level
-        // menu available for another command.
-        if text == "\u{1b}" && ui.get_context_format_menu_visible() {
+        // Esc backs out of either submenu first, leaving the first-level menu
+        // available for another command.
+        if text == "\u{1b}"
+            && (ui.get_context_format_menu_visible() || ui.get_context_insert_menu_visible())
+        {
             ui.set_context_format_menu_visible(false);
+            ui.set_context_insert_menu_visible(false);
             ui.invoke_focus_hidden();
             return true;
         }
         ui.set_context_menu_visible(false);
         ui.set_context_format_menu_visible(false);
+        ui.set_context_insert_menu_visible(false);
         if text == "\u{1b}" {
             ui.invoke_focus_hidden();
             return true;
@@ -2302,6 +2307,19 @@ pub(crate) fn delete_table_row_from_menu(ui: &AppWindow, shared: &Shared) {
     }
 }
 
+pub(crate) fn insert_table_from_menu(ui: &AppWindow, shared: &Shared) {
+    let offset = current_context_target(shared)
+        .map(|target| target.offset)
+        .unwrap_or_else(|| shared.tabs.borrow().cursor());
+    close_context_menu(ui);
+    let source = shared.tabs.borrow().document().text().to_owned();
+    let Some(edit) = markdown::insert_table(&source, offset, 2, 1) else {
+        return;
+    };
+    apply_table_edit(ui, shared, edit);
+    ui.invoke_focus_hidden();
+}
+
 pub(crate) fn delete_table_column_from_menu(ui: &AppWindow, shared: &Shared) {
     let offset = current_context_target(shared).map(|target| target.offset);
     close_context_menu(ui);
@@ -2780,6 +2798,7 @@ pub(crate) fn handle_row_context_menu(
     ui.set_context_menu_task_checked(context.task == Some(true));
     shared.wysiwyg.borrow_mut().context = Some(context);
     ui.set_context_format_menu_visible(false);
+    ui.set_context_insert_menu_visible(false);
     ui.set_context_menu_x(window_x.max(0.0));
     ui.set_context_menu_y(window_y.max(0.0));
     ui.set_context_menu_visible(true);
@@ -3760,6 +3779,8 @@ fn copy(ui: &AppWindow, shared: &Shared) {
 
 fn close_context_menu(ui: &AppWindow) {
     ui.set_context_menu_visible(false);
+    ui.set_context_format_menu_visible(false);
+    ui.set_context_insert_menu_visible(false);
 }
 
 fn current_context_target(shared: &Shared) -> Option<ContextMenuTarget> {

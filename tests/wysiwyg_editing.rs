@@ -539,6 +539,7 @@ fn context_menu_exposes_editing_and_context_actions() {
         "callback context-paste-requested();",
         "callback context-select-all-requested();",
         "callback context-find-selected-requested();",
+        "callback context-insert-table-requested();",
         "callback context-open-link-requested();",
         "callback context-copy-link-requested();",
         "callback context-edit-link-requested();",
@@ -560,6 +561,8 @@ fn context_menu_exposes_editing_and_context_actions() {
         "全选",
         "查找所选",
         "格式",
+        "插入",
+        "表格",
         "打开链接",
         "编辑链接…",
         "复制链接地址",
@@ -598,6 +601,8 @@ fn context_menu_exposes_editing_and_context_actions() {
     assert!(ui.contains("context-menu-on-link"));
     assert!(ui.contains("context-menu-on-task"));
     assert!(ui.contains("context-format-menu-visible"));
+    assert!(ui.contains("context-insert-menu-visible"));
+    assert!(ui.contains("Icons.table"));
     assert!(ui.contains("format-requested(\"bold\")"));
     assert!(ui.contains("block-format-requested(\"ul\")"));
     assert!(!ui.contains("text: \"一级标题\""));

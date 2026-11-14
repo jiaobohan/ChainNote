@@ -15,8 +15,8 @@ pub use model::{
 pub use parse::parse;
 pub use table::{
     TableCellInfo, TableCellSelection, TableEdit, TableGrid, TableRow, TableRowKind, clear_cells,
-    escape_cell_text, insert_column, insert_row, remove_column, remove_columns, remove_full_rows,
-    remove_row, remove_rows, remove_table,
+    escape_cell_text, insert_column, insert_row, insert_table, remove_column, remove_columns,
+    remove_full_rows, remove_row, remove_rows, remove_table,
 };
 
 use pulldown_cmark::Options;

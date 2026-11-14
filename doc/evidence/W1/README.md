@@ -721,10 +721,11 @@ Windows GUI 冒烟（隔离 `APPDATA`，release）：选中渲染粗体 `粗体`
 
 - 右键菜单从“选区内复制”扩展为完整行菜单：剪切、复制、以纯文本复制、粘贴、
   撤销、重做、全选、查找所选与“格式”二级菜单（仅 Wysiwyg；行内/段落格式）。
-- “格式”菜单展开单列二级菜单：行内格式（加粗/斜体/删除线/行内代码/链接）与
+- “格式”菜单展开单列二级菜单：行内格式（加粗/斜体/删除线/行内代码）与
   段落格式（无序/有序/任务列表、引用、代码块）；复用格式栏的
-  `format-requested`/`block-format-requested`/`link-edit-requested` 回调。
-  标题 H1–H6 不在右键菜单中，仍通过格式栏和 `Primary+1…6` 提供。
+  `format-requested`/`block-format-requested` 回调。标题 H1–H6 不在右键菜单中，
+  仍通过格式栏和 `Primary+1…6` 提供。
+- “插入”菜单独立提供链接与表格；链接编辑仍使用 `link-edit-requested`。
 - 右键在选区外时先把光标折叠到点击处，再打开菜单；右键仍在选区内时保留原
   选区。菜单位置与 Esc/外部点击关闭逻辑沿用第 24 节。
 - 链接目标增加“打开链接 / 编辑链接… / 复制链接地址 / 移除链接”。打开链接
@@ -746,7 +747,7 @@ Windows GUI 冒烟（隔离 `APPDATA`，release）：选中渲染粗体 `粗体`
 - `ui_bridge::wysiwyg::tests::context_target_exposes_link_table_and_task_actions`
   覆盖链接/表格/任务命中、表头行禁止删除、Source 不暴露任务命令；
 - `tests/wysiwyg_editing.rs::context_menu_exposes_editing_and_context_actions`
-  检查 14 个新 callback、菜单文案、条件分组与“格式”二级菜单接线。
+  检查 15 个新 callback、菜单文案、条件分组与“格式/插入”二级菜单接线。
 
 质量门禁：`fmt`、`clippy -D warnings`、`test --all-targets`、`build --release`
 通过，完整输出见 [`context-menu-quality-gate.txt`](context-menu-quality-gate.txt)。
@@ -765,6 +766,8 @@ Windows GUI 冒烟（release，1200×800，显式打开 fixture）：
 - 点击“格式”展开单列二级菜单，父菜单保留在旁；1200×800 见
   [`context-format-submenu.png`](context-format-submenu.png)，800×600 见
   [`context-format-submenu-800.png`](context-format-submenu-800.png)；
+- 点击“插入”展开链接/表格二级菜单，见
+  [`context-insert-menu.png`](context-insert-menu.png)；
 - 从二级菜单选择“行内代码”，选区变为 `` `右键` `` 风格并出现未保存标记，
   菜单关闭，见 [`context-format-action.png`](context-format-action.png)。
 
@@ -806,5 +809,39 @@ Windows GUI 冒烟（release，1200×800，显式打开 fixture）：
 
 质量门禁：`fmt`、`clippy -D warnings`、`test --all-targets`、`build --release`
 通过，见 [`inline-format-markers-quality-gate.txt`](inline-format-markers-quality-gate.txt)。
+
+本节不改变 W1 已完成状态。
+
+
+## 27. 2026-11-14 “格式/插入”二级菜单拆分与插入表格
+
+变更：
+
+- 主右键菜单的“格式”保留行内、列表、引用、代码等格式命令；新增独立“插入”
+  二级菜单，包含“链接…”与“表格”。
+- `core::markdown::insert_table` 生成 2 列表头 + 分隔行 + 1 行表体的空表格：
+  空行原位替换，非空行后插入并补空行；若光标在已有表格内，则移到该表格块
+  之后插入，避免拆断现有表格行；光标落在首个表头单元格；整次插入通过
+  `TableEdit` 进入同一撤销历史。
+- 插入菜单与格式菜单互斥；`Esc` 先关闭任一二级菜单，再关闭主菜单；切标签/
+  模式/编辑重建时统一关闭。
+- 新增 Icons.table；插入菜单复用 252 px 单列布局，避免遮挡父菜单。
+
+自动化覆盖：
+
+- `core::markdown::table::tests::insert_empty_table_at_blank_and_nonempty_lines`
+  覆盖空行/非空行插入、列数/行数、光标位置与拒绝 0 维；
+- `tests/table_rendering.rs::inserting_a_table_from_the_menu_is_one_undoable_edit`
+  覆盖控制器一次撤销往返；
+- `tests/wysiwyg_editing.rs::context_menu_exposes_editing_and_context_actions`
+  增加“插入”菜单、`context-insert-table-requested`、`Icons.table` 接线检查。
+
+Windows GUI 冒烟（release，1200×800，隔离 `APPDATA`/`LOCALAPPDATA`）：
+点击“插入”→“表格”后，标题下方出现 2×2 空表格且光标位于首个表头单元格；
+见 [`context-insert-menu.png`](context-insert-menu.png) 与
+[`context-insert-table.png`](context-insert-table.png)。
+
+质量门禁：`fmt`、`clippy -D warnings`、`test --all-targets`、`build --release`
+通过，见 [`context-menu-quality-gate.txt`](context-menu-quality-gate.txt)。
 
 本节不改变 W1 已完成状态。
