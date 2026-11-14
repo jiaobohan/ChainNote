@@ -20,8 +20,9 @@ acceptance are deferred (2026-11-06 scope change).
   open/edit/copy-address/remove; a rendered table adds insert row below,
   insert column right, delete row/column (with header/delimiter/last-column
   guards), and select table; a task row adds a checked/unchecked toggle.
-  Right-clicking outside the selection now collapses the caret at the click
-  point, while a click inside the selection preserves it. The hit-tested
+  “以纯文本复制” now uses a distinct copy-with-text icon instead of sharing
+  the format icon. Right-clicking outside the selection now collapses the caret
+  at the click point, while a click inside the selection preserves it. The hit-tested
   link/table/task target is kept separately so commands act on the clicked
   cell rather than the selection start.
 

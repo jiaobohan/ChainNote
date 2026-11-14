@@ -604,6 +604,8 @@ fn context_menu_exposes_editing_and_context_actions() {
     assert!(ui.contains("context-format-menu-visible"));
     assert!(ui.contains("context-insert-menu-visible"));
     assert!(ui.contains("Icons.table"));
+    assert!(ui.contains("Icons.copy-text"));
+    assert!(ui.contains("Icons.format"));
     assert!(ui.contains("format-requested(\"bold\")"));
     assert!(ui.contains("block-format-requested(\"ul\")"));
     assert!(!ui.contains("text: \"一级标题\""));
