@@ -66,6 +66,14 @@ cargo test --release --test m9_performance -- --ignored --nocapture --test-threa
 > 输出见 `doc/evidence/W2/incremental-edit.txt`。结构编辑仍走全量重建路径；
 > 剩余瓶颈清单见 [`doc/performance-bottlenecks.md`](../../performance-bottlenecks.md)。
 >
+> 2026-11-15 复测（第一阶段，见 [`doc/evidence/PERF-phase1/`](../PERF-phase1/README.md)）：
+> 修复 `is_single_image_line` 二次扫描后，10 MB 核心打开（读 + parse + layout）为
+> 16.3 + 211.2 + 454.5 = 682.0 ms；应用内富文本重建另有约 134 ms 的
+> outline/字数分析（完整约 0.8 s）。工作集峰值 312.8 MB，仍高于本节
+> ≤300 MB 目标。
+> 富文本重建改为复用同一次 parse 做大纲/字数，10 MB 少一次约 211 ms 的 parse；
+> 行模型内存（`Row` 256 B × 568,601 行）仍待第三阶段优化。
+>
 > 进程工作集通过 `GetProcessMemoryInfo` 采样；10 MB 峰值由后台线程在布局期间
 > 每 1 ms 采样 `WorkingSetSize`。分配明细可用
 > `cargo run --release --example m9_memprobe` 复现：10 MB 解析后 live 191.6 MB，

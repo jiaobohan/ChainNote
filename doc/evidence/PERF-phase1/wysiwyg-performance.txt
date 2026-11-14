@@ -1,0 +1,21 @@
+    Finished `release` profile [optimized] target(s) in 0.34s
+     Running tests\wysiwyg_performance.rs (target\release\deps\wysiwyg_performance-e21b8374f8ce6597.exe)
+
+running 6 tests
+test edit_10mb_incremental_layout ... wysiwyg_edit_10mb_incremental: samples=8 median_ms=2.747 p95_ms=3.156 rows=482637
+ok
+test edit_1mb_incremental_layout ... wysiwyg_edit_1mb_incremental: samples=16 median_ms=0.054 p95_ms=0.345 rows=55291
+ok
+test edit_1mb_supported_subset ... wysiwyg_initial_1mb: bytes=1048646 rows=55291 parse_layout_ms=50.479
+wysiwyg_edit_1mb: samples=16 median_ms=49.929 p95_ms=55.852
+ok
+test edit_1mb_wrapped ... wysiwyg_edit_1mb_wrapped: samples=16 median_ms=65.895 p95_ms=67.218
+ok
+test rewrap_1mb ... wysiwyg_rewrap_1mb: samples=16 median_ms=14.973 p95_ms=16.268 visual_lines=58977
+ok
+test source_1mb_build_and_incremental_edit ... source_initial_1mb: bytes=1048646 rows=55291 build_ms=11.346
+source_edit_1mb_incremental: samples=16 median_ms=0.054 p95_ms=0.264 rows=55291
+ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.60s
+

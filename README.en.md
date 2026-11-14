@@ -73,8 +73,11 @@ Current implementation status:
   versioned `config.json`, light/dark/system themes, configurable font/size/wrap,
   session/recovery toggles, lazy Wysiwyg row model, 10 MB memory optimization,
   proptest invariants and settings fault drills. Evidence: `doc/evidence/M9/`.
-  Packaging, CI and three-platform release acceptance are deferred per the
-  2026-11-06 scope change.
+  Performance phase 1 (2026-11-15) fixed a quadratic layout scan: 10 MB core
+  open (read + parse + layout) is about 0.68 s, a full in-app rebuild about
+  0.8 s, and the working-set peak is ~313 MB (still above the 300 MB target);
+  see `doc/evidence/PERF-phase1/`. Packaging, CI and three-platform release
+  acceptance are deferred per the 2026-11-06 scope change.
 - **Obsidian-style UI refresh (2026-11-08)**: persistent activity rail, quieter
   tabs, breadcrumb/action row, contextual formatting bar, overflow menu, a
   writing surface and retuned light/dark palettes; the sidebar uses folder/file

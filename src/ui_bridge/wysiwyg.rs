@@ -568,7 +568,7 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_
     };
     let scroll_generation = shared.wysiwyg_scroll_generation.get().wrapping_add(1);
     shared.wysiwyg_scroll_generation.set(scroll_generation);
-    let (source, selection, cursor, mode, document_path) = {
+    let (source, selection, cursor, mode, document_path, document_key) = {
         let controller = shared.tabs.borrow();
         (
             controller.document().text().to_owned(),
@@ -576,21 +576,29 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_
             controller.cursor(),
             controller.view_mode(),
             controller.path().map(Path::to_path_buf),
+            (
+                controller.document_serial(),
+                controller.document().revision(),
+            ),
         )
     };
     ui.set_link_hover_row(-1);
     let (font_scale, metrics) = layout_metrics(shared);
     let wrap_width = current_wrap_width(ui, shared);
     let previous_layout = shared.wysiwyg.borrow().layout.clone();
+    // Rich rebuilds already parse the document for the layout. Analyze that
+    // same parsed revision here so the debounced outline/word-count pass does
+    // not parse the whole document again (10 MB costs ~0.2 s).
+    let mut document_analysis = None;
     let mut layout = if mode == ViewMode::Source {
         WysiwygLayout::build_source(&source, font_scale, metrics, wrap_width)
     } else {
+        let document = markdown::parse(&source);
+        if shared.meta_key.get() != Some(document_key) {
+            document_analysis = Some(chainnote::core::analysis::analyze(&document));
+        }
         WysiwygLayout::build_owned_with_font_wrap(
-            &source,
-            markdown::parse(&source),
-            font_scale,
-            metrics,
-            wrap_width,
+            &source, document, font_scale, metrics, wrap_width,
         )
     };
     // The initial layout is inactive. Apply the caret row once before the row
@@ -652,6 +660,9 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_
         }
     } else {
         sync_caret(ui, shared);
+    }
+    if let Some(document_analysis) = document_analysis {
+        super::apply_document_meta(ui, shared, document_key, document_analysis);
     }
     super::refresh_ui_status(ui, shared);
     if std::env::var_os("CHAINNOTE_WYSIWYG_TRACE").is_some() {

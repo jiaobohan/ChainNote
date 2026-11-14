@@ -6,6 +6,29 @@ P7 local-image-display, M8.6 tab-close menu, M10 folder-sidebar and M10.5
 folder-context-menu scope. Packaging and three-platform release acceptance are
 deferred (2026-11-06 scope change).
 
+## [Unreleased] — Performance phase 1 (2026-11-15)
+
+### Fixed
+
+- Rich Wysiwyg layout no longer scans every inline run on every source line to
+  detect image-only rows. `wysiwyg_initial_1mb` drops from 553.9 ms to 50.5 ms
+  and a 10 MB core open (read + parse + layout) from 85.9 s to about 0.68 s
+  on the reference machine; a full in-app rebuild with outline/word analysis
+  is about 0.8 s.
+- Rich rebuilds reuse their parsed document for the debounced outline/word
+  count, removing a second full parse after structural edits and tab switches
+  (about 211 ms saved at 10 MB).
+- Find navigation (F3/Shift+F3 and query edits) no longer rebuilds the layout;
+  it updates the existing selection and scrolls to the caret.
+- Rows without soft wrapping allocate their single visual line directly.
+
+### Changed
+
+- The wrapped 1 MB benchmark now uses a 360 px viewport (dynamic marker wrap
+  made 600 px fit without wrapping) and its full-rebuild guard is 100 ms; the
+  per-key incremental target is unchanged.
+- Evidence: `doc/evidence/PERF-phase1/`.
+
 ## [Unreleased] — Context menu retarget
 
 ### Fixed

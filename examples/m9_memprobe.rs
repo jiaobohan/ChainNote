@@ -87,6 +87,20 @@ fn main() {
         doc.block_count(),
         started.elapsed()
     );
+    // The Wysiwyg bridge now computes outline/statistics from the same parsed
+    // revision before handing the document to the layout builder. Mirror that
+    // order so the probe reports the real rebuild peak.
+    let started = Instant::now();
+    let analysis = chainnote::core::analysis::analyze(&doc);
+    println!(
+        "after analyze: live={:.1} MB peak={:.1} MB headings={} words={} ({:?})",
+        live_mb(),
+        peak_mb(),
+        analysis.outline.len(),
+        analysis.stats.words,
+        started.elapsed()
+    );
+    drop(analysis);
     let started = Instant::now();
     let layout = WysiwygLayout::build_owned(&source, doc);
     println!(

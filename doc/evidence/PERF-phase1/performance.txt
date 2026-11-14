@@ -1,0 +1,66 @@
+== Environment ==
+date: 2026-11-15
+platform: Windows 11 x64 10.0.26100
+machine: AMD Ryzen 5 7500F (6C/12T), 32 GB RAM
+toolchain: rustc/cargo 1.99.1
+build: release (cargo test --release / cargo run --release --example m9_memprobe)
+
+== Before phase 1 (2026-11-14, quadratic is_single_image_line) ==
+wysiwyg_initial_1mb: bytes=1048646 rows=55291 parse_layout_ms=553.896
+wysiwyg_edit_1mb: samples=16 median_ms=546.797 p95_ms=557.082
+open_10mb: bytes=10485770 rows=568601 read_ms=17.8 parse_ms=233.4 layout_ms=85617.7 total_ms=85868.9
+open_10mb: working_set_peak_mb=314.7
+edit_1mb_wrapped: failed the old visual_line_count > row_count assertion
+(600 px no longer wraps inactive rows after W2 dynamic marker wrap)
+
+== After phase 1 ==
+# cargo test --release --test wysiwyg_performance -- --ignored --nocapture --test-threads=1
+wysiwyg_edit_10mb_incremental: samples=8 median_ms=2.747 p95_ms=3.156 rows=482637
+wysiwyg_edit_1mb_incremental: samples=16 median_ms=0.054 p95_ms=0.345 rows=55291
+wysiwyg_initial_1mb: bytes=1048646 rows=55291 parse_layout_ms=50.479
+wysiwyg_edit_1mb: samples=16 median_ms=49.929 p95_ms=55.852
+wysiwyg_edit_1mb_wrapped: samples=16 median_ms=65.895 p95_ms=67.218
+wysiwyg_rewrap_1mb: samples=16 median_ms=14.973 p95_ms=16.268 visual_lines=58977
+source_initial_1mb: bytes=1048646 rows=55291 build_ms=11.346
+source_edit_1mb_incremental: samples=16 median_ms=0.054 p95_ms=0.264 rows=55291
+
+# cargo test --release --test m9_performance -- --ignored --nocapture --test-threads=1
+one_megabyte: parse_ms=23.0 layout_ms=36.0 rows=57801
+open_10mb: bytes=10485770 rows=568601 read_ms=16.3 parse_ms=211.2 layout_ms=454.5 total_ms=682.0
+open_10mb: working_set_before_mb=6.0 after_mb=241.3 delta_mb=235.3
+open_10mb: working_set_after_parse_mb=243.0
+open_10mb: working_set_peak_mb=312.8
+ten_tabs_1mb: tabs=10 each_bytes=1048630 create_ms=8.8
+ten_tabs_1mb: working_set_before_mb=8.4 after_mb=22.8 delta_mb=14.4
+twenty_thousand_lines: bytes=948890 rows=20001 layout_ms=20.5
+twenty_thousand_lines: working_set_before_mb=16.4 after_mb=29.1 delta_mb=12.8
+open_10mb_release still fails the M9 <=300 MB target (312.8 MB).
+
+# cargo test --release --test m7_performance -- --ignored --nocapture --test-threads=1
+m7_analysis_initial_1mb: bytes=1048658 headings=3712 words=167040 elapsed_ms=41.628
+m7_analysis_1mb: samples=12 median_ms=40.778 p95_ms=49.101
+
+# cargo run --release --example m9_memprobe
+after source: live=10.0 MB (Block=112 StyledRun=72 Range=16)
+after parse: live=223.6 MB peak=345.1 MB blocks=398020 (240.6991ms)
+after analyze: live=227.2 MB peak=345.1 MB headings=56860 words=1933240 (134.4462ms)
+after layout: live=214.7 MB peak=345.1 MB rows=568601 (445.1247ms)
+row_struct=138.8 MB spans=47.7 MB text=9.5 MB (Row=256 StyleSpan=40)
+after drop layout: live=10.0 MB
+after drop source: live=0.0 MB peak=345.1 MB
+
+== Interpretation ==
+- The quadratic scan fix restores 1 MB layout from 553.9 ms to 50.5 ms and
+  10 MB open from 85.9 s to 0.68 s (parse 211.2 + layout 454.5).
+- The rich rebuild now computes outline/statistics from the parsed revision
+  before layout. One 10 MB parse (~211 ms) is removed; analysis itself still
+  costs ~134 ms, so a 10 MB structural edit is ~0.8 s instead of ~1.0 s.
+- 1 MB analysis (parse + outline + words) is 49.1 ms p95; the parse share
+  (~23 ms) is the part saved by the reuse.
+- The wrapped 1 MB rebuild is 67.2 ms p95. The benchmark guard was re-baselined
+  from 50 ms to 100 ms because W2 dynamic marker wrap (link ranges plus per-row
+  masks) changed this full-rebuild path; the per-key incremental path remains
+  <0.4 ms p95 at 1 MB.
+- Memory is still over the M9 target: 10 MB working-set peak 312.8 MB
+  (allocator probe peak 345.1 MB, Row=256 B). Phase 3 owns the row-model
+  footprint work.

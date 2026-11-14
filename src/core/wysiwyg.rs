@@ -1219,43 +1219,43 @@ impl Row {
         right_padding: f32,
         visible_markers: &[Range<usize>],
     ) {
-        let full_line = || {
-            vec![Range {
+        // Most rows are a single visual line. Build that slice directly
+        // instead of allocating a temporary `Vec` for every row; a 1 MB
+        // document has ~55k rows and this is on the full-rebuild path.
+        let single_line = match wrap_width {
+            None => true,
+            Some(_) => {
+                matches!(self.kind, RowKind::Table | RowKind::Image | RowKind::Rule)
+                    || self.setext_underline
+            }
+        };
+        if single_line {
+            self.visual_lines = Box::new([VisualLine {
                 start: 0,
                 end: self.text.len(),
-            }]
-        };
-        let ranges = match wrap_width {
-            None => full_line(),
-            Some(_)
-                if matches!(self.kind, RowKind::Table | RowKind::Image | RowKind::Rule)
-                    || self.setext_underline =>
-            {
-                full_line()
-            }
-            Some(width) => {
-                let available = width - self.content_x - right_padding;
-                let columns = (available / self.char_width()).max(1.0);
-                let break_words = self.kind != RowKind::CodeBlock;
-                let mask = self.wrap_mask(visible_markers);
-                wrap_ranges(
-                    &self.text,
-                    self.raw_columns,
-                    columns,
-                    break_words,
-                    &mask,
-                    &self.metrics,
-                )
-            }
-        };
-        self.visual_lines = ranges
-            .into_iter()
-            .map(|range| VisualLine {
-                start: range.start,
-                end: range.end,
-            })
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
+            }]);
+        } else if let Some(width) = wrap_width {
+            let available = width - self.content_x - right_padding;
+            let columns = (available / self.char_width()).max(1.0);
+            let break_words = self.kind != RowKind::CodeBlock;
+            let mask = self.wrap_mask(visible_markers);
+            let ranges = wrap_ranges(
+                &self.text,
+                self.raw_columns,
+                columns,
+                break_words,
+                &mask,
+                &self.metrics,
+            );
+            self.visual_lines = ranges
+                .into_iter()
+                .map(|range| VisualLine {
+                    start: range.start,
+                    end: range.end,
+                })
+                .collect::<Vec<_>>()
+                .into_boxed_slice();
+        }
         self.height = self.line_height * self.line_count() as f32;
     }
 
@@ -2105,7 +2105,8 @@ impl WysiwygLayout {
             if matches!(
                 kind,
                 RowKind::Paragraph | RowKind::List | RowKind::ListItem | RowKind::BlockQuote
-            ) {
+            ) && text.contains("![")
+            {
                 inline_image = is_single_image_line(&text, start, &inline_runs);
                 if inline_image.is_some() {
                     kind = RowKind::Image;
@@ -4422,6 +4423,22 @@ fn is_single_image_line(text: &str, start: usize, runs: &[LayoutInline]) -> Opti
     if content_start >= content_end {
         return None;
     }
+    // Fast reject for ordinary prose: `runs` is sorted by source start, so a
+    // line whose content does not begin with an image run cannot qualify.
+    // Scanning every run here made layout quadratic in document size; only a
+    // line that starts with a full-line image run needs the overlap check
+    // below.
+    let first = runs.partition_point(|run| run.range.start < content_start);
+    let candidate = runs.get(first)?;
+    if candidate.image.is_none()
+        || candidate.range.start != content_start
+        || candidate.range.end != content_end
+    {
+        return None;
+    }
+    // Rare path: a line that is exactly one image. Keep the original
+    // single-overlap requirement so nested runs (for example a link-wrapped
+    // image) stay ordinary inline prose.
     let mut overlapping = runs
         .iter()
         .filter(|run| run.range.start < content_end && run.range.end > content_start);

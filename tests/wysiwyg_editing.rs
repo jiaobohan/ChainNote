@@ -474,6 +474,21 @@ fn image_only_line_renders_as_placeholder_without_a_blank_line() {
 }
 
 #[test]
+fn nested_image_runs_stay_editable_prose() {
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::{RowKind, WysiwygLayout};
+
+    // A link-wrapped image has two overlapping runs; only a line whose sole
+    // run is the image may become a read-only image placeholder. This guards
+    // the overlap requirement preserved by the fast image-line probe.
+    let source = "[![alt](./a.jpg)](https://example.com)\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    assert_eq!(layout.rows[0].kind, RowKind::Paragraph);
+    assert!(!layout.rows[0].readonly);
+    assert!(layout.rows[0].image.is_none());
+}
+
+#[test]
 fn rejected_and_relative_links_render_with_link_style_but_do_not_open() {
     use chainnote::core::markdown;
     use chainnote::core::wysiwyg::WysiwygLayout;

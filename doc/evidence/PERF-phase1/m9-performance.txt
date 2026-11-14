@@ -1,0 +1,30 @@
+    Finished `release` profile [optimized] target(s) in 0.33s
+     Running tests\m9_performance.rs (target\release\deps\m9_performance-f56e35fb71791709.exe)
+
+running 4 tests
+test one_megabyte_parse_release ... one_megabyte: parse_ms=23.0 layout_ms=36.0 rows=57801
+ok
+test open_10mb_release ... open_10mb: bytes=10485770 rows=568601 read_ms=16.3 parse_ms=211.2 layout_ms=454.5 total_ms=682.0
+open_10mb: working_set_before_mb=6.0 after_mb=241.3 delta_mb=235.3
+open_10mb: working_set_after_parse_mb=243.0
+open_10mb: working_set_peak_mb=312.8
+
+thread 'open_10mb_release' (9316) panicked at tests\m9_performance.rs:165:9:
+10 MB working-set peak exceeded 300 MB: 312.8 MB
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test ten_tabs_1mb_release ... ten_tabs_1mb: tabs=10 each_bytes=1048630 create_ms=8.8
+ten_tabs_1mb: working_set_before_mb=8.4 after_mb=22.8 delta_mb=14.4
+ok
+test twenty_thousand_lines_release ... twenty_thousand_lines: bytes=948890 rows=20001 layout_ms=20.5
+twenty_thousand_lines: working_set_before_mb=16.4 after_mb=29.1 delta_mb=12.8
+ok
+
+failures:
+
+failures:
+    open_10mb_release
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.87s
+
+error: test failed, to rerun pass `--test m9_performance`

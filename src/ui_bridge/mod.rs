@@ -25,7 +25,7 @@ use chainnote::app::recovery;
 use chainnote::app::session::{self, WindowBounds};
 use chainnote::app::settings::{self, Settings, ThemeChoice};
 use chainnote::app::tab_manager::{CloseScope, CloseStep, TabId, TabManager, TabViewState};
-use chainnote::core::analysis::{self, OutlineItem};
+use chainnote::core::analysis::{self, DocumentAnalysis, OutlineItem};
 use chainnote::core::wysiwyg::{BlockStyle, FontMetrics, InlineStyle};
 
 use crate::{
@@ -2392,10 +2392,9 @@ fn apply_search_query(ui: &AppWindow, shared: &Shared) {
         controller.selection() != before
     };
     if selection_changed {
-        // Reload only when the controller actually moved/collapsed the
-        // selection. When the prefilled match is already selected, reloading
-        // would clear the visible highlight until the next F3.
-        load_window_with_focus(ui, shared, ScrollTarget::Caret, false);
+        // Find navigation only moves the selection; the parsed layout is still
+        // valid, so reveal it in place instead of rebuilding the document.
+        reveal_search_selection(ui, shared);
     } else {
         refresh_ui_status(ui, shared);
     }
@@ -2411,10 +2410,26 @@ fn step_search(ui: &AppWindow, shared: &Shared, backwards: bool) {
         }
     };
     if status.total > 0 {
-        load_window_with_focus(ui, shared, ScrollTarget::Caret, false);
+        reveal_search_selection(ui, shared);
     } else {
         refresh_ui_status(ui, shared);
     }
+}
+
+/// Reveal a search selection in the current layout without rebuilding it.
+///
+/// F3/Shift+F3 and query edits never change the document revision. Repainting
+/// the existing row model and scrolling to the caret is enough; a full rebuild
+/// would also re-parse the whole document.
+fn reveal_search_selection(ui: &AppWindow, shared: &Shared) {
+    if shared.wysiwyg.borrow().layout.is_none() {
+        load_window_with_focus(ui, shared, ScrollTarget::Caret, false);
+        return;
+    }
+    wysiwyg::update_selection(shared);
+    wysiwyg::sync_caret(ui, shared);
+    ui.invoke_scroll_to_caret();
+    refresh_ui_status(ui, shared);
 }
 
 fn close_search(ui: &AppWindow, shared: &Shared) {
@@ -2584,7 +2599,25 @@ fn refresh_document_meta(ui: &AppWindow, shared: &Shared) {
         }
         (key, controller.analysis())
     };
+    apply_document_meta(ui, shared, key, document_analysis);
+}
 
+/// Publish an analysis that was computed from the same parsed revision.
+///
+/// Rich-layout rebuilds already parse the document, so the bridge hands that
+/// analysis here instead of letting the debounced meta pass parse the whole
+/// document a second time. Source-mode and local-edit paths keep using
+/// [`refresh_document_meta`].
+pub(crate) fn apply_document_meta(
+    ui: &AppWindow,
+    shared: &Shared,
+    key: (u64, u64),
+    document_analysis: DocumentAnalysis,
+) {
+    if shared.meta_key.get() == Some(key) {
+        refresh_outline_active(ui, shared);
+        return;
+    }
     if shared
         .meta_key
         .get()

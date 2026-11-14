@@ -210,6 +210,15 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-15：**性能第一阶段（非路标）**。修复 `core::wysiwyg::is_single_image_line`
+  对每一行遍历全部 `inline_runs` 的二次扫描：1 MB `parse + layout` 553.9 ms →
+  50.5 ms，10 MB 核心打开 85.9 s → 约 0.68 s（应用内完整重建约 0.8 s）。富文本重建改为复用同一次 parse 计算
+  大纲/字数，消除结构编辑/切标签后约 211 ms（10 MB）的第二次 parse；F3/Shift+F3
+  与查找查询变化只更新现有布局选区并滚动，不再重建；未换行行直接构造单可视行
+  slice。fmt/clippy/test/release 与 release 基准通过；10 MB 工作集峰值 312.8 MB
+  仍高于 300 MB 目标，W2-AC7 的 50 ms 全量重建 p95 当前为 50–56 ms，均保留为
+  后续阶段。证据见 `doc/evidence/PERF-phase1/`，剩余瓶颈见
+  [`performance-bottlenecks.md`](performance-bottlenecks.md)。
 - 2026-11-15：**M8.6 标签页关闭右键菜单**。顶部标签页/关闭按钮支持右键菜单，仅提供关闭、关闭其他标签页、关闭左侧标签页、关闭右侧标签页、关闭所有标签页；五个关闭命令始终显示；右键只记录目标标签，不切换活动标签。批量关闭复用 M8 Save/Discard/Cancel 流程，全部决策完成后统一移除，Cancel/Save 失败中止；“关闭所有标签页”保留窗口并留下空白 Untitled，单个关闭最后一个标签仍关闭窗口。新增 `CloseScope::Tabs`、TabManager 批量关闭测试与 UI 静态检查；fmt/clippy/test/release 通过，证据见 `doc/evidence/M8.6-tab-close-menu/`。
 - 2026-11-15：**M10.5 文件夹右键菜单与文件操作（P0+P1）**。文件树新增文件/目录/空白区
   右键菜单：打开、默认应用打开、文件管理器定位、复制绝对/相对路径、刷新、关闭文件夹；
