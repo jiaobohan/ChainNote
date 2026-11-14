@@ -74,6 +74,11 @@ cargo test --release --test m9_performance -- --ignored --nocapture --test-threa
 > 富文本重建改为复用同一次 parse 做大纲/字数，10 MB 少一次约 211 ms 的 parse；
 > 行模型内存（`Row` 256 B × 568,601 行）仍待第三阶段优化。
 >
+> 2026-11-15 第二阶段（见 [`doc/evidence/PERF-phase2/`](../PERF-phase2/README.md)）：
+> 表格单元格普通文本、顶层空行首字符、单行选区替换和普通段落回车改为局部布局，
+> 不再走全量 parse + layout；10 MB 打开与内存不受影响（工作集峰值仍约
+> 310–319 MB，>300 MB 目标）。
+>
 > 进程工作集通过 `GetProcessMemoryInfo` 采样；10 MB 峰值由后台线程在布局期间
 > 每 1 ms 采样 `WorkingSetSize`。分配明细可用
 > `cargo run --release --example m9_memprobe` 复现：10 MB 解析后 live 191.6 MB，

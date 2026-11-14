@@ -1,0 +1,31 @@
+    Finished `release` profile [optimized] target(s) in 0.35s
+     Running tests\wysiwyg_performance.rs (target\release\deps\wysiwyg_performance-e21b8374f8ce6597.exe)
+
+running 11 tests
+test edit_10mb_incremental_layout ... wysiwyg_edit_10mb_incremental: samples=8 median_ms=2.315 p95_ms=2.899 rows=482637
+ok
+test edit_1mb_incremental_layout ... wysiwyg_edit_1mb_incremental: samples=16 median_ms=0.054 p95_ms=0.131 rows=55291
+ok
+test edit_1mb_supported_subset ... wysiwyg_initial_1mb: bytes=1048646 rows=55291 parse_layout_ms=48.301
+wysiwyg_edit_1mb: samples=16 median_ms=46.550 p95_ms=50.172
+ok
+test edit_1mb_wrapped ... wysiwyg_edit_1mb_wrapped: samples=16 median_ms=62.255 p95_ms=64.295
+ok
+test local_enter_10mb ... wysiwyg_local_enter_10mb: samples=6 median_ms=25.872 p95_ms=26.549
+ok
+test local_enter_1mb ... wysiwyg_local_enter_1mb: samples=16 median_ms=2.406 p95_ms=2.652
+ok
+test local_selection_replace_1mb ... wysiwyg_local_selection_replace_1mb: samples=16 median_ms=0.005 p95_ms=0.008
+ok
+test local_table_edit_10mb ... wysiwyg_local_table_edit_10mb: samples=6 median_ms=0.067 p95_ms=0.080
+ok
+test local_table_edit_1mb ... wysiwyg_local_table_edit_1mb: samples=16 median_ms=0.028 p95_ms=0.043
+ok
+test rewrap_1mb ... wysiwyg_rewrap_1mb: samples=16 median_ms=12.053 p95_ms=13.014 visual_lines=58977
+ok
+test source_1mb_build_and_incremental_edit ... source_initial_1mb: bytes=1048646 rows=55291 build_ms=10.787
+source_edit_1mb_incremental: samples=16 median_ms=0.054 p95_ms=0.200 rows=55291
+ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.59s
+

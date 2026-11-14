@@ -210,6 +210,17 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-15：**性能第二阶段（非路标）**。Wysiwyg 表格单元格普通文本改为只
+  重解析当前表格行并更新列宽/表格宽度/滚动几何，不再全文重建；顶层空行首字符、
+  单 span 选区替换、普通段落/Source 行回车也进入局部路径。`LayoutEdit` 增加
+  表格行刷新与视觉行插入信息，软换行回车不 reset `ListView`；控制器只读范围
+  按 byte delta 平移。release 基准：1 MB 表格单元格 0.03–0.04 ms p95、
+  普通回车 2.4–2.8 ms、选区替换 0.005–0.008 ms；10 MB 表格单元格
+  0.07–0.08 ms、普通回车 26 ms p95。
+  含标记/链接/表格结构/引用式链接的编辑仍回退全量。fmt/clippy/test/release
+  通过；10 MB 内存峰值约 310–319 MB 仍超 300 MB 目标，GUI 冒烟待 W2/W3
+  验收。证据见 `doc/evidence/PERF-phase2/`，剩余瓶颈见
+  [`performance-bottlenecks.md`](performance-bottlenecks.md)。
 - 2026-11-15：**性能第一阶段（非路标）**。修复 `core::wysiwyg::is_single_image_line`
   对每一行遍历全部 `inline_runs` 的二次扫描：1 MB `parse + layout` 553.9 ms →
   50.5 ms，10 MB 核心打开 85.9 s → 约 0.68 s（应用内完整重建约 0.8 s）。富文本重建改为复用同一次 parse 计算

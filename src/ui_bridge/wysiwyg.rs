@@ -286,7 +286,29 @@ impl WysiwygRowsModel {
             data.caret = caret;
         }
 
-        if edit.new_visual_count > edit.old_visual_count {
+        let table_rows = edit.table_rows.clone();
+        let inserted_visual = edit.inserted_visual;
+        if let Some((index, second_count)) = inserted_visual {
+            // A newline split replaces the old row's visual range with two
+            // wrapped halves. The first half may wrap differently from the old
+            // row, so adjust that range before inserting the second half.
+            let first_count = index.saturating_sub(edit.visual);
+            if edit.old_visual_count > first_count {
+                let removed = edit.old_visual_count - first_count;
+                #[cfg(test)]
+                self.removed.set(self.removed.get() + removed);
+                self.notify.row_removed(index, removed);
+            } else if edit.old_visual_count < first_count {
+                let added = first_count - edit.old_visual_count;
+                #[cfg(test)]
+                self.added.set(self.added.get() + added);
+                self.notify
+                    .row_added(edit.visual + edit.old_visual_count, added);
+            }
+            #[cfg(test)]
+            self.added.set(self.added.get() + second_count);
+            self.notify.row_added(index, second_count);
+        } else if edit.new_visual_count > edit.old_visual_count {
             #[cfg(test)]
             self.added
                 .set(self.added.get() + edit.new_visual_count - edit.old_visual_count);
@@ -305,7 +327,7 @@ impl WysiwygRowsModel {
         }
 
         let row_count = self.row_count();
-        let visual_delta = edit.visual_delta();
+        let visual_delta = edit.new_visual_count as isize - edit.old_visual_count as isize;
         let map_old_row = |old: usize| -> Option<usize> {
             if old < edit.visual {
                 Some(old)
@@ -332,6 +354,16 @@ impl WysiwygRowsModel {
                 }
                 if let Some(info) = layout.rows.get(caret.0) {
                     changed.push(info.visual_start + info.line_for_local(caret.1));
+                }
+            }
+        }
+        if let Some(rows) = table_rows {
+            let data = self.data.borrow();
+            if let Some(layout) = data.layout.as_ref() {
+                for index in rows {
+                    if let Some(info) = layout.rows.get(index) {
+                        changed.push(info.visual_start);
+                    }
                 }
             }
         }
@@ -3687,6 +3719,18 @@ fn try_apply_local_edit(
             .map_or((0, 0), |position| (position.row, position.local));
     }
     let content_width = layout.ui_content_width();
+    // Table cell edits can change column widths; clamp this table's preserved
+    // horizontal offset to the new scroll limit and notify every physical row
+    // so the scrollbar max/geometry is rebuilt.
+    let table_scroll = edit.table_rows.as_ref().and_then(|rows| {
+        let row = layout.rows.get(rows.start)?;
+        let info = row.table.as_ref()?;
+        Some((info.table_index, layout.table_scroll_limit(row)))
+    });
+    let edit_row = edit.row;
+    let old_visual_count = edit.old_visual_count;
+    let new_visual_count = edit.new_visual_count;
+    let byte_delta = edit.byte_delta;
     state.rows_model.update_layout(layout.clone());
     if wrap_changed {
         state
@@ -3708,7 +3752,15 @@ fn try_apply_local_edit(
         .tabs
         .borrow_mut()
         .active_mut()
-        .touch_wysiwyg_readonly_cache();
+        .shift_wysiwyg_readonly_cache(range.start, byte_delta);
+    if let Some((table_index, limit)) = table_scroll {
+        let offsets = ui.get_table_scroll_offsets();
+        if let Some(current) = offsets.row_data(table_index)
+            && current > limit
+        {
+            offsets.set_row_data(table_index, limit);
+        }
+    }
     ui.set_wysiwyg_content_width(content_width);
     sync_caret(ui, shared);
     super::refresh_ui_status(ui, shared);
@@ -3728,10 +3780,10 @@ fn try_apply_local_edit(
                 log,
                 "local_edit_ms={:.3} row={} visual_delta={} old_lines={} new_lines={}",
                 started.elapsed().as_secs_f64() * 1000.0,
-                edit.row,
-                edit.visual_delta(),
-                edit.old_visual_count,
-                edit.new_visual_count,
+                edit_row,
+                new_visual_count as isize - old_visual_count as isize,
+                old_visual_count,
+                new_visual_count,
             );
         }
     }
@@ -5840,6 +5892,84 @@ plain
         assert_eq!(model.resets.get(), 1);
         assert!(model.added.get() > 0);
         assert_eq!(model.row_count(), before + model.added.get());
+    }
+
+    #[test]
+    fn wrapped_enter_notifies_at_the_second_half_visual() {
+        let source = "one two three four five six seven eight nine ten
+";
+        let doc = markdown::parse(source);
+        let mut layout = Rc::new(WysiwygLayout::build_with_font_wrap(
+            source,
+            &doc,
+            1.0,
+            FontMetrics::default(),
+            Some(120.0),
+        ));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.reset(layout.clone(), 0..0, (0, 0));
+        let before = model.row_count();
+
+        model.detach_layout();
+        let at = source.find("five").unwrap();
+        let edit = Rc::make_mut(&mut layout)
+            .apply_local_edit(
+                at..at,
+                "
+",
+            )
+            .expect("wrapped Enter");
+        let inserted = edit.inserted_visual.expect("inserted visual");
+        let old_count = edit.old_visual_count;
+        let new_count = edit.new_visual_count;
+        assert_eq!(
+            inserted.0, layout.rows[1].visual_start,
+            "the second half starts after the first half's wrapped lines"
+        );
+        assert_eq!(inserted.1, layout.rows[1].line_count());
+        model.update_layout(layout.clone());
+        model.notify_local_edit(edit, &[], None, at + 1..at + 1, (1, 0));
+
+        assert_eq!(
+            model.row_count(),
+            before - old_count + new_count,
+            "the split replaces the old visual range with both halves"
+        );
+        assert_eq!(model.resets.get(), 1);
+    }
+
+    #[test]
+    fn table_local_edit_notifies_every_physical_row() {
+        let source = "| a | b |
+| - | - |
+| 1 | 2 |
+";
+        let doc = markdown::parse(source);
+        let mut layout = Rc::new(WysiwygLayout::build(source, &doc));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.reset(layout.clone(), 0..0, (0, 0));
+        let before = model.changed.get();
+
+        model.detach_layout();
+        let at = source.find('a').unwrap();
+        let edit = Rc::make_mut(&mut layout)
+            .apply_local_edit(at..at, "X")
+            .expect("table cell insert");
+        assert_eq!(
+            edit.table_rows,
+            Some(0..4),
+            "the blank line after the table also owns add-row geometry"
+        );
+        model.update_layout(layout.clone());
+        model.notify_local_edit(edit, &[], None, at + 1..at + 1, (2, 0));
+
+        assert!(
+            model.changed.get() >= before + 4,
+            "the table rows and the add-row line must be refreshed"
+        );
+        assert_eq!(model.resets.get(), 1, "table edit must not reset the model");
     }
 
     #[test]

@@ -6,6 +6,26 @@ P7 local-image-display, M8.6 tab-close menu, M10 folder-sidebar and M10.5
 folder-context-menu scope. Packaging and three-platform release acceptance are
 deferred (2026-11-06 scope change).
 
+## [Unreleased] — Performance phase 2 (2026-11-15)
+
+### Added
+
+- Local Wysiwyg layout paths for GFM table cell text, the first plain character
+  on a top-level blank line, single-run selection replacement, and plain
+  paragraph/Source-mode Enter. Table edits rebuild only the edited row's grid
+  and refresh column widths, table scroll geometry and later table ranges;
+  Enter splits the row without reparsing the document.
+- `LayoutEdit` now reports refreshed table rows and inserted visual lines, so
+  the lazy row model updates scrollbars and wrapped paragraphs without a reset.
+- The controller shifts its cached read-only ranges after local edits.
+
+### Changed
+
+- Structural edits still fall back to the full parser: Markdown markers,
+  list/quote/code/table structure, formatted paragraphs, table chrome/padding,
+  reference links/images in table cells, and cross-span selections.
+- Evidence: `doc/evidence/PERF-phase2/`.
+
 ## [Unreleased] — Performance phase 1 (2026-11-15)
 
 ### Fixed

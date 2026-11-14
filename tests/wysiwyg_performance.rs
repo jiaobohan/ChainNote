@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::time::Instant;
 
 use chainnote::core::markdown;
-use chainnote::core::wysiwyg::{FontMetrics, WysiwygLayout};
+use chainnote::core::wysiwyg::{FontMetrics, RowKind, WysiwygLayout};
 
 const TARGET_BYTES: usize = 1_048_576;
 
@@ -301,4 +301,178 @@ fn rewrap_1mb() {
         layout.visual_line_count()
     );
     assert!(p95 < 50.0, "1 MB rewrap p95 exceeded 50 ms: {p95:.3} ms");
+}
+
+fn plain_paragraph_position(layout: &WysiwygLayout) -> usize {
+    layout
+        .rows
+        .iter()
+        .find_map(|row| {
+            if row.kind != RowKind::Paragraph
+                || row.quote_depth != 0
+                || row.list_depth != 0
+                || row.readonly
+                || row.table.is_some()
+                || row.spans.len() != 1
+                || row.spans[0].marker
+                || row.spans[0].range != (0..row.text.len())
+                || row.text.len() < 8
+            {
+                return None;
+            }
+            row.text[..4]
+                .char_indices()
+                .last()
+                .map(|(_, _)| row.source_start + 4)
+        })
+        .expect("benchmark source has a plain paragraph")
+}
+
+fn table_sample(mut source: String) -> (String, usize) {
+    if !source.ends_with('\n') {
+        source.push('\n');
+    }
+    source.push('\n');
+    source.push_str("| A | B |\n| --- | --- |\n| a | b |\n");
+    let at = source.find("| a |").unwrap() + 2;
+    (source, at)
+}
+
+#[test]
+#[ignore = "manual release benchmark; not part of the default gate"]
+fn local_table_edit_1mb() {
+    let (source, at) = table_sample(sample_markdown());
+    let doc = markdown::parse(&source);
+    let mut times = Vec::with_capacity(16);
+    for _ in 0..16 {
+        let mut layout = WysiwygLayout::build(&source, &doc);
+        let started = Instant::now();
+        let edit = layout
+            .apply_local_edit(at..at, "X")
+            .expect("table cell local edit");
+        assert!(edit.table_rows.is_some());
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    times.sort_by(f64::total_cmp);
+    let median = times[times.len() / 2];
+    let p95 = times[(times.len() * 95 / 100).min(times.len() - 1)];
+    println!(
+        "wysiwyg_local_table_edit_1mb: samples={} median_ms={median:.3} p95_ms={p95:.3}",
+        times.len()
+    );
+    assert!(
+        p95 < 10.0,
+        "1 MB table cell edit p95 exceeded 10 ms: {p95:.3} ms"
+    );
+}
+
+#[test]
+#[ignore = "manual release benchmark; not part of the default gate"]
+fn local_enter_1mb() {
+    let mut times = Vec::with_capacity(16);
+    let source = sample_markdown();
+    let doc = markdown::parse(&source);
+    let at = plain_paragraph_position(&WysiwygLayout::build(&source, &doc));
+    for _ in 0..16 {
+        let mut layout = WysiwygLayout::build(&source, &doc);
+        let started = Instant::now();
+        layout
+            .apply_local_edit(at..at, "\n")
+            .expect("plain paragraph Enter");
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    times.sort_by(f64::total_cmp);
+    let median = times[times.len() / 2];
+    let p95 = times[(times.len() * 95 / 100).min(times.len() - 1)];
+    println!(
+        "wysiwyg_local_enter_1mb: samples={} median_ms={median:.3} p95_ms={p95:.3}",
+        times.len()
+    );
+    assert!(
+        p95 < 10.0,
+        "1 MB local Enter p95 exceeded 10 ms: {p95:.3} ms"
+    );
+}
+
+#[test]
+#[ignore = "manual release benchmark; not part of the default gate"]
+fn local_selection_replace_1mb() {
+    let source = sample_markdown();
+    let doc = markdown::parse(&source);
+    let at = plain_paragraph_position(&WysiwygLayout::build(&source, &doc));
+    let mut times = Vec::with_capacity(16);
+    for _ in 0..16 {
+        let mut layout = WysiwygLayout::build(&source, &doc);
+        let started = Instant::now();
+        layout
+            .apply_local_edit(at..at + 2, "XY")
+            .expect("plain selection replace");
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    times.sort_by(f64::total_cmp);
+    let median = times[times.len() / 2];
+    let p95 = times[(times.len() * 95 / 100).min(times.len() - 1)];
+    println!(
+        "wysiwyg_local_selection_replace_1mb: samples={} median_ms={median:.3} p95_ms={p95:.3}",
+        times.len()
+    );
+    assert!(
+        p95 < 5.0,
+        "1 MB selection replace p95 exceeded 5 ms: {p95:.3} ms"
+    );
+}
+
+#[test]
+#[ignore = "manual release benchmark; not part of the default gate"]
+fn local_table_edit_10mb() {
+    let (source, at) = table_sample(sample_10mb());
+    let doc = markdown::parse(&source);
+    let mut times = Vec::with_capacity(6);
+    for _ in 0..6 {
+        let mut layout = WysiwygLayout::build(&source, &doc);
+        let started = Instant::now();
+        layout
+            .apply_local_edit(at..at, "X")
+            .expect("10 MB table cell local edit");
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    times.sort_by(f64::total_cmp);
+    let median = times[times.len() / 2];
+    let p95 = times[(times.len() * 95 / 100).min(times.len() - 1)];
+    println!(
+        "wysiwyg_local_table_edit_10mb: samples={} median_ms={median:.3} p95_ms={p95:.3}",
+        times.len()
+    );
+    assert!(
+        p95 < 50.0,
+        "10 MB table cell edit p95 exceeded 50 ms: {p95:.3} ms"
+    );
+}
+
+#[test]
+#[ignore = "manual release benchmark; not part of the default gate"]
+fn local_enter_10mb() {
+    let source = sample_10mb();
+    let doc = markdown::parse(&source);
+    let at = plain_paragraph_position(&WysiwygLayout::build(&source, &doc));
+    let mut times = Vec::with_capacity(6);
+    for _ in 0..6 {
+        let mut layout = WysiwygLayout::build(&source, &doc);
+        let started = Instant::now();
+        layout
+            .apply_local_edit(at..at, "\n")
+            .expect("10 MB plain paragraph Enter");
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    times.sort_by(f64::total_cmp);
+    let median = times[times.len() / 2];
+    let p95 = times[(times.len() * 95 / 100).min(times.len() - 1)];
+    println!(
+        "wysiwyg_local_enter_10mb: samples={} median_ms={median:.3} p95_ms={p95:.3}",
+        times.len()
+    );
+    assert!(
+        p95 < 50.0,
+        "10 MB local Enter p95 exceeded 50 ms: {p95:.3} ms"
+    );
 }

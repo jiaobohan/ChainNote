@@ -22,7 +22,7 @@ pub enum TableRowKind {
 }
 
 /// One physical table line and its cells.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableRow {
     /// Full source line, including a block-quote/list prefix, excluding `\n`.
     pub range: Range<usize>,
@@ -33,7 +33,7 @@ pub struct TableRow {
 }
 
 /// Display/edit geometry for one table cell.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableCellInfo {
     /// Padded source range between the surrounding pipes.
     pub range: Range<usize>,
@@ -76,7 +76,7 @@ impl TableCellInfo {
 }
 
 /// Source-aware table layout for one `Block::Table`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableGrid {
     pub range: Range<usize>,
     pub alignments: Vec<TableAlignment>,
@@ -161,6 +161,109 @@ impl TableGrid {
         })
     }
 
+    /// Rebuild this grid after one editable physical row's text changed.
+    ///
+    /// `lines` holds the current full text of every physical row in this table
+    /// (including quote/list prefixes). `new_line` replaces `lines[row_index]`;
+    /// `line_start` is the edited line's absolute document offset. The edited
+    /// row is re-parsed as a one-row table (header or body) so inline styling,
+    /// escaped pipes and padding follow the normal Markdown parser instead of a
+    /// second implementation. Rows after the edit and the grid range shift by
+    /// the byte delta. Returns `None` when the edit would change the table's
+    /// column count or cannot be parsed as the same row kind.
+    pub(crate) fn with_replaced_row_line(
+        &self,
+        row_index: usize,
+        new_line: &str,
+        lines: &[&str],
+        line_start: usize,
+    ) -> Option<Self> {
+        if row_index >= self.rows.len() || lines.len() != self.rows.len() {
+            return None;
+        }
+        let kind = self.rows[row_index].kind;
+        if kind == TableRowKind::Delimiter {
+            return None;
+        }
+        let header_line = if row_index == 0 {
+            new_line
+        } else {
+            lines.first().copied()?
+        };
+        let delimiter_line = lines.get(1).copied()?;
+        let mut synthetic = String::new();
+        synthetic.push_str(header_line);
+        synthetic.push('\n');
+        synthetic.push_str(delimiter_line);
+        synthetic.push('\n');
+        let synthetic_row_offset = if row_index == 0 { 0 } else { synthetic.len() };
+        if row_index >= 2 {
+            synthetic.push_str(new_line);
+            synthetic.push('\n');
+        }
+        let document = super::parse(&synthetic);
+        let block = first_table_block(&document.blocks)?;
+        let Block::Table { header, rows, .. } = block else {
+            return None;
+        };
+        let source_cells = if row_index == 0 {
+            header.as_slice()
+        } else {
+            rows.first()?.as_slice()
+        };
+        if source_cells.len() > self.column_count {
+            return None;
+        }
+        let absolute_base = line_start.checked_sub(synthetic_row_offset)?;
+        let new_line_end = line_start + new_line.len();
+        let mut cells = Vec::with_capacity(self.column_count);
+        for column in 0..self.column_count {
+            let alignment = self
+                .alignments
+                .get(column)
+                .copied()
+                .unwrap_or(TableAlignment::None);
+            let cell = source_cells.get(column).map_or_else(
+                || TableCellInfo::empty(new_line_end, alignment),
+                |cell| {
+                    let mut info = TableCellInfo::from_cell(&synthetic, cell, alignment);
+                    shift_cell_ranges(&mut info, absolute_base as isize);
+                    info
+                },
+            );
+            cells.push(cell);
+        }
+        let old_line_len = self.rows[row_index]
+            .range
+            .end
+            .saturating_sub(self.rows[row_index].range.start);
+        let delta = new_line.len() as isize - old_line_len as isize;
+        let mut next = self.clone();
+        next.rows[row_index] = TableRow {
+            range: line_start..new_line_end,
+            kind,
+            cells,
+        };
+        for row in &mut next.rows[row_index + 1..] {
+            shift_row_ranges(row, delta);
+        }
+        next.range.end = (next.range.end as isize + delta).max(0) as usize;
+        Some(next)
+    }
+
+    /// Shift every absolute source range in this grid by `delta` bytes.
+    pub(crate) fn shifted(&self, delta: isize) -> Self {
+        if delta == 0 {
+            return self.clone();
+        }
+        let mut next = self.clone();
+        shift_range(&mut next.range, delta);
+        for row in &mut next.rows {
+            shift_row_ranges(row, delta);
+        }
+        next
+    }
+
     /// Index of the physical row whose source line contains `line_start`.
     pub fn row_for_line_start(&self, line_start: usize) -> Option<usize> {
         self.rows
@@ -210,6 +313,48 @@ impl TableGrid {
         }
         None
     }
+}
+
+fn shift_range(range: &mut Range<usize>, delta: isize) {
+    range.start = (range.start as isize + delta).max(0) as usize;
+    range.end = (range.end as isize + delta).max(0) as usize;
+}
+
+fn shift_cell_ranges(cell: &mut TableCellInfo, delta: isize) {
+    shift_range(&mut cell.range, delta);
+    shift_range(&mut cell.content, delta);
+    for run in &mut cell.runs {
+        shift_range(&mut run.range, delta);
+    }
+}
+
+fn shift_row_ranges(row: &mut TableRow, delta: isize) {
+    shift_range(&mut row.range, delta);
+    for cell in &mut row.cells {
+        shift_cell_ranges(cell, delta);
+    }
+}
+
+fn first_table_block(blocks: &[Block]) -> Option<&Block> {
+    for block in blocks {
+        match block {
+            Block::Table { .. } => return Some(block),
+            Block::BlockQuote { blocks, .. } => {
+                if let Some(table) = first_table_block(blocks) {
+                    return Some(table);
+                }
+            }
+            Block::List { items, .. } => {
+                for item in items {
+                    if let Some(table) = first_table_block(&item.blocks) {
+                        return Some(table);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// One source edit that inserts a table row or column.

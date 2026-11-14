@@ -795,11 +795,22 @@ impl EditorController {
     }
 
     /// Keep the cached read-only ranges valid after a local edit that cannot
-    /// change which blocks are read-only.
-    pub fn touch_wysiwyg_readonly_cache(&mut self) {
-        if let Some((_, ranges)) = self.wysiwyg_readonly_cache.take() {
-            self.wysiwyg_readonly_cache = Some((self.document.revision(), ranges));
+    /// change which blocks are read-only. Ranges after the edit shift by the
+    /// byte delta; ranges before it stay unchanged.
+    pub fn shift_wysiwyg_readonly_cache(&mut self, edit_start: usize, delta: isize) {
+        let Some((_, ranges)) = self.wysiwyg_readonly_cache.take() else {
+            return;
+        };
+        let mut ranges = ranges;
+        if delta != 0 {
+            for range in &mut ranges {
+                if range.start >= edit_start {
+                    range.start = (range.start as isize + delta).max(0) as usize;
+                    range.end = (range.end as isize + delta).max(0) as usize;
+                }
+            }
         }
+        self.wysiwyg_readonly_cache = Some((self.document.revision(), ranges));
     }
 
     fn record_edit(
@@ -1676,6 +1687,36 @@ mod tests {
             "the line before a readonly block must stay editable"
         );
         assert!(!controller.wysiwyg_range_editable(&(block.start..block.start + 1)));
+    }
+
+    #[test]
+    fn readonly_cache_shifts_after_a_local_edit() {
+        let source = "text
+
+![x](y.png)
+
+next
+";
+        let layout = wysiwyg::WysiwygLayout::build(source, &markdown::parse(source));
+        let readonly = layout.readonly_ranges();
+        let block = readonly[0].clone();
+        let mut controller =
+            EditorController::from_document(Document::from_text(source.to_owned()));
+        controller.set_wysiwyg_readonly_ranges(readonly);
+
+        controller.shift_wysiwyg_readonly_cache(0, 2);
+        assert!(
+            controller.wysiwyg_range_editable(&(block.start - 1..block.start - 1)),
+            "text before the readonly block stays editable"
+        );
+        assert!(
+            !controller.wysiwyg_range_editable(&(block.start + 2..block.start + 2)),
+            "an edit before the block shifts its cached range"
+        );
+        assert!(
+            controller.wysiwyg_range_editable(&(block.end + 2..block.end + 2)),
+            "the line after the shifted block stays editable"
+        );
     }
 
     #[test]

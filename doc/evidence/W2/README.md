@@ -29,7 +29,7 @@
 | W2-AC4 | 自动化 + Windows GUI 冒烟通过；项目所有者复核待 | 非活动行隐藏标记 0 宽；活动行只重排受影响源行：`inactive_rows_ignore_hidden_inline_marker_widths`、`active_row_rewraps_when_markers_are_revealed_and_restores_when_inactive` |
 | W2-AC5 | 部分通过（Windows） | `wrap-off-1216.png`（关闭后单行 + 横向滚动）；`rewrap_updates_geometry_without_reparsing_and_is_reversible`；设置持久化；设置对话框即时切换未单独截图 |
 | W2-AC6 | 通过（Windows） | 800×600 窗口与大纲宽度变化后防抖 rewrap；`scroll-anchor-before/after-outline.png`：鼠标滚轮/会话滚动到 section 21，光标在 Ln1 时打开大纲仍停留在 section 20/21；无 panic |
-| W2-AC7 | 待复测（2026-11-15：1 MB 无换行全量重建 p95 55.9 ms，略超 50 ms；换行 360 px p95 67.2 ms） | 2026-11-06 基线：`performance.txt` 1 MB 换行编辑 p95 43.6 ms（600 px）、rewrap 11.4 ms、10 MB 打开 540 ms / 峰值 268.2 MB；2026-11-15 复测见 [`PERF-phase1`](../PERF-phase1/README.md) |
+| W2-AC7 | 部分满足（2026-11-15：1 MB 无换行全量重建 p95 50.2 ms，临界；换行 360 px p95 64.3 ms，仍超 50 ms） | 2026-11-06 基线：`performance.txt` 1 MB 换行编辑 p95 43.6 ms（600 px）、rewrap 11.4 ms、10 MB 打开 540 ms / 峰值 268.2 MB；2026-11-15 复测见 [`PERF-phase1`](../PERF-phase1/README.md) 与 [`PERF-phase2`](../PERF-phase2/README.md)；普通段落回车/选区替换已走局部路径（1 MB 回车 2.8 ms、替换 0.006 ms） |
 | W2-AC8 | 通过 | `tests/m9_reliability.rs::wrapped_layout_keeps_visual_lines_and_carets_valid`（48 cases）+ core 单元测试 |
 | W2-AC9 | 通过（Windows） | `scale-150.png`、`scale-200.png`、`wrap-on-800.png`：800×600 与 150%/200% 下换行可读 |
 | W2-AC10 | 通过 | README/README.en/CHANGELOG/M9/roadmap 与 ADR-0007 已更新 |
@@ -77,12 +77,20 @@ cargo test --release --test m9_performance twenty_thousand_lines_release -- --ig
 >
 > 2026-11-15 复测（第一阶段，见 [`PERF-phase1`](../PERF-phase1/README.md)）：
 > 修复布局二次扫描后，1 MB `parse + layout` 为 50.5 ms，无换行全量重建 p95
-> 55.9 ms（median 49.9），360 px 换行全量重建 p95 67.2 ms，1 MB rewrap p95
-> 16.3 ms；10 MB 打开 682 ms / 工作集峰值 312.8 MB。W2-AC7 的 50 ms 目标
+> 50.2 ms（median 46.6），360 px 换行全量重建 p95 64.3 ms，1 MB rewrap p95
+> 13.0 ms；10 MB 打开约 681 ms / 工作集峰值 309.9 MB。W2-AC7 的 50 ms 目标
 > 当前仅中位数达标、p95 略超；漂移来自 2026-11-13 动态标记换行与 W3/P7
 > 行元数据增长，不是第一阶段引入。`tests/wysiwyg_performance.rs` 的换行
 > 全量重建守卫暂按 100 ms（全量路径，不是 M9 的逐键增量目标），W2 仍保持
 > “待验收”，不得据此改为已验收。
+>
+> 2026-11-15 第二阶段（见 [`PERF-phase2`](../PERF-phase2/README.md)）：
+> 普通段落回车改为拆分未格式化顶层段落/Source 行（1 MB p95 2.8 ms、
+> 10 MB p95 26 ms），单行选区替换约 0.006 ms；软换行拆分通过
+> `LayoutEdit.inserted_visual` 正确增删视觉行，不 reset `ListView`。
+> 列表/引用/代码/表格、带行内格式的段落仍回退全量。W2 的换行全量重建
+> 仍为约 67 ms p95；W2-AC7 的 50 ms 目标只对普通全量重建中位数/无换行
+> 路径接近满足，待项目所有者决定优化或记录例外。
 > 1 MB 换行编辑使用 600 px 视口（800×600 窗口去掉大纲/边距后的近似宽度）；
 > rewrap 使用 420↔380 px 的更窄压力视口。
 

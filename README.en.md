@@ -76,7 +76,11 @@ Current implementation status:
   Performance phase 1 (2026-11-15) fixed a quadratic layout scan: 10 MB core
   open (read + parse + layout) is about 0.68 s, a full in-app rebuild about
   0.8 s, and the working-set peak is ~313 MB (still above the 300 MB target);
-  see `doc/evidence/PERF-phase1/`. Packaging, CI and three-platform release
+  see `doc/evidence/PERF-phase1/`. Phase 2 adds local layout paths for plain
+  table-cell text, the first character on a top-level blank line, single-run
+  selection replacement and plain paragraph Enter (1 MB table cells ~0.03-0.04 ms,
+  10 MB ~0.07-0.08 ms; 1 MB Enter ~2.4-2.8 ms, 10 MB ~26 ms); see
+  `doc/evidence/PERF-phase2/`. Packaging, CI and three-platform release
   acceptance are deferred per the 2026-11-06 scope change.
 - **Obsidian-style UI refresh (2026-11-08)**: persistent activity rail, quieter
   tabs, breadcrumb/action row, contextual formatting bar, overflow menu, a
