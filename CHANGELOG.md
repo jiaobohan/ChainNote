@@ -6,6 +6,17 @@ P7 local-image-display, M8.6 tab-close menu, M10 folder-sidebar and M10.5
 folder-context-menu scope. Packaging and three-platform release acceptance are
 deferred (2026-11-06 scope change).
 
+## [Unreleased] — Wysiwyg incremental-editing plan (2026-11-15)
+
+### Docs
+
+- Recorded the candidate architecture for millisecond-level structured editing
+  at 10 MB: block-relative row coordinates with a block index, dirty-block
+  incremental parse/layout/meta, O(log n) offset/visual updates, and differential
+  tests against full rebuilds. The plan is not scheduled and does not change
+  W2/W3/S1/M9 acceptance status. See `doc/wysiwyg-incremental-plan.md` and
+  roadmap P8.
+
 ## [Unreleased] — Performance phase 3 (2026-11-15)
 
 ### Changed

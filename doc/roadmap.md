@@ -210,6 +210,13 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-15：**记录 P8 结构化编辑毫秒级增量方案（未排期，不改变验收状态）**。
+  新增 [`wysiwyg-incremental-plan.md`](wysiwyg-incremental-plan.md)：把
+  `Row` 的全文绝对坐标改为块相对坐标 + `BlockIndex`，按脏块窗口增量 parse/
+  layout/meta，消除 10 MB 结构化编辑的全文 parse（约 213 ms）、全量 layout
+  （约 396 ms）、analysis（约 128 ms）和 O(行数) 平移（普通回车约 23 ms）。
+  方案给出 P0–P4 顺序、脏窗口表、目标（段落标记 1–5 ms、普通回车 1–3 ms、
+  小块结构 2–10 ms）与差分测试/回退要求；只记录方案，不进入 v1.0 范围。
 - 2026-11-15：**性能第三阶段（非路标）**。`Row.table` 装箱、单可视行内联，
   内联 run 归属叶子 block 并在 block 结束后释放；`build_owned_with_font_wrap`
   逐块消费 `MarkdownDoc`，不再同时持有完整解析模型与全部 block/run span。
@@ -619,6 +626,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 | P5 | 非等宽/比例字体与 fallback 基线的完整 WYSIWYG 排版 | v1.1 | 方案 C：统一渲染/布局源（Slint 前缀测量扩展到换行/选区/命中，或引入 shaping 引擎）；S1 已实现可见光标前缀实测，剩余项未排期 | 未排期 |
 | P6 | WYSIWYG CJK/无 italic 字形的真正倾斜 | 待定（依赖 P5） | 字形 shaping/合成斜切能力；保持 advance/基线/光标/选区/IME 不变；ADR 与验收基线 | 未排期 |
 | P7 | [WYSIWYG 本地图片显示](milestones/P7-local-images.md) | v0.3+（待定） | Markdown 图片目标保留；app 路径解析/加载与缓存；固定高度只读图片行；本地安全规则 | 第一阶段实现完成、待验收 |
+| P8 | [WYSIWYG 结构化编辑毫秒级增量架构](wysiwyg-incremental-plan.md) | 待定 | 块相对坐标/索引、增量解析/布局/meta、差分测试；10 MB 结构化编辑目标 1–10 ms | 方案记录，未排期 |
 
 规则：
 
@@ -672,7 +680,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 `app::image_service` 按文档目录解析本地路径并拒绝远程/`data:`/`file:`/UNC/设备
 路径，`WysiwygLayout::Row` 携带 `ImageInfo`，独立图片行及无空行折叠的
 image-only 行固定 180 px 并由 `ImageFit.contain` 显示；bridge 使用文档作用域
-缓存（8 项/32 MB 编码/32 MP 解码），
+缓存（8 项/128 MB 解码 RGBA/32 MP 解码），
 缺失/损坏/超大图片降级为 alt 占位。行内图片仍显示 Markdown 源文本；远程图片、
 `data:` URI、HTML `<img>` 仍明确不加载。里程碑与验收见
 [`milestones/P7-local-images.md`](milestones/P7-local-images.md)。
@@ -707,3 +715,27 @@ image-only 行固定 180 px 并由 `ImageFit.contain` 显示；bridge 使用文�
 路径、图片刷新和插入命令。
 
 > 本任务不改变 W1/W2/M9 的已完成/待验收状态，也不进入 v1.0 发布门禁。
+
+### P8：WYSIWYG 结构化编辑毫秒级增量架构（候选，未排期）
+
+现状（2026-11-15）：普通输入、普通段落回车、普通表格单元格和单 span 选区
+替换已走局部路径；但 Markdown 标记、列表/引用/代码/表格结构、格式化、撤销/
+重做仍触发全文 `parse + layout + analysis`（10 MB 约 0.8 s），普通回车也因
+逐行平移绝对坐标而有约 23 ms。
+
+目标：把 10 MB 的常见结构化编辑降到毫秒级（段落标记 1–5 ms、普通回车
+1–3 ms、小块列表/引用 2–10 ms），同时保持 Markdown 字节、光标/选区/IME/
+滚动/撤销语义不变。
+
+前置条件：
+
+- 块级相对坐标和 `BlockIndex`（Fenwick/前缀和）替代每行全局绝对偏移；
+- 脏块窗口解析 + 块级行布局缓存；
+- 块级 outline/字数；
+- 增量结果与全文重建的差分/property 测试；
+- 允许复杂场景（引用式链接定义、超大容器、全选替换）保守回退全文。
+
+完整架构、脏窗口表、实施顺序 P0–P4、目标数据和风险见
+[`wysiwyg-incremental-plan.md`](wysiwyg-incremental-plan.md)。
+
+本任务不改变 W2/W3/S1/M9 的验收状态，也不进入 v1.0 门禁。

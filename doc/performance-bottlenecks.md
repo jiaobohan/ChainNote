@@ -162,6 +162,11 @@
 
 ## 6. 优化优先级
 
+> 结构化编辑（Markdown 标记、列表/引用/代码/表格结构、格式化、撤销/重做）的
+> 毫秒级完整增量架构见
+> [wysiwyg-incremental-plan.md](wysiwyg-incremental-plan.md)。本文只保留当前
+> 瓶颈与已落地优化；该方案未排期，不改变 W2/W3/M9 状态。
+
 ### 已完成
 
 1. ~~修复 `is_single_image_line` 的 O(n²) 扫描~~；

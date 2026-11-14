@@ -367,7 +367,9 @@ M1 与 M2 可以在 M0 完成后并行。M2 是决策门：M3/M5 的具体实现
 6. **不做“假验收”**：后续路标的占位控件不能作为当前路标的验收依据。
 
 统一门禁、证据规范和手工验收模板见 [verification.md](verification.md)；
-当前剩余性能瓶颈与优化顺序见 [performance-bottlenecks.md](performance-bottlenecks.md)。
+当前剩余性能瓶颈与优化顺序见 [performance-bottlenecks.md](performance-bottlenecks.md)；
+10 MB 结构化编辑毫秒级增量方案（候选，未排期）见
+[wysiwyg-incremental-plan.md](wysiwyg-incremental-plan.md)。
 
 ## 8. 主要风险
 
