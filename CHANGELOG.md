@@ -245,8 +245,11 @@ acceptance are deferred (2026-11-06 scope change).
   such as `**~~bold** and *italic*~~`. When the selected text already contains
   markers for the target style, those inner markers are normalized first so
   strikethrough/italic/bold produce one outer pair (`~~a~~ ~~b~~` → `~~a b~~`)
-  while preserving other styles. A selection strictly inside a longer styled
-  run keeps its precise range and still nests (`**hello *world***`).
+  while preserving other styles. A selection that begins at or inside a block
+  prefix (`# `, `- `, `> `, task marker) now includes that prefix in the inline
+  markers (`# 标题` → `~~# 标题~~`); selecting only content still leaves the
+  prefix outside. A selection strictly inside a longer styled run keeps its
+  precise range and still nests (`**hello *world***`).
 
 - Task-list checkboxes now stay inside the rich-text surface. Source rows are
   literal Markdown again (a `- [ ]` line no longer paints or hit-tests a

@@ -3877,10 +3877,10 @@ pub fn toggle_inline_style(
                 return None;
             }
         } else {
-            let start = start.max(prefix_end);
-            if start >= end {
-                return None;
-            }
+            // A non-empty selection is formatted exactly where it starts. A
+            // selection that begins at/inside `# `, `- `, `> ` or a task
+            // prefix therefore includes that marker; content-only selections
+            // keep the structural prefix outside the inline markers.
             return toggle_inline_range(source, start, end, &runs, style);
         }
         toggle_inline_range(source, start, end, &runs, style)
@@ -3900,9 +3900,15 @@ fn toggle_inline_multiline(
         let line_end = source[line_start..end]
             .find('\n')
             .map_or(end, |index| line_start + index);
-        let prefix_end = line_start + block_prefix_end(&source[line_start..line_end]);
-        if prefix_end < line_end
-            && let Some(edit) = toggle_inline_range(source, prefix_end, line_end, runs, style)
+        let content_start = line_start + block_prefix_end(&source[line_start..line_end]);
+        let selected_start = start.max(line_start);
+        let edit_start = if selected_start < content_start {
+            selected_start
+        } else {
+            content_start
+        };
+        if edit_start < line_end
+            && let Some(edit) = toggle_inline_range(source, edit_start, line_end, runs, style)
         {
             edits.push(edit);
         }
@@ -9008,7 +9014,7 @@ Sub
     }
 
     #[test]
-    fn inline_formatting_keeps_block_prefixes_intact() {
+    fn inline_formatting_includes_selected_block_prefixes() {
         fn apply(source: &str, edit: FormatEdit) -> String {
             let mut text = source.to_owned();
             text.replace_range(edit.range, &edit.replacement);
@@ -9018,13 +9024,22 @@ Sub
         let source = "## Title";
         let edit = toggle_inline_style(source, 0..source.len(), InlineStyle::Bold).unwrap();
         let formatted = apply(source, edit);
-        assert_eq!(formatted, "## **Title**");
+        assert_eq!(formatted, "**## Title**");
         let edit = toggle_inline_style(&formatted, 0..formatted.len(), InlineStyle::Bold).unwrap();
         assert_eq!(apply(&formatted, edit), source);
 
+        // Content-only selections keep the structural prefix outside.
+        let edit = toggle_inline_style(source, 3..source.len(), InlineStyle::Italic).unwrap();
+        assert_eq!(apply(source, edit), "## *Title*");
+
+        let source = "# Heading";
+        let edit =
+            toggle_inline_style(source, 0..source.len(), InlineStyle::Strikethrough).unwrap();
+        assert_eq!(apply(source, edit), "~~# Heading~~");
+
         let source = "## Title\n- item";
         let edit = toggle_inline_style(source, 0..source.len(), InlineStyle::Italic).unwrap();
-        assert_eq!(apply(source, edit), "## *Title*\n- *item*");
+        assert_eq!(apply(source, edit), "*## Title*\n*- item*");
     }
 
     #[test]

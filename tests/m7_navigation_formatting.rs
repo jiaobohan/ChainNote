@@ -103,12 +103,12 @@ fn block_formatting_commands_are_single_undo_transactions() {
 }
 
 #[test]
-fn inline_formatting_a_whole_heading_keeps_the_heading_prefix() {
+fn inline_formatting_a_whole_heading_includes_the_heading_prefix() {
     let source = "## 标题";
     let mut controller = controller_with(source);
     controller.update_cursor(source.len(), 0);
     assert!(controller.toggle_inline_style(InlineStyle::Bold));
-    assert_eq!(controller.document().text(), "## **标题**");
+    assert_eq!(controller.document().text(), "**## 标题**");
     assert!(controller.undo());
     assert_eq!(controller.document().text(), source);
 }

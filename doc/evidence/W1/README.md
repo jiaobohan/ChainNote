@@ -779,7 +779,8 @@ Windows GUI 冒烟（release，1200×800，显式打开 fixture）：
 
 问题：选区包含 Markdown 标记、或边界落在标记组内部时，删除线/斜体/加粗可能
 只在可见文字两侧插入标记，留下另一侧的旧标记，产生
-`**~~bold** and *italic*~~`、`~~~~a~~ ~~b~~~~` 等断裂或重复输出。
+`**~~bold** and *italic*~~`、`~~~~a~~ ~~b~~~~` 等断裂或重复输出；选中整行
+`# 标题` 时块级前缀 `# ` 也没有进入新标记。
 
 变更：
 
@@ -788,6 +789,9 @@ Windows GUI 冒烟（release，1200×800，显式打开 fixture）：
   精确范围，仍允许嵌套。
 - 在最外层添加目标标记前，移除选区内已有的同风格标记，保证只有一个外层标记
   对，并保留其他行内样式；例如 `~~a~~ ~~b~~` 应用删除线得到 `~~a b~~`。
+- 选区从块级前缀（`# `、`- `、`> `、任务标记）开始或包含前缀时，按原始选区
+  起点格式化，前缀进入新标记；只选正文时前缀仍在标记外。例如整行
+  `# 标题` 应用删除线得到 `~~# 标题~~`。
 - 代码样式保持原路径；链接编辑、块级格式和表格不受影响。
 
 自动化覆盖：
@@ -797,7 +801,10 @@ Windows GUI 冒烟（release，1200×800，显式打开 fixture）：
 - `core::wysiwyg::tests::emphasis_style_normalizes_existing_markers_when_wrapping`
   覆盖多段同风格标记归一化；
 - `core::wysiwyg::tests::emphasis_style_keeps_nested_formatting_inside_a_long_run`
-  确认长粗体 run 内部选词仍生成嵌套斜体。
+  确认长粗体 run 内部选词仍生成嵌套斜体；
+- `core::wysiwyg::tests::inline_formatting_includes_selected_block_prefixes` 以及
+  `tests/m7_navigation_formatting.rs::inline_formatting_a_whole_heading_includes_the_heading_prefix`
+  覆盖 `#` 标题整行/正文选区的差异与撤销往返。
 
 质量门禁：`fmt`、`clippy -D warnings`、`test --all-targets`、`build --release`
 通过，见 [`inline-format-markers-quality-gate.txt`](inline-format-markers-quality-gate.txt)。
