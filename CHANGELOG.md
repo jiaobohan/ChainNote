@@ -11,7 +11,9 @@ acceptance are deferred (2026-11-06 scope change).
 
 - Row context menu (editor and Source row surface): cut/copy/copy-as-plain-text/
   paste, undo/redo, select-all (table-aware), find selected text, and
-  “格式” opens a second-level menu for inline and block formatting. Right-clicking a link adds
+  “格式” opens a second-level menu for inline, list, quote and code formatting;
+  heading H1–H6 commands remain in the format bar and `Primary+1…6`.
+  Right-clicking a link adds
   open/edit/copy-address/remove; a rendered table adds insert row below,
   insert column right, delete row/column (with header/delimiter/last-column
   guards), and select table; a task row adds a checked/unchecked toggle.

@@ -721,11 +721,10 @@ Windows GUI 冒烟（隔离 `APPDATA`，release）：选中渲染粗体 `粗体`
 
 - 右键菜单从“选区内复制”扩展为完整行菜单：剪切、复制、以纯文本复制、粘贴、
   撤销、重做、全选、查找所选与“格式”二级菜单（仅 Wysiwyg；行内/段落格式）。
-- “格式”菜单展开两列二级菜单：左列行内格式与段落格式（加粗/斜体/删除线/
-  行内代码/链接、无序/有序/任务列表、引用、代码块），右列 H1–H6；复用格式栏
-  的 `format-requested`/`block-format-requested`/`link-edit-requested` 回调。
-- 宽窗口在父菜单旁显示二级菜单；左右空间不足时改为在父菜单位置下钻，并提供
-  “‹ 返回”，`Esc` 先关闭二级菜单、再关闭父菜单。
+- “格式”菜单展开单列二级菜单：行内格式（加粗/斜体/删除线/行内代码/链接）与
+  段落格式（无序/有序/任务列表、引用、代码块）；复用格式栏的
+  `format-requested`/`block-format-requested`/`link-edit-requested` 回调。
+  标题 H1–H6 不在右键菜单中，仍通过格式栏和 `Primary+1…6` 提供。
 - 右键在选区外时先把光标折叠到点击处，再打开菜单；右键仍在选区内时保留原
   选区。菜单位置与 Esc/外部点击关闭逻辑沿用第 24 节。
 - 链接目标增加“打开链接 / 编辑链接… / 复制链接地址 / 移除链接”。打开链接
@@ -763,9 +762,8 @@ Windows GUI 冒烟（release，1200×800，显式打开 fixture）：
   [`context-menu-task.png`](context-menu-task.png)；
 - 右击表格表体单元格，菜单追加下方插行/右侧插列/删除当前行/删除当前列/选中
   整表，见 [`context-menu-table.png`](context-menu-table.png)；
-- 点击“格式”展开二级菜单；1200×800 为父菜单旁的双列浮层，见
-  [`context-format-submenu.png`](context-format-submenu.png)；800×600 空间不足时
-  下钻为单面板并显示“‹ 返回”，见
+- 点击“格式”展开单列二级菜单，父菜单保留在旁；1200×800 见
+  [`context-format-submenu.png`](context-format-submenu.png)，800×600 见
   [`context-format-submenu-800.png`](context-format-submenu-800.png)；
 - 从二级菜单选择“行内代码”，选区变为 `` `右键` `` 风格并出现未保存标记，
   菜单关闭，见 [`context-format-action.png`](context-format-action.png)。

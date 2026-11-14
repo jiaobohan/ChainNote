@@ -588,12 +588,6 @@ fn context_menu_exposes_editing_and_context_actions() {
         "任务列表",
         "引用",
         "代码块",
-        "一级标题",
-        "二级标题",
-        "三级标题",
-        "四级标题",
-        "五级标题",
-        "六级标题",
     ] {
         assert!(
             ui.contains(&format!("text: \"{label}\"")),
@@ -604,10 +598,10 @@ fn context_menu_exposes_editing_and_context_actions() {
     assert!(ui.contains("context-menu-on-link"));
     assert!(ui.contains("context-menu-on-task"));
     assert!(ui.contains("context-format-menu-visible"));
-    assert!(ui.contains("format-menu-side-fits"));
-    assert!(ui.contains("text: \"‹ 返回\""));
     assert!(ui.contains("format-requested(\"bold\")"));
-    assert!(ui.contains("block-format-requested(\"h1\")"));
+    assert!(ui.contains("block-format-requested(\"ul\")"));
+    assert!(!ui.contains("text: \"一级标题\""));
+    assert!(!ui.contains("text: \"‹ 返回\""));
 }
 
 #[test]
