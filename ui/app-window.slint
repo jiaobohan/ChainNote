@@ -6,7 +6,7 @@
 // controller and file dialogs.
 
 import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
-import { AppButton, AppHScrollBar, AppIcon, AppScrollBar, HoverAction, IconButton, Icons, MenuHost, MenuItem, TooltipAnchor, TooltipOverlay, TooltipPlacement } from "controls.slint";
+import { AppButton, AppHScrollBar, AppIcon, AppScrollBar, HoverAction, IconButton, Icons, MenuHost, MenuItem, SettingRow, ToggleSwitch, TooltipAnchor, TooltipOverlay, TooltipPlacement } from "controls.slint";
 import { Theme } from "theme.slint";
 
 export { Theme } from "theme.slint";
@@ -1009,7 +1009,7 @@ export component AppWindow inherits Window {
                     clicked => { root.mode-toggled(); }
                 }
 
-                IconButton {
+                more-button := IconButton {
                     icon: Icons.more;
                     tooltip: "更多操作";
                     checkable: true;
@@ -2837,21 +2837,27 @@ export component AppWindow inherits Window {
             // Anchor to the more button in the full-width header, not to the
             // center column. When the outline is open the button sits above the
             // outline pane, so the menu must open there as a normal dropdown.
-            x: max(Theme.space.md, root.width - self.width - Theme.space.sm);
-            y: Theme.metrics.tab-strip-height + Theme.metrics.breadcrumb-height + 2px;
-            width: 266px;
-            height: more-content.preferred-height + 2 * Theme.space.sm;
+            // `absolute-position` also keeps the dropdown below the button when
+            // a banner pushes the header down.
+            x: clamp(
+                more-button.absolute-position.x + more-button.width - self.width,
+                Theme.space.md,
+                max(Theme.space.md, root.width - self.width - Theme.space.sm)
+            );
+            y: more-button.absolute-position.y + more-button.height + Theme.space.xs;
+            width: 272px;
+            height: more-content.preferred-height;
             background: Theme.color.surface-raised;
             border-radius: Theme.radius.lg;
             border-width: Theme.border.width;
             border-color: Theme.color.border;
             drop-shadow-color: Theme.color.overlay;
-            drop-shadow-blur: 18px;
-            drop-shadow-offset-y: 4px;
+            drop-shadow-blur: 20px;
+            drop-shadow-offset-y: 6px;
 
             more-content := VerticalLayout {
                 padding: Theme.space.sm;
-                spacing: 1px;
+                spacing: 2px;
 
                 MenuItem {
                     icon: Icons.save;
@@ -2914,24 +2920,35 @@ export component AppWindow inherits Window {
                     background: Theme.color.border;
                 }
 
-                Text {
-                    height: 24px;
-                    text: "最近文件";
-                    color: Theme.color.text-subtle;
-                    font-size: Theme.font.status-size;
-                    vertical-alignment: center;
-                    horizontal-alignment: left;
-                    wrap: TextWrap.no-wrap;
+                HorizontalLayout {
+                    height: 26px;
+                    padding-left: Theme.space.sm;
+                    padding-right: Theme.space.sm;
+
+                    Text {
+                        text: "最近文件";
+                        color: Theme.color.text-subtle;
+                        font-size: Theme.font.status-size;
+                        vertical-alignment: center;
+                        horizontal-alignment: left;
+                        wrap: TextWrap.no-wrap;
+                    }
                 }
 
-                if root.recent-files.length == 0 : Text {
-                    height: 28px;
-                    text: "暂无最近文件";
-                    color: Theme.color.text-subtle;
-                    font-size: Theme.font.caption-size;
-                    vertical-alignment: center;
-                    horizontal-alignment: left;
-                    wrap: TextWrap.no-wrap;
+                if root.recent-files.length == 0 : Rectangle {
+                    height: 30px;
+
+                    Text {
+                        x: Theme.space.sm;
+                        width: parent.width - 2 * Theme.space.sm;
+                        height: parent.height;
+                        text: "暂无最近文件";
+                        color: Theme.color.text-subtle;
+                        font-size: Theme.font.caption-size;
+                        vertical-alignment: center;
+                        horizontal-alignment: left;
+                        wrap: TextWrap.no-wrap;
+                    }
                 }
 
                 if root.recent-files.length > 0 : ScrollView {
@@ -4638,112 +4655,67 @@ export component AppWindow inherits Window {
             }
 
             settings-dialog := Rectangle {
-                width: 560px;
-                height: 520px;
+                width: 600px;
+                height: settings-content.preferred-height + 2 * Theme.border.width;
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 background: Theme.color.surface-raised;
                 border-radius: Theme.radius.lg;
                 border-width: Theme.border.width;
                 border-color: Theme.color.border;
+                drop-shadow-color: Theme.color.overlay;
+                drop-shadow-blur: 32px;
+                drop-shadow-offset-y: 10px;
 
-                VerticalLayout {
+                settings-content := VerticalLayout {
                     padding: Theme.space.xxl;
                     spacing: Theme.space.ms;
 
-                    Text {
-                        text: "设置";
-                        font-size: Theme.font.dialog-title-size;
-                        font-weight: 600;
-                        color: Theme.color.text;
-                    }
-                    Text {
-                        text: "设置保存在本地配置文件中；不会上传文档或遥测数据。";
-                        font-size: Theme.font.caption-size;
-                        color: Theme.color.text-muted;
-                        wrap: word-wrap;
-                    }
-
-                    Text {
-                        text: "主题";
-                        font-size: Theme.font.caption-size;
-                        color: Theme.color.text-muted;
-                    }
+                    // Title block: accent icon tile, copy and a quiet close
+                    // action instead of a plain text heading.
                     HorizontalLayout {
+                        spacing: Theme.space.lg;
                         cross-axis-alignment: center;
-                        spacing: Theme.space.sm;
-                        light-theme-button := AppButton {
-                            text: "浅色";
-                            width: 88px;
-                            checkable: true;
-                            checked: root.settings-theme-mode == 0;
-                            clicked => { root.settings-theme-mode = 0; }
-                        }
-                        AppButton {
-                            text: "深色";
-                            width: 88px;
-                            checkable: true;
-                            checked: root.settings-theme-mode == 1;
-                            clicked => { root.settings-theme-mode = 1; }
-                        }
-                        AppButton {
-                            text: "跟随系统";
-                            width: 96px;
-                            checkable: true;
-                            checked: root.settings-theme-mode == 2;
-                            clicked => { root.settings-theme-mode = 2; }
-                        }
-                    }
 
-                    Text {
-                        text: "编辑器字体（建议使用等宽字体）";
-                        font-size: Theme.font.caption-size;
-                        color: Theme.color.text-muted;
-                    }
-                    font-family-input := LineEdit {
-                        height: Theme.metrics.input-height;
-                        text <=> root.settings-editor-font;
-                        placeholder-text: Theme.font.editor-family;
-                        accessible-label: "编辑器字体";
-                        accepted => { root.settings-apply-requested(); }
-                    }
+                        Rectangle {
+                            width: 42px;
+                            height: 42px;
+                            border-radius: Theme.radius.lg;
+                            background: Theme.color.accent-subtle;
 
-                    HorizontalLayout {
-                        spacing: Theme.space.md;
-                        alignment: start;
-
-                        VerticalLayout {
-                            spacing: Theme.space.xs;
-                            horizontal-stretch: 0;
-                            Text {
-                                text: "字号（10–32）";
-                                font-size: Theme.font.caption-size;
-                                color: Theme.color.text-muted;
-                            }
-                            font-size-input := LineEdit {
-                                width: 92px;
-                                height: Theme.metrics.input-height;
-                                text <=> root.settings-editor-size;
-                                accessible-label: "编辑器字号";
-                                accepted => { root.settings-apply-requested(); }
+                            AppIcon {
+                                icon-size: 20px;
+                                commands: Icons.settings;
+                                color: Theme.color.accent;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
                             }
                         }
 
                         VerticalLayout {
-                            spacing: Theme.space.xs;
-                            horizontal-stretch: 0;
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+
                             Text {
-                                text: "自动换行";
+                                text: "设置";
+                                font-size: Theme.font.dialog-title-size;
+                                font-weight: 600;
+                                color: Theme.color.text;
+                            }
+                            Text {
+                                text: "设置保存在本地配置文件中；不会上传文档或遥测数据。";
                                 font-size: Theme.font.caption-size;
                                 color: Theme.color.text-muted;
+                                wrap: word-wrap;
                             }
-                            AppButton {
-                                text: root.settings-word-wrap ? "已开启" : "已关闭";
-                                width: 92px;
-                                checkable: true;
-                                checked <=> root.settings-word-wrap;
-                                tooltip: "影响 Source 与 Wysiwyg；关闭后长行横向滚动";
-                            }
+                        }
+
+                        IconButton {
+                            button-size: 28px;
+                            icon-size: 14px;
+                            icon: Icons.close;
+                            tooltip: "取消 (Esc)";
+                            clicked => { root.settings-cancel-requested(); }
                         }
                     }
 
@@ -4752,50 +4724,200 @@ export component AppWindow inherits Window {
                         background: Theme.color.border;
                     }
 
-                    AppButton {
-                        text: root.settings-center-layout ? "按原边距居中：开启" : "按原边距居中：关闭";
-                        horizontal-stretch: 1;
-                        checkable: true;
-                        checked <=> root.settings-center-layout;
-                        tooltip: "Source 与 Wysiwyg 相同；自动换行开启时居中 860 px，关闭后铺满编辑区";
+                    Text {
+                        text: "外观";
+                        font-size: Theme.font.status-size;
+                        font-weight: 600;
+                        color: Theme.color.text-subtle;
                     }
 
-                    AppButton {
-                        text: root.settings-session-restore ? "恢复上次会话：开启" : "恢复上次会话：关闭";
-                        horizontal-stretch: 1;
-                        checkable: true;
-                        checked <=> root.settings-session-restore;
-                        tooltip: "关闭后启动时只打开一个新文档";
-                    }
-                    AppButton {
-                        text: root.settings-recovery-enabled ? "崩溃草稿恢复：开启" : "崩溃草稿恢复：关闭";
-                        horizontal-stretch: 1;
-                        checkable: true;
-                        checked <=> root.settings-recovery-enabled;
-                        tooltip: "关闭后不再写入未保存草稿快照";
+                    appearance-card := Rectangle {
+                        height: appearance-card-content.preferred-height;
+                        background: Theme.color.surface-alt;
+                        border-radius: Theme.radius.md;
+                        border-width: Theme.border.width;
+                        border-color: Theme.color.border;
+
+                        appearance-card-content := VerticalLayout {
+                            padding: Theme.space.lg;
+                            spacing: Theme.space.sm;
+
+                            SettingRow {
+                                label: "主题";
+
+                                Rectangle {
+                                    width: 274px;
+                                    height: Theme.metrics.control-height + 4px;
+                                    background: Theme.color.surface;
+                                    border-radius: Theme.radius.md;
+                                    border-width: Theme.border.width;
+                                    border-color: Theme.color.border;
+
+                                    HorizontalLayout {
+                                        padding: 2px;
+                                        spacing: 2px;
+
+                                        AppButton {
+                                            text: "浅色";
+                                            width: 82px;
+                                            button-height: Theme.metrics.control-height;
+                                            checkable: true;
+                                            toggle-on-click: false;
+                                            checked: root.settings-theme-mode == 0;
+                                            clicked => { root.settings-theme-mode = 0; }
+                                        }
+                                        AppButton {
+                                            text: "深色";
+                                            width: 82px;
+                                            button-height: Theme.metrics.control-height;
+                                            checkable: true;
+                                            toggle-on-click: false;
+                                            checked: root.settings-theme-mode == 1;
+                                            clicked => { root.settings-theme-mode = 1; }
+                                        }
+                                        AppButton {
+                                            text: "跟随系统";
+                                            width: 102px;
+                                            button-height: Theme.metrics.control-height;
+                                            checkable: true;
+                                            toggle-on-click: false;
+                                            checked: root.settings-theme-mode == 2;
+                                            clicked => { root.settings-theme-mode = 2; }
+                                        }
+                                    }
+                                }
+                            }
+
+                            SettingRow {
+                                label: "编辑器字体";
+                                fill: true;
+
+                                font-family-input := LineEdit {
+                                    horizontal-stretch: 1;
+                                    height: Theme.metrics.input-height;
+                                    text <=> root.settings-editor-font;
+                                    placeholder-text: Theme.font.editor-family;
+                                    accessible-label: "编辑器字体";
+                                    accepted => { root.settings-apply-requested(); }
+                                }
+                            }
+
+                            SettingRow {
+                                label: "字号";
+                                hint: "10–32";
+
+                                font-size-input := LineEdit {
+                                    width: 88px;
+                                    height: Theme.metrics.input-height;
+                                    text <=> root.settings-editor-size;
+                                    accessible-label: "编辑器字号";
+                                    accepted => { root.settings-apply-requested(); }
+                                }
+                            }
+
+                            SettingRow {
+                                label: "自动换行";
+                                hint: "关闭后长行横向滚动";
+
+                                ToggleSwitch {
+                                    label: "自动换行";
+                                    checked <=> root.settings-word-wrap;
+                                }
+                            }
+
+                            SettingRow {
+                                label: "居中布局";
+                                hint: "自动换行开启时 860 px";
+
+                                ToggleSwitch {
+                                    label: "按原边距居中";
+                                    checked <=> root.settings-center-layout;
+                                }
+                            }
+                        }
                     }
 
-                    if root.settings-error != "" : Text {
-                        text: root.settings-error;
-                        font-size: Theme.font.caption-size;
-                        color: Theme.color.danger;
-                        wrap: word-wrap;
+                    Text {
+                        text: "会话与恢复";
+                        font-size: Theme.font.status-size;
+                        font-weight: 600;
+                        color: Theme.color.text-subtle;
                     }
 
-                    Rectangle {
-                        vertical-stretch: 1;
-                        background: transparent;
+                    session-card := Rectangle {
+                        height: session-card-content.preferred-height;
+                        background: Theme.color.surface-alt;
+                        border-radius: Theme.radius.md;
+                        border-width: Theme.border.width;
+                        border-color: Theme.color.border;
+
+                        session-card-content := VerticalLayout {
+                            padding: Theme.space.lg;
+                            spacing: Theme.space.sm;
+
+                            SettingRow {
+                                label: "恢复上次会话";
+                                hint: "启动时重新打开上次的标签";
+
+                                ToggleSwitch {
+                                    label: "恢复上次会话";
+                                    checked <=> root.settings-session-restore;
+                                }
+                            }
+
+                            SettingRow {
+                                label: "崩溃草稿恢复";
+                                hint: "定期写入未保存草稿快照";
+
+                                ToggleSwitch {
+                                    label: "崩溃草稿恢复";
+                                    checked <=> root.settings-recovery-enabled;
+                                }
+                            }
+                        }
+                    }
+
+                    if root.settings-error != "" : Rectangle {
+                        background: Theme.color.danger-background;
+                        border-radius: Theme.radius.md;
+                        border-width: Theme.border.width;
+                        border-color: Theme.color.danger-border;
+
+                        HorizontalLayout {
+                            padding: Theme.space.ms;
+                            spacing: Theme.space.sm;
+                            cross-axis-alignment: center;
+
+                            AppIcon {
+                                icon-size: 14px;
+                                commands: Icons.alert-circle;
+                                color: Theme.color.danger;
+                            }
+                            Text {
+                                text: root.settings-error;
+                                font-size: Theme.font.caption-size;
+                                color: Theme.color.danger;
+                                horizontal-stretch: 1;
+                                wrap: word-wrap;
+                            }
+                        }
                     }
 
                     HorizontalLayout {
                         spacing: Theme.space.md;
-                        alignment: end;
+                        cross-axis-alignment: center;
 
                         AppButton {
                             text: "恢复默认";
                             width: 96px;
                             clicked => { root.settings-reset-requested(); }
                         }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            background: transparent;
+                        }
+
                         AppButton {
                             text: "取消";
                             width: 84px;

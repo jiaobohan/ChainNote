@@ -196,6 +196,10 @@ export component AppButton {
     in property <bool> danger: false;
     in property <bool> ghost: false;
     in property <bool> checkable: false;
+    // Checkable buttons toggle themselves by default. Controlled groups
+    // (for example the theme radio row) set this to false so the `checked`
+    // binding is never overwritten by the click itself.
+    in property <bool> toggle-on-click: true;
     in-out property <bool> checked: false;
     in property <length> button-height: Theme.metrics.control-height;
 
@@ -318,7 +322,7 @@ export component AppButton {
         enabled: root.enabled;
         mouse-cursor: MouseCursor.default;
         clicked => {
-            if (root.checkable) {
+            if (root.checkable && root.toggle-on-click) {
                 root.checked = !root.checked;
             }
             root.clicked();
@@ -430,6 +434,139 @@ export component IconButton {
         hovered: i-touch.has-hover;
         placement: root.tooltip-placement;
     }
+}
+
+// Compact on/off switch used by the settings dialog. The surrounding row owns
+// the label, so this control is only the 38 x 22 track and knob. It mirrors
+// AppButton's checkable/focus behavior and exposes the switch role.
+export component ToggleSwitch {
+    in property <bool> enabled: true;
+    in-out property <bool> checked: false;
+    in property <string> label: "";
+
+    callback toggled();
+
+    out property <bool> has-focus: i-focus.has-focus;
+
+    width: 38px;
+    height: 22px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    forward-focus: i-focus;
+
+    accessible-role: switch;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-label: root.label;
+    accessible-action-default => { i-touch.clicked(); }
+
+    i-track := Rectangle {
+        border-radius: self.height / 2;
+        background: !root.enabled
+            ? Theme.color.surface-muted
+            : root.checked ? Theme.color.accent : Theme.color.surface-muted;
+        border-width: Theme.border.width;
+        border-color: !root.enabled
+            ? Theme.color.border
+            : root.checked ? Theme.color.accent : Theme.color.border-strong;
+
+        animate background, border-color { duration: Theme.motion.fast; }
+
+        i-knob := Rectangle {
+            width: parent.height - 6px;
+            height: self.width;
+            x: root.checked ? parent.width - self.width - 3px : 3px;
+            y: 3px;
+            border-radius: self.width / 2;
+            background: root.checked ? Theme.color.on-accent : Theme.color.surface-raised;
+            border-width: root.checked ? 0px : Theme.border.width;
+            border-color: Theme.color.border-strong;
+
+            animate x, background { duration: Theme.motion.fast; }
+        }
+    }
+
+    i-focus := FocusScope {
+        x: 0;
+        width: 0;
+        enabled: root.enabled;
+        focus-on-tab-navigation: true;
+
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                i-touch.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if root.has-focus && root.enabled : Rectangle {
+        z: 2;
+        border-radius: self.width / 2;
+        border-width: Theme.border.focus-width;
+        border-color: Theme.color.focus-ring;
+    }
+
+    i-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.default;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+
+    if root.enabled : TooltipSource {
+        width: 100%;
+        height: 100%;
+        text: root.label;
+        hovered: i-touch.has-hover;
+        placement: TooltipPlacement.above;
+    }
+}
+
+// One labelled row in the settings dialog. The fixed label column keeps every
+// control aligned; `fill` lets an input take the remaining width instead of
+// pushing the control to the trailing edge.
+export component SettingRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> hint: "";
+    in property <length> label-width: 112px;
+    in property <bool> fill: false;
+
+    padding-left: Theme.space.xs;
+    padding-right: Theme.space.xs;
+    min-height: Theme.metrics.control-height;
+    spacing: Theme.space.md;
+    cross-axis-alignment: center;
+
+    Text {
+        width: root.label-width;
+        text: root.label;
+        color: Theme.color.text;
+        font-size: Theme.font.caption-size;
+        vertical-alignment: center;
+        overflow: elide;
+        wrap: TextWrap.no-wrap;
+    }
+
+    if root.hint != "" : Text {
+        text: root.hint;
+        color: Theme.color.text-subtle;
+        font-size: Theme.font.status-size;
+        vertical-alignment: center;
+        overflow: elide;
+        wrap: TextWrap.no-wrap;
+    }
+
+    if !root.fill : Rectangle {
+        horizontal-stretch: 1;
+        background: transparent;
+    }
+
+    @children
 }
 
 // A transparent edge control used by rendered tables. The icon only appears

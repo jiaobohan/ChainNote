@@ -221,3 +221,27 @@ fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
         "both preedit texts must carry the baseline sentinel too"
     );
 }
+
+#[test]
+fn settings_theme_buttons_stay_controlled_checkables() {
+    // AppButton toggles `checked` itself on click, and assigning to a property
+    // with a binding removes that binding. The theme row binds `checked` to
+    // `settings-theme-mode`, so it must opt out of the self-toggle; otherwise
+    // every clicked option stays checked and the group can show several modes.
+    assert!(
+        CONTROLS.contains("if (root.checkable && root.toggle-on-click)"),
+        "AppButton must keep the controlled-checkable escape hatch"
+    );
+    for mode in 0..=2 {
+        let needle = format!("checked: root.settings-theme-mode == {mode};");
+        let position = WINDOW
+            .find(&needle)
+            .unwrap_or_else(|| panic!("missing theme option binding: {needle}"));
+        let block_start = WINDOW[..position].rfind("AppButton {").unwrap();
+        let block = &WINDOW[block_start..position];
+        assert!(
+            block.contains("toggle-on-click: false;"),
+            "theme mode {mode} must not overwrite its checked binding"
+        );
+    }
+}
