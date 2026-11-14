@@ -65,6 +65,13 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   重命名同步标签/最近文件，删除阻止脏标签并关闭受影响的干净标签。证据见
   `doc/evidence/M10.5-folder-context-menu/`，手工脚本见
   `doc/milestones/M10.5-folder-context-menu.md`。
+- **M10.6 文件夹拖拽移动（实现完成，待 Windows GUI 验收）**：
+  在文件树中按住文件/文件夹拖到目录行，松开后先显示移动确认框；源行变暗、
+  浮动卡片跟随指针、合法目标高亮。取消/`Esc` 不改变文件系统，确认后才移动；
+  自身/子目录/同父目录/同名冲突被拒绝。移动同步标签与最近文件路径、会话和目录
+  展开状态，保留内容、历史与脏状态。证据见
+  `doc/evidence/M10.6-folder-drag-move/`，手工脚本见
+  `doc/milestones/M10.6-folder-drag-move.md`。
 - **M6 源码语法高亮**：已取消，保留 G5 验证记录。
 - **W2 Wysiwyg 软换行（实现完成，待真实 IME 复核）**：按编辑区宽度软换行，
   光标/选区/IME/大纲仍按源字节定位；关闭自动换行恢复单行横向滚动；2026-11-13

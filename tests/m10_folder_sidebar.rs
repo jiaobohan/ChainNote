@@ -143,14 +143,15 @@ fn folder_sidebar_ui_hooks_stay_wired() {
 fn folder_rows_follow_the_outline_metrics() {
     // Keep the left tree visually aligned with the right outline: same row
     // height, 12 px per-level indent, chevron disclosure column and folder/file
-    // glyphs. The active row is a raised white card, not a flat accent fill.
+    // glyphs. The active row is a raised white card, not a flat accent fill;
+    // a valid drop target is the only row-level accent fill.
     for needle in [
         "height: Theme.metrics.tree-row-height;",
         "x: 8px + entry.depth * 12px;",
         "x: 26px + entry.depth * 12px;",
         "Icons.chevron-down : Icons.chevron-right",
         "entry.is-dir ? Icons.folder : Icons.file",
-        "background: entry.active",
+        "background: root.folder-drop-slot == index",
         "? Theme.color.surface-raised",
     ] {
         assert!(

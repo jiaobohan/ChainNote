@@ -1,6 +1,6 @@
 # 验证与验收规范
 
-> 状态：M0–M5 已完成（Windows 本地证据）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；M8.6 标签页关闭右键菜单实现完成、待 Windows GUI 验收；W2 Wysiwyg 软换行实现完成（2026-11-07 字体度量实测修复）、待真实 IME 复核；M9 非发布部分完成（M9 整体进行中；打包与 CI 暂缓）；M10 文件夹侧边栏实现完成、待 Windows GUI 验收；M6 已取消；CI 门禁暂缓
+> 状态：M0–M5 已完成（Windows 本地证据）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；M8.6 标签页关闭右键菜单实现完成、待 Windows GUI 验收；W2 Wysiwyg 软换行实现完成（2026-11-07 字体度量实测修复）、待真实 IME 复核；M9 非发布部分完成（M9 整体进行中；打包与 CI 暂缓）；M10 文件夹侧边栏实现完成、待 Windows GUI 验收；M10.5 文件夹右键菜单与文件操作实现完成、待 Windows GUI 验收；M10.6 文件夹拖拽移动实现完成、待 Windows GUI 验收；M6 已取消；CI 门禁暂缓
 >
 > 更新日期：2026-11-15
 > 适用：所有路标
@@ -41,6 +41,7 @@ cargo build --release
 | Wysiwyg 软换行 | `core::wysiwyg` 单元测试、`tests/m9_reliability.rs` | 可视行覆盖/断点、光标/选区/拖选映射、可见标记动态换行、rewrap 可逆 | 是（W2 起） |
 | 设置/可靠性属性测试 | `tests/m9_settings.rs`、`tests/m9_reliability.rs` | 设置降级、编辑/撤销/搜索不变量 | 是（M9 起） |
 | 文件夹树 | `app::folder_tree` 单元测试、`tests/m10_folder_sidebar.rs` | 排序/所有文件展示、展开/折叠、刷新、打开失败保留旧树、Reopen/会话往返 | 是（M10 起） |
+| 文件拖拽移动 | `app::file_ops` 单元测试、`tests/m10_6_folder_drag_move.rs` | 移动校验（自身/子目录/同父/冲突/缺失）、标签/最近文件路径同步、嵌套展开、UI 拖拽接线 | 是（M10.6 起） |
 | UI 自动化（可选） | 视 Slint 测试能力 | 减少手工回归 | 否 |
 
 ### 2.1 为什么不把 GUI 自动化作为唯一验收

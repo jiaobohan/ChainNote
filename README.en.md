@@ -112,6 +112,14 @@ Current implementation status:
   Right-click only sets a context highlight and never opens a file or switches tabs.
   Rename rebases affected tabs and recent files; delete blocks dirty tabs and closes
   clean affected tabs. Evidence: `doc/evidence/M10.5-folder-context-menu/`.
+- **M10.6** folder drag-to-move is implemented and awaits Windows GUI acceptance:
+  dragging a file or folder row onto a directory, then releasing, opens a move
+  confirmation dialog. The source row dims, a floating label follows the pointer,
+  and legal folder/root targets are highlighted. Cancel/`Esc` leaves the filesystem
+  untouched; confirming moves the item with `fs::rename`. Self/descendant targets,
+  the current parent and case-insensitive collisions are rejected. Tabs, recent
+  files, session paths and expansion state follow the move while text, history and
+  dirty state are preserved. Evidence: `doc/evidence/M10.6-folder-drag-move/`.
 - **M6** source highlighting is cancelled.
 - Cross-platform CI gating is temporarily deferred (scope change 2026-11-02). Run the
   quality gates locally during development; packaging/CI and three-platform build/test

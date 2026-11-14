@@ -37,6 +37,12 @@ pub enum FileOpError {
     NameTooLong,
     #[error("名称未改变")]
     Unchanged,
+    #[error("已经位于该文件夹中")]
+    SameParent,
+    #[error("不能将文件夹移动到自己或子文件夹中")]
+    MoveIntoSelf,
+    #[error("文件或文件夹不存在：{0}")]
+    Missing(PathBuf),
     #[error("目标已存在：{0}")]
     AlreadyExists(PathBuf),
     #[error("父目录不存在或不是文件夹：{0}")]
@@ -55,6 +61,12 @@ pub enum FileOpError {
     },
     #[error("无法重命名 {path}：{source}")]
     Rename {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("无法移动 {path}：{source}")]
+    Move {
         path: PathBuf,
         #[source]
         source: io::Error,
@@ -126,6 +138,56 @@ pub fn rename(path: &Path, input: &str) -> Result<PathBuf, FileOpError> {
         Err(source) => Err(FileOpError::Rename {
             path: path.to_path_buf(),
             source,
+        }),
+    }
+}
+
+/// Validate a move into `target_dir` and return the destination path.
+///
+/// This is the single implementation of the move rules used both by the drag
+/// hover (to decide whether a target is droppable) and by [`move_entry`] (to
+/// perform the operation). It never changes the filesystem.
+pub fn check_move(source: &Path, target_dir: &Path) -> Result<PathBuf, FileOpError> {
+    ensure_directory(target_dir)?;
+    let metadata = fs::symlink_metadata(source).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            FileOpError::Missing(source.to_path_buf())
+        } else {
+            FileOpError::Move {
+                path: source.to_path_buf(),
+                source: error,
+            }
+        }
+    })?;
+    if metadata.is_dir() && paths::is_within(target_dir, source) {
+        return Err(FileOpError::MoveIntoSelf);
+    }
+    let Some(name) = source.file_name() else {
+        return Err(FileOpError::NotDirectory(source.to_path_buf()));
+    };
+    let Some(parent) = source.parent() else {
+        return Err(FileOpError::NotDirectory(source.to_path_buf()));
+    };
+    if paths::path_key(parent) == paths::path_key(target_dir) {
+        return Err(FileOpError::SameParent);
+    }
+    let new_path = target_dir.join(name);
+    ensure_available(target_dir, &new_path, None)?;
+    Ok(new_path)
+}
+
+/// Move a file or directory into `target_dir`.
+///
+/// The destination keeps the source name and is checked by [`check_move`]
+/// before any filesystem change. `fs::rename` keeps the move atomic within one
+/// filesystem; a cross-device move fails without leaving a partial copy.
+pub fn move_entry(source: &Path, target_dir: &Path) -> Result<PathBuf, FileOpError> {
+    let new_path = check_move(source, target_dir)?;
+    match fs::rename(source, &new_path) {
+        Ok(()) => Ok(new_path),
+        Err(error) => Err(FileOpError::Move {
+            path: source.to_path_buf(),
+            source: error,
         }),
     }
 }
@@ -383,5 +445,85 @@ mod tests {
         let renamed = rename(&file, "Note.md").unwrap();
         assert_eq!(renamed, directory.path().join("Note.md"));
         assert!(renamed.exists());
+    }
+
+    #[test]
+    fn moves_files_and_folders_into_another_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = create_folder(directory.path(), "notes").unwrap();
+        let file = create_file(directory.path(), "one").unwrap();
+        fs::write(&file, "# One\n").unwrap();
+
+        let moved_file = move_entry(&file, &target).unwrap();
+        assert_eq!(moved_file, target.join("one.md"));
+        assert_eq!(fs::read_to_string(&moved_file).unwrap(), "# One\n");
+        assert!(!file.exists());
+
+        let source_folder = create_folder(directory.path(), "drafts").unwrap();
+        let nested = create_file(&source_folder, "deep").unwrap();
+        let moved_folder = move_entry(&source_folder, &target).unwrap();
+        assert_eq!(moved_folder, target.join("drafts"));
+        assert!(moved_folder.is_dir());
+        assert!(moved_folder.join(nested.file_name().unwrap()).is_file());
+        assert!(!source_folder.exists());
+    }
+
+    #[test]
+    fn check_move_rejects_invalid_destinations_without_touching_the_tree() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = create_folder(directory.path(), "drafts").unwrap();
+        let nested = create_folder(&source, "deep").unwrap();
+        let sibling = create_folder(directory.path(), "notes").unwrap();
+        let file = create_file(directory.path(), "one").unwrap();
+
+        assert!(matches!(
+            check_move(&source, &source),
+            Err(FileOpError::MoveIntoSelf)
+        ));
+        assert!(matches!(
+            check_move(&source, &nested),
+            Err(FileOpError::MoveIntoSelf)
+        ));
+        assert!(matches!(
+            check_move(&file, directory.path()),
+            Err(FileOpError::SameParent)
+        ));
+        assert!(matches!(
+            check_move(&file, &file),
+            Err(FileOpError::NotDirectory(_))
+        ));
+        create_file(&sibling, "one").unwrap();
+        assert!(matches!(
+            check_move(&file, &sibling),
+            Err(FileOpError::AlreadyExists(_))
+        ));
+        assert!(source.is_dir());
+        assert!(nested.is_dir());
+        assert!(file.is_file());
+    }
+
+    #[test]
+    fn move_entry_reports_a_missing_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = create_folder(directory.path(), "notes").unwrap();
+        let missing = directory.path().join("gone.md");
+        assert!(matches!(
+            move_entry(&missing, &target),
+            Err(FileOpError::Missing(_))
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_rejects_a_case_insensitive_move_collision() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = create_folder(directory.path(), "notes").unwrap();
+        let file = create_file(directory.path(), "Note").unwrap();
+        create_file(&target, "note").unwrap();
+        assert!(matches!(
+            check_move(&file, &target),
+            Err(FileOpError::AlreadyExists(_))
+        ));
+        assert!(file.is_file());
     }
 }

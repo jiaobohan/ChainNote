@@ -76,6 +76,29 @@ struct FolderNameDialog<'a> {
     confirm: &'a str,
 }
 
+/// A move confirmed by drag-and-drop and waiting for the user's decision.
+#[derive(Clone, Debug)]
+struct PendingFolderMove {
+    source: PathBuf,
+    target_dir: PathBuf,
+    is_dir: bool,
+}
+
+/// One in-progress folder-tree drag. `checked_target` caches the last hover
+/// validation so pointer moves inside the same row do not rescan the target
+/// directory on every frame.
+#[derive(Clone, Debug)]
+struct FolderDrag {
+    source: PathBuf,
+    is_dir: bool,
+    checked_target: Option<PathBuf>,
+    target_valid: bool,
+}
+
+/// Drop-slot values shared with `ui/app-window.slint`.
+const FOLDER_DROP_NONE: i32 = -1;
+const FOLDER_DROP_ROOT: i32 = -2;
+
 /// One asynchronous recovery snapshot write.
 enum RecoveryJob {
     Save {
@@ -167,6 +190,8 @@ pub(crate) struct Shared {
     folder_menu_target: Rc<RefCell<Option<FolderMenuTarget>>>,
     pending_folder_name: Rc<RefCell<Option<PendingFolderName>>>,
     pending_folder_delete: Rc<RefCell<Option<PathBuf>>>,
+    pending_folder_move: Rc<RefCell<Option<PendingFolderMove>>>,
+    folder_drag: Rc<RefCell<Option<FolderDrag>>>,
     meta_generation: Rc<Cell<u64>>,
     meta_key: Rc<Cell<Option<(u64, u64)>>>,
     top_scroll_generation: Rc<Cell<u64>>,
@@ -218,6 +243,8 @@ impl Shared {
             folder_menu_target: Rc::new(RefCell::new(None)),
             pending_folder_name: Rc::new(RefCell::new(None)),
             pending_folder_delete: Rc::new(RefCell::new(None)),
+            pending_folder_move: Rc::new(RefCell::new(None)),
+            folder_drag: Rc::new(RefCell::new(None)),
             meta_generation: Rc::new(Cell::new(0)),
             meta_key: Rc::new(Cell::new(None)),
             top_scroll_generation: Rc::new(Cell::new(0)),
@@ -671,6 +698,56 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 cancel_folder_delete(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_drag_started({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |index| {
+            if let Some(ui) = weak.upgrade() {
+                folder_drag_started(&ui, &shared, index);
+            }
+        }
+    });
+
+    ui.on_folder_drag_moved({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |slot| {
+            if let Some(ui) = weak.upgrade() {
+                folder_drag_moved(&ui, &shared, slot);
+            }
+        }
+    });
+
+    ui.on_folder_drag_ended({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |slot| {
+            if let Some(ui) = weak.upgrade() {
+                folder_drag_ended(&ui, &shared, slot);
+            }
+        }
+    });
+
+    ui.on_folder_move_confirm({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                confirm_folder_move(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_move_cancel({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                cancel_folder_move(&ui, &shared);
             }
         }
     });
@@ -3849,6 +3926,172 @@ fn cancel_folder_delete(ui: &AppWindow, shared: &Shared) {
     shared.pending_folder_delete.borrow_mut().take();
     ui.set_folder_delete_visible(false);
     ui.set_folder_delete_error("".into());
+    ui.invoke_focus_editor();
+}
+
+/// Resolve a Slint drop-slot value into the directory that would receive the
+/// dragged item. A file row is not a valid target; the root slot is.
+fn folder_drop_target(shared: &Shared, slot: i32) -> Option<PathBuf> {
+    if slot == FOLDER_DROP_ROOT {
+        return shared.folder.borrow().root().map(Path::to_path_buf);
+    }
+    let index = usize::try_from(slot).ok()?;
+    let row = shared.folder.borrow().row(index)?;
+    row.is_dir.then_some(row.path)
+}
+
+fn folder_drag_started(ui: &AppWindow, shared: &Shared, index: i32) {
+    let Ok(index) = usize::try_from(index) else {
+        return;
+    };
+    let Some(row) = shared.folder.borrow().row(index) else {
+        return;
+    };
+    *shared.folder_drag.borrow_mut() = Some(FolderDrag {
+        source: row.path,
+        is_dir: row.is_dir,
+        checked_target: None,
+        target_valid: false,
+    });
+    ui.set_folder_drop_slot(FOLDER_DROP_NONE);
+}
+
+/// Validate the folder under the pointer for drop highlighting. The result is
+/// cached per target path, so a target directory is not rescanned on every
+/// pointer move within the same row.
+fn folder_drag_moved(ui: &AppWindow, shared: &Shared, slot: i32) {
+    let Some(target) = folder_drop_target(shared, slot) else {
+        ui.set_folder_drop_slot(FOLDER_DROP_NONE);
+        return;
+    };
+    let valid = {
+        let mut drag = shared.folder_drag.borrow_mut();
+        let Some(drag) = drag.as_mut() else {
+            ui.set_folder_drop_slot(FOLDER_DROP_NONE);
+            return;
+        };
+        if drag.checked_target.as_deref() != Some(target.as_path()) {
+            drag.checked_target = Some(target.clone());
+            drag.target_valid = file_ops::check_move(&drag.source, &target).is_ok();
+        }
+        drag.target_valid
+    };
+    ui.set_folder_drop_slot(if valid { slot } else { FOLDER_DROP_NONE });
+}
+
+fn folder_drag_ended(ui: &AppWindow, shared: &Shared, slot: i32) {
+    ui.set_folder_drop_slot(FOLDER_DROP_NONE);
+    let Some(drag) = shared.folder_drag.borrow_mut().take() else {
+        return;
+    };
+    let Some(target) = folder_drop_target(shared, slot) else {
+        ui.invoke_focus_editor();
+        return;
+    };
+    // Dropping a folder back onto itself cancels the drag silently.
+    if target == drag.source {
+        ui.invoke_focus_editor();
+        return;
+    }
+    match file_ops::check_move(&drag.source, &target) {
+        Ok(_) => show_folder_move_dialog(ui, shared, drag.source, target, drag.is_dir),
+        // Dropping back where the item already lives is a harmless cancel.
+        Err(file_ops::FileOpError::SameParent) => ui.invoke_focus_editor(),
+        Err(error) => set_folder_error(ui, shared, format!("无法移动：{error}")),
+    }
+}
+
+fn show_folder_move_dialog(
+    ui: &AppWindow,
+    shared: &Shared,
+    source: PathBuf,
+    target_dir: PathBuf,
+    is_dir: bool,
+) {
+    let source_name = source
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| source.display().to_string());
+    let target_label = folder_location_text(shared, &target_dir);
+    *shared.pending_folder_move.borrow_mut() = Some(PendingFolderMove {
+        source,
+        target_dir,
+        is_dir,
+    });
+    ui.set_folder_move_title(
+        if is_dir {
+            "移动文件夹"
+        } else {
+            "移动文件"
+        }
+        .into(),
+    );
+    ui.set_folder_move_message(format!("将“{source_name}”移动到“{target_label}”吗？").into());
+    ui.set_folder_move_error("".into());
+    ui.set_folder_move_visible(true);
+    ui.invoke_focus_folder_move();
+}
+
+fn confirm_folder_move(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Some(pending) = shared.pending_folder_move.borrow().clone() else {
+        ui.set_folder_move_visible(false);
+        return;
+    };
+    let new_path = match file_ops::move_entry(&pending.source, &pending.target_dir) {
+        Ok(path) => path,
+        Err(error) => {
+            ui.set_folder_move_error(error.to_string().into());
+            ui.invoke_focus_folder_move();
+            return;
+        }
+    };
+    shared.pending_folder_move.borrow_mut().take();
+    ui.set_folder_move_visible(false);
+    ui.set_folder_move_error("".into());
+
+    shared
+        .tabs
+        .borrow_mut()
+        .rename_paths(&pending.source, &new_path);
+    let active_path = shared.tabs.borrow().path().map(Path::to_path_buf);
+    let active_changed = active_path
+        .as_deref()
+        .is_some_and(|path| paths::is_within(path, &new_path));
+    if pending.is_dir {
+        shared
+            .folder
+            .borrow_mut()
+            .rebase_expanded(&pending.source, &new_path);
+    }
+    // Expand the destination before the rebuild. This keeps nested expansion
+    // state inside a moved directory when the drop target was collapsed.
+    shared.folder.borrow_mut().reveal(&new_path);
+    let refresh = shared.folder.borrow_mut().refresh();
+    match refresh {
+        Ok(()) => {
+            refresh_folder(ui, shared);
+            show_folder_warnings(ui, shared);
+        }
+        Err(error) => set_folder_error(ui, shared, format!("无法刷新文件夹：{error}")),
+    }
+    refresh_tabs(ui, shared);
+    refresh_recent(ui, shared);
+    refresh_ui_status(ui, shared);
+    if active_changed && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
+        wysiwyg::rebuild(ui, shared);
+    }
+    schedule_recovery(ui, shared);
+    save_session(ui, shared);
+    ui.invoke_focus_editor();
+}
+
+fn cancel_folder_move(ui: &AppWindow, shared: &Shared) {
+    shared.pending_folder_move.borrow_mut().take();
+    ui.set_folder_move_visible(false);
+    ui.set_folder_move_error("".into());
     ui.invoke_focus_editor();
 }
 

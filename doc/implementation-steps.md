@@ -1,6 +1,6 @@
 # ChainNote 实现步骤
 
-> 状态：M0–M5 已完成（Windows 本地验收）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；W2 Wysiwyg 软换行实现完成、待真实 IME 复核；W3 Wysiwyg 表格渲染、单元格内联编辑与快速增行/增列实现完成、待验收；S1 Source 虚拟化实现完成、待验收；P7 Wysiwyg 本地图片显示第一阶段实现完成、待验收；M9 非发布部分（设置/主题/性能/可靠性/文档）已完成；M10 文件夹侧边栏实现完成、待 Windows GUI 验收；M6 已取消；CI 门禁暂缓，打包/CI/三平台验收按 2026-11-06 范围变更暂缓
+> 状态：M0–M5 已完成（Windows 本地验收）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；W2 Wysiwyg 软换行实现完成、待真实 IME 复核；W3 Wysiwyg 表格渲染、单元格内联编辑与快速增行/增列实现完成、待验收；S1 Source 虚拟化实现完成、待验收；P7 Wysiwyg 本地图片显示第一阶段实现完成、待验收；M9 非发布部分（设置/主题/性能/可靠性/文档）已完成；M10 文件夹侧边栏实现完成、待 Windows GUI 验收；M10.5 文件夹右键菜单与文件操作、M10.6 文件夹拖拽移动实现完成、待 Windows GUI 验收；M6 已取消；CI 门禁暂缓，打包/CI/三平台验收按 2026-11-06 范围变更暂缓
 >
 > 更新日期：2026-11-10
 > 依据：[roadmap.md](roadmap.md)、[verification.md](verification.md)  
@@ -399,6 +399,25 @@ Wysiwyg 内联编辑，Source 仍可编辑原始 Markdown；真实微软拼音�
 **2026-11-12 状态**：实现完成，fmt/clippy/test/release 与 Windows GUI 冒烟通过；
 真实微软拼音复核待项目所有者；状态为“待验收”。证据见
 `doc/evidence/S1-virtual-source/`。
+
+### Step 10.8：M10.6 文件夹拖拽移动
+
+**目标**：在文件树中拖动文件/文件夹到目标目录，松开后先确认再移动，并保持标签、
+最近文件、会话与展开状态一致。
+
+任务：
+
+- 行 TouchArea 增加 6 px 拖拽阈值、源行变暗、浮动卡片和合法目标高亮；
+- Slint 仅计算指针命中的行/根目录槽位；合法性由 `app::file_ops::check_move` 判定；
+- 松开后显示应用内移动确认框，取消/`Esc` 不改变文件系统；
+- `file_ops::move_entry` 使用 `fs::rename`；拒绝自身/子目录、同父目录和大小写冲突；
+- 成功后 `TabManager::rename_paths`、`FolderTree::rebase_expanded`/`reveal`、刷新树、
+  保存会话；Wysiwyg 活动路径变化后重建；
+- 单元/集成/UI 静态测试与 Windows GUI 手工脚本。
+
+**验证**：M10.6-AC 全部通过；fmt/clippy/test/release 通过；Windows GUI 手工证据归档。
+
+**2026-11-15 状态**：实现完成，自动化门禁通过；Windows GUI 手工验收待项目所有者。
 
 ## 4. 每个步骤的固定动作
 

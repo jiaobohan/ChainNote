@@ -2,9 +2,22 @@
 
 All notable changes to ChainNote are recorded here. The project is pre-1.0; the
 version below describes the M9 code-hardening, W2 soft-wrap, W3 table-rendering,
-P7 local-image-display, M8.6 tab-close menu, M10 folder-sidebar and M10.5
-folder-context-menu scope. Packaging and three-platform release acceptance are
+P7 local-image-display, M8.6 tab-close menu, M10 folder-sidebar, M10.5
+folder-context-menu and M10.6 folder drag-move scope. Packaging and three-platform release acceptance are
 deferred (2026-11-06 scope change).
+
+## [Unreleased] — Folder drag-to-move (2026-11-15)
+
+### Added
+
+- Dragging a file or folder row onto a directory in the workspace tree now opens a
+  confirmation dialog before moving it. The source row dims, a floating label follows
+  the pointer, and legal folder/root targets are highlighted.
+- Moves are validated and performed by the shared `file_ops::check_move` /
+  `move_entry` path, rejecting self/descendant targets, the current parent and
+  case-insensitive name collisions. Tabs, recent files, session paths and folder
+  expansion state follow the moved item; document text, history and dirty state
+  are preserved.
 
 ## [Unreleased] — Wysiwyg incremental-editing plan (2026-11-15)
 
