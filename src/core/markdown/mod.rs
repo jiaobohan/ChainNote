@@ -19,7 +19,8 @@ pub use table::{
     remove_full_rows, remove_row, remove_rows, remove_table,
 };
 
-use pulldown_cmark::Options;
+use pulldown_cmark::{Event, Options, Parser, Tag};
+use std::ops::Range;
 
 /// The v0.1 CommonMark + GFM subset.
 ///
@@ -31,6 +32,45 @@ pub fn options() -> Options {
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
     options
+}
+
+/// Full source ranges of inline constructs that cross a clipboard selection.
+///
+/// Clipboard copy keeps `**bold**`, `` `code` `` and `[link](url)` balanced by
+/// completing the constructs the user selected. Returning only constructs that
+/// extend beyond the selection lets `core::wysiwyg` expand the selection
+/// without a full parsed model or per-row delimiter metadata; fully selected
+/// constructs are already copied verbatim. Parsing uses [`options`], so the
+/// ranges match the Wysiwyg layout's Markdown model, including nested emphasis
+/// and reference links resolved from the document.
+pub(crate) fn inline_construct_ranges(source: &str, selection: &Range<usize>) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    for (event, range) in Parser::new_ext(source, options()).into_offset_iter() {
+        if range.start >= selection.end {
+            break;
+        }
+        if range.end <= selection.start {
+            continue;
+        }
+        // Fully selected constructs already contribute their delimiters.
+        if range.start >= selection.start && range.end <= selection.end {
+            continue;
+        }
+        let is_construct = matches!(
+            event,
+            Event::Start(
+                Tag::Emphasis
+                    | Tag::Strong
+                    | Tag::Strikethrough
+                    | Tag::Link { .. }
+                    | Tag::Image { .. }
+            ) | Event::Code(_)
+        );
+        if is_construct {
+            ranges.push(range);
+        }
+    }
+    ranges
 }
 
 #[cfg(test)]
@@ -47,6 +87,21 @@ mod tests {
         assert!(doc.blocks.is_empty());
         assert_eq!(doc.source_len, 0);
         assert_eq!(doc.block_count(), 0);
+    }
+
+    #[test]
+    fn inline_construct_ranges_only_return_selected_or_crossing_constructs() {
+        let source = "**a**`b` [c][ref]\n\n[ref]: https://example.com\n";
+        let a = source.find('a').unwrap();
+        assert_eq!(inline_construct_ranges(source, &(a..a + 1)), vec![0..5]);
+
+        let b = source.find('b').unwrap();
+        assert_eq!(inline_construct_ranges(source, &(b..b + 1)), vec![5..8]);
+
+        let label = source.find('c').unwrap();
+        let link = inline_construct_ranges(source, &(label..label + 1));
+        assert_eq!(link.len(), 1);
+        assert_eq!(source.get(link[0].clone()), Some("[c][ref]"));
     }
 
     #[test]

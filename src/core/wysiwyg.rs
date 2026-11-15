@@ -3319,37 +3319,142 @@ impl WysiwygLayout {
     /// Markdown source for a clipboard selection.
     ///
     /// Unlike [`Self::visible_text_for_range`], this keeps the source bytes and
-    /// every syntax marker. When both selection boundaries land on span
-    /// boundaries, adjacent marker runs that belong to the selected runs are
-    /// included too, so copying rendered `**bold**`, `[link](url)` or a heading
-    /// prefix produces valid Markdown instead of dropping one side of a marker
-    /// pair. Partial selections keep their exact source substring, and table
-    /// rows keep the existing raw-source copy path.
+    /// every syntax marker. Inline constructs whose visible content is fully
+    /// selected are completed to their full source range, so copying rendered
+    /// `**bold**`, `` `code` `` or `[link](url)` produces balanced Markdown
+    /// without pulling in the delimiters of an adjacent run. Block prefixes
+    /// (heading/list/quote/task) are never added: copying `title` from
+    /// `# title` yields `title`, not a second heading. Partial selections keep
+    /// their exact source substring, and table rows keep the existing
+    /// raw-source copy path. A hidden `\` before the first selected ASCII
+    /// punctuation is included so escaped literals stay literal when pasted.
     pub fn markdown_text_for_range(&self, source: &str, selection: &Range<usize>) -> String {
         let start = selection.start.min(selection.end).min(self.source_len);
         let end = selection.end.max(selection.start).min(self.source_len);
         if start >= end || self.rows.is_empty() {
             return String::new();
         }
+        let (start, end) = self.clipboard_bounds(source, start, end);
+        source.get(start..end).unwrap_or_default().to_owned()
+    }
+
+    /// Complete selected inline constructs without swallowing neighbour markers.
+    ///
+    /// A construct may only grow the selection when all of its painted content
+    /// is already selected; otherwise a partial selection would gain the
+    /// opener/closer of a run the user did not copy. Selections without a
+    /// styled boundary and whole-row/full-document selections skip the extra
+    /// parse; a hidden escape before the first selected punctuation is still
+    /// added by [`clipboard_escape_start`].
+    fn clipboard_bounds(&self, source: &str, start: usize, end: usize) -> (usize, usize) {
         let first = self.row_for_offset(start);
         let last = self.row_for_offset(end.saturating_sub(1));
         let start_row = &self.rows[first];
         let end_row = &self.rows[last];
+        if start_row.table.is_some() || end_row.table.is_some() {
+            return (start, end);
+        }
+        let mut bounds = (
+            clipboard_escape_start(start_row, start),
+            clipboard_escape_end(end_row, end),
+        );
         let start_local = start.saturating_sub(start_row.source_start);
         let end_local = end.saturating_sub(end_row.source_start);
-        // Only complete whole-run selections. A partial boundary keeps the
-        // exact selected bytes instead of adding one side of a marker pair.
-        let (start, end) = if clipboard_boundary_is_span_boundary(start_row, start_local)
-            && clipboard_boundary_is_span_boundary(end_row, end_local)
+        // A partial boundary keeps the exact selected bytes instead of adding
+        // one side of a marker pair.
+        if !clipboard_boundary_is_span_boundary(start_row, start_local)
+            || !clipboard_boundary_is_span_boundary(end_row, end_local)
         {
-            (
-                clipboard_expanded_start(start_row, start),
-                clipboard_expanded_end(end_row, end),
-            )
-        } else {
-            (start, end)
-        };
-        source.get(start..end).unwrap_or_default().to_owned()
+            return bounds;
+        }
+        // Whole rows already include every marker in the raw source range.
+        if start <= start_row.source_start && end >= end_row.source_end {
+            return (start, end);
+        }
+        let start_styled = clipboard_span_at_or_after(start_row, start_local)
+            .is_some_and(style_span_has_inline_style);
+        let end_styled = clipboard_span_at_or_before(end_row, end_local)
+            .is_some_and(style_span_has_inline_style);
+        if !start_styled && !end_styled {
+            return bounds;
+        }
+        let constructs = super::markdown::inline_construct_ranges(source, &(bounds.0..bounds.1));
+        loop {
+            let (current_start, current_end) = bounds;
+            let mut expanded = false;
+            for construct in &constructs {
+                if construct.end <= current_start || construct.start >= current_end {
+                    continue;
+                }
+                if construct.start >= current_start && construct.end <= current_end {
+                    continue;
+                }
+                if !self.construct_content_selected(construct, current_start, current_end) {
+                    continue;
+                }
+                bounds = (
+                    current_start.min(construct.start),
+                    current_end.max(construct.end),
+                );
+                expanded = true;
+            }
+            if !expanded {
+                break;
+            }
+        }
+        bounds
+    }
+
+    /// Source range to remove for a cut of the current selection.
+    ///
+    /// Copying includes the hidden backslash that escapes the first selected
+    /// character, so cut must remove it too; otherwise the document keeps a
+    /// stray backslash that changes the following punctuation.
+    pub fn cut_range(&self, selection: &Range<usize>) -> Range<usize> {
+        let start = selection.start.min(selection.end).min(self.source_len);
+        let end = selection.end.max(selection.start).min(self.source_len);
+        if start >= end || self.rows.is_empty() {
+            return start..end;
+        }
+        let row = &self.rows[self.row_for_offset(start)];
+        let end_row = &self.rows[self.row_for_offset(end.saturating_sub(1))];
+        if row.table.is_some() || end_row.table.is_some() {
+            return start..end;
+        }
+        clipboard_escape_start(row, start)..clipboard_escape_end(end_row, end)
+    }
+
+    /// Whether every painted span inside an inline construct is selected.
+    ///
+    /// Empty constructs and constructs in table rows are never completed: the
+    /// former have no user-selected content, the latter keep the table's raw
+    /// source copy path.
+    fn construct_content_selected(
+        &self,
+        construct: &Range<usize>,
+        start: usize,
+        end: usize,
+    ) -> bool {
+        let first = self.row_for_offset(construct.start);
+        let last = self.row_for_offset(construct.end.saturating_sub(1));
+        let mut has_content = false;
+        for row in &self.rows[first..=last] {
+            if row.table.is_some() {
+                return false;
+            }
+            for span in row.spans.iter().filter(|span| !span.marker) {
+                let span_start = row.source_start + span.range.start;
+                let span_end = row.source_start + span.range.end;
+                if span_end <= construct.start || span_start >= construct.end {
+                    continue;
+                }
+                has_content = true;
+                if span_start < start || span_end > end {
+                    return false;
+                }
+            }
+        }
+        has_content
     }
 
     /// Total number of visual lines (the flat `ListView` model length).
@@ -8168,87 +8273,90 @@ fn style_span_has_inline_style(span: &StyleSpan) -> bool {
     span.bold || span.italic || span.strikethrough || span.code || span.link
 }
 
-/// Contiguous marker runs immediately before a row-local offset.
-fn marker_group_before(spans: &[StyleSpan], end: usize) -> Option<Range<usize>> {
-    let mut start = end;
-    let mut found = false;
-    while let Some(span) = spans
-        .iter()
-        .find(|span| span.marker && span.range.end == start && span.range.start < span.range.end)
-    {
-        found = true;
-        start = span.range.start;
-    }
-    found.then_some(start..end)
-}
-
-/// Contiguous marker runs immediately after a row-local offset.
-fn marker_group_after(spans: &[StyleSpan], start: usize) -> Option<Range<usize>> {
-    let mut end = start;
-    let mut found = false;
-    while let Some(span) = spans
-        .iter()
-        .find(|span| span.marker && span.range.start == end && span.range.start < span.range.end)
-    {
-        found = true;
-        end = span.range.end;
-    }
-    found.then_some(start..end)
-}
-
-/// Extend a clipboard start over markers that open the selected run.
-///
-/// Unstyled text only absorbs a marker group that starts at the row beginning
-/// (heading/list/quote/task prefix); a closing `**` left by an earlier styled
-/// run must not leak into plain text copied after it.
-fn clipboard_expanded_start(row: &Row, start: usize) -> usize {
-    if row.table.is_some() {
-        return start;
-    }
-    let local = start.saturating_sub(row.source_start).min(row.text.len());
-    let Some(selected) = row
-        .spans
+/// Non-marker span that starts exactly at a row-local clipboard boundary.
+fn clipboard_span_at_or_after(row: &Row, local: usize) -> Option<&StyleSpan> {
+    row.spans
         .iter()
         .find(|span| !span.marker && span.range.start == local)
-    else {
-        return start;
-    };
-    let Some(group) = marker_group_before(&row.spans, local) else {
-        return start;
-    };
-    if !style_span_has_inline_style(selected) && group.start != 0 {
-        return start;
-    }
-    row.source_start + group.start
 }
 
-/// Extend a clipboard end over markers that close the selected run.
-///
-/// Unstyled text only absorbs a marker group that reaches the row end (for
-/// example a closing ATX `##`); markers that open the next styled run stay out
-/// of the copied plain text.
-fn clipboard_expanded_end(row: &Row, end: usize) -> usize {
-    if row.table.is_some() {
-        return end;
-    }
-    let local = end.saturating_sub(row.source_start).min(row.text.len());
-    if local == 0 || local == row.text.len() {
-        return end;
-    }
-    let Some(selected) = row
-        .spans
+/// Non-marker span that ends exactly at a row-local clipboard boundary.
+fn clipboard_span_at_or_before(row: &Row, local: usize) -> Option<&StyleSpan> {
+    row.spans
         .iter()
         .find(|span| !span.marker && span.range.end == local)
-    else {
-        return end;
-    };
-    let Some(group) = marker_group_after(&row.spans, local) else {
-        return end;
-    };
-    if !style_span_has_inline_style(selected) && group.end != row.text.len() {
+}
+
+/// Include the hidden backslash that escapes the first selected character.
+///
+/// Wysiwyg hides `\` before ASCII punctuation. Copying a range that starts at
+/// the escaped character must keep the backslash, otherwise pasting changes
+/// literal punctuation back into Markdown syntax (`\*text` vs `*text`).
+fn clipboard_escape_start(row: &Row, start: usize) -> usize {
+    let local = start.saturating_sub(row.source_start);
+    if local == 0 || local >= row.text.len() {
+        return start;
+    }
+    if !row.text[local..]
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_ascii_punctuation())
+    {
+        return start;
+    }
+    let bytes = row.text.as_bytes();
+    let mut slash = local;
+    while slash > 0 && bytes[slash - 1] == b'\\' {
+        slash -= 1;
+    }
+    // An even run means the punctuation is not escaped.
+    if (local - slash).is_multiple_of(2) {
+        return start;
+    }
+    let hidden = row
+        .spans
+        .iter()
+        .any(|span| span.marker && span.range.end == local && span.range.start < local);
+    if !hidden {
+        return start;
+    }
+    start - 1
+}
+
+/// Exclude a hidden backslash when the selection ends before the punctuation
+/// it escapes.
+///
+/// Hit testing can put a selection end just after the hidden `\` but before
+/// the escaped character. Keeping that lone backslash would paste an escape
+/// with nothing to escape, so the selection ends before it instead.
+fn clipboard_escape_end(row: &Row, end: usize) -> usize {
+    let local = end.saturating_sub(row.source_start);
+    if local == 0 || local >= row.text.len() {
         return end;
     }
-    row.source_start + group.end
+    if !row.text[local..]
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_ascii_punctuation())
+    {
+        return end;
+    }
+    let bytes = row.text.as_bytes();
+    let mut slash = local;
+    while slash > 0 && bytes[slash - 1] == b'\\' {
+        slash -= 1;
+    }
+    if (local - slash).is_multiple_of(2) {
+        return end;
+    }
+    let hidden = row
+        .spans
+        .iter()
+        .any(|span| span.marker && span.range.end == local && span.range.start < local);
+    if !hidden {
+        return end;
+    }
+    end - 1
 }
 
 #[cfg(test)]
@@ -8920,7 +9028,7 @@ mod tests {
         let bold = source.find("bold").unwrap();
         assert_eq!(
             layout.markdown_text_for_range(source, &(bold..bold + "bold".len())),
-            "# **bold**"
+            "**bold**"
         );
 
         let link = source.find("link").unwrap();
@@ -8958,6 +9066,177 @@ mod tests {
     }
 
     #[test]
+    fn markdown_text_for_range_omits_block_prefixes_from_partial_blocks() {
+        // The prefix and a trailing ATX closing run stay out of inline runs.
+        let heading = "# **bold** ##\n";
+        let heading_layout = layout(heading);
+
+        let source = "# title\n\n- item\n\n> quote\n";
+        let body = layout(source);
+
+        let title = source.find("title").unwrap();
+        assert_eq!(
+            body.markdown_text_for_range(source, &(title..title + "title".len())),
+            "title"
+        );
+        let item = source.find("item").unwrap();
+        assert_eq!(
+            body.markdown_text_for_range(source, &(item..item + "item".len())),
+            "item"
+        );
+        let quote = source.find("quote").unwrap();
+        assert_eq!(
+            body.markdown_text_for_range(source, &(quote..quote + "quote".len())),
+            "quote"
+        );
+
+        // Selecting the whole source line still keeps every block marker.
+        assert_eq!(
+            body.markdown_text_for_range(source, &(0.."# title".len())),
+            "# title"
+        );
+
+        let bold = heading.find("bold").unwrap();
+        assert_eq!(
+            heading_layout.markdown_text_for_range(heading, &(bold..bold + "bold".len())),
+            "**bold**"
+        );
+    }
+
+    #[test]
+    fn markdown_text_for_range_does_not_borrow_adjacent_inline_markers() {
+        let source =
+            "[a](https://a.example)[b](https://b.example) **bold**`code` ~~strike~~**bold2**\n";
+        let layout = layout(source);
+        let copy = |range: Range<usize>| layout.markdown_text_for_range(source, &range);
+
+        let a = source.find("[a]").unwrap() + 1;
+        assert_eq!(copy(a..a + 1), "[a](https://a.example)");
+        let b = source.find("[b]").unwrap() + 1;
+        assert_eq!(copy(b..b + 1), "[b](https://b.example)");
+
+        let bold = source.find("**bold**").unwrap() + 2;
+        assert_eq!(copy(bold..bold + "bold".len()), "**bold**");
+        let code = source.find("`code`").unwrap() + 1;
+        assert_eq!(copy(code..code + "code".len()), "`code`");
+        let strike = source.find("~~strike~~").unwrap() + 2;
+        assert_eq!(copy(strike..strike + "strike".len()), "~~strike~~");
+        let bold2 = source.rfind("**bold2**").unwrap() + 2;
+        assert_eq!(copy(bold2..bold2 + "bold2".len()), "**bold2**");
+    }
+
+    #[test]
+    fn markdown_text_for_range_completes_nested_and_multiline_runs() {
+        let source = "**hello *world***\n";
+        let hello_layout = layout(source);
+        let world = source.find("world").unwrap();
+        assert_eq!(
+            hello_layout.markdown_text_for_range(source, &(world..world + "world".len())),
+            "*world*"
+        );
+        let content_start = source.find("hello").unwrap();
+        let content_end = world + "world".len();
+        assert_eq!(
+            hello_layout.markdown_text_for_range(source, &(content_start..content_end)),
+            "**hello *world***"
+        );
+
+        let adjacent = "*a***b**\n";
+        let adjacent_layout = layout(adjacent);
+        assert_eq!(
+            adjacent_layout.markdown_text_for_range(adjacent, &(1..2)),
+            "*a*"
+        );
+        let b = adjacent.find('b').unwrap();
+        assert_eq!(
+            adjacent_layout.markdown_text_for_range(adjacent, &(b..b + 1)),
+            "**b**"
+        );
+
+        let source = "**第一行\n第二行**\n";
+        let multiline_layout = layout(source);
+        let start = source.find("第一行").unwrap();
+        let end = source.find("第二行").unwrap() + "第二行".len();
+        assert_eq!(
+            multiline_layout.markdown_text_for_range(source, &(start..end)),
+            "**第一行\n第二行**"
+        );
+        let line_end = source.find('\n').unwrap();
+        assert_eq!(
+            multiline_layout.markdown_text_for_range(source, &(start..line_end)),
+            "第一行"
+        );
+    }
+
+    #[test]
+    fn markdown_text_for_range_resolves_references_and_escaped_punctuation() {
+        let source = "[引用][ref]\n\n[ref]: https://example.com/ref\n";
+        let reference_layout = layout(source);
+        let label = source.find("引用").unwrap();
+        assert_eq!(
+            reference_layout.markdown_text_for_range(source, &(label..label + "引用".len())),
+            "[引用][ref]"
+        );
+
+        let source = "\\*literal\\* and **bold**\n";
+        let escape_layout = layout(source);
+        let start = source.find("\\*").unwrap() + 1;
+        let end = source.rfind("\\*").unwrap() + 2;
+        assert_eq!(
+            escape_layout.markdown_text_for_range(source, &(start..end)),
+            "\\*literal\\*"
+        );
+        let bold = source.find("bold").unwrap();
+        assert_eq!(
+            escape_layout.markdown_text_for_range(source, &(bold..bold + "bold".len())),
+            "**bold**"
+        );
+
+        // A hit-tested end can sit after the hidden backslash but before the
+        // punctuation; the lone backslash must not be copied.
+        let source = "abc\\*def\n";
+        let escape_layout = layout(source);
+        let star = source.find('*').unwrap();
+        assert_eq!(
+            escape_layout.markdown_text_for_range(source, &(0..star)),
+            "abc"
+        );
+        assert_eq!(
+            escape_layout.markdown_text_for_range(source, &(star..star + 1)),
+            "\\*"
+        );
+
+        let source = "see <https://example.com/auto> end\n";
+        let autolink_layout = layout(source);
+        let url = source.find("https://example.com/auto").unwrap();
+        assert_eq!(
+            autolink_layout
+                .markdown_text_for_range(source, &(url..url + "https://example.com/auto".len())),
+            "<https://example.com/auto>"
+        );
+    }
+
+    #[test]
+    fn cut_range_removes_the_hidden_escape_backslash() {
+        let source = "\\*literal\\* and **bold**\n";
+        let literal_layout = layout(source);
+        let start = source.find("\\*").unwrap() + 1;
+        let end = source.rfind("\\*").unwrap() + 2;
+        assert_eq!(literal_layout.cut_range(&(start..end)), start - 1..end);
+
+        let bold = source.find("bold").unwrap();
+        assert_eq!(
+            literal_layout.cut_range(&(bold..bold + "bold".len())),
+            bold..bold + "bold".len()
+        );
+
+        let source = "abc\\*def\n";
+        let escape_layout = layout(source);
+        let star = source.find('*').unwrap();
+        assert_eq!(escape_layout.cut_range(&(0..star)), 0..star - 1);
+    }
+
+    #[test]
     fn markdown_text_for_range_spans_rows_and_keeps_intermediate_markers() {
         let source = "# Title\n\n**bold** text\n- item\n";
         let layout = layout(source);
@@ -8965,7 +9244,7 @@ mod tests {
         let end = source.find("item").unwrap() + "item".len();
         assert_eq!(
             layout.markdown_text_for_range(source, &(start..end)),
-            "# Title\n\n**bold** text\n- item"
+            "Title\n\n**bold** text\n- item"
         );
     }
 

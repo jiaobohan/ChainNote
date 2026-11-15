@@ -22,7 +22,8 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
   引用（含嵌套）、围栏/缩进代码块、链接、分隔线；
 - 光标附近显示 Markdown 标记，其余标记隐藏；列表显示项目符号/序号，任务显示复选框；
   （2026-11-08 后续增强：复选框可点击切换，复制/剪切输出 Markdown 源文本
-  （2026-11-12 起；此前为可见文本），右键菜单提供常用编辑命令并按链接/
+  （2026-11-12 起；此前为可见文本；2026-11-15 起只补全行内标记，不携带
+  标题/列表/引用/任务前缀），右键菜单提供常用编辑命令并按链接/
   表格/任务目标显示上下文命令（2026-11-13），列表/引用 Enter 续写）
 - 表格、图片、原始 HTML 在 Wysiwyg 中只读占位，点击时提示切到 Source；Source 可完整编辑；
   （2026-11-08 W3 后续增强：表格改为网格渲染、单元格内联编辑并提供快速增行/增列；
@@ -259,7 +260,7 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
 | 增强 | 实现 | 测试 |
 | --- | --- | --- |
 | 任务复选框点击切换 | `core::wysiwyg::task_toggle` + `EditorController::toggle_task_at` + 行内命中区域 | `tests/wysiwyg_editing.rs::task_checkboxes_toggle_without_moving_the_caret` |
-| 复制/剪切 Markdown 源文本 | `WysiwygLayout::markdown_text_for_range`；保留/补全 marker，部分选区与只读占位保留原文 | `markdown_text_for_range_keeps_markers_and_completes_whole_runs`、`markdown_text_for_range_spans_rows_and_keeps_intermediate_markers` |
+| 复制/剪切 Markdown 源文本 | `WysiwygLayout::markdown_text_for_range`；补全完整行内结构（`core::markdown::inline_construct_ranges`），不携带块级前缀，部分选区与只读占位保留原文 | `markdown_text_for_range_keeps_markers_and_completes_whole_runs`、`markdown_text_for_range_does_not_borrow_adjacent_inline_markers`、`markdown_text_for_range_completes_nested_and_multiline_runs` |
 | 引用 Enter 续写 | `core::wysiwyg::quote_continuation`，保留嵌套 `>` 前缀 | `core_quote_continuation_preserves_nested_prefixes_and_skips_empty_quotes` |
 
 复制/剪切仍输出纯文本而非富文本；切到 Source 后仍复制精确源码字节。
@@ -658,6 +659,7 @@ release，隔离 `APPDATA`）显示 `  > indented quote`、`- > quote in list`�
   改为 `WysiwygLayout::markdown_text_for_range`：写入选区对应的 Markdown 源字节，
   并仅在选区两端都落在 span 边界时补全相邻 marker group，避免复制渲染后的
   `**bold**`、`[link](url)` 或标题/列表前缀时只得到半对标记。
+  （2026-11-15 修复：块级前缀不再补全，见第 28 节。）
 - 部分选区（起点或终点落在普通文本内部）保持精确源字节；表格矩形选区继续复制
   原始表格字节，只读占位仍复制原文；Source 模式路径不变。
 - 查找框的初始查询仍使用 `selected_display_text` 的可见文本，避免把标记带进
@@ -843,5 +845,107 @@ Windows GUI 冒烟（release，1200×800，隔离 `APPDATA`/`LOCALAPPDATA`）：
 
 质量门禁：`fmt`、`clippy -D warnings`、`test --all-targets`、`build --release`
 通过，见 [`context-menu-quality-gate.txt`](context-menu-quality-gate.txt)。
+
+本节不改变 W1 已完成状态。
+
+## 28. 2026-11-15 Wysiwyg 复制不再带入块级前缀
+
+问题：在 `# title` 行选中 `title` 后复制，剪贴板得到 `# title`；粘贴到新行会
+多出一个标题。原因是 `markdown_text_for_range` 在选区边界落在 span 边界时，
+把行首连续 marker group 一并补全，而标题/列表/引用/任务前缀都是这样的组。
+
+修复：
+
+- `markdown_text_for_range` 只为带行内样式、且可见内容已全部选中的 run
+  补全行内标记（`**bold**`、`` `code` ``、`[link](url)`）；无样式文本保持
+  选区精确字节，块级前缀不再进入剪贴板。
+- 标题内选中粗体得到 `**bold**` 而不是 `# **bold**`；尾随 ATX 结束标记
+  （`##`）也不会混入。
+- 选中整行源码（例如三击或从行首开始选择）仍得到 `# title`，块级 Markdown
+  不会丢失；表格与只读占位复制路径不变。
+- 同日后续审计修正了相邻/嵌套行内标记的边界，见第 29 节。
+
+自动化覆盖：
+
+- 新增 `core::wysiwyg::tests::markdown_text_for_range_omits_block_prefixes_from_partial_blocks`
+  （标题/列表/引用正文不含前缀、整行选择保留 `# title`、标题内粗体与尾随
+  `##`）；
+- 更新 `markdown_text_for_range_keeps_markers_and_completes_whole_runs`
+  （标题内粗体由 `# **bold**` 改为 `**bold**`）；
+- 更新 `markdown_text_for_range_spans_rows_and_keeps_intermediate_markers`
+  （跨行选区起始行不再补全 `# `，中间行标记保持不变）；
+- 新增 `ui_bridge::wysiwyg::tests::clipboard_text_omits_heading_prefix_for_word_selection`
+  （控制器选区 → 桥接剪贴板路径，`# title` 的 `title` 选中复制为 `title`）。
+
+质量门禁：`cargo fmt --all -- --check`、`cargo clippy --all-targets
+--all-features -- -D warnings`、`cargo test --all-targets` 通过。本轮未启动
+Windows GUI 手工复核，等待项目所有者按“选中 `title` 复制 → 新行粘贴得到
+`title`”复核。
+
+本节不改变 W1 已完成状态。
+
+## 29. 2026-11-15 行内结构复制边界审计
+
+问题（承接第 28 节）：
+
+- 原补全逻辑按“连续 marker group”向外扩展。相邻行内结构共用边界时，选中一个
+  结构会连带复制邻居的一侧标记：`[a](u)[b](v)` 复制 `a` 得到 `[a](u)[`，
+  `**bold**` + `` `code` `` 复制粗体多带一个反引号，`~~a~~**b**` 复制删除线多带
+  `**`。
+- 嵌套强调只扩展一侧会生成不配对源码：`**hello *world***` 只选 `world` 得到
+  `*world***`；`*a***b**` 只选 `a` 得到 `*a***`。
+- 选区从隐藏的转义反斜杠后的 ASCII 标点开始时，复制丢失反斜杠，粘贴会把字面标点
+  重新变成 Markdown 语法。
+- 引用式链接（`[text][ref]`）和跨行强调无法只靠单行 span 判断完整结构。
+
+修复：
+
+- `core::markdown::inline_construct_ranges` 使用与布局相同的 pulldown-cmark
+  options 流式提取“跨越选区”的 `Emphasis`/`Strong`/`Strikethrough`/`Link`/
+  `Image`/`Code` 完整源码范围；引用式链接和跨行强调由整文档解析得到。已完全包含
+  在选区内的结构不会重复收集。
+- `WysiwygLayout::clipboard_bounds` 只为“结构内所有非 marker span 都已被选中”的
+  结构扩大选区，迭代到稳定。部分内容未选中的结构保持精确选区，避免把未复制的
+  相邻文字或标记带入剪贴板；块级前缀不在行内结构范围内，因此继续被排除。
+- `clipboard_escape_start` 在选区从隐藏反斜杠后的 ASCII 标点开始时纳入该反斜杠；
+  `clipboard_escape_end` 在选区结束于该标点之前时排除孤立反斜杠；
+  `WysiwygLayout::cut_range` 同步把剪切删除边界调整为相同语义，避免文档残留孤立 `\`。
+- 选中整行/全文仍直接返回原始字节；表格继续复制原始表格源码；只读图片/HTML/
+  分隔线/代码块路径不变。
+- 补全需要额外解析源文档，但只在选区边界带行内样式且未覆盖整行时触发；普通文本
+  复制不会解析。本轮未把复制路径加入性能门禁，10 MB 文档的样式选区复制开销
+  待 Windows GUI 复核时记录。
+
+审计结果：
+
+| 元素 / 选区 | 结果 |
+| --- | --- |
+| ATX/Setext 标题正文、列表/引用/任务正文 | 不含块级前缀；整行选择保留前缀 |
+| 粗体、斜体、删除线、行内代码、链接、自动链接 | 补全为完整且配对的结构 |
+| 引用式链接、跨行强调 | 由整文档结构补全 |
+| 相邻链接/粗体+代码/删除线+粗体/嵌套强调 | 只取当前结构，不借用邻居标记 |
+| 转义标点（`\*`、`\[` 等） | 从转义标点开始复制时保留隐藏反斜杠 |
+| 表格单元格 | 保持原始表格源码复制路径 |
+| 图片、HTML、分隔线、围栏/缩进代码块 | 只读原文/原文路径，不增加标记 |
+| 脚注引用、硬换行、front matter | 精确选区字节，未发现额外标记 |
+
+自动化覆盖：
+
+- `core::markdown::tests::inline_construct_ranges_only_return_selected_or_crossing_constructs`
+  （相邻粗体/代码只返回当前结构、引用式链接返回完整范围）；
+- `markdown_text_for_range_does_not_borrow_adjacent_inline_markers`
+  （相邻链接、粗体/代码、删除线/粗体）；
+- `markdown_text_for_range_completes_nested_and_multiline_runs`
+  （嵌套强调、`*a***b**`、跨行强调与部分选择）；
+- `markdown_text_for_range_resolves_references_and_escaped_punctuation`
+  （引用式链接、转义反斜杠、自动链接）；
+- `cut_range_removes_the_hidden_escape_backslash`（剪切删除范围与复制一致，
+  含选区结束在转义标点之前的情况）；
+- 第 28 节已有块级前缀测试与 bridge 选区测试继续覆盖标题/列表/引用/任务正文。
+
+质量门禁：`cargo fmt --all -- --check`、`cargo clippy --all-targets
+--all-features -- -D warnings`、`cargo test --all-targets`、`cargo build --release`
+通过。Windows GUI 手工复核仍待项目所有者（重点：`# title` 选中 `title`、
+相邻粗体/代码复制、转义标点复制与剪切）。
 
 本节不改变 W1 已完成状态。

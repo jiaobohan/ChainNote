@@ -3910,10 +3910,13 @@ pub(crate) fn selected_display_text(shared: &Shared) -> Option<String> {
 
 /// Markdown source for clipboard/cut from the current selection.
 ///
-/// Wysiwyg selections map back to the Markdown source and complete marker runs
-/// around whole visible runs, so copying rendered bold/link/heading text keeps
-/// the syntax. Source mode keeps its exact-source path. The find bar still uses
-/// [`selected_display_text`] so its initial query stays the painted text.
+/// Wysiwyg selections map back to the Markdown source and complete inline
+/// marker runs around whole visible runs, so copying rendered bold/link text
+/// keeps the syntax. Block prefixes (heading/list/quote/task) are never added:
+/// copying `title` from `# title` yields `title`, while a selection that starts
+/// at the source line beginning still keeps the prefix. Source mode keeps its
+/// exact-source path. The find bar still uses [`selected_display_text`] so its
+/// initial query stays the painted text.
 pub(crate) fn selected_clipboard_text(shared: &Shared) -> Option<String> {
     let controller = shared.tabs.borrow();
     let selection = controller.selection();
@@ -4050,8 +4053,17 @@ fn cut(ui: &AppWindow, shared: &Shared) {
     if delete_table_cell_selection(ui, shared, &selection) {
         return;
     }
-    let cursor = selection.start;
-    apply_range(ui, shared, selection, "", cursor, cursor);
+    // Cutting an escaped character also removes its hidden backslash so the
+    // remaining source never shows a stray `\`.
+    let delete_range = {
+        let state = shared.wysiwyg.borrow();
+        state
+            .layout
+            .as_ref()
+            .map_or_else(|| selection.clone(), |layout| layout.cut_range(&selection))
+    };
+    let cursor = delete_range.start;
+    apply_range(ui, shared, delete_range, "", cursor, cursor);
 }
 
 fn paste(ui: &AppWindow, shared: &Shared) {
@@ -4849,6 +4861,30 @@ mod tests {
             selected_clipboard_text(&shared).as_deref(),
             Some(&source[bold..bold + "bold".len()])
         );
+    }
+
+    #[test]
+    fn clipboard_text_omits_heading_prefix_for_word_selection() {
+        let source = "# title\n";
+        let mut tabs = chainnote::app::tab_manager::TabManager::new();
+        let inserted = tabs.active_mut().replace_source_range(0..0, source, 0, 0);
+        assert!(inserted);
+        let title = source.find("title").unwrap();
+        tabs.active_mut()
+            .update_cursor(title + "title".len(), title);
+        let shared = crate::ui_bridge::Shared::new(
+            tabs,
+            app_settings::Settings::default(),
+            chainnote::app::folder_tree::FolderTree::default(),
+            None,
+        );
+        shared.wysiwyg.borrow_mut().layout = Some(Rc::new(WysiwygLayout::build(
+            source,
+            &markdown::parse(source),
+        )));
+
+        assert_eq!(selected_clipboard_text(&shared).as_deref(), Some("title"));
+        assert_eq!(selected_display_text(&shared).as_deref(), Some("title"));
     }
 
     #[test]

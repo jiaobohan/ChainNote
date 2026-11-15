@@ -219,6 +219,26 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 ### 变更记录
 
 - 2026-11-16：**W4 只读预览**。每标签新增锁形只读按钮；只读时 Wysiwyg 普通行不再显示 Markdown 标记，点击/选择不再切回原文，图片保持缩略图/占位、表格单元格保持渲染样式、增行/增列 `+` 隐藏；输入、格式化、链接、任务、表格结构、撤销/重做与替换被拒绝，Source 隐藏 IME 输入同样只读，保存/另存为/关闭保护/选择/复制/查找保留。`WysiwygLayout` 新增只读状态并在进入时清除 active caret、按隐藏标记重排；控制器在替换文档时重置只读。新增核心/控制器/桥接测试，fmt/clippy/test/release 通过；Windows GUI 手工验收待项目所有者。证据见 `doc/evidence/W4-read-only-preview/`。
+- 2026-11-15：**Wysiwyg 复制不再带入块级前缀（W1 follow-up 修复）**。复制/剪切
+  仍输出选区对应的 Markdown 源字节并补全行内标记（`**bold**`、`` `code` ``、
+  `[link](url)`），但不再把标题/列表/引用/任务前缀补进剪贴板：在 `# title`
+  中选中 `title` 复制得到 `title`，选中整行源码仍得到 `# title`；标题内选中
+  粗体得到 `**bold**`，尾随 ATX 结束标记（`##`）也不会混入。新增
+  `markdown_text_for_range_omits_block_prefixes_from_partial_blocks` 并更新
+  既有剪贴板断言；fmt/clippy/test 通过，证据见 `doc/evidence/W1/README.md`
+  第 28 节。
+- 2026-11-15：**Wysiwyg 复制行内标记边界审计（W1 follow-up 修复）**。检查标题、
+  段落、列表、引用、Setext、链接（含引用式/自动链接）、图片、HTML 占位、行内/围栏
+  代码、删除线、表格、脚注引用与转义后，确认块级前缀已全部排除；发现并修复相邻
+  行内结构互相借用标记（如 `[a](u)[b](v)` 复制 `a` 多带 `[`、`**bold**`+`` `code` ``、
+  `~~a~~**b**`）、嵌套强调产生不配对标记、跨行强调与引用式链接需整文档解析、
+  以及选区从转义标点开始时丢失反斜杠。新增 `core::markdown::inline_construct_ranges`
+  流式提取跨越选区的行内结构，`WysiwygLayout::clipboard_bounds` 仅在结构可见内容
+  全部选中时扩展到完整源码；隐藏转义反斜杠随选区进入剪贴板（选区结束在转义标点
+  之前时排除），`cut_range` 同步扩展剪切删除范围避免残留 `\`。表格保持原始源码
+  复制、只读占位/代码块行为不变。
+  新增 5 个 core 测试（相邻标记、嵌套/跨行、引用式链接与转义、剪切范围、结构区间）；
+  fmt/clippy/test/release 通过，证据见 `doc/evidence/W1/README.md` 第 29 节。
 - 2026-11-15：**UI 调色板改为黑红（Crimson Noir / Ember Light，非路标）**。浅色改为
   白画布 + 墨黑正文 + 血红 `#c1121f` 强调（白字与红字均 6.22:1），深色改为近黑
   `#0b0a0a` 画布、`#131011` 外壳与 `#ef4444` 强调，中性色统一带淡红底调；深色
