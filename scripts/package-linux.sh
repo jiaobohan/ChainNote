@@ -61,6 +61,8 @@ for document in README.md LICENSE CHANGELOG.md THIRD_PARTY_NOTICES.md; do
         exit 1
     fi
     install -m 0644 "$document" "$stage/$document"
+    # Normalise line endings so the archive does not depend on clone settings.
+    sed -i 's/$//' "$stage/$document"
 done
 
 archive="$out/$package.tar.gz"

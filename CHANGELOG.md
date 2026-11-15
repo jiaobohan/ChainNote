@@ -12,6 +12,8 @@ packages and three-platform release acceptance are still deferred
 
 ### Added
 
+- `scripts/bump-version.ps1` keeps `Cargo.toml`, `Cargo.lock` and the CHANGELOG
+  heading in sync (`-Check` reports drift) and documents the release steps.
 - `LICENSE` with the GNU General Public License version 3 and a matching
   `license = "GPL-3.0-only"` field in `Cargo.toml`; Slint is used under its
   GPLv3 option. `THIRD_PARTY_NOTICES.md` lists the crates that ship in the
@@ -36,9 +38,13 @@ packages and three-platform release acceptance are still deferred
   also removes the misleading red `NativeCommandError` blocks that PowerShell
   5.1 produced for cargo's progress lines. The last gate runs only
   `tests/large_file.rs`, so no suite reports "0 passed ... filtered out".
-- The Windows portable build is now reproducible: the link uses `/Brepro` and
-  staged file timestamps are normalised, so rebuilding and packaging the same
+- The Windows portable build is now reproducible: the link uses `/Brepro`,
+  staged documents are normalised to CRLF (so `core.autocrlf` cannot change the
+  archive) and their timestamps are fixed, so rebuilding and packaging the same
   commit yields the same executable and archive SHA-256.
+- `scripts/package-windows.ps1` now stops with a clear message when a ChainNote
+  instance is still running, instead of failing later with an "access denied"
+  delete error.
 - The application now uses `ui/icon.svg` everywhere: the executable, shell and
   window/taskbar icon (through Slint `Window.icon`), and the Linux package icon.
 - The icon artwork is now an ink-and-crimson illustration (rolled bamboo scroll,
@@ -59,7 +65,9 @@ packages and three-platform release acceptance are still deferred
   pixels as the 16 px icon entry (verified byte-identical).
 - `build.rs` embeds the icon and `VERSIONINFO` (product name, version, GPLv3
   notice) into Windows/MSVC builds; it degrades to a warning when the Windows
-  SDK resource compiler is unavailable.
+  SDK resource compiler is unavailable. Pre-release versions (`0.2.0-rc.1`) are
+  accepted: the string fields keep the suffix and `FILEVERSION` uses
+  `0,2,0,0`.
 
 ## [Unreleased] — Folder drag-to-move (2026-11-15)
 

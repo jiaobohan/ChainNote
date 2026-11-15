@@ -279,6 +279,32 @@ ChainNote 以 **GPL-3.0-only** 发布（见 `LICENSE`）。分发二进制时必
 `scripts/gen-notices.ps1` 从 `Cargo.lock` 生成，覆盖 Windows x64 与 Linux x64
 的构建输入。Slint 采用 GPLv3/商业双许可，本项目按 GPLv3 使用。
 
+## 版本管理
+
+- **单一事实来源**：`Cargo.toml` 的 `version`（SemVer）。它自动流入 exe 的
+  `VERSIONINFO`（`FileVersion`/`ProductVersion`）、便携包目录名与压缩包名，
+  打包脚本还会校验 exe 的 `ProductVersion` 与之一致。
+- **改版本**：
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts/bump-version.ps1 0.2.0
+  ```
+
+  脚本会改写 `Cargo.toml`、用 `cargo update --workspace` 刷新 `Cargo.lock`，
+  并打印后续发布步骤。预发布版本（如 `0.2.0-rc.1`）可用：`VERSIONINFO`
+  的字符串字段保留后缀，数字字段取 `0,2,0,0`。
+- **发布步骤**：
+
+  1. 运行上面的 bump 脚本；
+  2. 把 `CHANGELOG.md` 的 `[Unreleased]` 段改成 `## [0.2.0] — YYYY-MM-DD`；
+  3. `scripts/check.ps1` 过门禁，再跑打包脚本；
+  4. 提交后打标签：`git tag -a v0.2.0 -m "ChainNote 0.2.0"`，并附对应源码归档；
+  5. 把压缩包、`SHA256SUMS.txt` 与证据一起归档。
+
+- **自检**：`scripts/bump-version.ps1 -Check` 对比 `Cargo.toml`、`Cargo.lock` 与
+  `CHANGELOG.md`；锁文件不一致时返回非零退出码。
+- **0.x 语义**：1.0 之前不承诺兼容；功能或行为变化升 MINOR，修复升 PATCH。
+
 ## 设置与主题
 
 设置保存在本机配置目录，不包含文档正文或完整文档路径：
@@ -375,6 +401,7 @@ packaging/linux/          chainnote.desktop（图标取 ui/icon.png 与 ui/icon.
 scripts/package-windows.ps1   Windows x64 便携 ZIP 与 SHA-256
 scripts/package-linux.sh      Linux x64 tar.gz / AppImage 与 SHA-256
 scripts/gen-notices.ps1       生成 THIRD_PARTY_NOTICES.md
+scripts/bump-version.ps1      改版本并刷新 Cargo.lock（-Check 自检）
 scripts/gen-icon.ps1          ui/icon.svg → ico（exe）与 ui/icon.png（窗口图标）
 ui/app-window.slint       M3 单文档编辑器外壳
 ui/icon.svg               应用图标源（ico/png 由 scripts/gen-icon.ps1 生成）

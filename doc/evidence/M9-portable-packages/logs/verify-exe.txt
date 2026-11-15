@@ -1,10 +1,11 @@
+exe hash and metadata:
 sha256          : 5d0be6d176d750132a7dfdc2c17a5949c0b3966b1a2ba6347685d73fbff9522e
-file            : dist\ChainNote-0.1.0-win-x64\chainnote.exe
 size            : 24367616 bytes
-pe subsystem    : 2 (2 = WINDOWS GUI, 3 = console)
+pe subsystem    : 2 (2 = WINDOWS GUI)
+FileVersion     : 0.1.0 (numeric 0.1.0.0)
 ProductVersion  : 0.1.0
 LegalCopyright  : Copyright (C) 2026 ChainNote contributors. Licensed under GPL-3.0-only.
 embedded icon   : 32x32
 imports VCRUNTIME140.dll      : False
 imports api-ms-win-crt-*.dll   : False
-zip size        : 9740926 bytes
+zip size        : 9741882 bytes

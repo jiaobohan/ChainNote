@@ -2,7 +2,8 @@
 // target OS `windows` + env `msvc`. Placeholders are substituted per build:
 //
 //   ICON_PATH (at-sign ICON at-sign)           absolute icon path
-//   version fields: package version, and the same value as a comma list
+//   version fields: package version string, and its numeric form as four
+//   comma-separated integers (a pre-release suffix is dropped there)
 //
 // Keep FileVersion/ProductVersion in sync with Cargo.toml; the M9 release
 // checklist requires the package, installer and about text to agree.
@@ -10,8 +11,8 @@
 1 ICON "@ICON@"
 
 1 VERSIONINFO
-FILEVERSION @VERSION_COMMA@,0
-PRODUCTVERSION @VERSION_COMMA@,0
+FILEVERSION @VERSION_COMMA@
+PRODUCTVERSION @VERSION_COMMA@
 FILEOS 0x40004L
 FILETYPE 0x1L
 BEGIN

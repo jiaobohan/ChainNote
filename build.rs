@@ -74,7 +74,7 @@ fn compile_resources(rc: &Path) -> Result<(), String> {
         .map_err(|error| format!("cannot read {RESOURCE_SCRIPT}: {error}"))?;
     let script = template
         .replace("@ICON@", "chainnote.ico")
-        .replace("@VERSION_COMMA@", &version.replace('.', ","))
+        .replace("@VERSION_COMMA@", &numeric_version(&version))
         .replace("@VERSION@", &version);
     std::fs::write(staging.join("chainnote.rc"), script)
         .map_err(|error| format!("cannot write resource script: {error}"))?;
@@ -98,6 +98,25 @@ fn compile_resources(rc: &Path) -> Result<(), String> {
 
     println!("cargo:rustc-link-arg={}", resource_path.display());
     Ok(())
+}
+
+/// `VERSIONINFO` needs four numeric fields, so `0.2.0-rc.1` becomes `0,2,0,0`.
+///
+/// The plain `@VERSION@` value keeps the pre-release suffix for the string
+/// fields (`FileVersion`, `ProductVersion`).
+fn numeric_version(version: &str) -> String {
+    let numeric = version.split(['-', '+']).next().unwrap_or(version);
+    let mut parts: Vec<u32> = numeric
+        .split('.')
+        .map(|part| part.parse().unwrap_or(0))
+        .collect();
+    parts.resize(4, 0);
+    parts.truncate(4);
+    parts
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// Stable hash used to keep the staging directory name deterministic.

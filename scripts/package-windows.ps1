@@ -82,6 +82,14 @@ if ($null -eq $icon) {
 }
 
 Write-Host "==> Staging $stageDir"
+# A running copy (including the one inside dist/) locks chainnote.exe and makes
+# the staging delete fail with an obscure "access denied".
+$running = @(Get-Process -Name "chainnote" -ErrorAction SilentlyContinue)
+if ($running.Count -gt 0) {
+    $paths = ($running | ForEach-Object { $_.Path } | Where-Object { $_ } | Sort-Object -Unique)
+    $detail = if ($paths) { ":`n  " + ($paths -join "`n  ") } else { "" }
+    throw "ChainNote is running$detail`nClose it (and any copy started from $stageDir) before packaging."
+}
 if (Test-Path $stageDir) {
     Remove-Item -Recurse -Force $stageDir
 }
@@ -95,9 +103,16 @@ foreach ($document in @("README.md", "LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOT
     Copy-Item $source (Join-Path $stageDir $document)
 }
 
-# Normalise the staged timestamps so repeated runs of the same commit produce
-# the same archive (and therefore the same SHA-256).
+# Normalise the staged text files (clone settings decide LF vs CRLF) and their
+# timestamps, so repeated runs of the same commit produce the same archive and
+# the same SHA-256.
 $archiveTime = [datetime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+foreach ($document in @("README.md", "LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md")) {
+    $path = Join-Path $stageDir $document
+    $text = [System.IO.File]::ReadAllText($path)
+    $text = $text.Replace("`r`n", "`n").Replace("`n", "`r`n")
+    [System.IO.File]::WriteAllText($path, $text, [System.Text.UTF8Encoding]::new($false))
+}
 Get-ChildItem -LiteralPath $stageDir -Recurse -File | ForEach-Object {
     $_.LastWriteTimeUtc = $archiveTime
 }

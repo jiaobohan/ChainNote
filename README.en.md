@@ -252,6 +252,23 @@ example a sparse mirror) or vendor dependencies with `cargo vendor`. Cargo's `ht
 setting can also inherit a stale system proxy; in that case run Cargo with an explicit
 proxy or clear the Cargo proxy setting. Do not commit local mirror configuration.
 
+## Versioning
+
+`Cargo.toml` holds the only version number. It feeds the executable's
+`VERSIONINFO`, the portable package names and the packaging script's
+`ProductVersion` assertion. Bump it with:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/bump-version.ps1 0.2.0
+powershell -ExecutionPolicy Bypass -File scripts/bump-version.ps1 -Check
+```
+
+The script rewrites `Cargo.toml`, refreshes `Cargo.lock`, and prints the release
+steps (CHANGELOG section, gates, packaging, `vX.Y.Z` tag). Pre-release suffixes
+such as `0.2.0-rc.1` are supported: `VERSIONINFO` keeps the suffix in the string
+fields and uses `0,2,0,0` numerically. Before 1.0, feature changes bump MINOR and
+fixes bump PATCH.
+
 ## Distribution (portable packages)
 
 ChainNote is licensed under **GPL-3.0-only**; distributing a binary requires making
@@ -285,6 +302,7 @@ packaging/linux/          chainnote.desktop (icons come from ui/icon.png/.svg)
 scripts/package-windows.ps1   Windows x64 portable ZIP + SHA-256
 scripts/package-linux.sh      Linux x64 tar.gz/AppImage + SHA-256
 scripts/gen-notices.ps1       regenerate THIRD_PARTY_NOTICES.md
+scripts/bump-version.ps1      bump the version and refresh Cargo.lock
 scripts/gen-icon.ps1          ui/icon.svg -> .ico (exe) and ui/icon.png (window icon)
 ui/app-window.slint       M0 static application shell
 ui/icon.svg               application icon source (ico/png are generated)

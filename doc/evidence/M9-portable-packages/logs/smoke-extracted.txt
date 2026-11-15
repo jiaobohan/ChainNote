@@ -1,8 +1,8 @@
 chainnote.exe  24367616 bytes
-CHANGELOG.md  52045 bytes
-LICENSE  35149 bytes
-README.md  28510 bytes
+CHANGELOG.md  52584 bytes
+LICENSE  35823 bytes
+README.md  29859 bytes
 THIRD_PARTY_NOTICES.md  46636 bytes
-SMOKE RUNNING pid=22416
-window  : smoke.md â€” ChainNote
-WM_GETICON(ICON_SMALL) = 5441103  (non-zero means the icon is set on the window)
+SMOKE RUNNING pid=14140
+window  : smoke.md ¡ª ChainNote
+WM_GETICON(ICON_SMALL) = 26280255  (non-zero means the icon is set on the window)

@@ -17,6 +17,7 @@
 | Windows 打包 | `scripts/package-windows.ps1`（静态 CRT、GUI 子系统、图标/版本资源、ZIP、SHA-256） |
 | Linux 打包 | `scripts/package-linux.sh`（tar.gz，可选 AppImage、SHA-256） |
 | 资源 | `packaging/windows/chainnote.ico` + `chainnote.rc`，`packaging/linux/chainnote.{desktop,png,svg}` |
+| 版本管理 | `scripts/bump-version.ps1`：`Cargo.toml` 为单一来源，`-Check` 校验 `Cargo.lock`/`CHANGELOG` 一致性；支持 `0.2.0-rc.1` 形式的预发布版本 |
 | 图标源 | `ui/icon.svg`（项目所有者维护的墨竹卷轴插画，**原样使用**，脚本不修改/不简化）：sha256 `592ca2d8…`（1,008,354 B 的 LF 提交版本，1933 条路径，`viewBox="0 0 1254 1254"`，透明背景）。`scripts/gen-icon.ps1` 用本机 Chromium 无头渲染，按目标尺寸生成 `packaging/windows/chainnote.ico`（142,645 B，sha256 `bd5aacb5…`）与 `ui/icon.png`（40,495 B，sha256 `35d6e03c…`） |
 | 资源生成 | `scripts/gen-icon.ps1`、`scripts/gen-notices.ps1` |
 
@@ -47,24 +48,25 @@ powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -SkipChecks
 | 文件 | 大小 |
 | --- | --- |
 | `dist/ChainNote-0.1.0-win-x64/chainnote.exe` | 24,367,616 B |
-| `dist/ChainNote-0.1.0-win-x64/README.md` | 28,510 B |
-| `dist/ChainNote-0.1.0-win-x64/LICENSE` | 35,149 B（GPLv3 全文） |
-| `dist/ChainNote-0.1.0-win-x64/CHANGELOG.md` | 52,045 B |
+| `dist/ChainNote-0.1.0-win-x64/README.md` | 29,859 B |
+| `dist/ChainNote-0.1.0-win-x64/LICENSE` | 35,823 B（GPLv3 全文） |
+| `dist/ChainNote-0.1.0-win-x64/CHANGELOG.md` | 52,584 B |
 | `dist/ChainNote-0.1.0-win-x64/THIRD_PARTY_NOTICES.md` | 46,636 B |
-| `dist/ChainNote-0.1.0-win-x64.zip` | 9,740,926 B |
+| `dist/ChainNote-0.1.0-win-x64.zip` | 9,741,882 B |
 
 SHA-256（`dist/SHA256SUMS.txt`）：
 
 ```text
-8729a07246e5654ad1d3999c9978d6ad87079c32a4cdde0d540c52a33a53998b  ChainNote-0.1.0-win-x64.zip
+f2ca9219a3696d464ce091c267d5e12407c4910367a59fc9bb9ba2563be1448a  ChainNote-0.1.0-win-x64.zip
 ```
 
 ZIP 内顶层目录为 `ChainNote-0.1.0-win-x64\`，条目与上表一致（5 个文件）。
 
 可复现性：链接使用 `/Brepro`，暂存文件的修改时间统一为 2000-01-01 UTC，因此
 **同一 commit 重复打包、以及强制重建源码后重新打包，exe 与 ZIP 的 SHA-256 均不变**
-（本轮连续 3 次打包 + 1 次 `touch src/main.rs` 重建实测：exe 恒为
-`5d0be6d1…`，ZIP 恒为 `8729a072…`）。
+（本轮连续打包 + `touch src/main.rs` 重建实测：exe 恒为 `5d0be6d1…`，
+ZIP 恒为 `f2ca9219…`）。暂存的 4 份文档会统一转成 CRLF，避免 clone 的
+`core.autocrlf` 设置影响压缩包哈希。
 
 ## 4. 可执行文件校验
 
@@ -89,13 +91,13 @@ ZIP 内顶层目录为 `ChainNote-0.1.0-win-x64\`，条目与上表一致（5 �
 
 ```text
 chainnote.exe  24367616 bytes
-CHANGELOG.md  52045 bytes
-LICENSE  35149 bytes
-README.md  28510 bytes
+CHANGELOG.md  52584 bytes
+LICENSE  35823 bytes
+README.md  29859 bytes
 THIRD_PARTY_NOTICES.md  46636 bytes
-SMOKE RUNNING pid=22416
+SMOKE RUNNING pid=14140
 window  : smoke.md — ChainNote
-WM_GETICON(ICON_SMALL) = 5441103  (non-zero means the icon is set on the window)
+WM_GETICON(ICON_SMALL) = 26280255  (non-zero means the icon is set on the window)
 ```
 
 日志：[`logs/smoke-extracted.txt`](logs/smoke-extracted.txt)。进程保持运行并加载了传入的
