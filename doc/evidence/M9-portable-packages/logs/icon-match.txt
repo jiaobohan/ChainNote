@@ -1,0 +1,28 @@
+ui/icon.svg (committed)  : 1008354 bytes, sha256 592ca2d8a39317a7d35977b255c985677b17e0a6c685458de22fddc382389db2
+                           (Inkscape/VTracer artwork, 1933 paths, 1254x1254,
+                            viewBox="0 0 1254 1254", transparent background,
+                            used verbatim; hash is of the LF-normalized blob)
+
+chrome render @256       : (256, 256)
+ui/icon.png              : (256, 256)
+max channel difference   : [0, 0, 0, 0]
+differing pixels         : None (None = pixel identical)
+
+ui/icon.png              : 40495 bytes, sha256 35d6e03c94c882e743503cd6459984f98256c5bbeeee5c9d078a2e4568e5c142
+chainnote.ico            : 142645 bytes, 7 entries, sha256 bd5aacb54c52cec36349a330c783469cb3016fa7543046e4a073c01a88173034
+   16x16  32 bpp   1128 bytes
+   24x24  32 bpp   2440 bytes
+   32x32  32 bpp   4264 bytes
+   48x48  32 bpp   9640 bytes
+   64x64  32 bpp  16936 bytes
+  128x128 32 bpp  67624 bytes
+  256x256 32 bpp  40495 bytes
+
+16x16: window icon vs ico entry -> differing None (None = pixel identical), max [0, 0, 0, 0]
+32x32: window icon vs ico entry -> differing None (None = pixel identical), max [0, 0, 0, 0]
+
+note: adding viewBox="0 0 1254 1254" to the source changed nothing in the
+rendered output; the .ico/.png hashes above are the same before and after.
+limitation: the artwork is a detailed illustration on a transparent
+background, so the 16 px title bar entry reads as a dark silhouette
+with red accents; 24 px and above keep the scroll, cord and tassel.

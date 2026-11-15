@@ -27,6 +27,13 @@
 > 因此本轮完成设置/主题/字体、性能、可靠性、可访问性与用户文档；Windows/macOS/Linux
 > 打包、签名/公证、干净环境安装验收、三平台自动化与 LICENSE/第三方声明决策保留为
 > **发布收尾项**，在恢复打包/CI 工作时继续，不在本轮声明 v1.0 已发布。
+>
+> **打包范围收敛（2026-11-15）**：项目所有者确认许可证为 **GPL-3.0-only**，发布形态
+> 只做便携版：Windows x64 ZIP + Linux x64 tar.gz（可选 AppImage）。安装包、代码签名/
+> 公证、macOS 包与 CI 矩阵仍暂缓。实现与校验见
+> [ADR-0009](../decisions/ADR-0009-license-and-portable-packages.md) 与
+> `doc/evidence/M9-portable-packages/`：Windows 包已构建、校验并在解压后的独立目录启动
+> 验证；Linux 脚本只有语法检查，未在 Linux 环境执行；W2 仍未验收。
 
 ## 1. 目标
 
@@ -237,6 +244,9 @@
 
 ### 8.1 Windows
 
+> 状态（2026-11-15）：便携 ZIP 已实现（`scripts/package-windows.ps1`，静态 CRT、GUI
+> 子系统、图标与 `VERSIONINFO`、SHA-256）；安装包未做。
+
 - `cargo build --release` 产物可独立运行；
 - 便携 ZIP：exe + 必要资源 + LICENSE + 第三方声明 + README；
 - 安装包：Inno Setup 或 WiX（M9 开始时二选一，记录 ADR）；
@@ -251,6 +261,8 @@
 
 ### 8.2 macOS
 
+> 状态（2026-11-15）：按 ADR-0009 暂不产出 macOS 包；本节保留为恢复发布时的要求。
+
 - 构建 Universal `.app`（x86_64 + Apple Silicon arm64）；
 - 发布 `.dmg`（拖拽安装到 Applications）或 `.app.zip`；
 - `Info.plist`：Bundle ID、版本号、图标、最低系统版本、可选 `.md` 文档类型；
@@ -263,6 +275,9 @@
 
 ### 8.3 Linux
 
+> 状态（2026-11-15）：`scripts/package-linux.sh` 已提供（tar.gz + 可选 AppImage），
+> 仅通过 `bash -n` 语法检查，未在 Linux 环境构建或运行；`.deb` 未做。
+
 - 发布 AppImage（便携）与 `.deb`（Ubuntu 22.04/24.04 LTS）；
 - 提供 `.desktop` 文件、图标、可选 `.md` MIME 关联；
 - glibc 基线 2.35+；AppImage 至少在 Ubuntu 与一个非 Ubuntu 发行版（如 Fedora）冒烟；
@@ -271,6 +286,11 @@
 - 文档说明 AppImage 首次运行、桌面集成与依赖限制。
 
 ### 8.4 许可证合规
+
+> 决策（2026-11-15）：项目采用 **GPL-3.0-only**，Slint 按其 GPLv3 分支使用，
+> 不采购商业许可；`LICENSE`、`Cargo.toml` 的 `license` 字段、`VERSIONINFO`
+> 与 `THIRD_PARTY_NOTICES.md` 已一致落地，详见
+> [ADR-0009](../decisions/ADR-0009-license-and-portable-packages.md)。
 
 - **Slint 采用 GPLv3/商业双许可证（以锁定版本的 LICENSE 为准）**；发布前必须明确本项目许可证：
   - 若项目开源且与 GPLv3 兼容，按 GPLv3 发布并满足源码提供义务；
@@ -366,7 +386,7 @@
 - [ ] 发布检查表全部完成；
 - [ ] W2 Wysiwyg 软换行真实微软拼音续行复核通过（当前实现/证据已归档，待验收）；
 - [ ] 三平台 W2 软换行验证随发布收尾；
-- [ ] 许可证合规确认；
+- [x] 许可证合规确认（GPL-3.0-only + `LICENSE` + `THIRD_PARTY_NOTICES.md`；`cargo-deny` 审计随 CI 恢复补齐）；
 - [ ] Windows/macOS/Linux 干净环境安装/运行/卸载证据；
 - [ ] 三平台发布包与校验和；
 - [ ] 性能/可靠性/可访问性报告按平台归档；
@@ -384,18 +404,19 @@
 | M9-AC6 | 部分通过（Windows） | 设置只读/损坏/写失败演练；会话/恢复演练沿用 M8 证据；三平台待补 |
 | M9-AC7 | 部分通过（Windows） | 键盘快捷键、Tab 焦点、`SLINT_SCALE_FACTOR=2` 设置对话框截图、浅/深色 WCAG AA 静态检查；Narrator/VoiceOver/Orca 待三平台手工 |
 | M9-AC8 | 暂缓 | 打包不在本轮范围 |
-| M9-AC9 | 暂缓 | 打包不在本轮范围 |
-| M9-AC10 | 部分通过 | README/设置说明/已知限制/隐私说明已更新；LICENSE 决策与第三方声明待发布收尾 |
+| M9-AC9 | 部分通过（Windows） | `dist/ChainNote-0.1.0-win-x64.zip` 构建、SHA-256、PE 子系统/版本资源/无 CRT 依赖校验、解压后启动冒烟均通过；Linux 脚本未在 Linux 环境执行；安装包/签名未做 |
+| M9-AC10 | 部分通过 | `LICENSE`（GPL-3.0-only）、`THIRD_PARTY_NOTICES.md`（478 个 crate）、README 分发/安装/许可说明已补齐；发布说明与升级/回滚说明待补 |
 | M9-AC11 | 暂缓 | CI 与三平台自动化不在本轮范围 |
 | M9-AC12 | 未完成 | 发布检查表依赖打包收尾 |
-| M9-AC13 | 暂缓 | SmartScreen/Gatekeeper/AppImage 仅在打包后实测 |
+| M9-AC13 | 暂缓 | 包已产出，但 SmartScreen（带 MOTW）/AppImage 权限提示仍需在干净环境实测 |
 
 ## 16. 发布收尾项（本轮不做）
 
-- Windows 便携 ZIP/安装包、macOS Universal `.app`/`.dmg`、Linux AppImage/`.deb`；
+- Windows 安装包、macOS Universal `.app`/`.dmg`、Linux `.deb`（便携 ZIP/tar.gz/AppImage
+  已按 ADR-0009 收敛实现，Linux 结果待 Linux 环境验证）；
 - 三平台干净环境安装/卸载、文件关联、系统拦截提示；
 - 恢复 Windows/macOS/Ubuntu 三平台 CI 或手工/VM 验证矩阵；
-- Slint GPLv3/商业许可决策、`LICENSE`、`THIRD_PARTY_NOTICES`、`cargo-deny` 审计；
+- `cargo-deny` 许可证审计（`LICENSE`、`THIRD_PARTY_NOTICES.md` 与 GPLv3 决策已落地）；
 - macOS/Linux 的 IME、光标映射、200% 缩放与 Narrator/VoiceOver/Orca 冒烟；
 - 最终版本号、Git tag、SHA-256 与发布说明。
 

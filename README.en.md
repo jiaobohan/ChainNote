@@ -252,11 +252,43 @@ example a sparse mirror) or vendor dependencies with `cargo vendor`. Cargo's `ht
 setting can also inherit a stale system proxy; in that case run Cargo with an explicit
 proxy or clear the Cargo proxy setting. Do not commit local mirror configuration.
 
+## Distribution (portable packages)
+
+ChainNote is licensed under **GPL-3.0-only**; distributing a binary requires making
+the corresponding source available and shipping `THIRD_PARTY_NOTICES.md`. Only
+portable packages are produced: a Windows x64 ZIP and a Linux x64 tar.gz (plus an
+AppImage when `appimagetool` is available). There is no installer, file
+association, code signing, auto-update or macOS package yet; see
+[ADR-0009](doc/decisions/ADR-0009-license-and-portable-packages.md).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1
+```
+
+```bash
+scripts/package-linux.sh
+```
+
+Both scripts run the quality gates first, stage the executable with
+`README.md`, `LICENSE`, `CHANGELOG.md` and `THIRD_PARTY_NOTICES.md`, then write
+`dist/ChainNote-<version>-…` archives plus `dist/SHA256SUMS.txt`. The Windows
+build uses the static MSVC CRT (no Visual C++ redistributable needed), the GUI
+subsystem (no console window) and embeds the icon and version metadata through
+`build.rs`. `dist/` is generated output and is not committed.
+
 ## Repository layout
 
 ```text
-build.rs                  slint-build entry point
+build.rs                  slint-build entry point + Windows icon/version resources
+packaging/windows/        chainnote.ico and chainnote.rc (icon, VERSIONINFO)
+packaging/linux/          chainnote.desktop (icons come from ui/icon.png/.svg)
+scripts/package-windows.ps1   Windows x64 portable ZIP + SHA-256
+scripts/package-linux.sh      Linux x64 tar.gz/AppImage + SHA-256
+scripts/gen-notices.ps1       regenerate THIRD_PARTY_NOTICES.md
+scripts/gen-icon.ps1          ui/icon.svg -> .ico (exe) and ui/icon.png (window icon)
 ui/app-window.slint       M0 static application shell
+ui/icon.svg               application icon source (ico/png are generated)
+ui/icon.png               256 px bitmap (Slint window icon, Linux icon)
 src/main.rs               Slint window bootstrap
 src/lib.rs                library surface for headless tests
 src/core/                 document model, line index, typed errors (no filesystem/Slint)

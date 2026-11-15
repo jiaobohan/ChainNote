@@ -228,6 +228,57 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 完整人工验收脚本见 [M3 单文档编辑器外壳](doc/milestones/M3-editor-shell.md#8-手工验收脚本)，
 当前剩余验收项和证据见 [M3 evidence](doc/evidence/M3/README.md)。
 
+## 分发与安装（便携版）
+
+当前发布形态是**无需安装的便携包**：Windows x64 的 ZIP 与 Linux x64 的 tar.gz
+（Linux 另外可选 AppImage）。没有安装程序、文件关联、自动更新和代码签名；
+macOS 包暂不产出（见 [M9 发布收尾](doc/milestones/M9-release-hardening.md)）。
+
+### 生成发布包
+
+```powershell
+# Windows：dist/ChainNote-<version>-win-x64/ 与同名 .zip + dist/SHA256SUMS.txt
+powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1
+powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -SkipChecks  # 跳过质量门禁
+```
+
+```bash
+# Linux（建议在 Ubuntu 22.04 上构建，与声明的 glibc 基线一致）
+scripts/package-linux.sh              # 需要 appimagetool 才会额外产出 AppImage
+SKIP_APPIMAGE=1 scripts/package-linux.sh
+```
+
+两个脚本都会先跑 `scripts/check.*`，再把 `chainnote(.exe)`、`README.md`、`LICENSE`、
+`CHANGELOG.md`、`THIRD_PARTY_NOTICES.md` 一起放进按版本命名的目录，压缩后输出
+SHA-256。Windows 包使用静态 MSVC CRT，**不需要安装 Visual C++ 运行库**；
+图标与版本资源由 `build.rs` 通过 `packaging/windows/chainnote.rc` 嵌入；图标源是
+`ui/icon.svg`（墨竹卷轴插画），**原样使用**：`scripts/gen-icon.ps1` 只读取它并渲染出
+`packaging/windows/chainnote.ico` 与 `ui/icon.png`（后者同时作为 Slint `Window.icon`
+的标题栏/任务栏图标和 Linux 包图标），不修改、不简化、不重绘 SVG；
+Windows 上窗口图标再按当前 DPI 从 exe 的多尺寸资源加载
+（`app::platform::window_icon`），标题栏用 16/24 px 的原生渲染而不是缩放位图，
+缺少 Windows SDK 的 `rc.exe` 时构建会降级为无图标并给出警告，
+`scripts/package-windows.ps1` 则会把这种情况当作错误。
+
+`dist/` 是构建产物，不进入版本库；发布时把 ZIP/tar.gz、`SHA256SUMS.txt` 与
+发布说明一起上传，并在说明中写清版本号与对应提交。
+
+### 使用方式
+
+- Windows：解压后直接运行 `chainnote.exe`，可把任意 `.md` 文件路径作为参数；
+  从网络下载的未签名程序首次运行会出现 SmartScreen 提示（“更多信息 → 仍要运行”）；
+- Linux：解压后运行 `./chainnote`，或给 AppImage `chmod +x` 后直接执行；
+  文件对话框走 xdg-desktop-portal，缺少 portal 的桌面环境下打开/另存对话框会失败；
+- 配置、会话、恢复草稿与 `panic.log` 都写在本机用户目录（见下一节），
+  卸载只需删除程序目录，不会自动删除这些数据。
+
+### 许可
+
+ChainNote 以 **GPL-3.0-only** 发布（见 `LICENSE`）。分发二进制时必须同时提供
+对应源码，并保留 `THIRD_PARTY_NOTICES.md`；该文件由
+`scripts/gen-notices.ps1` 从 `Cargo.lock` 生成，覆盖 Windows x64 与 Linux x64
+的构建输入。Slint 采用 GPLv3/商业双许可，本项目按 GPLv3 使用。
+
 ## 设置与主题
 
 设置保存在本机配置目录，不包含文档正文或完整文档路径：
@@ -318,8 +369,16 @@ cargo test --release --test m9_performance -- --ignored --nocapture --test-threa
 ## 仓库结构
 
 ```text
-build.rs                  slint-build 入口
+build.rs                  slint-build 入口 + Windows 图标/版本资源嵌入
+packaging/windows/        chainnote.ico 与 chainnote.rc（图标、VERSIONINFO）
+packaging/linux/          chainnote.desktop（图标取 ui/icon.png 与 ui/icon.svg）
+scripts/package-windows.ps1   Windows x64 便携 ZIP 与 SHA-256
+scripts/package-linux.sh      Linux x64 tar.gz / AppImage 与 SHA-256
+scripts/gen-notices.ps1       生成 THIRD_PARTY_NOTICES.md
+scripts/gen-icon.ps1          ui/icon.svg → ico（exe）与 ui/icon.png（窗口图标）
 ui/app-window.slint       M3 单文档编辑器外壳
+ui/icon.svg               应用图标源（ico/png 由 scripts/gen-icon.ps1 生成）
+ui/icon.png               由 svg 生成的 256 px 位图（Slint 窗口图标、Linux 图标）
 src/main.rs               Slint 窗口启动与命令行入口
 src/lib.rs                无 UI 库入口，供 headless 测试使用
 src/core/                 文档模型、行索引、窗口映射、类型化错误（不依赖文件系统/Slint）

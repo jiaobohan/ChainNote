@@ -1,3 +1,7 @@
+// Portable release builds have no console to attach to; debug builds keep it so
+// `cargo run` still shows diagnostics.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 slint::include_modules!();
 
 mod ui_bridge;

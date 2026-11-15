@@ -1,6 +1,9 @@
 # Rust build output
 /target/
 
+# Local distribution output
+/dist/
+
 # Rust backup files
 **/*.rs.bk
 

@@ -1,0 +1,2 @@
+   Compiling chainnote v0.1.0 (D:\Code\语链\ChainNote)
+    Finished `release` profile [optimized] target(s) in 1m 02s

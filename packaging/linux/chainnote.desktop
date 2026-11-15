@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=ChainNote
+GenericName=Markdown Editor
+Comment=Local-first Markdown editor with WYSIWYG and Source modes
+Exec=chainnote %F
+TryExec=chainnote
+Icon=chainnote
+Terminal=false
+Categories=Office;TextEditor;
+Keywords=markdown;editor;notes;
+MimeType=text/markdown;
+StartupNotify=true

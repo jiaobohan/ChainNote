@@ -157,3 +157,7 @@ cargo test --release --test m9_performance -- --ignored --nocapture --test-threa
   IME 与光标映射未在本轮验证（无对应环境）。
 - 打包、签名/公证、干净环境安装/卸载、文件关联、SHA-256、三平台 CI 和
   Slint GPLv3/商业许可决策**不属于本轮范围**；M9 保持“进行中”，不得宣称 v1.0 已发布。
+- 上述打包与许可证项的后续进展见 2026-11-15 的
+  [`doc/evidence/M9-portable-packages/`](../M9-portable-packages/README.md)
+  （GPL-3.0-only、Windows x64 便携 ZIP 已冒烟、Linux 脚本待 Linux 验证）；
+  安装包、签名/公证、macOS 与 CI 仍未做。

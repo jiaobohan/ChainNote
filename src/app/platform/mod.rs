@@ -7,3 +7,4 @@ pub mod paths;
 pub mod reveal;
 pub mod shortcut;
 pub mod trash;
+pub mod window_icon;

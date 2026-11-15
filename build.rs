@@ -1,3 +1,168 @@
+//! Build script: compile the Slint UI and, on Windows/MSVC, embed the icon and
+//! version metadata into the executable.
+//!
+//! Resource embedding is best effort: if `rc.exe` (Windows SDK) is missing or
+//! fails, the build continues with a warning instead of breaking. Portable
+//! packages are produced by `scripts/package-windows.ps1`, which documents the
+//! expected result.
+
+use std::cmp::Ordering;
+use std::env;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const RESOURCE_SCRIPT: &str = "packaging/windows/chainnote.rc";
+const ICON_FILE: &str = "packaging/windows/chainnote.ico";
+
 fn main() {
     slint_build::compile("ui/app-window.slint").expect("failed to compile Slint UI");
+    embed_windows_resources();
+}
+
+fn embed_windows_resources() {
+    println!("cargo:rerun-if-changed={RESOURCE_SCRIPT}");
+    println!("cargo:rerun-if-changed={ICON_FILE}");
+    println!("cargo:rerun-if-env-changed=CHAINNOTE_SKIP_WINDOWS_RESOURCES");
+
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
+        || env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc")
+    {
+        return;
+    }
+    if env::var_os("CHAINNOTE_SKIP_WINDOWS_RESOURCES").is_some() {
+        println!(
+            "cargo:warning=CHAINNOTE_SKIP_WINDOWS_RESOURCES set: building without icon/version resources"
+        );
+        return;
+    }
+    if !Path::new(ICON_FILE).is_file() {
+        println!("cargo:warning={ICON_FILE} missing: building without icon/version resources");
+        return;
+    }
+
+    let Some(rc) = find_resource_compiler() else {
+        println!(
+            "cargo:warning=rc.exe not found (Windows SDK): building without icon/version resources"
+        );
+        return;
+    };
+
+    match compile_resources(&rc) {
+        Ok(()) => {}
+        Err(error) => println!("cargo:warning=resource embedding skipped: {error}"),
+    }
+}
+
+/// Compile the resource script and pass the resulting `.res` to the linker.
+///
+/// `rc.exe` is ANSI-based and cannot open paths containing non-ASCII characters,
+/// so the script and icon are staged in a temporary directory and referenced
+/// relatively. The linker itself receives the UTF-8 path and handles it.
+fn compile_resources(rc: &Path) -> Result<(), String> {
+    let version = env::var("CARGO_PKG_VERSION").map_err(|error| error.to_string())?;
+    // Debug/release and explicit `--target` builds compile this script in
+    // parallel, so give each target directory its own staging folder.
+    let out_dir = env::var("OUT_DIR").map_err(|error| error.to_string())?;
+    let staging = env::temp_dir().join(format!("chainnote-rc-{:08x}", fnv1a(&out_dir)));
+    std::fs::create_dir_all(&staging)
+        .map_err(|error| format!("cannot create {}: {error}", staging.display()))?;
+    std::fs::copy(ICON_FILE, staging.join("chainnote.ico"))
+        .map_err(|error| format!("cannot stage {ICON_FILE}: {error}"))?;
+
+    let template = std::fs::read_to_string(RESOURCE_SCRIPT)
+        .map_err(|error| format!("cannot read {RESOURCE_SCRIPT}: {error}"))?;
+    let script = template
+        .replace("@ICON@", "chainnote.ico")
+        .replace("@VERSION_COMMA@", &version.replace('.', ","))
+        .replace("@VERSION@", &version);
+    std::fs::write(staging.join("chainnote.rc"), script)
+        .map_err(|error| format!("cannot write resource script: {error}"))?;
+
+    let output = Command::new(rc)
+        .args(["/nologo", "/fochainnote.res", "chainnote.rc"])
+        .current_dir(&staging)
+        .output()
+        .map_err(|error| format!("cannot run {}: {error}", rc.display()))?;
+    if !output.status.success() {
+        return Err(format!(
+            "rc.exe failed: {}{}",
+            String::from_utf8_lossy(&output.stdout).trim(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let resource_path = staging.join("chainnote.res");
+    if !resource_path.is_file() {
+        return Err("rc.exe produced no .res file".to_owned());
+    }
+
+    println!("cargo:rustc-link-arg={}", resource_path.display());
+    Ok(())
+}
+
+/// Stable hash used to keep the staging directory name deterministic.
+fn fnv1a(value: &str) -> u32 {
+    let mut hash = 0x811c_9dc5u32;
+    for byte in value.as_bytes() {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash
+}
+
+/// Locate `rc.exe`: `RC` override, `PATH`, then the newest Windows 10/11 SDK.
+fn find_resource_compiler() -> Option<PathBuf> {
+    if let Some(explicit) = env::var_os("RC") {
+        let candidate = PathBuf::from(explicit);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    if let Some(from_path) = search_path("rc.exe") {
+        return Some(from_path);
+    }
+    newest_sdk_resource_compiler()
+}
+
+fn search_path(exe: &str) -> Option<PathBuf> {
+    let path = env::var_os("PATH")?;
+    env::split_paths(&path)
+        .map(|directory| directory.join(exe))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Highest `<Kits>\10\bin\<version>\<arch>\rc.exe` (versions sorted numerically).
+fn newest_sdk_resource_compiler() -> Option<PathBuf> {
+    let kits = env::var_os("ProgramFiles(x86)")
+        .or_else(|| env::var_os("ProgramFiles"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files (x86)"))
+        .join("Windows Kits")
+        .join("10")
+        .join("bin");
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    };
+    let mut versions: Vec<OsString> = std::fs::read_dir(&kits)
+        .ok()?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().join(arch).join("rc.exe").is_file())
+        .map(|entry| entry.file_name())
+        .collect();
+    versions.sort_by(compare_versions);
+    let newest = versions.pop()?;
+    Some(kits.join(newest).join(arch).join("rc.exe"))
+}
+
+fn compare_versions(left: &OsString, right: &OsString) -> Ordering {
+    let parse = |value: &OsString| -> Vec<u64> {
+        value
+            .to_string_lossy()
+            .split('.')
+            .map(|part| part.parse().unwrap_or(0))
+            .collect()
+    };
+    parse(left).cmp(&parse(right))
 }

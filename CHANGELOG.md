@@ -3,8 +3,54 @@
 All notable changes to ChainNote are recorded here. The project is pre-1.0; the
 version below describes the M9 code-hardening, W2 soft-wrap, W3 table-rendering,
 P7 local-image-display, M8.6 tab-close menu, M10 folder-sidebar, M10.5
-folder-context-menu and M10.6 folder drag-move scope. Packaging and three-platform release acceptance are
-deferred (2026-11-06 scope change).
+folder-context-menu and M10.6 folder drag-move scope. Packaging is limited to
+portable Windows x64 and Linux x64 packages; installers, code signing, macOS
+packages and three-platform release acceptance are still deferred
+(2026-11-06 scope change, narrowed 2026-11-15).
+
+## [Unreleased] — Portable distribution (2026-11-15)
+
+### Added
+
+- `LICENSE` with the GNU General Public License version 3 and a matching
+  `license = "GPL-3.0-only"` field in `Cargo.toml`; Slint is used under its
+  GPLv3 option. `THIRD_PARTY_NOTICES.md` lists the crates that ship in the
+  Windows x64 and Linux x64 packages.
+- `packaging/windows/` (icon, resource script) and `packaging/linux/`
+  (`.desktop`). `ui/icon.svg` is the single icon source; `scripts/gen-icon.ps1`
+  rasterises it into `packaging/windows/chainnote.ico` (shell icon) and
+  `ui/icon.png` (window icon).
+- `scripts/package-windows.ps1` builds a static-CRT `chainnote.exe` and writes
+  `dist/ChainNote-<version>-win-x64.zip` with `SHA256SUMS.txt`;
+  `scripts/package-linux.sh` produces the matching `tar.gz`, an AppImage when
+  `appimagetool` is available, and checksums.
+- `scripts/gen-icon.ps1` re-rasterises `ui/icon.svg` into the packaged icon
+  assets with a headless Chromium browser, and `scripts/gen-notices.ps1`
+  regenerates the notices from `Cargo.lock`.
+
+### Changed
+
+- The application now uses `ui/icon.svg` everywhere: the executable, shell and
+  window/taskbar icon (through Slint `Window.icon`), and the Linux package icon.
+- The icon artwork is now an ink-and-crimson illustration (rolled bamboo scroll,
+  red binding cord and tassel, brush-stroke ring on a transparent background;
+  Inkscape/VTracer trace of 1933 paths). `ui/icon.svg` is used verbatim: the
+  generator never edits it, and the committed `.ico`/`.png` are a straight
+  chrome-headless render, so any SVG viewer shows the same artwork. Each ICO
+  size is rendered natively from the vector, so the shell and window icons match
+  the SVG at their own resolution. `scripts/gen-icon.ps1` renders each size
+  through a host page with explicit pixel dimensions, because viewport units
+  produced misplaced captures at some sizes.
+- Windows release builds use the GUI subsystem, so launching the packaged
+  executable no longer opens a console window.
+- The window and taskbar icon now comes from the executable's multi-resolution
+  icon resource, loaded at the DPI-appropriate size (`app::platform::window_icon`).
+  Previously winit passed a single bitmap that Windows resampled for the 16 px
+  title bar, which made it look unlike the SVG; the title bar now shows the same
+  pixels as the 16 px icon entry (verified byte-identical).
+- `build.rs` embeds the icon and `VERSIONINFO` (product name, version, GPLv3
+  notice) into Windows/MSVC builds; it degrades to a warning when the Windows
+  SDK resource compiler is unavailable.
 
 ## [Unreleased] — Folder drag-to-move (2026-11-15)
 

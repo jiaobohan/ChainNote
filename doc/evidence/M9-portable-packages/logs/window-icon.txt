@@ -1,0 +1,6 @@
+hwnd=2492134 dpi=96
+WM_GETICON(0) = 21300941  size=16x16
+WM_GETICON(1) = 33031973  size=32x32
+WM_GETICON(2) = 21300941  size=16x16
+16x16: window icon vs ico entry -> differing None (None = pixel identical), max [0, 0, 0, 0]
+32x32: window icon vs ico entry -> differing None (None = pixel identical), max [0, 0, 0, 0]

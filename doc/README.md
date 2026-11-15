@@ -92,9 +92,12 @@ W2 Wysiwyg 软换行实现完成（待真实微软拼音续行复核）：按编
 [`evidence/W2/`](evidence/W2/README.md)。
 M9 设置/主题/性能/可靠性/文档已完成：版本化 `config.json`、浅色/深色/跟随系统、
 字体/字号/自动换行、WYSIWYG 延迟行模型与 10 MB 内存优化、proptest 与设置故障演练；
-证据见 [`evidence/M9/`](evidence/M9/README.md)。打包、CI、三平台安装验收与 LICENSE
-决策按 2026-11-06 范围变更暂缓。三平台 CI 门禁已按 2026-11-02 的范围变更暂缓，
-详见 [roadmap.md](roadmap.md) 第 6 节。
+证据见 [`evidence/M9/`](evidence/M9/README.md)。2026-11-15 打包范围收敛为
+**GPL-3.0-only + 便携版**（ADR-0009）：Windows x64 ZIP 已构建、校验并解压冒烟，
+Linux x64 tar.gz/AppImage 脚本已提供但未在 Linux 验证；安装包、签名/公证、macOS 包、
+CI 与三平台安装验收仍暂缓，证据见
+[`evidence/M9-portable-packages/`](evidence/M9-portable-packages/README.md)。
+三平台 CI 门禁已按 2026-11-02 的范围变更暂缓，详见 [roadmap.md](roadmap.md) 第 6 节。
 
 ## 2. 产品定义
 

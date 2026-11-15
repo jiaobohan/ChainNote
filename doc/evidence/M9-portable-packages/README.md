@@ -1,0 +1,157 @@
+# M9 便携版分发 — 证据
+
+> 日期：2026-11-15
+>
+> 状态：Windows x64 便携包已构建、校验并在解压后的独立目录中启动验证；Linux x64
+> 脚本已提供，但**未在 Linux 环境执行**；安装包、代码签名、macOS 包与 CI 未做。
+>
+> 规范：[`doc/milestones/M9-release-hardening.md`](../../milestones/M9-release-hardening.md) §8、
+> 决策：[ADR-0009](../../decisions/ADR-0009-license-and-portable-packages.md)
+
+## 1. 交付摘要
+
+| 项 | 内容 |
+| --- | --- |
+| 许可证 | `GPL-3.0-only`（`LICENSE`、`Cargo.toml`、`VERSIONINFO`、`THIRD_PARTY_NOTICES.md` 一致） |
+| 第三方声明 | `THIRD_PARTY_NOTICES.md`，478 个 crate，覆盖 Windows x64 与 Linux x64 构建输入 |
+| Windows 打包 | `scripts/package-windows.ps1`（静态 CRT、GUI 子系统、图标/版本资源、ZIP、SHA-256） |
+| Linux 打包 | `scripts/package-linux.sh`（tar.gz，可选 AppImage、SHA-256） |
+| 资源 | `packaging/windows/chainnote.ico` + `chainnote.rc`，`packaging/linux/chainnote.{desktop,png,svg}` |
+| 图标源 | `ui/icon.svg`（项目所有者维护的墨竹卷轴插画，**原样使用**，脚本不修改/不简化）：sha256 `592ca2d8…`（1,008,354 B 的 LF 提交版本，1933 条路径，`viewBox="0 0 1254 1254"`，透明背景）。`scripts/gen-icon.ps1` 用本机 Chromium 无头渲染，按目标尺寸生成 `packaging/windows/chainnote.ico`（142,645 B，sha256 `bd5aacb5…`）与 `ui/icon.png`（40,495 B，sha256 `35d6e03c…`） |
+| 资源生成 | `scripts/gen-icon.ps1`、`scripts/gen-notices.ps1` |
+
+## 2. 自动化门禁（Windows 11 x64）
+
+| 命令 | 退出码 | 日志 |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | 0 | [`logs/fmt.txt`](logs/fmt.txt) |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | [`logs/clippy.txt`](logs/clippy.txt) |
+| `cargo test --all-targets` | 0 | [`logs/test.txt`](logs/test.txt) |
+| `cargo build --release` | 0 | [`logs/release.txt`](logs/release.txt) |
+
+`cargo test --all-targets` 汇总：**36 个测试套件，591 passed，0 failed，19 ignored**
+（ignored 为既有 release 性能/手工基准）。
+
+## 3. Windows 便携包
+
+构建命令（`-SkipChecks` 表示门禁已在上一节单独执行）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -SkipChecks
+```
+
+日志：[`logs/package-windows.txt`](logs/package-windows.txt)
+
+产物：
+
+| 文件 | 大小 |
+| --- | --- |
+| `dist/ChainNote-0.1.0-win-x64/chainnote.exe` | 24,367,616 B |
+| `dist/ChainNote-0.1.0-win-x64/README.md` | 28,503 B |
+| `dist/ChainNote-0.1.0-win-x64/LICENSE` | 35,149 B（GPLv3 全文） |
+| `dist/ChainNote-0.1.0-win-x64/CHANGELOG.md` | 51,373 B |
+| `dist/ChainNote-0.1.0-win-x64/THIRD_PARTY_NOTICES.md` | 46,636 B |
+| `dist/ChainNote-0.1.0-win-x64.zip` | 9,740,749 B |
+
+SHA-256（`dist/SHA256SUMS.txt`）：
+
+```text
+744c4496948b59219a54a1ddf4260c9f4320be5ed12600bf202d088ae723cea5  ChainNote-0.1.0-win-x64.zip
+```
+
+ZIP 内顶层目录为 `ChainNote-0.1.0-win-x64\`，条目与上表一致（5 个文件）。
+
+## 4. 可执行文件校验
+
+命令与输出：[`logs/verify-exe.txt`](logs/verify-exe.txt)
+
+| 检查项 | 结果 |
+| --- | --- |
+| PE 子系统 | `2`（WINDOWS GUI）→ 双击不弹控制台窗口 |
+| `ProductName` / `FileDescription` | `ChainNote` / `ChainNote - local-first Markdown editor` |
+| `FileVersion` / `ProductVersion` | `0.1.0` / `0.1.0`（与 `Cargo.toml` 一致） |
+| `LegalCopyright` | `Copyright (C) 2026 ChainNote contributors. Licensed under GPL-3.0-only.` |
+| 嵌入图标 | 存在（`ExtractAssociatedIcon` 32×32，来自 `ui/icon.svg` 的竹简标记） |
+| 窗口/任务栏图标 | 由 `app::platform::window_icon` 按 DPI 从 exe 资源加载：`ICON_SMALL`/`ICON_SMALL2` = 16×16、`ICON_BIG` = 32×32（96 DPI），均与 ICO 条目逐像素一致；日志 [`logs/window-icon.txt`](logs/window-icon.txt) |
+| 图标保真 | `ui/icon.png` 与本机 Chromium 对 `ui/icon.svg` 的 256 px 渲染逐像素一致（最大通道差 0），日志 [`logs/icon-match.txt`](logs/icon-match.txt) |
+| 导入 `VCRUNTIME140.dll` | 否（静态 CRT 生效） |
+| 导入 `api-ms-win-crt-*.dll` | 否 |
+
+## 5. 解压后启动冒烟
+
+把 ZIP 解压到仓库外的独立目录（`C:\tmp\cn-smoke2`），用该目录下的 `chainnote.exe`
+打开同目录的 `smoke.md`：
+
+```text
+chainnote.exe  24367616 bytes
+CHANGELOG.md  51373 bytes
+LICENSE  35149 bytes
+README.md  28503 bytes
+THIRD_PARTY_NOTICES.md  46636 bytes
+SMOKE RUNNING pid=8744
+window  : smoke.md — ChainNote
+WM_GETICON(ICON_SMALL) = 13829633  (non-zero means the icon is set on the window)
+```
+
+日志：[`logs/smoke-extracted.txt`](logs/smoke-extracted.txt)。进程保持运行并加载了传入的
+文件，说明包内不依赖开发环境（无 DLL、无 `target/` 资源）。
+
+资源嵌入的降级路径也已实测：`CHAINNOTE_SKIP_WINDOWS_RESOURCES=1 cargo build --release`
+输出 `warning: chainnote@0.1.0: CHAINNOTE_SKIP_WINDOWS_RESOURCES set: building without
+icon/version resources` 且构建成功；打包脚本依赖版本资源，会拒绝这种产物。
+
+## 5.1 图标备注
+
+- 图标是项目所有者提供的墨竹卷轴插画（Inkscape/VTracer 描摹，1933 条路径，
+  1254×1254，透明背景）；脚本原样读入，不做任何编辑。
+- 插画细节在 16 px 只剩深色剪影 + 红色点缀；24 px 起能分辨卷轴、红绳与流苏。
+  标题栏/任务栏因此使用 ICO 中按该尺寸原生渲染的条目，而不是缩放后的位图。
+- 透明背景在深色标题栏下对比度较低（设计使然，未做外发光或底板）。
+- `ui/icon.svg` 已补 `viewBox="0 0 1254 1254"`（2026-11-15，唯一的文件改动）：
+  渲染结果逐像素不变，`chainnote.ico` / `ui/icon.png` 哈希不变，但任何只认
+  `viewBox` 的工具现在都能正确缩放。
+
+## 6. Linux 便携包（未验证）
+
+`scripts/package-linux.sh` 已提供，内容包括：`cargo build --release --target
+x86_64-unknown-linux-gnu`、暂存 `chainnote` + 文档、`tar.gz`、可选 AppImage（AppDir +
+`.desktop` + 图标 + `AppRun`）与 `sha256sum`。
+
+本机只有 Windows 环境，能做的验证仅限 **`bash -n scripts/package-linux.sh`
+语法检查通过**。以下项目仍待 Linux 机器执行：
+
+- [ ] Ubuntu 22.04/24.04 上完整构建与运行；
+- [ ] `tar.gz` 解压运行、`AppImage` 首次运行与 `chmod +x` 说明；
+- [ ] xdg-desktop-portal 缺失时的文件对话框降级行为；
+- [ ] `SHA256SUMS.txt` 生成；
+- [ ] 非 Ubuntu 发行版（如 Fedora）冒烟。
+
+## 7. 未覆盖项
+
+- 干净环境（无开发工具）VM 安装/运行与 SmartScreen（下载后带 MOTW）实测；
+- 代码签名、安装包、文件关联；
+- macOS 包（按 ADR-0009 暂不产出）；
+- 三平台 CI 矩阵（仍暂缓）；
+- Linux 与 macOS 上的 IME/可访问性复核（沿用 M9 既有“待三平台”状态）。
+
+## 8. 复现
+
+```powershell
+# 门禁
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-targets
+cargo build --release
+
+# 资质文件（依赖升级后重跑）
+powershell -ExecutionPolicy Bypass -File scripts/gen-notices.ps1
+
+# Windows 便携包
+powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -SkipChecks
+Get-FileHash dist\ChainNote-0.1.0-win-x64.zip -Algorithm SHA256
+```
+
+```bash
+# Linux 便携包（在 Linux 上执行）
+scripts/package-linux.sh
+```

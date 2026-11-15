@@ -21,7 +21,7 @@ use chainnote::app::editor_controller::{
 };
 use chainnote::app::file_ops;
 use chainnote::app::folder_tree::{FolderActivation, FolderRow, FolderTree};
-use chainnote::app::platform::{file_dialog, opener, paths, reveal, shortcut};
+use chainnote::app::platform::{file_dialog, opener, paths, reveal, shortcut, window_icon};
 use chainnote::app::recovery;
 use chainnote::app::session::{self, WindowBounds};
 use chainnote::app::settings::{self, Settings, ThemeChoice};
@@ -274,6 +274,26 @@ enum ScrollTarget {
     Caret,
 }
 
+/// Windows displays one bitmap as the window icon and resamples it for the
+/// 16 px title bar. Assigning the executable's multi-size icon resource keeps
+/// that surface at its native resolution. The native window does not exist on
+/// the first event-loop iteration, so retry briefly until one attempt succeeds.
+fn schedule_window_icon(ui: &AppWindow, attempt: u32) {
+    const MAX_ATTEMPTS: u32 = 20;
+    const RETRY_DELAY: Duration = Duration::from_millis(50);
+
+    let weak = ui.as_weak();
+    Timer::single_shot(RETRY_DELAY, move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let window_handle = ui.window().window_handle();
+        if !window_icon::apply(&window_handle) && attempt + 1 < MAX_ATTEMPTS {
+            schedule_window_icon(&ui, attempt + 1);
+        }
+    });
+}
+
 pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     let (profile, settings_warnings) = match settings::load() {
@@ -424,6 +444,12 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     if let Ok(preview) = std::env::var("CHAINNOTE_WYSIWYG_PREEDIT") {
         ui.set_preedit_preview(preview.into());
     }
+
+    // The window only exists once the event loop shows it, so upgrade the icon
+    // from the executable's multi-size resource on the first iteration.
+    // Slint's `Window.icon` stays as the fallback for platforms that read a
+    // single bitmap (and for the pre-show frame).
+    schedule_window_icon(&ui, 0);
 
     if !warnings.is_empty() {
         shared

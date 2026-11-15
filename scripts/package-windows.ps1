@@ -1,0 +1,110 @@
+# Builds the Windows x64 portable package:
+#
+#   dist/ChainNote-<version>-win-x64/         unpacked portable folder
+#   dist/ChainNote-<version>-win-x64.zip      redistributable archive
+#   dist/SHA256SUMS.txt                       checksum of the archive
+#
+#   powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1
+#   powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -SkipChecks
+#
+# The binary is linked against the static MSVC CRT so the package runs on a
+# clean Windows 10/11 machine without the Visual C++ redistributable. Icon and
+# version metadata come from packaging/windows (see build.rs); the script fails
+# when either is missing from the produced executable.
+
+[CmdletBinding()]
+param(
+    [string]$OutputDirectory = "dist",
+    [switch]$SkipChecks
+)
+
+$ErrorActionPreference = "Stop"
+$repoRoot = Split-Path -Parent $PSScriptRoot
+Set-Location $repoRoot
+
+$target = "x86_64-pc-windows-msvc"
+$metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
+$package = $metadata.packages | Where-Object { $_.name -eq "chainnote" } | Select-Object -First 1
+if (-not $package) {
+    throw "chainnote package not found in cargo metadata"
+}
+$version = $package.version
+$packageName = "ChainNote-$version-win-x64"
+$stageDir = Join-Path $repoRoot (Join-Path $OutputDirectory $packageName)
+$zipPath = Join-Path $repoRoot (Join-Path $OutputDirectory "$packageName.zip")
+$exePath = Join-Path $stageDir "chainnote.exe"
+
+if (-not $SkipChecks) {
+    & (Join-Path $PSScriptRoot "check.ps1")
+}
+
+Write-Host "==> Building $packageName (static CRT, $target)"
+$previousRustFlags = $env:RUSTFLAGS
+$env:RUSTFLAGS = "-C target-feature=+crt-static"
+try {
+    cargo build --release --target $target --bin chainnote
+    if ($LASTEXITCODE -ne 0) {
+        throw "cargo build failed (exit code $LASTEXITCODE)"
+    }
+} finally {
+    if ($null -eq $previousRustFlags) {
+        Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+    } else {
+        $env:RUSTFLAGS = $previousRustFlags
+    }
+}
+
+$builtExe = Join-Path $repoRoot "target/$target/release/chainnote.exe"
+if (-not (Test-Path $builtExe)) {
+    throw "expected binary not found: $builtExe"
+}
+
+# Fail loudly if the static CRT, icon or version metadata did not make it in.
+$asciiProbe = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($builtExe))
+foreach ($marker in @("VCRUNTIME140.dll", "api-ms-win-crt-")) {
+    if ($asciiProbe.Contains($marker)) {
+        throw "binary still imports $marker; static CRT build did not apply"
+    }
+}
+$versionInfo = (Get-Item $builtExe).VersionInfo
+if ($versionInfo.ProductVersion -ne $version) {
+    throw "ProductVersion '$($versionInfo.ProductVersion)' != cargo version '$version' (icon/version resources missing?)"
+}
+Add-Type -AssemblyName System.Drawing
+$icon = [System.Drawing.Icon]::ExtractAssociatedIcon($builtExe)
+if ($null -eq $icon) {
+    throw "executable has no icon resource"
+}
+
+Write-Host "==> Staging $stageDir"
+if (Test-Path $stageDir) {
+    Remove-Item -Recurse -Force $stageDir
+}
+New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+Copy-Item $builtExe (Join-Path $stageDir "chainnote.exe")
+foreach ($document in @("README.md", "LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md")) {
+    $source = Join-Path $repoRoot $document
+    if (-not (Test-Path $source)) {
+        throw "missing release document: $document"
+    }
+    Copy-Item $source (Join-Path $stageDir $document)
+}
+
+Write-Host "==> Compressing $zipPath"
+if (Test-Path $zipPath) {
+    Remove-Item $zipPath -Force
+}
+Compress-Archive -Path $stageDir -DestinationPath $zipPath -CompressionLevel Optimal
+
+$hash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$sumsPath = Join-Path $repoRoot (Join-Path $OutputDirectory "SHA256SUMS.txt")
+$line = "$hash  $packageName.zip"
+[System.IO.File]::WriteAllText($sumsPath, "$line`n", [System.Text.UTF8Encoding]::new($false))
+
+$size = [math]::Round((Get-Item $zipPath).Length / 1MB, 1)
+Write-Host ""
+Write-Host "Portable package ready:"
+Write-Host "  folder : $stageDir"
+Write-Host "  archive: $zipPath ($size MB)"
+Write-Host "  sha256 : $hash"
+Write-Host "  sums   : $sumsPath"
