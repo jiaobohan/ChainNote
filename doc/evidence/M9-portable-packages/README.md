@@ -47,9 +47,9 @@ powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -SkipChecks
 | 文件 | 大小 |
 | --- | --- |
 | `dist/ChainNote-0.1.0-win-x64/chainnote.exe` | 24,367,616 B |
-| `dist/ChainNote-0.1.0-win-x64/README.md` | 28,503 B |
+| `dist/ChainNote-0.1.0-win-x64/README.md` | 28,510 B |
 | `dist/ChainNote-0.1.0-win-x64/LICENSE` | 35,149 B（GPLv3 全文） |
-| `dist/ChainNote-0.1.0-win-x64/CHANGELOG.md` | 51,373 B |
+| `dist/ChainNote-0.1.0-win-x64/CHANGELOG.md` | 52,045 B |
 | `dist/ChainNote-0.1.0-win-x64/THIRD_PARTY_NOTICES.md` | 46,636 B |
 | `dist/ChainNote-0.1.0-win-x64.zip` | 9,740,926 B |
 
@@ -89,9 +89,9 @@ ZIP 内顶层目录为 `ChainNote-0.1.0-win-x64\`，条目与上表一致（5 �
 
 ```text
 chainnote.exe  24367616 bytes
-CHANGELOG.md  51373 bytes
+CHANGELOG.md  52045 bytes
 LICENSE  35149 bytes
-README.md  28503 bytes
+README.md  28510 bytes
 THIRD_PARTY_NOTICES.md  46636 bytes
 SMOKE RUNNING pid=22416
 window  : smoke.md — ChainNote
