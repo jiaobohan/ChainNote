@@ -52,6 +52,14 @@ Current implementation status:
   caret/selection/IME, Tab/Enter/arrow navigation and automatic `|` escaping;
   Source still edits the raw Markdown.
   See `doc/evidence/W3-table-rendering/`.
+- **W4 read-only preview** is implemented and awaits Windows GUI acceptance:
+  a per-tab lock button in the breadcrumb bar. In Wysiwyg, clicking or selecting
+  Markdown syntax no longer reveals raw source; images keep their thumbnail/
+  placeholder, table cells keep rendered inline styles, and the add-row/add-column
+  `+` strips are hidden. Typing, formatting, links, tasks, table structure commands,
+  undo and redo are rejected. Turning read-only off restores editing, caret-near
+  marker reveal and the existing undo history; the status bar shows “只读”. See
+  `doc/evidence/W4-read-only-preview/`.
 - **M8** tabs, recent files and session/crash recovery are complete: independent
   per-tab document/history/cursor/mode/scroll, tab strip and shortcuts, recent
   files, atomic session restore, dirty-tab recovery snapshots with restore/discard

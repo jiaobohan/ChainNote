@@ -534,6 +534,22 @@ fn task_checkbox_hit_area_is_wired_in_the_ui() {
 }
 
 #[test]
+fn read_only_lock_button_and_status_are_wired_in_the_ui() {
+    let ui = include_str!("../ui/app-window.slint");
+    let controls = include_str!("../ui/controls.slint");
+    assert!(ui.contains("in-out property <bool> read-only: false;"));
+    assert!(ui.contains("callback read-only-toggled();"));
+    assert!(ui.contains("icon: root.read-only ? Icons.lock : Icons.unlock;"));
+    assert!(ui.contains("checked <=> root.read-only;"));
+    assert!(ui.contains("root.read-only-toggled();"));
+    assert!(ui.contains("if root.read-only : Text {\n                    text: \"只读\";"));
+    assert!(ui.contains("if root.format-bar-visible && !root.read-only : Rectangle {"));
+    assert!(ui.contains("read-only: root.hidden-readonly;"));
+    assert!(controls.contains("out property <string> lock:"));
+    assert!(controls.contains("out property <string> unlock:"));
+}
+
+#[test]
 fn plain_text_copy_context_menu_is_wired_in_the_ui() {
     let ui = include_str!("../ui/app-window.slint");
     assert!(ui.contains("callback row-context-menu-requested(int, length, length, length);"));

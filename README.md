@@ -90,6 +90,13 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   输入/选择/IME 编辑，`|` 自动转义，Tab/Enter/箭头导航；Source 仍可编辑原始
   Markdown。证据见
   `doc/evidence/W3-table-rendering/`。
+- **W4 只读预览（实现完成，待 Windows GUI 验收）**：面包屑操作行新增锁形只读按钮；
+  每标签独立状态，开启后在 Wysiwyg 中点击/选择 Markdown 符号不再显示原始文本，
+  图片保持缩略图/占位、表格单元格保持渲染样式，右侧/下方增行/增列 `+` 条带隐藏；
+  输入、格式化、链接、任务、表格结构命令与撤销/重做均被拒绝，关闭只读后恢复编辑、
+  标记显隐和原撤销历史；状态栏显示“只读”。证据见
+  `doc/evidence/W4-read-only-preview/`，手工脚本见
+  `doc/milestones/W4-read-only-preview.md`。
 - **M8.5 UI 打磨与鼠标光标（已完成）**：新增 `ui/theme.slint`/`ui/controls.slint`，
   统一颜色/字体/间距/控件高度与 hover/pressed/focus/disabled 状态；落实鼠标光标矩阵
   （I-beam、Pointer、Grab/Grabbing、ColResize、默认箭头），补充标签拖拽重排；

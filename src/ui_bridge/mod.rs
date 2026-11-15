@@ -1288,6 +1288,19 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
+    ui.on_read_only_toggled({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                // The checkable button flips the bound property before invoking
+                // this callback; apply that value to the controller.
+                let read_only = ui.get_read_only();
+                wysiwyg::apply_read_only(&ui, &shared, read_only);
+            }
+        }
+    });
+
     ui.on_format_requested({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -4782,6 +4795,7 @@ pub(crate) fn refresh_status(ui: &AppWindow, controller: &EditorController) {
     ui.set_status_line_ending(status.line_ending.into());
     ui.set_can_undo(controller.can_undo());
     ui.set_can_redo(controller.can_redo());
+    ui.set_read_only(controller.is_read_only());
     ui.set_search_count(controller.search_status().label().into());
     ui.set_status_dirty(
         if status.dirty {

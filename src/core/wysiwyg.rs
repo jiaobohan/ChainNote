@@ -1743,6 +1743,9 @@ pub struct WysiwygLayout {
     /// Inactive rows treat hidden markers as zero-width; the active row counts
     /// the markers it paints, so clicking a link can reflow that row.
     active: Option<ActiveCaret>,
+    /// Read-only snapshots suppress every active-row marker reveal so clicking
+    /// Markdown syntax never switches the rendered text back to source.
+    read_only: bool,
 }
 
 impl WysiwygLayout {
@@ -1923,6 +1926,7 @@ impl WysiwygLayout {
             table_count: 0,
             source_len: source.len(),
             active: None,
+            read_only: false,
         }
     }
 
@@ -2364,6 +2368,7 @@ impl WysiwygLayout {
             table_count: table_indices.len(),
             source_len: source.len(),
             active: None,
+            read_only: false,
         }
     }
 
@@ -2377,12 +2382,59 @@ impl WysiwygLayout {
         self.active.map(|active| (active.row, active.local))
     }
 
+    /// Whether this snapshot suppresses active-row marker reveal.
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// Mark the snapshot read-only (or restore editable marker reveal).
+    ///
+    /// Entering read-only mode always clears the active caret and re-wraps the
+    /// formerly active row with hidden markers. Callers that rebuild a layout
+    /// can set this before installing the row model; callers that only move the
+    /// caret apply [`Self::set_read_only`] directly.
+    pub fn set_read_only(&mut self, read_only: bool) -> bool {
+        if self.read_only == read_only {
+            return false;
+        }
+        self.read_only = read_only;
+        if read_only {
+            self.clear_active_caret()
+        } else {
+            false
+        }
+    }
+
+    /// Clear the active caret and hide the markers it had revealed.
+    fn clear_active_caret(&mut self) -> bool {
+        let Some(previous) = self.active.take() else {
+            return false;
+        };
+        let Some(width) = self.wrap_width else {
+            return false;
+        };
+        if !self.rows[previous.row].wrap_tracks_markers() {
+            return false;
+        }
+        let old_local = previous.local.min(self.rows[previous.row].text.len());
+        let old_visible = visible_markers_for_caret(&self.rows[previous.row], old_local);
+        if old_visible.is_empty() {
+            return false;
+        }
+        self.rows[previous.row].apply_wrap(Some(width), self.right_padding, &[]);
+        self.reflow_from(previous.row);
+        true
+    }
+
     /// Apply a new caret to marker-visibility wrapping.
     ///
     /// Only rows whose revealed marker set changed are re-wrapped. Returns
     /// `true` when visual lines or row heights changed and the row model must
     /// be refreshed.
     pub fn set_active_caret(&mut self, row: usize, local: usize) -> bool {
+        if self.read_only {
+            return self.clear_active_caret();
+        }
         if self.rows.is_empty() {
             self.active = None;
             return false;
@@ -2531,9 +2583,10 @@ impl WysiwygLayout {
         let mut top = 0.0f32;
         let mut visual_start = 0usize;
         let active = self.active;
+        let read_only = self.read_only;
         for (index, row) in self.rows.iter_mut().enumerate() {
             let visible = match active {
-                Some(active) if active.row == index => {
+                Some(active) if !read_only && active.row == index => {
                     let local = active.local.min(row.text.len());
                     visible_markers_for_caret(row, local)
                 }
@@ -9993,6 +10046,32 @@ Sub
             "revealed markers should reflow the active row: {:?}",
             visual_texts(&layout.rows[0])
         );
+    }
+
+    #[test]
+    fn read_only_layout_keeps_active_markers_hidden() {
+        let source = "# 标题 **粗体** 后续文本继续延伸\n\nplain";
+        let mut layout = wrapped(source, width_for_columns(12.0));
+        let hidden = layout.rows[0].visual_lines.to_vec();
+        let caret = source.find('标').unwrap();
+        assert!(layout.set_active_caret(0, caret));
+        assert_ne!(layout.rows[0].visual_lines.to_vec(), hidden);
+
+        assert!(layout.set_read_only(true));
+        assert!(layout.is_read_only());
+        assert_eq!(layout.active_caret(), None);
+        assert_eq!(layout.rows[0].visual_lines.to_vec(), hidden);
+
+        // Clicking/caret moves in read-only mode never reveal markers again.
+        assert!(!layout.set_active_caret(0, caret));
+        assert_eq!(layout.active_caret(), None);
+        assert_eq!(layout.rows[0].visual_lines.to_vec(), hidden);
+
+        // Leaving read-only restores the normal caret-driven reveal.
+        assert!(!layout.set_read_only(false));
+        assert!(!layout.is_read_only());
+        assert!(layout.set_active_caret(0, caret));
+        assert_ne!(layout.rows[0].visual_lines.to_vec(), hidden);
     }
 
     #[test]

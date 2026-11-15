@@ -554,6 +554,34 @@ pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
     rebuild_inner(ui, shared, false, true);
 }
 
+/// Apply the per-tab read-only mode and refresh the rendered surface.
+///
+/// Wysiwyg rebuilds because marker visibility, wrapping and the image/table
+/// preview rows all depend on it. Source only needs a caret sync so the hidden
+/// IME input becomes read-only. The viewport is preserved in both modes.
+pub(crate) fn apply_read_only(ui: &AppWindow, shared: &Shared, read_only: bool) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    clear_context_menu(ui, shared);
+    cancel_ime_replacement(shared);
+    ui.set_link_edit_visible(false);
+    let changed = shared.tabs.borrow_mut().set_read_only(read_only);
+    // Keep a stale button binding in sync even when the controller value did
+    // not change.
+    ui.set_read_only(shared.tabs.borrow().is_read_only());
+    if !changed {
+        return;
+    }
+    if shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
+        rebuild_keeping_viewport(ui, shared);
+    } else {
+        sync_caret(ui, shared);
+        super::refresh_ui_status(ui, shared);
+    }
+    ui.invoke_focus_hidden();
+}
+
 fn clear_context_menu(ui: &AppWindow, shared: &Shared) {
     ui.set_context_menu_visible(false);
     ui.set_context_format_menu_visible(false);
@@ -605,13 +633,14 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_
     };
     let scroll_generation = shared.wysiwyg_scroll_generation.get().wrapping_add(1);
     shared.wysiwyg_scroll_generation.set(scroll_generation);
-    let (source, selection, cursor, mode, document_path, document_key) = {
+    let (source, selection, cursor, mode, read_only, document_path, document_key) = {
         let controller = shared.tabs.borrow();
         (
             controller.document().text().to_owned(),
             controller.selection(),
             controller.cursor(),
             controller.view_mode(),
+            controller.is_read_only(),
             controller.path().map(Path::to_path_buf),
             (
                 controller.document_serial(),
@@ -640,7 +669,10 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_
     };
     // The initial layout is inactive. Apply the caret row once before the row
     // model is installed so the first frame already uses revealed-marker wrap.
-    if let Some(position) = layout.caret_position(cursor) {
+    // Read-only pages deliberately leave the active caret unset, so no marker
+    // becomes visible after a click.
+    layout.set_read_only(read_only);
+    if !read_only && let Some(position) = layout.caret_position(cursor) {
         layout.set_active_caret(position.row, position.local);
     }
     let layout = Rc::new(layout);
@@ -1101,9 +1133,13 @@ fn caret_height_for_row(row: &LayoutRow) -> f32 {
 /// that row's visual lines. The caller (`sync_caret`) re-reads the layout after
 /// this reset before positioning the caret.
 fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
-    let (cursor, selection) = {
+    let (cursor, selection, read_only) = {
         let controller = shared.tabs.borrow();
-        (controller.cursor(), controller.selection())
+        (
+            controller.cursor(),
+            controller.selection(),
+            controller.is_read_only(),
+        )
     };
     let (row, local, needs_update) = {
         let state = shared.wysiwyg.borrow();
@@ -1122,7 +1158,13 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
         (
             position.row,
             position.local,
-            layout.active_caret() != Some((position.row, position.local)),
+            if read_only {
+                // Read-only layouts never keep an active caret; clear any
+                // stale one without revealing markers for the new caret.
+                layout.active_caret().is_some()
+            } else {
+                layout.active_caret() != Some((position.row, position.local))
+            },
         )
     };
     if !needs_update {
@@ -1174,12 +1216,13 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
 /// Update the visible caret and the hidden IME input for the current line.
 pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
     refresh_active_wrap(ui, shared);
-    let (cursor, anchor, selection) = {
+    let (cursor, anchor, selection, document_read_only) = {
         let controller = shared.tabs.borrow();
         (
             controller.cursor(),
             controller.anchor(),
             controller.selection(),
+            controller.is_read_only(),
         )
     };
     // Table delete menu items are only meaningful for a caret inside a table.
@@ -1220,6 +1263,7 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         };
         let caret_row = position.row;
         let row = &layout.rows[caret_row];
+        let read_only = layout.is_read_only() || document_read_only;
         let line = position.line;
         let visual_line = row.visual_line(line);
         let local_cursor = position.local;
@@ -1308,7 +1352,7 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
                 line_cursor,
                 line_anchor,
                 row_caret_local,
-                false,
+                read_only,
                 caret_relative - start_x,
                 end_relative - start_x + 240.0,
                 row.line_height,
@@ -1328,7 +1372,7 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
             let line_anchor = local_anchor
                 .clamp(visual_line.start, visual_line.end)
                 .saturating_sub(visual_line.start);
-            let visible = wysiwyg::visible_markers_for_caret(row, local_cursor);
+            let visible = visible_markers_at_caret(layout, row, local_cursor);
             let caret_x = row.x_at_local_in_line_visible(local_cursor, line, &visible);
             let caret_y = caret_row_top + (row.line_height - caret_height) * 0.5;
             (
@@ -1341,7 +1385,7 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
                 line_cursor,
                 line_anchor,
                 local_cursor,
-                row.readonly,
+                row.readonly || read_only,
                 row.column_in_line(local_cursor) * row.char_width(),
                 row.column_in_line(visual_line.end) * row.char_width() + 240.0,
                 row.line_height,
@@ -1376,7 +1420,7 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
             (Vec::new(), 0.0, row.font_size, false, false)
         } else {
             let line = row.line_for_local(local_cursor);
-            let visible = wysiwyg::visible_markers_for_caret(row, local_cursor);
+            let visible = visible_markers_at_caret(layout, row, local_cursor);
             let visual = row.visual_line(line);
             (
                 ui_spans_for_range(row, visual.start..local_cursor, &visible),
@@ -1457,7 +1501,7 @@ fn trace_ime_anchor(ui: &AppWindow, shared: &Shared, caret_y: f32) {
 fn refresh_table_delete_actions(ui: &AppWindow, shared: &Shared) {
     let (row_enabled, column_enabled) = {
         let controller = shared.tabs.borrow();
-        if controller.view_mode() != ViewMode::Wysiwyg {
+        if controller.view_mode() != ViewMode::Wysiwyg || controller.is_read_only() {
             (false, false)
         } else {
             let cursor = controller.cursor();
@@ -1797,6 +1841,17 @@ fn is_text_input(text: &str) -> bool {
 /// existing selection branch; platforms that commit straight from a non-empty
 /// preedit are handled by the pending branch there.
 pub(crate) fn handle_hidden_preedit(ui: &AppWindow, shared: &Shared, preedit: &str) {
+    if shared.tabs.borrow().is_read_only() {
+        let active = {
+            let mut state = shared.wysiwyg.borrow_mut();
+            std::mem::replace(&mut state.preedit_active, false)
+        };
+        if active {
+            cancel_ime_replacement(shared);
+            sync_caret(ui, shared);
+        }
+        return;
+    }
     let active = !preedit.is_empty();
     let was_active = {
         let mut state = shared.wysiwyg.borrow_mut();
@@ -1938,6 +1993,12 @@ fn ime_selection_replacement(
 
 /// Apply the hidden input's line text to the controller.
 pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) {
+    if shared.tabs.borrow().is_read_only() {
+        // A read-only hidden input should never emit `edited`, but a stale
+        // platform callback must not bypass the controller guard.
+        sync_caret(ui, shared);
+        return;
+    }
     let (selection, cursor, anchor) = {
         let controller = shared.tabs.borrow();
         (
@@ -2173,6 +2234,10 @@ pub(crate) fn handle_row_pointer(
 /// Keeping the viewport is important when the old caret is off-screen: a
 /// deferred caret-visibility pass would jump away from the clicked task.
 pub(crate) fn toggle_task_at_visual(ui: &AppWindow, shared: &Shared, visual: i32) {
+    if shared.tabs.borrow().is_read_only() {
+        ui.invoke_focus_hidden();
+        return;
+    }
     let visual = visual.max(0) as usize;
     let offset = {
         let state = shared.wysiwyg.borrow();
@@ -2653,6 +2718,11 @@ fn table_grid_for_line(source: &str, line_start: usize) -> Option<markdown::Tabl
 }
 
 fn apply_table_edit(ui: &AppWindow, shared: &Shared, edit: markdown::TableEdit) {
+    if shared.tabs.borrow().is_read_only() {
+        sync_caret(ui, shared);
+        super::refresh_ui_status(ui, shared);
+        return;
+    }
     let applied = shared.tabs.borrow_mut().replace_source_range_applied(
         edit.range,
         &edit.replacement,
@@ -2836,23 +2906,29 @@ pub(crate) fn handle_row_context_menu(
     let Some(context) = context else {
         return;
     };
-    let (has_selection, editable) = {
+    let (has_selection, editable, read_only) = {
         let controller = shared.tabs.borrow();
         let selection = controller.selection();
+        let read_only = controller.is_read_only();
         let state = shared.wysiwyg.borrow();
-        let editable = state
-            .layout
-            .as_ref()
-            .is_some_and(|layout| layout.is_editable_range(&selection));
-        (!selection.is_empty(), editable)
+        let editable = !read_only
+            && state
+                .layout
+                .as_ref()
+                .is_some_and(|layout| layout.is_editable_range(&selection));
+        (!selection.is_empty(), editable, read_only)
     };
     let table = context.table;
     ui.set_context_menu_has_selection(has_selection);
     ui.set_context_menu_editable(editable);
     ui.set_context_menu_on_link(context.link.is_some());
     ui.set_context_menu_in_table(table.is_some());
-    ui.set_context_menu_table_delete_row(table.is_some_and(|table| table.row_deletable));
-    ui.set_context_menu_table_delete_column(table.is_some_and(|table| table.column_deletable));
+    ui.set_context_menu_table_delete_row(
+        !read_only && table.is_some_and(|table| table.row_deletable),
+    );
+    ui.set_context_menu_table_delete_column(
+        !read_only && table.is_some_and(|table| table.column_deletable),
+    );
     ui.set_context_menu_on_task(context.task.is_some());
     ui.set_context_menu_task_checked(context.task == Some(true));
     shared.wysiwyg.borrow_mut().context = Some(context);
@@ -2931,6 +3007,9 @@ fn table_word_range(shared: &Shared, offset: usize) -> Option<(usize, usize)> {
 
 /// Toolbar/shortcut inline formatting.
 pub(crate) fn toggle_format(ui: &AppWindow, shared: &Shared, style: InlineStyle) {
+    if shared.tabs.borrow().is_read_only() {
+        return;
+    }
     if !selection_editable(shared) {
         shared
             .tabs
@@ -2950,6 +3029,9 @@ pub(crate) fn toggle_format(ui: &AppWindow, shared: &Shared, style: InlineStyle)
 
 /// Prefill and show the link dialog from the current selection/link.
 pub(crate) fn prepare_link_edit(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_read_only() {
+        return;
+    }
     let (selection, cursor, source) = {
         let controller = shared.tabs.borrow();
         (
@@ -3003,6 +3085,10 @@ pub(crate) fn prepare_link_edit(ui: &AppWindow, shared: &Shared) {
 
 /// Apply the link dialog and close it.
 pub(crate) fn confirm_link_edit(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_read_only() {
+        ui.set_link_edit_visible(false);
+        return;
+    }
     let text = ui.get_link_edit_text().to_string();
     let url = ui.get_link_edit_url().to_string();
     if !selection_editable(shared) {
@@ -3622,6 +3708,11 @@ fn apply_range(
     cursor: usize,
     anchor: usize,
 ) {
+    if shared.tabs.borrow().is_read_only() {
+        sync_caret(ui, shared);
+        super::refresh_ui_status(ui, shared);
+        return;
+    }
     let editable = {
         let state = shared.wysiwyg.borrow();
         state
@@ -3948,6 +4039,9 @@ pub(crate) fn remove_link_from_menu(ui: &AppWindow, shared: &Shared) {
 }
 
 fn cut(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_read_only() {
+        return;
+    }
     let selection = shared.tabs.borrow().selection();
     if selection.is_empty() {
         return;
@@ -3961,6 +4055,10 @@ fn cut(ui: &AppWindow, shared: &Shared) {
 }
 
 fn paste(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_read_only() {
+        sync_caret(ui, shared);
+        return;
+    }
     let text = arboard::Clipboard::new()
         .ok()
         .and_then(|mut clipboard| clipboard.get_text().ok())
@@ -4080,6 +4178,7 @@ fn build_row(
     images: &mut ImageCache,
 ) -> RichRow {
     let row = &layout.rows[index];
+    let read_only = layout.is_read_only();
     let visible_markers =
         visible_markers_for_row(layout, row, index, caret_row, caret_local, selection);
     let visual = row.visual_line(line_index);
@@ -4122,7 +4221,7 @@ fn build_row(
     let quote_bars = quote_bars_for_row(row, &visible_markers);
     let first_line = line_index == 0;
     let image_info = row.image.as_ref().filter(|_| first_line);
-    let image_active = image_info.is_some() && caret_on_line;
+    let image_active = image_info.is_some() && caret_on_line && !read_only;
     let (image_handle, image_error, image_alt) = match image_info {
         Some(info) if !image_active => {
             let cached = images.get(info);
@@ -4177,6 +4276,7 @@ fn build_row(
         caret_row,
         caret_local,
         ime_on_line.as_ref(),
+        read_only,
     );
     // One add-column action spans the whole table. Anchor it to the last
     // non-delimiter row so it paints after the other table rows; negative y
@@ -4249,14 +4349,14 @@ fn build_row(
         table_scroll_limit,
         table_visible_width,
         table_scrollbar_row: table.is_some_and(|info| info.is_scrollbar_row()),
-        table_action_center,
+        table_action_center: table_action_center && !read_only,
         table_action_table,
         table_action_y,
         table_action_height,
-        table_after: row.table_after.is_some(),
+        table_after: row.table_after.is_some() && !read_only,
         table_after_indent: row.table_after.map_or(0.0, |info| info.indent),
         table_after_width: row.table_after.map_or(0.0, |info| info.width),
-        table_add_row: row.table_add_row,
+        table_add_row: row.table_add_row && !read_only,
         image: image_handle.unwrap_or_default(),
         show_image,
         show_image_placeholder,
@@ -4274,6 +4374,7 @@ fn table_cells_for_row(
     caret_row: usize,
     caret_local: usize,
     ime_selection: Option<&Range<usize>>,
+    read_only: bool,
 ) -> Vec<RichTableCell> {
     let Some(info) = row.table.as_ref() else {
         return Vec::new();
@@ -4293,7 +4394,10 @@ fn table_cells_for_row(
         .iter()
         .enumerate()
         .map(|(column, cell)| {
-            let active = active_cell == Some(column);
+            let caret_in_cell = active_cell == Some(column);
+            // Read-only preview keeps the rendered cell text (no raw markers)
+            // but still highlights a selection anchored in this cell.
+            let active = caret_in_cell && !read_only;
             let in_rectangle = table_selection.as_ref().is_some_and(|table_selection| {
                 table_selection.rows.contains(&info.row)
                     && table_selection.columns.contains(&column)
@@ -4360,7 +4464,7 @@ fn table_cells_for_row(
             let selected = if table_selection.is_some() {
                 in_rectangle
             } else {
-                cell_fully_selected || (active && !selection.is_empty())
+                cell_fully_selected || (caret_in_cell && !selection.is_empty())
             };
             let highlight = if selected {
                 if in_rectangle || cell_fully_selected {
@@ -4443,13 +4547,31 @@ fn visible_markers_for_row(
     if row.readonly {
         return all_marker_ranges(row);
     }
+    // Read-only mode is a rendered preview: no row may reveal Markdown source
+    // markers, even when the caret or a selection moves onto it.
+    if layout.is_read_only() {
+        return Vec::new();
+    }
     if index != caret_row {
         if row.setext_underline && setext_underline_is_active(layout, index, caret_row, selection) {
             return all_marker_ranges(row);
         }
         return Vec::new();
     }
-    wysiwyg::visible_markers_for_caret(row, caret_local)
+    visible_markers_at_caret(layout, row, caret_local)
+}
+
+/// Marker ranges for the caret row, honoring the layout's read-only preview.
+fn visible_markers_at_caret(
+    layout: &WysiwygLayout,
+    row: &LayoutRow,
+    local: usize,
+) -> Vec<Range<usize>> {
+    if layout.is_read_only() && !row.readonly {
+        Vec::new()
+    } else {
+        wysiwyg::visible_markers_for_caret(row, local)
+    }
 }
 
 /// Show a Setext underline while its heading text row is active or selected.
@@ -6237,6 +6359,74 @@ plain
         // starts/ends with the line around the selection.
         assert_eq!(ime_selection_replacement("abc", "abd", 0, &(1..2)), None);
         assert_eq!(ime_selection_replacement("abc", "xabc", 0, &(1..2)), None);
+    }
+
+    #[test]
+    fn read_only_rows_hide_active_markers_and_keep_media_rendered() {
+        let source = "# 标题 **粗体**\n\n![x](missing.png)\n";
+        let mut layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let heading = source.find('标').unwrap();
+        layout.set_active_caret(0, heading);
+        let mut cache = ImageCache::default();
+        let active = build_row(&layout, 0, 0, &(0..0), 0, heading, None, &mut cache);
+        assert!(
+            active.spans.iter().any(|span| span.marker),
+            "the editable active row reveals its Markdown markers"
+        );
+
+        layout.set_read_only(true);
+        let preview = build_row(&layout, 0, 0, &(0..0), 0, heading, None, &mut cache);
+        assert!(
+            preview.spans.iter().all(|span| !span.marker),
+            "read-only rows never reveal marker spans"
+        );
+        let visible: String = preview
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(visible, "标题 粗体");
+
+        // Clicking the image row keeps the rendered placeholder instead of
+        // switching the row back to its raw Markdown source.
+        let image = build_row(&layout, 2, 0, &(0..0), 2, 0, None, &mut cache);
+        assert!(image.image_row);
+        assert!(!image.image_source);
+        assert!(image.show_image_placeholder);
+    }
+
+    #[test]
+    fn read_only_table_cells_render_inline_styles_without_raw_markers() {
+        let source = "| **a** | b |\n| - | - |\n| 1 | 2 |\n";
+        let mut layout = WysiwygLayout::build(source, &markdown::parse(source));
+        layout.set_active_caret(0, 3);
+        layout.set_read_only(true);
+        let row = build_row(
+            &layout,
+            0,
+            0,
+            &(0..0),
+            0,
+            3,
+            None,
+            &mut ImageCache::default(),
+        );
+        assert!(row.table);
+        for cell in row.table_cells.iter() {
+            assert!(!cell.active);
+            assert!(
+                cell.spans.iter().all(|span| !span.marker),
+                "read-only table cells must not paint source markers"
+            );
+        }
+        let first_cell = row.table_cells.row_data(0).expect("first cell");
+        let first: String = first_cell
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(first, "a");
+        assert!(first_cell.spans.iter().any(|span| span.bold));
     }
 
     #[test]

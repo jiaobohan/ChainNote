@@ -8,6 +8,22 @@ portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
 
+## [Unreleased] — Read-only preview (2026-11-16)
+
+### Added
+
+- A per-tab lock button in the breadcrumb action row. Enabling read-only keeps all
+  ordinary Wysiwyg rows in their rendered form: clicking or selecting Markdown
+  syntax no longer reveals `#`, `**`, backticks or link source. Image rows keep
+  their thumbnail/placeholder, table cells keep rendered inline styles and the
+  add-row/add-column `+` strips are hidden.
+- While read-only, the controller rejects typing, deletion, formatting, links,
+  task toggles, table structure commands, undo/redo and replace operations. The
+  hidden IME input is marked read-only in both Wysiwyg and Source modes; save,
+  Save As, close protection, selection, copy and search still work.
+- The status bar shows “只读”。 Turning read-only off restores editing, caret-near
+  marker reveal and the pre-existing undo history.
+
 ## [Unreleased] — Portable distribution (2026-11-15)
 
 ### Added

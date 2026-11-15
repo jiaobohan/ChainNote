@@ -228,6 +228,9 @@ export component AppWindow inherits Window {
 
     // W1: one page is either rich text (Wysiwyg) or Markdown source.
     in-out property <bool> source-mode: false;
+    // Per-tab read-only preview. Wysiwyg hides all Markdown markers and the
+    // hidden IME input rejects text; formatting/table/task commands are no-ops.
+    in-out property <bool> read-only: false;
     in-out property <int> link-hover-row: -1;
     in-out property <bool> compact-toolbar: false;
     // Obsidian-style chrome. The formatting bar is contextual so the default
@@ -541,6 +544,7 @@ export component AppWindow inherits Window {
 
     // W1 rich-text callbacks.
     callback mode-toggled();
+    callback read-only-toggled();
     callback format-requested(string);
     callback block-format-requested(string);
     callback outline-item-clicked(int);
@@ -1044,8 +1048,19 @@ export component AppWindow inherits Window {
                 IconButton {
                     icon: Icons.format;
                     tooltip: root.format-bar-visible ? "隐藏格式工具栏" : "显示格式工具栏";
+                    enabled: !root.read-only;
                     checkable: true;
                     checked <=> root.format-bar-visible;
+                }
+
+                IconButton {
+                    icon: root.read-only ? Icons.lock : Icons.unlock;
+                    tooltip: root.read-only
+                        ? "关闭只读模式（恢复编辑并显示光标附近标记）"
+                        : "开启只读模式（点击 Markdown 符号不再显示原文）";
+                    checkable: true;
+                    checked <=> root.read-only;
+                    clicked => { root.read-only-toggled(); }
                 }
 
                 AppButton {
@@ -1070,7 +1085,7 @@ export component AppWindow inherits Window {
 
         // Contextual formatting bar. It mirrors Obsidian's quiet command
         // surfaces: no permanent second toolbar, one click to reveal.
-        if root.format-bar-visible : Rectangle {
+        if root.format-bar-visible && !root.read-only : Rectangle {
             horizontal-stretch: 1;
             height: Theme.metrics.block-toolbar-height;
             background: Theme.color.surface-raised;
@@ -2886,6 +2901,12 @@ export component AppWindow inherits Window {
                 Text {
                     text: root.status-position;
                     color: Theme.color.status-text;
+                    font-size: Theme.font.status-size;
+                    vertical-alignment: center;
+                }
+                if root.read-only : Text {
+                    text: "只读";
+                    color: Theme.color.accent;
                     font-size: Theme.font.status-size;
                     vertical-alignment: center;
                 }

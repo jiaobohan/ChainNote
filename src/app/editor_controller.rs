@@ -119,6 +119,9 @@ pub struct EditorController {
     error: Option<String>,
     pending: Option<PendingAction>,
     view_mode: ViewMode,
+    /// Per-tab read-only mode. The document, history and save path stay intact;
+    /// every edit entry point rejects changes until the mode is turned off.
+    read_only: bool,
     document_serial: u64,
     /// Read-only source ranges cached from the current Wysiwyg layout.
     /// `formatting/link` commands use this instead of rebuilding the layout
@@ -156,6 +159,7 @@ impl EditorController {
             error: None,
             pending: None,
             view_mode: ViewMode::default(),
+            read_only: false,
             document_serial: 0,
             wysiwyg_readonly_cache: None,
         }
@@ -176,11 +180,11 @@ impl EditorController {
     }
 
     pub fn can_undo(&self) -> bool {
-        self.history.can_undo()
+        !self.read_only && self.history.can_undo()
     }
 
     pub fn can_redo(&self) -> bool {
-        self.history.can_redo()
+        !self.read_only && self.history.can_redo()
     }
 
     pub fn has_bom(&self) -> bool {
@@ -285,6 +289,27 @@ impl EditorController {
             ViewMode::Source => ViewMode::Wysiwyg,
         };
         self.view_mode
+    }
+
+    /// Current per-tab read-only mode.
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// Enable or disable read-only mode. Returns `true` when it changed.
+    ///
+    /// Enabling read-only dismisses any pending link prompt but keeps the
+    /// document, undo history, cursor and save point untouched. Disabling it
+    /// restores editing and the existing history.
+    pub fn set_read_only(&mut self, read_only: bool) -> bool {
+        if self.read_only == read_only {
+            return false;
+        }
+        self.read_only = read_only;
+        if read_only {
+            self.pending_link = None;
+        }
+        true
     }
 
     // -- window state ---------------------------------------------------
@@ -662,6 +687,9 @@ impl EditorController {
         cursor_after: usize,
         anchor_after: usize,
     ) -> Option<AppliedSourceEdit> {
+        if self.read_only {
+            return None;
+        }
         let text = self.document.text();
         if range.start > range.end
             || range.end > text.len()
@@ -820,6 +848,9 @@ impl EditorController {
         selection_after: HistorySelection,
         kind: EditKind,
     ) -> bool {
+        if self.read_only {
+            return false;
+        }
         let recorded = self.history.record(
             &mut self.document,
             vec![edit],
@@ -907,6 +938,9 @@ impl EditorController {
     // -- history --------------------------------------------------------
 
     pub fn undo(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
         let Some(selection) = self.history.undo(&mut self.document) else {
             return false;
         };
@@ -915,6 +949,9 @@ impl EditorController {
     }
 
     pub fn redo(&mut self) -> bool {
+        if self.read_only {
+            return false;
+        }
         let Some(selection) = self.history.redo(&mut self.document) else {
             return false;
         };
@@ -1036,6 +1073,9 @@ impl EditorController {
 
     /// Replace every match as one undoable transaction; returns the count.
     pub fn replace_all(&mut self, replacement: &str) -> usize {
+        if self.read_only {
+            return 0;
+        }
         let matches = self.search.matches().to_vec();
         if matches.is_empty() {
             return 0;
@@ -1379,6 +1419,7 @@ impl EditorController {
         self.pending = None;
         self.error = None;
         self.view_mode = ViewMode::default();
+        self.read_only = false;
         self.wysiwyg_readonly_cache = None;
     }
 
@@ -1662,6 +1703,40 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn read_only_blocks_edits_and_undo_but_keeps_history() {
+        let mut controller = EditorController::new();
+        assert!(!controller.is_read_only());
+        assert!(controller.replace_source_range(0..0, "a", 1, 1));
+        assert!(controller.can_undo());
+
+        assert!(controller.set_read_only(true));
+        assert!(controller.is_read_only());
+        assert!(!controller.can_undo());
+        assert!(!controller.can_redo());
+        assert!(!controller.replace_source_range(0..1, "b", 1, 1));
+        assert!(!controller.on_text_edited("changed".to_owned()));
+        assert!(!controller.on_full_text_edited_with_cursor("changed".to_owned(), 0, 0));
+        assert!(!controller.undo());
+        assert!(!controller.redo());
+        assert_eq!(controller.document().text(), "a");
+
+        assert!(controller.set_read_only(false));
+        assert!(controller.can_undo());
+        assert!(controller.undo());
+        assert_eq!(controller.document().text(), "");
+    }
+
+    #[test]
+    fn read_only_resets_when_a_different_document_is_adopted() {
+        let mut controller = EditorController::new();
+        controller.set_read_only(true);
+        controller.adopt_document(Document::from_text("new".to_owned()));
+        assert!(!controller.is_read_only());
+        assert!(controller.replace_source_range(0..0, "x", 1, 1));
+        assert_eq!(controller.document().text(), "xnew");
     }
 
     #[test]
