@@ -230,7 +230,7 @@ M1-specific checks:
 ```bash
 cargo test --test file_service
 cargo test document
-cargo test --release large_file
+cargo test --release --test large_file
 ```
 
 Convenience scripts run the full gate:

@@ -341,7 +341,7 @@ M1/M3 相关检查：
 cargo test --test file_service
 cargo test --test editor_controller
 cargo test document
-cargo test --release large_file
+cargo test --release --test large_file
 ```
 
 使用脚本一次跑完全部门禁：

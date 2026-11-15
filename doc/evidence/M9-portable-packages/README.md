@@ -51,15 +51,20 @@ powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -SkipChecks
 | `dist/ChainNote-0.1.0-win-x64/LICENSE` | 35,149 B（GPLv3 全文） |
 | `dist/ChainNote-0.1.0-win-x64/CHANGELOG.md` | 51,373 B |
 | `dist/ChainNote-0.1.0-win-x64/THIRD_PARTY_NOTICES.md` | 46,636 B |
-| `dist/ChainNote-0.1.0-win-x64.zip` | 9,740,749 B |
+| `dist/ChainNote-0.1.0-win-x64.zip` | 9,740,926 B |
 
 SHA-256（`dist/SHA256SUMS.txt`）：
 
 ```text
-744c4496948b59219a54a1ddf4260c9f4320be5ed12600bf202d088ae723cea5  ChainNote-0.1.0-win-x64.zip
+8729a07246e5654ad1d3999c9978d6ad87079c32a4cdde0d540c52a33a53998b  ChainNote-0.1.0-win-x64.zip
 ```
 
 ZIP 内顶层目录为 `ChainNote-0.1.0-win-x64\`，条目与上表一致（5 个文件）。
+
+可复现性：链接使用 `/Brepro`，暂存文件的修改时间统一为 2000-01-01 UTC，因此
+**同一 commit 重复打包、以及强制重建源码后重新打包，exe 与 ZIP 的 SHA-256 均不变**
+（本轮连续 3 次打包 + 1 次 `touch src/main.rs` 重建实测：exe 恒为
+`5d0be6d1…`，ZIP 恒为 `8729a072…`）。
 
 ## 4. 可执行文件校验
 
@@ -88,9 +93,9 @@ CHANGELOG.md  51373 bytes
 LICENSE  35149 bytes
 README.md  28503 bytes
 THIRD_PARTY_NOTICES.md  46636 bytes
-SMOKE RUNNING pid=8744
+SMOKE RUNNING pid=22416
 window  : smoke.md — ChainNote
-WM_GETICON(ICON_SMALL) = 13829633  (non-zero means the icon is set on the window)
+WM_GETICON(ICON_SMALL) = 5441103  (non-zero means the icon is set on the window)
 ```
 
 日志：[`logs/smoke-extracted.txt`](logs/smoke-extracted.txt)。进程保持运行并加载了传入的

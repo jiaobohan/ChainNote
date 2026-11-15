@@ -15,7 +15,7 @@ cargo test --all-targets
 echo "==> cargo build --release"
 cargo build --release
 
-echo "==> cargo test --release large_file"
-cargo test --release large_file
+echo "==> cargo test --release --test large_file"
+cargo test --release --test large_file
 
 echo "All quality gates passed."

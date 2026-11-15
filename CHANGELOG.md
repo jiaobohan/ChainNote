@@ -30,6 +30,15 @@ packages and three-platform release acceptance are still deferred
 
 ### Changed
 
+- Local quality gates (`scripts/check.ps1`, `scripts/check.sh`) no longer dump
+  every test binary: each command is logged to a temporary file and only a
+  compact summary is printed (suites/passed/failed/ignored). On Windows this
+  also removes the misleading red `NativeCommandError` blocks that PowerShell
+  5.1 produced for cargo's progress lines. The last gate runs only
+  `tests/large_file.rs`, so no suite reports "0 passed ... filtered out".
+- The Windows portable build is now reproducible: the link uses `/Brepro` and
+  staged file timestamps are normalised, so rebuilding and packaging the same
+  commit yields the same executable and archive SHA-256.
 - The application now uses `ui/icon.svg` everywhere: the executable, shell and
   window/taskbar icon (through Slint `Window.icon`), and the Linux package icon.
 - The icon artwork is now an ink-and-crimson illustration (rolled bamboo scroll,

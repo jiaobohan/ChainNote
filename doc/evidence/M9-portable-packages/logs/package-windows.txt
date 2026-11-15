@@ -1,10 +1,23 @@
+==> cargo fmt --all -- --check
+    ok (0s)
+==> cargo clippy --all-targets --all-features -- -D warnings
+    ok (8s)
+==> cargo test --all-targets
+    36 suites, 591 passed, 0 failed, 19 ignored
+    ok (11s)
+==> cargo build --release
+    ok (56s)
+==> cargo test --release --test large_file
+    1 suite, 1 passed, 0 failed, 0 ignored
+    ok (55s)
+All quality gates passed.
 ==> Building ChainNote-0.1.0-win-x64 (static CRT, x86_64-pc-windows-msvc)
-    Finished `release` profile [optimized] target(s) in 0.31s
+    Finished `release` profile [optimized] target(s) in 0.32s
 ==> Staging D:\Code\语链\ChainNote\dist\ChainNote-0.1.0-win-x64
 ==> Compressing D:\Code\语链\ChainNote\dist\ChainNote-0.1.0-win-x64.zip
 
 Portable package ready:
   folder : D:\Code\语链\ChainNote\dist\ChainNote-0.1.0-win-x64
   archive: D:\Code\语链\ChainNote\dist\ChainNote-0.1.0-win-x64.zip (9.3 MB)
-  sha256 : 744c4496948b59219a54a1ddf4260c9f4320be5ed12600bf202d088ae723cea5
+  sha256 : 8729a07246e5654ad1d3999c9978d6ad87079c32a4cdde0d540c52a33a53998b
   sums   : D:\Code\语链\ChainNote\dist\SHA256SUMS.txt

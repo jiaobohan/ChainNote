@@ -19,6 +19,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# Report non-ASCII paths (and captured logs) as UTF-8 instead of the OEM code page.
+try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $repoRoot
 
@@ -40,7 +42,10 @@ if (-not $SkipChecks) {
 
 Write-Host "==> Building $packageName (static CRT, $target)"
 $previousRustFlags = $env:RUSTFLAGS
-$env:RUSTFLAGS = "-C target-feature=+crt-static"
+# Static CRT for portability, `/Brepro` for a reproducible PE (link.exe
+# otherwise stamps the file with build time and host details, so rebuilding the
+# same source produced a different executable and archive hash).
+$env:RUSTFLAGS = "-C target-feature=+crt-static -C link-arg=/Brepro"
 try {
     cargo build --release --target $target --bin chainnote
     if ($LASTEXITCODE -ne 0) {
@@ -88,6 +93,13 @@ foreach ($document in @("README.md", "LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOT
         throw "missing release document: $document"
     }
     Copy-Item $source (Join-Path $stageDir $document)
+}
+
+# Normalise the staged timestamps so repeated runs of the same commit produce
+# the same archive (and therefore the same SHA-256).
+$archiveTime = [datetime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+Get-ChildItem -LiteralPath $stageDir -Recurse -File | ForEach-Object {
+    $_.LastWriteTimeUtc = $archiveTime
 }
 
 Write-Host "==> Compressing $zipPath"
