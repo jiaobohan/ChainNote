@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::app::file_service::{self, FileError, SaveError};
+use crate::app::folder_tree::folder_node_for_document;
 use crate::core::analysis::{self as doc_analysis, DocumentAnalysis};
 use crate::core::document::{Document, LineCol};
 use crate::core::editor_window::EditorWindow;
@@ -1264,6 +1265,19 @@ impl EditorController {
         }
     }
 
+    /// Open a clean empty document bound to a path that does not exist yet.
+    ///
+    /// The first save creates the file through the normal atomic save path;
+    /// closing the clean document without editing leaves the filesystem
+    /// untouched. Callers must only use this for a confirmed `NotFound` (for
+    /// example a folder's same-name note), never for invalid UTF-8 or a
+    /// permission failure.
+    pub fn open_empty_at(&mut self, path: PathBuf) {
+        self.document = Document::empty_at(path);
+        self.document_serial = self.document_serial.saturating_add(1);
+        self.reset_view();
+    }
+
     /// Update only the document path after an on-disk rename. Dirty state,
     /// history and view state are intentionally preserved.
     pub fn rename_path(&mut self, path: PathBuf) {
@@ -1401,6 +1415,15 @@ impl EditorController {
     // -- helpers --------------------------------------------------------
 
     fn display_name(&self) -> String {
+        if let Some(path) = self.document.path()
+            && let Some(folder) = folder_node_for_document(path)
+            && let Some(name) = folder.file_name()
+        {
+            let name = name.to_string_lossy().into_owned();
+            if !name.is_empty() {
+                return name;
+            }
+        }
         self.document
             .path()
             .and_then(|path| path.file_name())

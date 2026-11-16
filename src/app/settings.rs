@@ -82,6 +82,50 @@ impl ThemeChoice {
     }
 }
 
+/// How folder nodes are presented in the workspace tree.
+///
+/// `Tree` preserves the M10 file/folder browser. `Document` treats a folder as
+/// a document whose content is `<folder>/<folder>.md`; the tree keeps its
+/// hierarchy/disclosure controls, but a main-row click opens that note. The
+/// folder note itself is hidden from its own children in this mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FolderDisplayMode {
+    #[default]
+    Tree,
+    Document,
+}
+
+impl FolderDisplayMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Tree => "tree",
+            Self::Document => "document",
+        }
+    }
+
+    /// Numeric value consumed by the Slint settings dialog.
+    pub const fn as_slint_mode(self) -> i32 {
+        match self {
+            Self::Tree => 0,
+            Self::Document => 1,
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "tree" => Some(Self::Tree),
+            "document" | "documents" | "notes" => Some(Self::Document),
+            _ => None,
+        }
+    }
+}
+
+/// Workspace navigation settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WorkspaceSettings {
+    pub folder_display: FolderDisplayMode,
+}
+
 /// Editor typography and wrapping.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditorSettings {
@@ -159,6 +203,7 @@ impl Default for RecentSettings {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
     pub theme: ThemeChoice,
+    pub workspace: WorkspaceSettings,
     pub editor: EditorSettings,
     pub session: SessionSettings,
     pub recovery: RecoverySettings,
@@ -220,6 +265,7 @@ impl Settings {
         (
             Self {
                 theme: self.theme,
+                workspace: self.workspace,
                 editor: EditorSettings {
                     font_family,
                     font_size,
@@ -314,6 +360,7 @@ pub fn save_to(path: &Path, settings: &Settings) -> Result<(), SettingsError> {
 struct SettingsDto {
     version: u32,
     theme: String,
+    workspace: WorkspaceDto,
     editor: EditorDto,
     session: SessionDto,
     recovery: RecoveryDto,
@@ -332,6 +379,9 @@ impl From<&Settings> for SettingsDto {
         Self {
             version: SETTINGS_VERSION,
             theme: settings.theme.as_str().to_owned(),
+            workspace: WorkspaceDto {
+                folder_display: settings.workspace.folder_display.as_str().to_owned(),
+            },
             editor: EditorDto {
                 font_family: settings.editor.font_family.clone(),
                 font_size: settings.editor.font_size,
@@ -363,8 +413,17 @@ impl SettingsDto {
             ));
             defaults.theme
         });
+        let folder_display = FolderDisplayMode::parse(&self.workspace.folder_display)
+            .unwrap_or_else(|| {
+                warnings.push(format!(
+                    "设置项 workspace.folder_display 无法识别（{}），已恢复默认值 tree",
+                    printable(&self.workspace.folder_display)
+                ));
+                defaults.workspace.folder_display
+            });
         let settings = Settings {
             theme,
+            workspace: WorkspaceSettings { folder_display },
             editor: EditorSettings {
                 font_family: self.editor.font_family,
                 font_size: self.editor.font_size,
@@ -385,6 +444,23 @@ impl SettingsDto {
         let (settings, mut field_warnings) = settings.sanitized();
         warnings.append(&mut field_warnings);
         LoadedSettings { settings, warnings }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct WorkspaceDto {
+    folder_display: String,
+}
+
+impl Default for WorkspaceDto {
+    fn default() -> Self {
+        Self {
+            folder_display: WorkspaceSettings::default()
+                .folder_display
+                .as_str()
+                .to_owned(),
+        }
     }
 }
 
@@ -498,6 +574,7 @@ mod tests {
     fn defaults_are_sane() {
         let settings = Settings::default();
         assert_eq!(settings.theme, ThemeChoice::System);
+        assert_eq!(settings.workspace.folder_display, FolderDisplayMode::Tree);
         assert_eq!(settings.editor.font_family, DEFAULT_FONT_FAMILY);
         assert_eq!(settings.editor.font_size, DEFAULT_FONT_SIZE);
         assert!(settings.editor.word_wrap);
@@ -512,6 +589,9 @@ mod tests {
     fn invalid_values_fall_back_with_warnings() {
         let settings = Settings {
             theme: ThemeChoice::Dark,
+            workspace: WorkspaceSettings {
+                folder_display: FolderDisplayMode::Document,
+            },
             editor: EditorSettings {
                 font_family: "   ".to_owned(),
                 font_size: 200.0,
@@ -559,6 +639,9 @@ mod tests {
     fn dto_roundtrip_preserves_values() {
         let settings = Settings {
             theme: ThemeChoice::Dark,
+            workspace: WorkspaceSettings {
+                folder_display: FolderDisplayMode::Document,
+            },
             editor: EditorSettings {
                 font_family: "Consolas".to_owned(),
                 font_size: 18.0,
@@ -579,14 +662,27 @@ mod tests {
 
     #[test]
     fn unknown_theme_and_version_are_handled() {
-        let dto: SettingsDto = serde_json::from_str(r#"{"version":1,"theme":"neon"}"#).unwrap();
+        let dto: SettingsDto = serde_json::from_str(
+            r#"{"version":1,"theme":"neon","workspace":{"folder_display":"unknown"}}"#,
+        )
+        .unwrap();
         let loaded = dto.into_settings();
         assert_eq!(loaded.settings.theme, ThemeChoice::System);
+        assert_eq!(
+            loaded.settings.workspace.folder_display,
+            FolderDisplayMode::Tree
+        );
         assert!(
             loaded
                 .warnings
                 .iter()
                 .any(|warning| warning.contains("theme"))
+        );
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("folder_display"))
         );
 
         let dto: SettingsDto = serde_json::from_str(r#"{"version":99}"#).unwrap();

@@ -3,7 +3,7 @@
 All notable changes to ChainNote are recorded here. The project is pre-1.0; the
 version below describes the M9 code-hardening, W2 soft-wrap, W3 table-rendering,
 P7 local-image-display, M8.6 tab-close menu, M10 folder-sidebar, M10.5
-folder-context-menu and M10.6 folder drag-move scope. Packaging is limited to
+folder-context-menu, M10.6 folder drag-move and M10.7 folder-document scope. Packaging is limited to
 portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
@@ -23,6 +23,39 @@ packages and three-platform release acceptance are still deferred
   Save As, close protection, selection, copy and search still work.
 - The status bar shows “只读”。 Turning read-only off restores editing, caret-near
   marker reveal and the pre-existing undo history.
+
+## [Unreleased] — Folder documents (2026-11-16)
+
+### Added
+
+- Folder-document display mode (Settings → folder display: Tree / Document). The
+  tree keeps its hierarchy and chevrons; a main-row click opens the folder's
+  same-name note (`<folder>/<folder-name>.md`), while the chevron only expands or
+  collapses. Folder notes are hidden from their own child list, and the root
+  header opens the hidden root note (`.<root-name>.md`).
+- A bottom, resizable child panel for the active folder document. It lists direct
+  children only, is toggled from the folder-sidebar header, shows an empty state for ordinary
+  files and empty folders, and never becomes part of `Document.text`, the WYSIWYG/Source row model,
+  undo history, search or the outline. Each row keeps the child name on the left and the
+  first 50 visible characters of its content on the right (bounded 4 KiB read, whitespace
+  collapsed, failures shown as an empty preview). A vertical divider between the
+  columns starts centered, can be dragged, and double-clicks back to centered.
+- A missing folder note opens as a clean, path-bound empty document. The file is
+  created by the normal atomic save on the first `Ctrl+S`; invalid UTF-8,
+  permission errors and directory targets are still rejected, never silently
+  replaced. Virtual notes enter the recent-file list only after saving.
+- Folder rename in document mode also renames the same-name note, with rollback,
+  and updates open-tab/recent paths.
+
+### Changed
+
+- Folder-note tabs show the folder name as their display title while the status
+  bar keeps the real note path.
+
+### Compatibility
+
+- `config.json` gains `workspace.folder_display` with a serde default of `tree`;
+  old settings files keep the existing tree behaviour.
 
 ## [Unreleased] — Portable distribution (2026-11-15)
 

@@ -72,6 +72,15 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   展开状态，保留内容、历史与脏状态。证据见
   `doc/evidence/M10.6-folder-drag-move/`，手工脚本见
   `doc/milestones/M10.6-folder-drag-move.md`。
+- **M10.7 文件夹文档与底部子节点面板（实现完成，待 Windows GUI 验收）**：
+  设置可在“树形 / 文档节点”之间切换；文档节点模式保留树层级和 chevron，
+  主行打开 `<文件夹>/<文件夹名>.md`，同名笔记从自身子节点隐藏；根目录使用隐藏笔记 `.<根目录名>.md`；缺失笔记打开
+  路径绑定的 clean 空文档，首次保存才创建；页面底部提供当前文件夹文档的直接
+  子节点只读面板，由侧边栏头部按钮开关，普通文件/无子节点时显示空状态；面板每行显示
+  左侧子节点名称与右侧内容前 50 个可见字符；中间分割线默认居中、可拖动调整、
+  双击恢复；文件夹重命名同步笔记与标签路径。ADR 见 `doc/decisions/ADR-0010-folder-documents.md`，证据见
+  `doc/evidence/M10.7-folder-notes/`，手工脚本见
+  `doc/milestones/M10.7-folder-documents.md`。
 - **M6 源码语法高亮**：已取消，保留 G5 验证记录。
 - **W2 Wysiwyg 软换行（实现完成，待真实 IME 复核）**：按编辑区宽度软换行，
   光标/选区/IME/大纲仍按源字节定位；关闭自动换行恢复单行横向滚动；2026-11-13

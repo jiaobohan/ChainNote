@@ -7,6 +7,7 @@
 //! or show `.git` and similar metadata folders.
 
 use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -34,7 +35,12 @@ pub enum FolderError {
 /// One flattened row visible in the sidebar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderRow {
+    /// Filesystem identity of the node (a file or a directory).
     pub path: PathBuf,
+    /// The document opened by this node. Files use their own path; folders use
+    /// `<folder>/<folder-name>.md` and may point at a file that does not exist
+    /// yet (the bridge then opens a path-bound empty document).
+    pub content_path: Option<PathBuf>,
     pub name: String,
     pub is_dir: bool,
     pub depth: usize,
@@ -55,6 +61,9 @@ struct Node {
     path: PathBuf,
     name: String,
     is_dir: bool,
+    /// A regular file whose name matches its parent folder's note name.
+    /// Document mode hides it from the parent's children.
+    is_folder_note: bool,
     /// `None` means the directory has not been read yet. Files always use
     /// `None` and are never expanded.
     children: Option<Vec<usize>>,
@@ -65,6 +74,7 @@ struct ScannedEntry {
     path: PathBuf,
     name: String,
     is_dir: bool,
+    is_folder_note: bool,
 }
 
 /// Root folder plus every directory that has been scanned so far.
@@ -79,13 +89,19 @@ pub struct FolderTree {
     nodes: Vec<Node>,
     expanded: HashSet<PathBuf>,
     warnings: Vec<String>,
+    /// Document mode keeps the tree hierarchy but treats folders as documents.
+    document_mode: bool,
 }
 
 impl FolderTree {
     /// Open a folder, replacing the current tree only after it was read
     /// successfully. A failed open preserves the previous workspace.
     pub fn open(&mut self, path: &Path) -> Result<(), FolderError> {
-        let mut next = Self::default();
+        let document_mode = self.document_mode;
+        let mut next = Self {
+            document_mode,
+            ..Self::default()
+        };
         next.load(path)?;
         *self = next;
         Ok(())
@@ -112,6 +128,7 @@ impl FolderTree {
             path: root.clone(),
             name: String::new(),
             is_dir: true,
+            is_folder_note: false,
             children: None,
         });
         self.expanded.insert(root);
@@ -130,7 +147,10 @@ impl FolderTree {
         // found in the rebuilt node list.
         expanded.sort_by_key(|path| path.components().count());
 
-        let mut next = Self::default();
+        let mut next = Self {
+            document_mode: self.document_mode,
+            ..Self::default()
+        };
         next.load(&root)?;
         for path in expanded {
             if path == root {
@@ -153,8 +173,11 @@ impl FolderTree {
     }
 
     /// Close the workspace and release all cached directory entries.
+    /// The presentation mode is a user preference and survives closing.
     pub fn close(&mut self) {
+        let document_mode = self.document_mode;
         *self = Self::default();
+        self.document_mode = document_mode;
     }
 
     pub fn is_open(&self) -> bool {
@@ -169,17 +192,64 @@ impl FolderTree {
         &self.root_name
     }
 
-    /// Flatten currently visible rows (directories first, then files, both
-    /// case-insensitively sorted by name).
+    /// Whether folders are presented as document nodes.
+    pub fn is_document_mode(&self) -> bool {
+        self.document_mode
+    }
+
+    /// Change the presentation mode. The tree does not rescan here: hidden
+    /// folder-note rows and the document-mode sort are applied while flattening.
+    pub fn set_document_mode(&mut self, document_mode: bool) -> bool {
+        if self.document_mode == document_mode {
+            return false;
+        }
+        self.document_mode = document_mode;
+        true
+    }
+
+    /// Path of the same-name Markdown note that backs a folder node.
+    ///
+    /// Uses `OsString` so a non-UTF-8 folder name remains a valid path rather
+    /// than being replaced by its lossy display form.
+    pub fn root_note_path(&self) -> Option<PathBuf> {
+        self.root.as_deref().and_then(root_note_path)
+    }
+
+    /// Flatten currently visible rows. Tree mode keeps directories first; in
+    /// document mode all visible children are sorted by name and each folder's
+    /// note file is hidden.
     pub fn rows(&self) -> Vec<FolderRow> {
         let mut rows = Vec::new();
-        let Some(children) = self.nodes.first().and_then(|node| node.children.as_ref()) else {
-            return rows;
-        };
-        for &index in children {
+        for index in self.visible_children(0) {
             self.collect_rows(index, 0, &mut rows);
         }
         rows
+    }
+
+    /// Direct visible children of one folder, without recursing.
+    ///
+    /// This is the single query used by the bottom child panel. It lazily
+    /// scans the folder once, applies the same hidden/symlink/limit rules as
+    /// the tree, and never changes the folder's expanded state.
+    pub fn children_of(&mut self, folder: &Path) -> Result<Vec<FolderRow>, FolderError> {
+        let Some(index) = self.node_index_for_key(folder) else {
+            return Err(FolderError::NotDirectory(folder.to_path_buf()));
+        };
+        if !self.nodes[index].is_dir {
+            return Err(FolderError::NotDirectory(folder.to_path_buf()));
+        }
+        self.ensure_children(index)?;
+        Ok(self
+            .visible_children(index)
+            .into_iter()
+            .filter_map(|child| self.row_for_node(child, 0))
+            .collect())
+    }
+
+    /// Whether `path` is a directory node currently present in this tree.
+    pub fn is_directory_node(&self, path: &Path) -> bool {
+        self.node_index_for_key(path)
+            .is_some_and(|index| self.nodes[index].is_dir)
     }
 
     /// One currently visible row by flat index.
@@ -209,7 +279,26 @@ impl FolderTree {
             return false;
         };
         let absolute = paths::storage_path(&paths::absolute_path(path));
-        let Ok(relative) = absolute.strip_prefix(&root) else {
+        // In document mode the active document is a folder note; highlight its
+        // folder row (the note file itself is hidden from the tree).
+        let target = if self.document_mode {
+            folder_node_for_document(&absolute).unwrap_or(absolute)
+        } else {
+            absolute
+        };
+        let relative = target
+            .strip_prefix(&root)
+            .ok()
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                paths::is_within(&target, &root).then(|| {
+                    target
+                        .components()
+                        .skip(root.components().count())
+                        .collect::<PathBuf>()
+                })
+            });
+        let Some(relative) = relative else {
             return false;
         };
         if relative.as_os_str().is_empty() {
@@ -226,7 +315,7 @@ impl FolderTree {
                 break;
             }
             current.push(component);
-            let Some(index) = self.node_index_for_path(&current) else {
+            let Some(index) = self.node_index_for_key(&current) else {
                 return changed;
             };
             if !self.nodes[index].is_dir {
@@ -251,7 +340,18 @@ impl FolderTree {
         if !row.is_dir {
             return Ok(Some(FolderActivation::File(row.path)));
         }
-        let Some(index) = self.node_index_for_path(&row.path) else {
+        self.toggle(row_index)
+    }
+
+    /// Toggle a directory row without opening its document. Files are a no-op.
+    pub fn toggle(&mut self, row_index: usize) -> Result<Option<FolderActivation>, FolderError> {
+        let Some(row) = self.rows().get(row_index).cloned() else {
+            return Ok(None);
+        };
+        if !row.is_dir {
+            return Ok(None);
+        }
+        let Some(index) = self.node_index_for_key(&row.path) else {
             return Ok(None);
         };
         if self.expanded.remove(&row.path) {
@@ -268,25 +368,72 @@ impl FolderTree {
     }
 
     fn collect_rows(&self, index: usize, depth: usize, rows: &mut Vec<FolderRow>) {
-        let Some(node) = self.nodes.get(index) else {
+        let Some(row) = self.row_for_node(index, depth) else {
             return;
         };
+        let expanded = row.expanded;
+        rows.push(row);
+        if !expanded {
+            return;
+        }
+        for child in self.visible_children(index) {
+            self.collect_rows(child, depth + 1, rows);
+        }
+    }
+
+    fn row_for_node(&self, index: usize, depth: usize) -> Option<FolderRow> {
+        let node = self.nodes.get(index)?;
         let expanded = node.is_dir && self.expanded.contains(&node.path);
-        rows.push(FolderRow {
+        Some(FolderRow {
             path: node.path.clone(),
+            content_path: if node.is_dir {
+                folder_note_path(&node.path)
+            } else {
+                Some(node.path.clone())
+            },
             name: node.name.clone(),
             is_dir: node.is_dir,
             depth,
             expanded,
-        });
-        if !expanded {
-            return;
+        })
+    }
+
+    /// Child indices visible in the current mode.
+    ///
+    /// Tree mode keeps the scan order (directories first). Document mode hides
+    /// the parent's note file and presents every visible child as a document,
+    /// so it sorts by name without a directory-first group.
+    fn visible_children(&self, index: usize) -> Vec<usize> {
+        let Some(node) = self.nodes.get(index) else {
+            return Vec::new();
+        };
+        let Some(children) = &node.children else {
+            return Vec::new();
+        };
+        let mut visible = children
+            .iter()
+            .copied()
+            .filter(|&child| !self.hidden_folder_note(child))
+            .collect::<Vec<_>>();
+        if self.document_mode {
+            visible.sort_by(|&left, &right| {
+                let left = &self.nodes[left];
+                let right = &self.nodes[right];
+                left.name
+                    .to_lowercase()
+                    .cmp(&right.name.to_lowercase())
+                    .then_with(|| left.name.cmp(&right.name))
+            });
         }
-        if let Some(children) = &node.children {
-            for &child in children {
-                self.collect_rows(child, depth + 1, rows);
-            }
-        }
+        visible
+    }
+
+    fn hidden_folder_note(&self, index: usize) -> bool {
+        self.document_mode
+            && self
+                .nodes
+                .get(index)
+                .is_some_and(|node| !node.is_dir && node.is_folder_note)
     }
 
     fn ensure_children(&mut self, index: usize) -> Result<(), FolderError> {
@@ -306,6 +453,7 @@ impl FolderTree {
                 path: entry.path,
                 name: entry.name,
                 is_dir: entry.is_dir,
+                is_folder_note: entry.is_folder_note,
                 children: None,
             });
             children.push(child_index);
@@ -319,6 +467,8 @@ impl FolderTree {
             path: path.to_path_buf(),
             source,
         })?;
+        let note_name =
+            folder_note_path(path).and_then(|note| note.file_name().map(OsStr::to_os_string));
         let mut entries = Vec::new();
         let mut truncated = false;
         for entry in reader {
@@ -357,12 +507,17 @@ impl FolderTree {
                     path: file_path,
                     name,
                     is_dir: true,
+                    is_folder_note: false,
                 });
             } else if file_type.is_file() {
+                let is_folder_note = note_name.as_deref().is_some_and(|note_name| {
+                    same_file_name(entry.file_name().as_os_str(), note_name)
+                });
                 entries.push(ScannedEntry {
                     path: file_path,
                     name,
                     is_dir: false,
+                    is_folder_note,
                 });
             } else {
                 continue;
@@ -392,12 +547,90 @@ impl FolderTree {
         self.nodes.iter().position(|node| node.path == path)
     }
 
+    fn node_index_for_key(&self, path: &Path) -> Option<usize> {
+        if let Some(index) = self.node_index_for_path(path) {
+            return Some(index);
+        }
+        let key = paths::path_key(path);
+        self.nodes
+            .iter()
+            .position(|node| paths::path_key(&node.path) == key)
+    }
+
     fn warn(&mut self, message: String) {
         // A folder with many unreadable entries must not build an unbounded
         // warning list; the error strip only has room for a short summary.
         if self.warnings.len() < 5 {
             self.warnings.push(message);
         }
+    }
+}
+
+/// Same-name Markdown note that backs a folder document node.
+///
+/// The folder's own name is kept as an `OsString`; lossy display text must not
+/// be used to build a filesystem path. Drive roots have no file name, so they
+/// have no folder note.
+pub fn folder_note_path(folder: &Path) -> Option<PathBuf> {
+    let name = folder.file_name()?;
+    if name.is_empty() {
+        return None;
+    }
+    let mut note = name.to_os_string();
+    note.push(".md");
+    Some(folder.join(note))
+}
+
+/// Hidden same-name note used by the workspace root node.
+///
+/// The root is not a row in the tree, so its note uses a dot-prefixed name:
+/// `<root>/.<root-name>.md`. The normal scan already skips dot files, which
+/// keeps the root note out of the child list in both display modes.
+pub fn root_note_path(root: &Path) -> Option<PathBuf> {
+    let name = root.file_name()?;
+    if name.is_empty() {
+        return None;
+    }
+    let mut note = OsString::from(".");
+    note.push(name);
+    note.push(".md");
+    Some(root.join(note))
+}
+
+/// Folder node that owns a document path, if the path follows the
+/// `<folder>/<folder-name>.md` convention.
+///
+/// This is a path-only check; it does not stat the note. It therefore also
+/// recognises the virtual empty documents opened for folders whose note has
+/// not been created yet.
+pub fn folder_node_for_document(path: &Path) -> Option<PathBuf> {
+    let parent = path.parent()?;
+    let extension = path.extension()?;
+    if !same_file_name(extension, OsStr::new("md")) {
+        return None;
+    }
+    let stem = path.file_stem()?;
+    let parent_name = parent.file_name()?;
+    // Compare the direct child name only. This is a hot path for tab/window
+    // titles and must not canonicalize the filesystem on every keystroke.
+    if same_file_name(stem, parent_name) {
+        return Some(parent.to_path_buf());
+    }
+    // The workspace root uses the hidden `.<root-name>.md` convention.
+    let mut dotted = OsString::from(".");
+    dotted.push(parent_name);
+    same_file_name(stem, &dotted).then(|| parent.to_path_buf())
+}
+
+fn same_file_name(left: &OsStr, right: &OsStr) -> bool {
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        left.to_string_lossy()
+            .eq_ignore_ascii_case(&right.to_string_lossy())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        left == right
     }
 }
 
@@ -579,9 +812,157 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let mut tree = FolderTree::default();
         tree.open(directory.path()).unwrap();
+        tree.set_document_mode(true);
         assert!(tree.is_open());
         tree.close();
         assert!(!tree.is_open());
+        assert!(tree.is_document_mode(), "display mode survives close");
         assert!(tree.rows().is_empty());
+    }
+
+    #[test]
+    fn document_mode_hides_the_folder_note_and_sorts_by_name() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("notes");
+        write(&folder.join("notes.md"));
+        write(&folder.join("zeta.md"));
+        write(&folder.join("alpha.md"));
+        write(&folder.join("sub/deep.md"));
+
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        tree.set_document_mode(true);
+        assert_eq!(names(&tree), ["notes"]);
+
+        assert_eq!(tree.toggle(0).unwrap(), Some(FolderActivation::Expanded));
+        let rows = tree.rows();
+        assert_eq!(
+            rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
+            ["notes", "alpha.md", "sub", "zeta.md"]
+        );
+        assert!(
+            rows.iter().all(|row| row.name != "notes.md"),
+            "the folder's own note must not appear as a child"
+        );
+        assert_eq!(
+            rows[0].content_path.as_deref(),
+            Some(folder.join("notes.md").as_path())
+        );
+        assert_eq!(
+            rows[1].content_path.as_deref(),
+            Some(folder.join("alpha.md").as_path())
+        );
+        assert!(rows[2].is_dir);
+    }
+
+    #[test]
+    fn document_mode_children_of_is_direct_only_and_does_not_expand() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("notes");
+        write(&folder.join("notes.md"));
+        write(&folder.join("one.md"));
+        write(&folder.join("nested/deep.md"));
+
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        tree.set_document_mode(true);
+        let before = names(&tree);
+        let children = tree.children_of(&folder).unwrap();
+        assert_eq!(
+            children
+                .iter()
+                .map(|row| row.name.as_str())
+                .collect::<Vec<_>>(),
+            ["nested", "one.md"]
+        );
+        assert_eq!(names(&tree), before, "children_of must not expand the tree");
+        assert!(children.iter().all(|row| row.depth == 0));
+        assert!(children.iter().all(|row| row.name != "notes.md"));
+    }
+
+    #[test]
+    fn note_paths_recognise_existing_and_virtual_folder_documents() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("notes");
+        fs::create_dir_all(&folder).unwrap();
+        let note = folder_note_path(&folder).unwrap();
+        assert_eq!(note, folder.join("notes.md"));
+        assert_eq!(
+            folder_node_for_document(&note).as_deref(),
+            Some(folder.as_path())
+        );
+        // The note does not exist yet; the virtual document still maps back to
+        // its folder node.
+        assert!(!note.exists());
+        assert_eq!(
+            folder_node_for_document(&note).as_deref(),
+            Some(folder.as_path())
+        );
+        assert!(folder_node_for_document(&folder.join("other.md")).is_none());
+    }
+
+    #[test]
+    fn reveal_maps_a_folder_note_to_its_folder_row() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("a/b");
+        let note = folder.join("b.md");
+        write(&note);
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        tree.set_document_mode(true);
+        assert_eq!(names(&tree), ["a"]);
+
+        assert!(tree.reveal(&note));
+        assert_eq!(names(&tree), ["a", "b"]);
+        assert!(!tree.reveal(&note), "a second reveal is a no-op");
+    }
+
+    #[test]
+    fn document_mode_survives_refresh_and_open() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("notes");
+        write(&folder.join("notes.md"));
+        write(&folder.join("one.md"));
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        tree.set_document_mode(true);
+        tree.refresh().unwrap();
+        assert!(tree.is_document_mode());
+        tree.open(directory.path()).unwrap();
+        assert!(tree.is_document_mode());
+        assert_eq!(names(&tree), ["notes"]);
+    }
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn document_mode_hides_a_case_variant_folder_note_on_windows() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("notes");
+        write(&folder.join("NOTES.MD"));
+        write(&folder.join("child.md"));
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        tree.set_document_mode(true);
+        assert_eq!(tree.toggle(0).unwrap(), Some(FolderActivation::Expanded));
+        assert_eq!(names(&tree), ["notes", "child.md"]);
+        assert_eq!(
+            folder_node_for_document(&folder.join("notes.md")).as_deref(),
+            Some(folder.as_path())
+        );
+    }
+    #[test]
+    fn document_mode_hides_the_root_note_and_exposes_its_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let root_note = root_note_path(directory.path()).unwrap();
+        write(&root_note);
+        write(&directory.path().join("child.md"));
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        tree.set_document_mode(true);
+        assert_eq!(tree.root_note_path().as_deref(), Some(root_note.as_path()));
+        assert_eq!(
+            folder_node_for_document(&root_note).as_deref(),
+            Some(directory.path())
+        );
+        assert_eq!(names(&tree), ["child.md"]);
     }
 }

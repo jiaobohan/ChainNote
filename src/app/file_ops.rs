@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::app::folder_tree::folder_note_path;
 use crate::app::platform::{paths, trash};
 
 /// Longest accepted single path component (characters).
@@ -140,6 +141,66 @@ pub fn rename(path: &Path, input: &str) -> Result<PathBuf, FileOpError> {
             source,
         }),
     }
+}
+
+/// Rename a folder and keep its same-name folder note in sync.
+///
+/// The folder note path is derived from the folder name, so renaming
+/// `docs` to `notes` must also rename `docs/docs.md` to `notes/notes.md`.
+/// The folder move happens first; if the note rename fails, the folder rename
+/// is rolled back so the pair never silently diverges. A folder without a note
+/// is renamed exactly like [`rename`].
+pub fn rename_folder_with_note(path: &Path, input: &str) -> Result<PathBuf, FileOpError> {
+    let name = normalize_name(input)?;
+    let Some(parent) = path.parent() else {
+        return Err(FileOpError::NotDirectory(path.to_path_buf()));
+    };
+    ensure_directory(parent)?;
+    if path
+        .file_name()
+        .is_some_and(|current| current == std::ffi::OsStr::new(&name))
+    {
+        return Err(FileOpError::Unchanged);
+    }
+    let new_path = parent.join(&name);
+    ensure_available(parent, &new_path, Some(path))?;
+
+    let old_note = folder_note_path(path).filter(|note| note.is_file());
+    if let (Some(old_note), Some(new_note)) = (old_note.as_deref(), folder_note_path(&new_path))
+        && new_note.exists()
+        && paths::path_key(&new_note) != paths::path_key(old_note)
+    {
+        return Err(FileOpError::AlreadyExists(new_note));
+    }
+
+    fs::rename(path, &new_path).map_err(|source| FileOpError::Rename {
+        path: path.to_path_buf(),
+        source,
+    })?;
+
+    let Some(old_note) = old_note else {
+        return Ok(new_path);
+    };
+    let Some(new_note) = folder_note_path(&new_path) else {
+        return Ok(new_path);
+    };
+    let moved_note = old_note
+        .file_name()
+        .map(|name| new_path.join(name))
+        .unwrap_or_else(|| new_note.clone());
+    if moved_note != new_note
+        && let Err(source) = fs::rename(&moved_note, &new_note)
+    {
+        // Restore the folder (and the note inside it) on failure. If the
+        // rollback itself fails, the original note-rename error is still the
+        // most actionable failure to surface.
+        let _ = fs::rename(&new_path, path);
+        return Err(FileOpError::Rename {
+            path: moved_note,
+            source,
+        });
+    }
+    Ok(new_path)
 }
 
 /// Validate a move into `target_dir` and return the destination path.
@@ -525,5 +586,51 @@ mod tests {
             Err(FileOpError::AlreadyExists(_))
         ));
         assert!(file.is_file());
+    }
+
+    #[test]
+    fn renaming_a_folder_keeps_its_same_name_note_in_sync() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = create_folder(directory.path(), "docs").unwrap();
+        let note = folder.join("docs.md");
+        fs::write(&note, b"# Docs\n").unwrap();
+        fs::write(folder.join("other.md"), b"other").unwrap();
+
+        let renamed = rename_folder_with_note(&folder, "notes").unwrap();
+        assert_eq!(renamed, directory.path().join("notes"));
+        assert!(!folder.exists());
+        assert!(!renamed.join("docs.md").exists());
+        assert_eq!(
+            fs::read_to_string(renamed.join("notes.md")).unwrap(),
+            "# Docs\n"
+        );
+        assert!(renamed.join("other.md").is_file());
+    }
+
+    #[test]
+    fn renaming_a_folder_without_a_note_only_moves_the_folder() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = create_folder(directory.path(), "docs").unwrap();
+        fs::write(folder.join("other.md"), b"other").unwrap();
+
+        let renamed = rename_folder_with_note(&folder, "notes").unwrap();
+        assert!(renamed.is_dir());
+        assert!(!folder.exists());
+        assert!(renamed.join("other.md").is_file());
+        assert!(!renamed.join("notes.md").exists());
+    }
+
+    #[test]
+    fn renaming_a_folder_note_does_not_overwrite_an_existing_target() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = create_folder(directory.path(), "docs").unwrap();
+        fs::write(folder.join("docs.md"), b"# Docs\n").unwrap();
+        create_folder(directory.path(), "notes").unwrap();
+
+        assert!(matches!(
+            rename_folder_with_note(&folder, "notes"),
+            Err(FileOpError::AlreadyExists(_))
+        ));
+        assert!(folder.join("docs.md").is_file());
     }
 }

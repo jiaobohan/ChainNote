@@ -4,7 +4,8 @@ use std::fs;
 
 use chainnote::app::settings::{
     self, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, DEFAULT_RECENT_MAX, EditorSettings,
-    RecentSettings, RecoverySettings, SessionSettings, Settings, ThemeChoice,
+    FolderDisplayMode, RecentSettings, RecoverySettings, SessionSettings, Settings, ThemeChoice,
+    WorkspaceSettings,
 };
 
 #[test]
@@ -21,6 +22,9 @@ fn save_and_load_roundtrip() {
     let path = directory.path().join("ChainNote").join("config.json");
     let settings = Settings {
         theme: ThemeChoice::Dark,
+        workspace: WorkspaceSettings {
+            folder_display: FolderDisplayMode::Document,
+        },
         editor: EditorSettings {
             font_family: "Consolas".to_owned(),
             font_size: 18.0,
@@ -38,6 +42,7 @@ fn save_and_load_roundtrip() {
     let text = fs::read_to_string(&path).unwrap();
     assert!(text.contains("\"version\": 1"));
     assert!(text.contains("\"theme\": \"dark\""));
+    assert!(text.contains("\"folder_display\": \"document\""));
     assert!(text.contains("\"font_size\": 18.0"));
     assert!(text.contains("\"center_layout\": true"));
     assert!(!text.to_lowercase().contains("document text"));

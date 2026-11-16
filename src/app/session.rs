@@ -13,6 +13,7 @@ use thiserror::Error;
 
 use crate::app::editor_controller::{EditorController, ViewMode};
 use crate::app::file_service::{self, FileError};
+use crate::app::folder_tree::folder_node_for_document;
 use crate::app::platform::paths;
 use crate::app::recent_files::RecentFiles;
 use crate::app::tab_manager::{Tab, TabManager, TabViewState};
@@ -261,17 +262,31 @@ pub fn restore(dto: &SessionDto) -> RestoredSession {
             continue;
         }
         let mut controller = EditorController::new();
-        match controller.open_path(&path) {
-            Ok(()) => {
-                controller.set_view_mode(parse_view_mode(&tab_dto.view_mode));
-                controller.jump_to(tab_dto.cursor);
-                controller.update_cursor(tab_dto.cursor, tab_dto.anchor);
-                tabs.push(Tab::with_controller(controller, view_from_dto(tab_dto)));
+        let restored = match controller.open_path(&path) {
+            Ok(()) => true,
+            // A folder note may legitimately not exist yet. Restore it as the
+            // same clean, path-bound empty document the folder node opens;
+            // saving will create the file. Other missing files still warn.
+            Err(FileError::NotFound(_))
+                if path.symlink_metadata().is_err()
+                    && path.parent().is_some_and(Path::is_dir)
+                    && folder_node_for_document(&path).is_some() =>
+            {
+                controller.open_empty_at(path.clone());
+                true
             }
-            Err(_) => warnings.push(format!(
+            Err(_) => false,
+        };
+        if restored {
+            controller.set_view_mode(parse_view_mode(&tab_dto.view_mode));
+            controller.jump_to(tab_dto.cursor);
+            controller.update_cursor(tab_dto.cursor, tab_dto.anchor);
+            tabs.push(Tab::with_controller(controller, view_from_dto(tab_dto)));
+        } else {
+            warnings.push(format!(
                 "无法恢复会话标签（第 {} 个）：{path_text}",
                 index + 1
-            )),
+            ));
         }
     }
     if tabs.is_empty() && !dto.tabs.is_empty() {

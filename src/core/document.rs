@@ -263,6 +263,27 @@ impl Document {
         }
     }
 
+    /// Create a clean, empty document bound to `path` without touching disk.
+    ///
+    /// This is used for folder nodes whose same-name Markdown note does not
+    /// exist yet. Closing the document without editing does not create the
+    /// file; the first save writes it through the normal atomic save path.
+    pub fn empty_at(path: PathBuf) -> Self {
+        let text = String::new();
+        let line_index = LineIndex::new(&text);
+        Self {
+            text,
+            path: Some(path),
+            revision: 0,
+            saved_revision: 0,
+            line_ending: LineEnding::Lf,
+            has_bom: false,
+            mixed_line_endings: false,
+            line_index,
+            char_count: 0,
+        }
+    }
+
     /// Create a clean document from a successfully read file.
     pub fn from_file(path: PathBuf, content: FileContent) -> Self {
         let line_index = LineIndex::new(&content.text);
@@ -528,6 +549,22 @@ mod tests {
         assert!(document.has_bom());
         assert_eq!(document.text(), "draft\n");
         document.save_content();
+    }
+
+    #[test]
+    fn empty_at_is_clean_and_does_not_touch_disk() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("folder.md");
+        let document = Document::empty_at(path.clone());
+        assert_eq!(document.text(), "");
+        assert_eq!(document.path(), Some(path.as_path()));
+        assert!(!document.is_dirty());
+        assert_eq!(document.revision(), 0);
+        assert_eq!(document.saved_revision(), 0);
+        assert_eq!(document.line_ending(), LineEnding::Lf);
+        assert!(!document.has_bom());
+        assert_eq!(document.line_index().line_count(), 1);
+        assert!(!path.exists());
     }
 
     #[test]

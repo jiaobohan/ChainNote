@@ -20,18 +20,21 @@ use chainnote::app::editor_controller::{
     ActionDecision, EditorController, PendingAction, UnsavedChoice, UnsavedResolution, ViewMode,
 };
 use chainnote::app::file_ops;
-use chainnote::app::folder_tree::{FolderActivation, FolderRow, FolderTree};
+use chainnote::app::folder_tree::{
+    FolderActivation, FolderRow, FolderTree, folder_node_for_document, folder_note_path,
+};
 use chainnote::app::platform::{file_dialog, opener, paths, reveal, shortcut, window_icon};
+use chainnote::app::preview;
 use chainnote::app::recovery;
 use chainnote::app::session::{self, WindowBounds};
-use chainnote::app::settings::{self, Settings, ThemeChoice};
+use chainnote::app::settings::{self, FolderDisplayMode, Settings, ThemeChoice, WorkspaceSettings};
 use chainnote::app::tab_manager::{CloseScope, CloseStep, TabId, TabManager, TabViewState};
 use chainnote::core::analysis::{self, DocumentAnalysis, OutlineItem};
 use chainnote::core::wysiwyg::{BlockStyle, FontMetrics, InlineStyle};
 
 use crate::{
-    AppWindow, EditorFontMetrics, FolderEntry, MenuHost, OutlineEntry, RecoveryEntry, TabEntry,
-    Theme,
+    AppWindow, ChildEntry, EditorFontMetrics, FolderEntry, MenuHost, OutlineEntry, RecoveryEntry,
+    TabEntry, Theme,
 };
 
 mod wysiwyg;
@@ -182,6 +185,16 @@ pub(crate) struct Shared {
     /// Root of the last closed folder, used by the Reopen toolbar action.
     last_folder: Rc<RefCell<Option<PathBuf>>>,
     folder_model: Rc<VecModel<FolderEntry>>,
+    /// Direct child rows of the active folder document. `children_model` is
+    /// the Slint DTO; `children_rows` keeps the paths for click handling.
+    children_model: Rc<VecModel<ChildEntry>>,
+    children_rows: Rc<RefCell<Vec<FolderRow>>>,
+    /// Bounded child-file snippets keyed by content path. Cleared on folder
+    /// refresh/save so external edits and newly created notes are re-read.
+    preview_cache: Rc<RefCell<HashMap<PathBuf, Option<String>>>>,
+    /// User preference for the bottom child panel. The panel is only visible
+    /// while this is true and the active document is a folder node.
+    children_panel_enabled: Rc<Cell<bool>>,
     /// Last active file key used to avoid rebuilding the folder model on every
     /// cursor-only status refresh.
     folder_active_key: Rc<RefCell<Option<PathBuf>>>,
@@ -238,6 +251,10 @@ impl Shared {
             folder: Rc::new(RefCell::new(folder)),
             last_folder: Rc::new(RefCell::new(last_folder)),
             folder_model: Rc::new(VecModel::<FolderEntry>::default()),
+            children_model: Rc::new(VecModel::<ChildEntry>::default()),
+            children_rows: Rc::new(RefCell::new(Vec::new())),
+            preview_cache: Rc::new(RefCell::new(HashMap::new())),
+            children_panel_enabled: Rc::new(Cell::new(false)),
             folder_active_key: Rc::new(RefCell::new(None)),
             folder_context_key: Rc::new(RefCell::new(None)),
             folder_menu_target: Rc::new(RefCell::new(None)),
@@ -370,6 +387,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     warnings.extend(session_warnings);
 
     let mut folder = FolderTree::default();
+    folder.set_document_mode(profile.workspace.folder_display == FolderDisplayMode::Document);
     let mut folder_restore_warning = None;
     if let Some(path) = workspace_folder
         && let Err(error) = folder.open(&path)
@@ -407,6 +425,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     ui.set_wysiwyg_rows(ModelRc::new(shared.wysiwyg.borrow().rows_model.clone()));
     ui.set_outline_items(ModelRc::new(shared.outline_model.clone()));
     ui.set_folder_items(ModelRc::new(shared.folder_model.clone()));
+    ui.set_children_items(ModelRc::new(shared.children_model.clone()));
     ui.set_folder_sidebar_visible(folder_open && folder_sidebar_visible);
     ui.set_tab_items(ModelRc::new(shared.tab_model.clone()));
     ui.set_recent_files(ModelRc::new(shared.recent_model.clone()));
@@ -514,6 +533,71 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         move |index| {
             if let Some(ui) = weak.upgrade() {
                 activate_folder_row(&ui, &shared, index);
+            }
+        }
+    });
+
+    ui.on_folder_row_toggle_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |index| {
+            if let Some(ui) = weak.upgrade() {
+                toggle_folder_row(&ui, &shared, index);
+            }
+        }
+    });
+
+    ui.on_folder_root_open_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                open_root_folder_note(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_children_panel_toggle_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                let enabled = !shared.children_panel_enabled.get();
+                shared.children_panel_enabled.set(enabled);
+                refresh_children_panel(&ui, &shared);
+                ui.invoke_focus_editor();
+            }
+        }
+    });
+
+    ui.on_children_panel_close_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                shared.children_panel_enabled.set(false);
+                refresh_children_panel(&ui, &shared);
+                ui.invoke_focus_editor();
+            }
+        }
+    });
+
+    ui.on_children_panel_refresh_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                refresh_workspace_folder(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_children_panel_row_clicked({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |index| {
+            if let Some(ui) = weak.upgrade() {
+                open_children_panel_row(&ui, &shared, index);
             }
         }
     });
@@ -1950,6 +2034,7 @@ fn apply_settings_to_ui(ui: &AppWindow, settings: &Settings) {
     theme.set_configured_font_size(settings.editor.font_size);
     theme.set_word_wrap(settings.editor.word_wrap);
     theme.set_center_layout(settings.editor.center_layout);
+    ui.set_folder_document_mode(settings.workspace.folder_display == FolderDisplayMode::Document);
 }
 
 pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
@@ -1962,6 +2047,7 @@ pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
     ui.set_settings_editor_size(format_font_size(settings.editor.font_size).into());
     ui.set_settings_word_wrap(settings.editor.word_wrap);
     ui.set_settings_center_layout(settings.editor.center_layout);
+    ui.set_settings_folder_display_mode(settings.workspace.folder_display.as_slint_mode());
     ui.set_settings_session_restore(settings.session.restore);
     ui.set_settings_recovery_enabled(settings.recovery.enabled);
     ui.set_settings_error("".into());
@@ -1976,6 +2062,7 @@ fn reset_settings_dialog(ui: &AppWindow) {
     ui.set_settings_editor_size(format_font_size(defaults.editor.font_size).into());
     ui.set_settings_word_wrap(defaults.editor.word_wrap);
     ui.set_settings_center_layout(defaults.editor.center_layout);
+    ui.set_settings_folder_display_mode(defaults.workspace.folder_display.as_slint_mode());
     ui.set_settings_session_restore(defaults.session.restore);
     ui.set_settings_recovery_enabled(defaults.recovery.enabled);
     ui.set_settings_error("".into());
@@ -2015,6 +2102,12 @@ fn apply_settings_from_ui(ui: &AppWindow, shared: &Shared) {
             1 => ThemeChoice::Dark,
             _ => ThemeChoice::System,
         },
+        workspace: WorkspaceSettings {
+            folder_display: match ui.get_settings_folder_display_mode() {
+                1 => FolderDisplayMode::Document,
+                _ => FolderDisplayMode::Tree,
+            },
+        },
         editor: chainnote::app::settings::EditorSettings {
             font_family: ui.get_settings_editor_font().to_string(),
             font_size,
@@ -2048,11 +2141,19 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
         family_changed || (previous.editor.font_size - settings.editor.font_size).abs() > 0.001;
     let wrap_changed = previous.editor.word_wrap != settings.editor.word_wrap;
     let recent_changed = previous.recent.max != settings.recent.max;
+    let folder_display_changed =
+        previous.workspace.folder_display != settings.workspace.folder_display;
 
     let recovery_changed = previous.recovery != settings.recovery;
 
     apply_settings_to_ui(ui, &settings);
     *shared.settings.borrow_mut() = settings.clone();
+    if folder_display_changed {
+        shared
+            .folder
+            .borrow_mut()
+            .set_document_mode(settings.workspace.folder_display == FolderDisplayMode::Document);
+    }
     shared
         .tabs
         .borrow_mut()
@@ -2092,6 +2193,9 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
     }
     if recent_changed {
         refresh_recent(ui, shared);
+    }
+    if folder_display_changed {
+        refresh_folder(ui, shared);
     }
     if !errors.is_empty() {
         shared
@@ -2248,6 +2352,7 @@ fn load_active_tab(ui: &AppWindow, shared: &Shared) {
     ui.set_source_mode(mode == ViewMode::Source);
     ui.set_outline_visible(view.outline_visible);
     refresh_folder_active(shared);
+    refresh_children_panel(ui, shared);
     load_window(ui, shared, ScrollTarget::Top);
     let weak = ui.as_weak();
     let scroll = if view.wysiwyg_scroll.abs() > 0.5 {
@@ -2362,19 +2467,37 @@ fn open_path(ui: &AppWindow, shared: &Shared, path: &Path) {
 }
 
 pub(crate) fn save_current(ui: &AppWindow, shared: &Shared) {
-    let has_path = shared.tabs.borrow().path().is_some();
-    if !has_path {
+    let path = shared.tabs.borrow().path().map(Path::to_path_buf);
+    let Some(path) = path else {
         save_as_current(ui, shared);
         return;
-    }
+    };
+    let missing_folder_note = !path.is_file() && is_workspace_folder_note(shared, &path);
     let id = shared.tabs.borrow().active_id();
     let result = shared.tabs.borrow_mut().save_active();
     if result.is_ok() {
         delete_recovery_snapshot(id.value());
+        shared.preview_cache.borrow_mut().clear();
     }
     ui.invoke_focus_editor();
     refresh_ui_status(ui, shared);
     refresh_recent(ui, shared);
+    if result.is_ok() && missing_folder_note {
+        // The note was just created. Rescan expanded folders so a later
+        // Tree-mode switch sees it (and Document mode keeps it hidden).
+        refresh_workspace_folder(ui, shared);
+    }
+}
+
+fn is_workspace_folder_note(shared: &Shared, path: &Path) -> bool {
+    if folder_node_for_document(path).is_none() {
+        return false;
+    }
+    shared
+        .folder
+        .borrow()
+        .root()
+        .is_some_and(|root| paths::is_within(path, root))
 }
 
 pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
@@ -2386,16 +2509,22 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
         ui.invoke_focus_editor();
         return;
     };
+    let missing_folder_note = !path.is_file() && is_workspace_folder_note(shared, &path);
     let result = shared.tabs.borrow_mut().save_active_as(&path);
     if result.is_ok() {
         delete_recovery_snapshot(id.value());
+        shared.preview_cache.borrow_mut().clear();
     }
     ui.invoke_focus_editor();
     refresh_ui_status(ui, shared);
     refresh_folder_active(shared);
+    refresh_children_panel(ui, shared);
     refresh_recent(ui, shared);
     if result.is_err() {
         return;
+    }
+    if missing_folder_note {
+        refresh_workspace_folder(ui, shared);
     }
     // Save As changes the document path, so relative image destinations may
     // resolve against a new directory. Rebuild rows before any pending action
@@ -3376,6 +3505,10 @@ fn open_workspace_folder(ui: &AppWindow, shared: &Shared, path: &Path) {
     let result = shared.folder.borrow_mut().open(path);
     match result {
         Ok(()) => {
+            shared
+                .folder
+                .borrow_mut()
+                .set_document_mode(folder_document_mode(shared));
             // Opening an explicit folder always reveals the sidebar; a
             // restored workspace keeps the visibility saved in the session.
             *shared.last_folder.borrow_mut() = shared.folder.borrow().root().map(Path::to_path_buf);
@@ -3443,10 +3576,25 @@ fn toggle_folder_sidebar(ui: &AppWindow, shared: &Shared) {
     ui.invoke_focus_editor();
 }
 
+fn folder_document_mode(shared: &Shared) -> bool {
+    shared.settings.borrow().workspace.folder_display == FolderDisplayMode::Document
+}
+
 fn activate_folder_row(ui: &AppWindow, shared: &Shared, index: i32) {
     let Ok(index) = usize::try_from(index) else {
         return;
     };
+    if folder_document_mode(shared) {
+        let Some(row) = shared.folder.borrow().row(index) else {
+            return;
+        };
+        let (path, allow_missing) = match row.content_path {
+            Some(path) => (path, row.is_dir),
+            None => (row.path, false),
+        };
+        open_node_path(ui, shared, &path, allow_missing);
+        return;
+    }
     let result = shared.folder.borrow_mut().activate(index);
     match result {
         Ok(Some(FolderActivation::Expanded | FolderActivation::Collapsed)) => {
@@ -3468,7 +3616,47 @@ fn activate_folder_row(ui: &AppWindow, shared: &Shared, index: i32) {
     }
 }
 
+fn toggle_folder_row(ui: &AppWindow, shared: &Shared, index: i32) {
+    let Ok(index) = usize::try_from(index) else {
+        return;
+    };
+    let result = shared.folder.borrow_mut().toggle(index);
+    match result {
+        Ok(Some(FolderActivation::Expanded | FolderActivation::Collapsed)) => {
+            refresh_folder(ui, shared);
+            show_folder_warnings(ui, shared);
+            ui.invoke_focus_editor();
+        }
+        Ok(Some(FolderActivation::File(_)) | None) => {}
+        Err(error) => {
+            shared
+                .tabs
+                .borrow_mut()
+                .active_mut()
+                .set_error(format!("无法展开文件夹：{error}"));
+            refresh_ui_status(ui, shared);
+            ui.invoke_focus_editor();
+        }
+    }
+}
+
+fn open_root_folder_note(ui: &AppWindow, shared: &Shared) {
+    let Some(path) = shared.folder.borrow().root_note_path() else {
+        return;
+    };
+    open_node_path(ui, shared, &path, true);
+}
+
 fn open_folder_file(ui: &AppWindow, shared: &Shared, path: &Path) {
+    open_node_path(ui, shared, path, false);
+}
+
+/// Open a file, or a folder note that may not exist yet.
+///
+/// `allow_missing` must only be true when the caller resolved a folder node.
+/// A confirmed `NotFound` becomes a clean path-bound empty document; every
+/// other open error still leaves the current document untouched.
+fn open_node_path(ui: &AppWindow, shared: &Shared, path: &Path, allow_missing: bool) {
     if shared.tabs.borrow().is_closing() {
         return;
     }
@@ -3479,11 +3667,15 @@ fn open_folder_file(ui: &AppWindow, shared: &Shared, path: &Path) {
         .path()
         .is_some_and(|active| paths::path_key(active) == paths::path_key(path));
     if already_active {
+        refresh_children_panel(ui, shared);
         ui.invoke_focus_editor();
         return;
     }
     capture_view(ui, shared);
-    let result = shared.tabs.borrow_mut().open_in_new_tab(path);
+    let result = shared
+        .tabs
+        .borrow_mut()
+        .open_node_in_new_tab(path, allow_missing);
     match result {
         Ok(_) => {
             reset_search_ui(ui, shared);
@@ -3501,6 +3693,20 @@ fn open_folder_file(ui: &AppWindow, shared: &Shared, path: &Path) {
             ui.invoke_focus_editor();
         }
     }
+}
+
+fn open_children_panel_row(ui: &AppWindow, shared: &Shared, index: i32) {
+    let Ok(index) = usize::try_from(index) else {
+        return;
+    };
+    let Some(row) = shared.children_rows.borrow().get(index).cloned() else {
+        return;
+    };
+    let (path, allow_missing) = match row.content_path {
+        Some(path) => (path, row.is_dir),
+        None => (row.path, false),
+    };
+    open_node_path(ui, shared, &path, allow_missing);
 }
 
 fn show_folder_row_menu(ui: &AppWindow, shared: &Shared, index: i32, x: f32, y: f32) {
@@ -3601,7 +3807,13 @@ fn folder_context_open(ui: &AppWindow, shared: &Shared) {
         return;
     };
     if target.is_dir {
-        ui.invoke_focus_editor();
+        if folder_document_mode(shared)
+            && let Some(note) = folder_note_path(&target.path)
+        {
+            open_node_path(ui, shared, &note, true);
+        } else {
+            ui.invoke_focus_editor();
+        }
     } else {
         open_folder_file(ui, shared, &target.path);
     }
@@ -3790,7 +4002,13 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
             .old_path
             .as_deref()
             .ok_or_else(|| file_ops::FileOpError::NotDirectory(pending.parent.clone()))
-            .and_then(|path| file_ops::rename(path, &value)),
+            .and_then(|path| {
+                if pending.is_dir && folder_document_mode(shared) {
+                    file_ops::rename_folder_with_note(path, &value)
+                } else {
+                    file_ops::rename(path, &value)
+                }
+            }),
     };
     let new_path = match result {
         Ok(path) => path,
@@ -3819,6 +4037,23 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
                 return;
             };
             shared.tabs.borrow_mut().rename_paths(&old_path, &new_path);
+            // A folder note's filename also changes with the folder name.
+            // The first rebase moved `<old>/<old>.md` to `<new>/<old>.md`;
+            // move the tab/recent entry to the convention-correct note path.
+            if pending.is_dir
+                && folder_document_mode(shared)
+                && let (Some(old_note), Some(new_note)) =
+                    (folder_note_path(&old_path), folder_note_path(&new_path))
+            {
+                let rebased_note = old_note
+                    .file_name()
+                    .map(|name| new_path.join(name))
+                    .unwrap_or(old_note);
+                shared
+                    .tabs
+                    .borrow_mut()
+                    .rename_paths(&rebased_note, &new_note);
+            }
             let active_path = shared.tabs.borrow().path().map(Path::to_path_buf);
             let active_changed = active_path
                 .as_deref()
@@ -4141,7 +4376,12 @@ fn folder_context_close_tab(ui: &AppWindow, shared: &Shared) {
     let Some(target) = take_folder_target(ui, shared) else {
         return;
     };
-    let Some(id) = shared.tabs.borrow().find_tab_id_by_path(&target.path) else {
+    let path = if target.is_dir && folder_document_mode(shared) {
+        folder_note_path(&target.path).unwrap_or(target.path)
+    } else {
+        target.path
+    };
+    let Some(id) = shared.tabs.borrow().find_tab_id_by_path(&path) else {
         ui.invoke_focus_editor();
         return;
     };
@@ -4213,10 +4453,115 @@ fn show_folder_warnings(ui: &AppWindow, shared: &Shared) {
     refresh_ui_status(ui, shared);
 }
 
+/// Context for the bottom child panel.
+///
+/// Any active document with a path can display the panel. Folder nodes query
+/// direct children; normal files and empty folders show the empty state. The
+/// panel is disabled only when no document path exists, the workspace is
+/// closed, or the tree is in its original (non-document) mode.
+fn children_panel_context(shared: &Shared) -> Option<(Option<PathBuf>, String)> {
+    if !folder_document_mode(shared) {
+        return None;
+    }
+    let (path, document_title) = {
+        let tabs = shared.tabs.borrow();
+        (
+            tabs.active().path()?.to_path_buf(),
+            tabs.active().tab_title(),
+        )
+    };
+    let tree = shared.folder.borrow();
+    let root = tree.root()?;
+    let folder = folder_node_for_document(&path)
+        .filter(|folder| paths::is_within(folder, root) && tree.is_directory_node(folder));
+    let title = if let Some(folder) = folder.as_deref() {
+        if paths::path_key(root) == paths::path_key(folder) {
+            tree.root_name().to_owned()
+        } else {
+            folder
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| folder.display().to_string())
+        }
+    } else {
+        document_title
+    };
+    Some((folder, title))
+}
+
+/// Maximum cached child snippets; a large workspace still falls back to a
+/// bounded re-read instead of retaining every path ever shown.
+const PREVIEW_CACHE_ENTRIES: usize = 4_096;
+
+fn child_preview(shared: &Shared, path: &Path) -> Option<String> {
+    if let Some(cached) = shared.preview_cache.borrow().get(path) {
+        return cached.clone();
+    }
+    let preview = preview::load(path);
+    let mut cache = shared.preview_cache.borrow_mut();
+    if cache.len() >= PREVIEW_CACHE_ENTRIES {
+        cache.clear();
+    }
+    cache.insert(path.to_path_buf(), preview.clone());
+    preview
+}
+
+/// Rebuild the bottom child panel for the active document.
+///
+/// Folder documents list their direct children; normal files (which have no
+/// children) keep the panel available and show the empty state. The query
+/// never writes document text.
+fn refresh_children_panel(ui: &AppWindow, shared: &Shared) {
+    let context = children_panel_context(shared);
+    let enabled = shared.children_panel_enabled.get();
+    let available = context.is_some();
+    let visible = available && enabled;
+    let mut title = context
+        .as_ref()
+        .map(|(_, title)| format!("{title} · 子节点"))
+        .unwrap_or_default();
+    let mut rows = Vec::new();
+    if visible && let Some(folder) = context.as_ref().and_then(|(folder, _)| folder.as_deref()) {
+        match shared.folder.borrow_mut().children_of(folder) {
+            Ok(children) => rows = children,
+            Err(error) => {
+                title = format!("无法读取子节点：{error}");
+                shared
+                    .tabs
+                    .borrow_mut()
+                    .active_mut()
+                    .set_error(format!("无法读取子节点：{error}"));
+                refresh_ui_status(ui, shared);
+            }
+        }
+    }
+    let entries: Vec<ChildEntry> = rows
+        .iter()
+        .map(|row| ChildEntry {
+            name: row.name.as_str().into(),
+            preview: row
+                .content_path
+                .as_deref()
+                .and_then(|path| child_preview(shared, path))
+                .unwrap_or_default()
+                .into(),
+        })
+        .collect();
+    *shared.children_rows.borrow_mut() = rows;
+    shared.children_model.set_vec(entries);
+    ui.set_children_panel_title(title.into());
+    ui.set_children_panel_available(available);
+    ui.set_children_panel_visible(visible);
+}
+
 /// Rebuild the Slint folder rows from the app-level tree. The active file is
 /// compared by platform path identity so casing/separator differences do not
 /// hide the highlight.
 fn refresh_folder(ui: &AppWindow, shared: &Shared) {
+    // A full folder rebuild follows refresh/open/file operations. Drop the
+    // snippet cache so changed or newly created children are re-read.
+    shared.preview_cache.borrow_mut().clear();
     let active_path = shared.tabs.borrow().active().path().map(Path::to_path_buf);
     let active_key = active_path.as_deref().map(paths::path_key);
     let context_path = shared.folder_context_key.borrow().clone();
@@ -4228,6 +4573,7 @@ fn refresh_folder(ui: &AppWindow, shared: &Shared) {
                 active_path.as_deref(),
                 active_key.as_ref(),
                 context_path.as_deref(),
+                folder.is_document_mode(),
             ),
             folder.root_name().to_owned(),
             folder
@@ -4253,6 +4599,7 @@ fn refresh_folder(ui: &AppWindow, shared: &Shared) {
     if !open {
         ui.set_folder_sidebar_visible(false);
     }
+    refresh_children_panel(ui, shared);
 }
 
 /// Build the Slint DTO rows. The active file is compared by platform path
@@ -4262,11 +4609,12 @@ fn build_folder_entries(
     active_path: Option<&Path>,
     active_key: Option<&PathBuf>,
     context_path: Option<&Path>,
+    document_mode: bool,
 ) -> Vec<FolderEntry> {
     folder
         .rows()
         .into_iter()
-        .map(|row| folder_entry(row, active_path, active_key, context_path))
+        .map(|row| folder_entry(row, active_path, active_key, context_path, document_mode))
         .collect()
 }
 
@@ -4275,13 +4623,23 @@ fn folder_entry(
     active_path: Option<&Path>,
     active_key: Option<&PathBuf>,
     context_path: Option<&Path>,
+    document_mode: bool,
 ) -> FolderEntry {
-    let active = match (active_path, active_key) {
-        (Some(active_path), Some(active_key)) => {
-            !row.is_dir
-                && (row.path.as_path() == active_path
-                    || (row.path.file_name() == active_path.file_name()
-                        && paths::path_key(&row.path) == *active_key))
+    // A folder document highlights the folder row in document mode; in tree
+    // mode its note file remains a normal child row. Files always compare by
+    // their own path.
+    let active_target = if row.is_dir {
+        document_mode
+            .then_some(row.content_path.as_deref())
+            .flatten()
+    } else {
+        Some(row.path.as_path())
+    };
+    let active = match (active_target, active_path, active_key) {
+        (Some(target), Some(active_path), Some(active_key)) => {
+            target == active_path
+                || (target.file_name() == active_path.file_name()
+                    && paths::path_key(target) == *active_key)
         }
         _ => false,
     };
@@ -4323,6 +4681,7 @@ fn refresh_folder_active(shared: &Shared) {
             active_path.as_deref(),
             active_key.as_ref(),
             context_path.as_deref(),
+            folder.is_document_mode(),
         )
     };
     if shared.folder_model.row_count() == entries.len() {
@@ -4357,6 +4716,7 @@ fn refresh_folder_context(shared: &Shared) {
             active_path.as_deref(),
             active_key.as_ref(),
             context_path.as_deref(),
+            folder.is_document_mode(),
         )
     };
     if shared.folder_model.row_count() == entries.len() {
@@ -4929,5 +5289,85 @@ mod tab_strip_tests {
         );
         assert_eq!(tab_wheel_target(-60.0, -400.0, 600.0, 1000.0), None);
         assert_eq!(tab_wheel_target(100.0, -20.0, 600.0, 1000.0), Some(0.0));
+    }
+}
+
+#[cfg(test)]
+mod children_panel_tests {
+    use super::*;
+    use chainnote::app::folder_tree::root_note_path;
+    use chainnote::app::settings::{FolderDisplayMode, WorkspaceSettings};
+
+    fn shared(manager: TabManager, folder: FolderTree) -> Shared {
+        let settings = Settings {
+            workspace: WorkspaceSettings {
+                folder_display: FolderDisplayMode::Document,
+            },
+            ..Settings::default()
+        };
+        Shared::new(manager, settings, folder, None)
+    }
+
+    fn open_tree(root: &Path) -> FolderTree {
+        let mut tree = FolderTree::default();
+        tree.open(root).unwrap();
+        tree.set_document_mode(true);
+        tree
+    }
+
+    #[test]
+    fn normal_file_keeps_the_panel_available() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("ordinary.md");
+        std::fs::write(&file, "body").unwrap();
+        let mut manager = TabManager::new();
+        manager.open_in_new_tab(&file).unwrap();
+        let shared = shared(manager, open_tree(directory.path()));
+        let (folder, title) = children_panel_context(&shared).expect("panel context");
+        assert!(folder.is_none(), "ordinary files have no child folder");
+        assert_eq!(title, "ordinary.md");
+    }
+
+    #[test]
+    fn empty_folder_still_has_a_panel_context() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("notes");
+        std::fs::create_dir(&folder).unwrap();
+        let mut manager = TabManager::new();
+        manager
+            .open_node_in_new_tab(&folder_note_path(&folder).unwrap(), true)
+            .unwrap();
+        let shared = shared(manager, open_tree(directory.path()));
+        let (context_folder, title) = children_panel_context(&shared).expect("panel context");
+        assert_eq!(context_folder.as_deref(), Some(folder.as_path()));
+        assert_eq!(title, "notes");
+        assert!(
+            shared
+                .folder
+                .borrow_mut()
+                .children_of(&folder)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn root_node_uses_the_hidden_dot_note_and_has_a_panel_context() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut manager = TabManager::new();
+        let root_note = root_note_path(directory.path()).unwrap();
+        manager.open_node_in_new_tab(&root_note, true).unwrap();
+        let shared = shared(manager, open_tree(directory.path()));
+        let (folder, title) = children_panel_context(&shared).expect("panel context");
+        assert_eq!(folder.as_deref(), Some(directory.path()));
+        assert_eq!(title, shared.folder.borrow().root_name());
+        assert!(!root_note.exists());
+    }
+
+    #[test]
+    fn untitled_document_has_no_panel_context() {
+        let directory = tempfile::tempdir().unwrap();
+        let shared = shared(TabManager::new(), open_tree(directory.path()));
+        assert!(children_panel_context(&shared).is_none());
     }
 }

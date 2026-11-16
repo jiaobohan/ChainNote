@@ -362,18 +362,51 @@ impl TabManager {
 
     /// Open a path in a new tab, or activate the existing tab for that path.
     pub fn open_in_new_tab(&mut self, path: &Path) -> Result<TabId, FileError> {
+        self.open_node_in_new_tab(path, false)
+    }
+
+    /// Open a workspace node in a new tab.
+    ///
+    /// `allow_missing` is reserved for folder nodes whose same-name note does
+    /// not exist yet. Only a confirmed `NotFound` becomes a clean, path-bound
+    /// empty document; every other read error is returned unchanged so an
+    /// invalid-UTF-8 or permission failure can never be overwritten on save.
+    /// Virtual notes are not added to the recent-file list until they are
+    /// actually saved.
+    pub fn open_node_in_new_tab(
+        &mut self,
+        path: &Path,
+        allow_missing: bool,
+    ) -> Result<TabId, FileError> {
         if let Some(index) = self.find_tab_by_path(path) {
             self.active = index;
             return Ok(self.tabs[index].id);
         }
         let mut controller = EditorController::new();
-        controller.open_path(path)?;
+        let mut record_recent = true;
+        match controller.open_path(path) {
+            Ok(()) => {}
+            // A broken symlink is also `NotFound`, but creating a virtual note
+            // there could replace the link itself. Only a genuinely absent
+            // directory entry may become a virtual folder note.
+            Err(FileError::NotFound(_))
+                if allow_missing
+                    && path.symlink_metadata().is_err()
+                    && path.parent().is_some_and(Path::is_dir) =>
+            {
+                controller.open_empty_at(path.to_path_buf());
+                record_recent = false;
+            }
+            Err(error) => return Err(error),
+        }
         self.remove_initial_untitled();
         let tab = Tab::with_controller(controller, TabViewState::default());
         let id = tab.id;
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
-        self.recent_files.record(path);
+        if record_recent {
+            self.recent_files.record(path);
+        }
         Ok(id)
     }
 

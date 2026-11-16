@@ -13,7 +13,7 @@
 
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -210,6 +210,49 @@ pub fn write_text_atomic(path: &Path, text: &str) -> Result<(), FileError> {
             has_bom: false,
         },
     )
+}
+
+/// Read a bounded UTF-8 prefix without loading the rest of the file.
+///
+/// This is used for child-panel previews. The returned text may end mid-line
+/// and may be shorter than the file; an invalid UTF-8 sequence after a valid
+/// prefix is ignored, while invalid bytes at the very start are reported like
+/// [`read`]. The caller decides whether a missing or invalid file is worth
+/// showing in the UI.
+pub fn read_prefix(path: &Path, max_bytes: usize) -> Result<String, FileError> {
+    let metadata = fs::metadata(path).map_err(|error| FileError::from_io(path, error))?;
+    if metadata.is_dir() {
+        return Err(FileError::IsDirectory(path.to_path_buf()));
+    }
+
+    let file = File::open(path).map_err(|error| FileError::from_io(path, error))?;
+    let mut bytes = Vec::with_capacity(max_bytes.min(8 * 1024));
+    file.take(max_bytes as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|error| FileError::from_io(path, error))?;
+
+    let (has_bom, body) = if bytes.starts_with(UTF8_BOM) {
+        (true, &bytes[UTF8_BOM.len()..])
+    } else {
+        (false, &bytes[..])
+    };
+    let text = match std::str::from_utf8(body) {
+        Ok(text) => text,
+        Err(error) => {
+            // A prefix read commonly ends in the middle of a multi-byte
+            // character. Keep the valid prefix instead of rejecting the whole
+            // preview. Binary files whose first byte is invalid still fail.
+            if error.valid_up_to() == 0 {
+                return Err(FileError::InvalidUtf8 {
+                    path: path.to_path_buf(),
+                    offset: if has_bom { UTF8_BOM.len() } else { 0 },
+                    error_len: error.error_len(),
+                });
+            }
+            std::str::from_utf8(&body[..error.valid_up_to()]).unwrap_or_default()
+        }
+    };
+    Ok(text.to_owned())
 }
 
 /// Read an auxiliary UTF-8 file, returning `None` when it does not exist.

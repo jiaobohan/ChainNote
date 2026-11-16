@@ -16,6 +16,53 @@ fn type_text(manager: &mut TabManager, text: &str) {
 }
 
 #[test]
+fn missing_folder_note_opens_a_clean_virtual_document_and_saves_on_demand() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("notes");
+    fs::create_dir_all(&folder).unwrap();
+    let note = folder.join("notes.md");
+    let mut manager = TabManager::new();
+    let id = manager
+        .open_node_in_new_tab(&note, true)
+        .expect("virtual folder note");
+    assert_eq!(manager.active_id(), id);
+    assert_eq!(manager.path(), Some(note.as_path()));
+    assert_eq!(manager.document().text(), "");
+    assert!(!manager.is_dirty());
+    assert!(!note.exists(), "opening must not create the note");
+    assert!(manager.recent_files().is_empty());
+
+    manager.save_active().unwrap();
+    assert!(note.is_file());
+    assert_eq!(fs::read(&note).unwrap(), b"");
+    assert_eq!(manager.recent_files(), std::slice::from_ref(&note));
+}
+
+#[test]
+fn missing_regular_files_are_not_opened_as_virtual_documents() {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("missing.md");
+    let mut manager = TabManager::new();
+    assert!(manager.open_node_in_new_tab(&missing, false).is_err());
+    assert_eq!(manager.tab_count(), 1);
+    assert!(manager.path().is_none());
+    assert!(!missing.exists());
+}
+
+#[test]
+fn invalid_utf8_is_never_treated_as_a_missing_folder_note() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("notes");
+    fs::create_dir_all(&folder).unwrap();
+    let note = folder.join("notes.md");
+    fs::write(&note, [0xFF, 0xFE, 0xFD]).unwrap();
+    let mut manager = TabManager::new();
+    assert!(manager.open_node_in_new_tab(&note, true).is_err());
+    assert_eq!(manager.tab_count(), 1);
+    assert_eq!(fs::read(&note).unwrap(), [0xFF, 0xFE, 0xFD]);
+}
+
+#[test]
 fn tabs_keep_independent_documents_history_and_mode() {
     let directory = tempfile::tempdir().unwrap();
     let a = temp_file(&directory, "a.md", "alpha\n");
