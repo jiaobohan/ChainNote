@@ -43,8 +43,10 @@
 - 表格新增行/列条带的 tooltip 与活动栏/工具栏共用 `HoverAction` +
   `TooltipSource` 路径；条带 hover 交互已有 W3 证据，本次截图未单独捕获
   条带 tooltip，位置参数为 `left`/`above` + pointer 锚点。
-- 标签不再显示 tooltip；状态栏路径、文件夹路径等非按钮文本仍使用 Slint
-  内置 `Tooltip`，本次改动聚焦按钮与表格边缘操作条带。
+- 标签不再显示 tooltip；状态栏路径等非按钮文本仍使用 Slint 内置 `Tooltip`。
+  文件夹侧边栏根标题与行不再显示绝对路径 tooltip（2026-11-16：长路径浮层会
+  遮挡相邻按钮的 tooltip；名称已在树中可见，复制路径保留在右键菜单），本次
+  改动聚焦按钮与表格边缘操作条带。
 
 ## 5. 自动化门禁
 

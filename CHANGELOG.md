@@ -8,6 +8,25 @@ portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
 
+## [Unreleased] — Activity rail child-panel control (2026-11-16)
+
+### Changed
+
+- The child-panel toggle moved out of the file-structure sidebar into the left
+  activity rail, next to the outline toggle. It uses a dedicated hierarchy icon
+  (`Icons.child-nodes`) so it is no longer confused with the outline icon; the
+  child-panel header reuses the same icon. The toggle stays available when the
+  file-structure sidebar is hidden.
+
+## [Unreleased] — Folder sidebar tooltips (2026-11-16)
+
+### Fixed
+
+- Hovering the folder-sidebar header or a tree row no longer shows the absolute
+  directory path in a tooltip. The long overlay could cover the tooltip of an
+  adjacent header/toolbar button; names are already visible in the tree and the
+  context menus still copy paths.
+
 ## [Unreleased] — Read-only preview (2026-11-16)
 
 ### Added

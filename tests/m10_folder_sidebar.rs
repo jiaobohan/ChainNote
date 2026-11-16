@@ -111,6 +111,19 @@ fn a_closed_workspace_keeps_the_last_folder_for_reopen() {
 }
 
 #[test]
+fn folder_sidebar_hides_absolute_path_tooltips() {
+    // Hovering the tree header or a row must not cover neighbouring toolbar
+    // tooltips with a long absolute-path overlay. Names stay visible in the
+    // tree and the context menu still copies paths.
+    for needle in ["folder-root-path", "entry.path"] {
+        assert!(
+            !WINDOW.contains(needle),
+            "app-window.slint should not reference {needle}"
+        );
+    }
+}
+
+#[test]
 fn folder_sidebar_ui_hooks_stay_wired() {
     for needle in [
         "export struct FolderEntry",

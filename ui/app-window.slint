@@ -157,7 +157,6 @@ export struct OutlineEntry {
 // bridge owns sorting, filtering and the active-file comparison.
 export struct FolderEntry {
     name: string,
-    path: string,
     depth: int,
     is-dir: bool,
     expanded: bool,
@@ -347,7 +346,6 @@ export component AppWindow inherits Window {
     in-out property <bool> folder-can-reopen: false;
     in-out property <length> folder-width: 240px;
     in-out property <string> folder-root-name: "";
-    in-out property <string> folder-root-path: "";
     in-out property <string> folder-last-path: "";
     // Document-node mode: folders open their same-name Markdown note.
     in-out property <bool> folder-document-mode: false;
@@ -1603,6 +1601,20 @@ export component AppWindow inherits Window {
                     tooltip-placement: TooltipPlacement.right;
                     clicked => { root.outline-visible = !root.outline-visible; }
                 }
+                IconButton {
+                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
+                    y: 225px;
+                    icon: Icons.child-nodes;
+                    enabled: root.folder-document-mode && root.children-panel-available;
+                    checked: root.children-panel-visible;
+                    tooltip: !root.folder-document-mode
+                        ? "切换到文档节点后可在页面底部查看子节点"
+                        : (!root.children-panel-available
+                            ? "打开文件后可查看子节点"
+                            : (root.children-panel-visible ? "隐藏子节点面板" : "显示子节点面板"));
+                    tooltip-placement: TooltipPlacement.right;
+                    clicked => { root.children-panel-toggle-requested(); }
+                }
 
                 if root.folder-can-reopen && !root.folder-visible : IconButton {
                     x: (parent.width - Theme.metrics.icon-button-size) / 2;
@@ -1686,19 +1698,6 @@ export component AppWindow inherits Window {
                             IconButton {
                                 button-size: 24px;
                                 icon-size: 14px;
-                                icon: Icons.list;
-                                enabled: root.folder-document-mode && root.children-panel-available;
-                                checked: root.children-panel-visible;
-                                tooltip: !root.folder-document-mode
-                                    ? "切换到文档节点后可在页面底部查看子节点"
-                                    : (!root.children-panel-available
-                                        ? "打开文件后可查看子节点"
-                                        : (root.children-panel-visible ? "隐藏子节点面板" : "在页面底部显示子节点"));
-                                clicked => { root.children-panel-toggle-requested(); }
-                            }
-                            IconButton {
-                                button-size: 24px;
-                                icon-size: 14px;
                                 icon: Icons.refresh;
                                 tooltip: "刷新文件夹";
                                 clicked => { root.folder-refresh-requested(); }
@@ -1732,10 +1731,6 @@ export component AppWindow inherits Window {
                                     );
                                 }
                             }
-                        }
-
-                        Tooltip {
-                            text: root.folder-drag-active ? @markdown("") : @markdown("\{root.folder-root-path}");
                         }
                     }
 
@@ -1921,10 +1916,6 @@ export component AppWindow inherits Window {
                                             }
                                         }
                                     }
-                                }
-
-                                Tooltip {
-                                    text: root.folder-drag-active ? @markdown("") : @markdown("\{entry.path}");
                                 }
                             }
                         }
@@ -2969,7 +2960,7 @@ export component AppWindow inherits Window {
 
                             AppIcon {
                                 icon-size: 14px;
-                                commands: Icons.list;
+                                commands: Icons.child-nodes;
                                 color: Theme.color.text-muted;
                             }
 

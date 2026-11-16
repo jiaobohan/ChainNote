@@ -4565,7 +4565,7 @@ fn refresh_folder(ui: &AppWindow, shared: &Shared) {
     let active_path = shared.tabs.borrow().active().path().map(Path::to_path_buf);
     let active_key = active_path.as_deref().map(paths::path_key);
     let context_path = shared.folder_context_key.borrow().clone();
-    let (entries, root_name, root_path, open) = {
+    let (entries, root_name, open) = {
         let folder = shared.folder.borrow();
         (
             build_folder_entries(
@@ -4576,10 +4576,6 @@ fn refresh_folder(ui: &AppWindow, shared: &Shared) {
                 folder.is_document_mode(),
             ),
             folder.root_name().to_owned(),
-            folder
-                .root()
-                .map(|path| path.display().to_string())
-                .unwrap_or_default(),
             folder.is_open(),
         )
     };
@@ -4588,7 +4584,6 @@ fn refresh_folder(ui: &AppWindow, shared: &Shared) {
     let last_folder = shared.last_folder.borrow().clone();
     ui.set_folder_visible(open);
     ui.set_folder_root_name(root_name.into());
-    ui.set_folder_root_path(root_path.into());
     ui.set_folder_can_reopen(!open && last_folder.is_some());
     ui.set_folder_last_path(
         last_folder
@@ -4646,7 +4641,6 @@ fn folder_entry(
     let context = context_path.is_some_and(|context| row.path == context);
     FolderEntry {
         name: row.name.into(),
-        path: row.path.to_string_lossy().into_owned().into(),
         depth: i32::try_from(row.depth).unwrap_or(i32::MAX),
         is_dir: row.is_dir,
         expanded: row.expanded,

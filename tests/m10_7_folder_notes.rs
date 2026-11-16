@@ -14,6 +14,17 @@ use chainnote::app::settings::{self, FolderDisplayMode, Settings, WorkspaceSetti
 use chainnote::app::tab_manager::TabManager;
 
 const WINDOW: &str = include_str!("../ui/app-window.slint");
+const CONTROLS: &str = include_str!("../ui/controls.slint");
+
+fn icon_path(name: &str) -> String {
+    let prefix = format!("out property <string> {name}: \"");
+    CONTROLS
+        .lines()
+        .find_map(|line| line.trim().strip_prefix(&prefix))
+        .and_then(|value| value.strip_suffix("\";"))
+        .unwrap_or_else(|| panic!("controls.slint is missing icon {name}"))
+        .to_owned()
+}
 
 fn write(path: &Path, text: &str) {
     if let Some(parent) = path.parent() {
@@ -146,10 +157,42 @@ fn folder_note_ui_hooks_are_wired() {
         "settings-folder-display-mode",
         "text: \"文档节点\";",
         "text: \"当前文件没有子节点\";",
+        "icon: Icons.child-nodes;",
     ] {
         assert!(
             WINDOW.contains(needle),
             "app-window.slint is missing {needle}"
         );
     }
+}
+
+#[test]
+fn child_nodes_toggle_lives_in_the_activity_rail_with_a_distinct_icon() {
+    let rail = WINDOW
+        .find("activity-rail := Rectangle")
+        .expect("activity rail");
+    let rail_end = rail
+        + WINDOW[rail..]
+            .find("folder-pane := Rectangle")
+            .expect("folder pane after the activity rail");
+    let rail_source = &WINDOW[rail..rail_end];
+    assert!(rail_source.contains("icon: Icons.child-nodes;"));
+    assert!(rail_source.contains("children-panel-toggle-requested"));
+
+    let folder = WINDOW
+        .find("folder-pane := Rectangle")
+        .expect("folder pane");
+    let folder_end = folder
+        + WINDOW[folder..]
+            .find("folder-drag := Rectangle")
+            .expect("folder drag handle after the folder pane");
+    assert!(
+        !WINDOW[folder..folder_end].contains("children-panel-toggle-requested"),
+        "the child-node toggle must not live inside the file-structure pane"
+    );
+
+    let child_nodes = icon_path("child-nodes");
+    assert_ne!(child_nodes, icon_path("outline"));
+    assert_ne!(child_nodes, icon_path("list"));
+    assert_ne!(child_nodes, icon_path("file-tree"));
 }

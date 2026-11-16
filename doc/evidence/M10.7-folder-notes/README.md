@@ -14,7 +14,7 @@
 - 文档节点模式：保留层级/chevron，主行打开同名笔记，chevron 只展开/折叠；
 - `<folder>/<folder-name>.md` 从自身子节点隐藏；根目录使用隐藏笔记 `.<根目录名>.md`，根目录标题可打开；
 - 缺失笔记打开 clean、路径绑定的空文档，首次保存才创建；
-- 底部只读直接子节点面板：侧边栏按钮开关、普通文件显示空状态、点击打开、可调高度；
+- 底部只读直接子节点面板：左侧活动栏“子节点”按钮开关（层叠节点图标，与大纲区分）、普通文件显示空状态、点击打开、可调高度；
   每行显示子节点名称（左）与内容前 50 个可见字符（右；4 KiB 有界读取、空白折叠、失败静默、
   按内容路径缓存）；名称/摘要之间默认居中的分割线可拖动调整，双击恢复居中；
 - 文件夹重命名同步同名笔记、标签和最近文件路径；
@@ -34,7 +34,8 @@
 | `src/app/session.rs` | 缺失文件夹笔记会话恢复为空文档 |
 | `src/app/file_ops.rs` | `rename_folder_with_note` 事务式重命名及回滚 |
 | `src/ui_bridge/mod.rs` | 活动文件夹解析、子节点 DTO、面板开关/点击/刷新、设置应用、保存后刷新 |
-| `ui/app-window.slint` | 侧边栏按钮、底部面板、主行/chevron 拆分、统一节点图标、设置行 |
+| `ui/app-window.slint` | 左侧活动栏“子节点”按钮、底部面板、主行/chevron 拆分、统一节点图标、设置行 |
+| `ui/controls.slint` | `Icons.child-nodes` 独立图标 |
 | `tests/m10_7_folder_notes.rs` | 路径/子节点/虚拟文档/会话/设置/UI 接线 |
 
 ## 3. 新增自动化覆盖
@@ -52,7 +53,7 @@
 | `app::file_ops::tests::renaming_a_folder_without_a_note_only_moves_the_folder` | 无笔记只移动目录 |
 | `app::file_ops::tests::renaming_a_folder_note_does_not_overwrite_an_existing_target` | 目标冲突保护 |
 | `tests/m8_tab_manager.rs` 虚拟文档 3 项 | 打开不落盘、保存创建、普通缺失文件拒绝、非法 UTF-8 不降级 |
-| `tests/m10_7_folder_notes.rs` 5 项 | 文件夹文档/子节点、虚拟保存、设置往返、会话恢复、UI 接线 |
+| `tests/m10_7_folder_notes.rs` 6 项 | 文件夹文档/子节点、虚拟保存、设置往返、会话恢复、UI 接线；左侧活动栏“子节点”按钮与独立图标 |
 | `tests/m9_settings.rs` | 新模式 DTO 往返与旧配置默认值 |
 | `app::preview::tests` 5 项 | 50 字限制/空白折叠、BOM、缺失/二进制、截断多字节、4 KiB 前缀读取 |
 | `ui_bridge::children_panel_tests` 4 项 | 普通文件/空文件夹/根隐藏笔记均有面板上下文；Untitled 无上下文 |
@@ -63,7 +64,7 @@
 | --- | --- |
 | `cargo fmt --all -- --check` | 通过 |
 | `cargo clippy --all-targets --all-features -- -D warnings` | 通过 |
-| `cargo test --all-targets` | 通过：**37 个测试套件，632 passed，0 failed，19 ignored**（ignored 为既有 release 性能/手工基准） |
+| `cargo test --all-targets` | 通过：**37 个测试套件，634 passed，0 failed，19 ignored**（ignored 为既有 release 性能/手工基准） |
 | `cargo build --release` | 通过 |
 
 测试原始日志：[`target/m10.7-test.log`](../../../target/m10.7-test.log)（本地产物，不提交）。
