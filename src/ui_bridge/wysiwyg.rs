@@ -165,6 +165,9 @@ struct RowModelData {
     /// Document selection currently replaced by an IME composition. Its text
     /// is hidden from the rendered spans so the preedit appears in its place.
     ime_selection: Option<Range<usize>>,
+    /// Active inline IME composition range in the preview layout. The text is
+    /// already part of `spans`; the UI paints only its background segments.
+    preedit: Option<Range<usize>>,
     images: ImageCache,
 }
 
@@ -220,6 +223,7 @@ impl WysiwygRowsModel {
             // A rebuild re-derives every row, so a pending IME replacement can
             // no longer match the new layout; the bridge clears its mirror too.
             data.ime_selection = None;
+            data.preedit = None;
         }
         #[cfg(test)]
         self.resets.set(self.resets.get() + 1);
@@ -243,6 +247,39 @@ impl WysiwygRowsModel {
                 return;
             };
             for range in [old, selection].into_iter().flatten() {
+                if let Some(rows) = layout.selection_visual_range(&range) {
+                    changed.extend(*rows.start()..=*rows.end());
+                }
+            }
+            layout.visual_line_count()
+        };
+        changed.sort_unstable();
+        changed.dedup();
+        for row in changed {
+            if row < row_count {
+                #[cfg(test)]
+                self.changed.set(self.changed.get() + 1);
+                self.notify.row_changed(row);
+            }
+        }
+    }
+
+    /// Mark the inline composition range so every visual line it touches can
+    /// paint its background. The range is in the preview layout's source
+    /// coordinates; `None` clears it.
+    fn set_preedit(&self, preedit: Option<Range<usize>>) {
+        let mut changed = Vec::new();
+        let row_count = {
+            let mut data = self.data.borrow_mut();
+            if data.preedit == preedit {
+                return;
+            }
+            let old = data.preedit.take();
+            data.preedit = preedit.clone();
+            let Some(layout) = data.layout.as_ref() else {
+                return;
+            };
+            for range in [old, preedit].into_iter().flatten() {
                 if let Some(rows) = layout.selection_visual_range(&range) {
                     changed.extend(*rows.start()..=*rows.end());
                 }
@@ -461,11 +498,12 @@ impl Model for WysiwygRowsModel {
         let selection = data.selection.clone();
         let caret = data.caret;
         let ime_selection = data.ime_selection.clone();
+        let preedit = data.preedit.clone();
         if visual >= layout.visual_line_count() {
             return None;
         }
         let (row, line) = layout.row_for_visual(visual)?;
-        Some(build_row(
+        Some(build_row_with_preedit(
             &layout,
             row,
             line,
@@ -473,6 +511,7 @@ impl Model for WysiwygRowsModel {
             caret.0,
             caret.1,
             ime_selection.as_ref(),
+            preedit.as_ref(),
             &mut data.images,
         ))
     }
@@ -504,6 +543,9 @@ pub(crate) struct WysiwygState {
     ime: Option<ImeReplacement>,
     /// Whether the hidden input currently reports preedit text.
     preedit_active: bool,
+    /// Collapsed composition temporarily inserted into the layout for inline
+    /// reflow. The document/controller never changes until commit.
+    preedit_preview: Option<PreeditPreview>,
     /// Hit-tested target captured when the row context menu opens. Menu
     /// commands use this offset instead of the caret so right-clicking inside
     /// a selection still acts on the clicked link/table cell/task row.
@@ -515,6 +557,27 @@ struct ImeReplacement {
     selection: Range<usize>,
     /// Caret/anchor to restore when the composition is cancelled.
     restore: (usize, usize),
+}
+
+/// Temporary inline IME composition installed in the layout.
+///
+/// The preview text is inserted into `state.layout` so wrapping, visual lines
+/// and following rows behave exactly as if the composition were document text.
+/// The controller document is untouched. The hidden input must keep showing
+/// the original visual line, so its text/cursor/IME metrics are captured here
+/// and reused by [`sync_caret`] while the preview is active.
+struct PreeditPreview {
+    text: String,
+    /// Document offset where the composition is inserted.
+    start: usize,
+    hidden_line_text: String,
+    hidden_line_start: usize,
+    hidden_line_cursor: usize,
+    hidden_line_anchor: usize,
+    hidden_offset: f32,
+    hidden_width: f32,
+    hidden_height: f32,
+    hidden_font_size: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -544,6 +607,7 @@ impl WysiwygState {
             dragging: false,
             ime: None,
             preedit_active: false,
+            preedit_preview: None,
             context: None,
         }
     }
@@ -564,6 +628,7 @@ pub(crate) fn apply_read_only(ui: &AppWindow, shared: &Shared, read_only: bool) 
         return;
     }
     clear_context_menu(ui, shared);
+    end_preedit_preview(ui, shared);
     cancel_ime_replacement(shared);
     ui.set_link_edit_visible(false);
     let changed = shared.tabs.borrow_mut().set_read_only(read_only);
@@ -624,8 +689,15 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_
     clear_context_menu(ui, shared);
     // The reset below re-derives every row, so a pending IME replacement that
     // referred to the old layout must not survive a document/tab rebuild. The
-    // preedit flag stays in sync with the still-running composition.
-    shared.wysiwyg.borrow_mut().ime = None;
+    // preedit flag stays in sync with the still-running composition; an inline
+    // preview, however, cannot be carried across a fresh layout and falls back
+    // to the overlay.
+    {
+        let mut state = shared.wysiwyg.borrow_mut();
+        state.ime = None;
+        state.preedit_preview = None;
+    }
+    ui.set_preedit_inline(false);
     let scroll_before = if preserve_scroll {
         ui.get_editor_scroll_y()
     } else {
@@ -905,13 +977,31 @@ pub(crate) fn rewrap(ui: &AppWindow, shared: &Shared, wrap_width: Option<f32>) {
     if same {
         return;
     }
-    let anchor = capture_scroll_anchor(ui, current);
     let scroll_generation = shared.wysiwyg_scroll_generation.get().wrapping_add(1);
     shared.wysiwyg_scroll_generation.set(scroll_generation);
     let Some(mut layout) = state.layout.take() else {
         return;
     };
     state.rows_model.detach_layout();
+    // A width change re-wraps the row, so the hidden input's line (captured
+    // before the inline composition) may no longer match the layout. Remove
+    // the preview, rewrap the real text, and re-install the composition at
+    // the same cursor so the saved line is re-captured at the new width. If
+    // removal fails, keep the preview (commit still uses its saved offsets).
+    let mut reapply_preedit = None;
+    if let Some(preview) = state.preedit_preview.take() {
+        let range = preview.start..preview.start + preview.text.len();
+        let removed = Rc::make_mut(&mut layout)
+            .apply_local_edit(range, "")
+            .is_some();
+        if removed {
+            reapply_preedit = Some(preview.text);
+            ui.set_preedit_inline(false);
+        } else {
+            state.preedit_preview = Some(preview);
+        }
+    }
+    let anchor = capture_scroll_anchor(ui, &layout);
     let changed = Rc::make_mut(&mut layout).rewrap(normalized);
     let table_scroll_offsets = table_scroll_offsets_for_layout(ui, Some(layout.as_ref()), &layout);
     ui.set_table_scroll_offsets(ModelRc::new(VecModel::from(table_scroll_offsets)));
@@ -921,11 +1011,23 @@ pub(crate) fn rewrap(ui: &AppWindow, shared: &Shared, wrap_width: Option<f32>) {
     state
         .rows_model
         .reset(layout.clone(), selection, (caret_row, caret_local));
+    let preedit_range = state
+        .preedit_preview
+        .as_ref()
+        .map(|preview| preview.start..preview.start + preview.text.len());
+    if let Some(range) = preedit_range {
+        state.rows_model.set_preedit(Some(range));
+    }
     let content_width = layout.ui_content_width();
     state.layout = Some(layout);
     drop(state);
     ui.set_wysiwyg_content_width(content_width);
-    if changed {
+    if let Some(preedit) = reapply_preedit {
+        if !start_preedit_preview(ui, shared, &preedit) {
+            ui.set_preedit_inline(false);
+            sync_caret(ui, shared);
+        }
+    } else if changed {
         sync_caret(ui, shared);
         super::refresh_outline_active(ui, shared);
     }
@@ -1372,7 +1474,18 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
             let line_anchor = local_anchor
                 .clamp(visual_line.start, visual_line.end)
                 .saturating_sub(visual_line.start);
-            let visible = visible_markers_at_caret(layout, row, local_cursor);
+            // The preview insertion moves the layout's active caret to the
+            // end of the composition. Marker reveal must match that caret so
+            // the measured prefix and the rendered spans use the same wrap.
+            let marker_local = local_cursor
+                .saturating_add(
+                    state
+                        .preedit_preview
+                        .as_ref()
+                        .map_or(0, |preview| preview.text.len()),
+                )
+                .min(row.text.len());
+            let visible = visible_markers_at_caret(layout, row, marker_local);
             let caret_x = row.x_at_local_in_line_visible(local_cursor, line, &visible);
             let caret_y = caret_row_top + (row.line_height - caret_height) * 0.5;
             (
@@ -1398,15 +1511,60 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
         }
     };
 
+    // While an inline composition is inserted into the layout, the hidden
+    // input must keep the original visual line and caret. Its text is what the
+    // platform commits later; feeding it the preview text would make Slint
+    // treat the composition as a document edit.
+    let (line_text, line_cursor, line_anchor, offset, width, height, font_size) = {
+        let state = shared.wysiwyg.borrow();
+        if let Some(preview) = state.preedit_preview.as_ref() {
+            (
+                preview.hidden_line_text.clone(),
+                preview.hidden_line_cursor,
+                preview.hidden_line_anchor,
+                preview.hidden_offset,
+                preview.hidden_width,
+                preview.hidden_height,
+                preview.hidden_font_size,
+            )
+        } else {
+            (
+                line_text,
+                line_cursor,
+                line_anchor,
+                offset,
+                width,
+                height,
+                font_size,
+            )
+        }
+    };
+
     if let Some((table_index, caret_relative, visible_width, total_width)) = table_reveal {
         reveal_table_caret(ui, table_index, caret_relative, visible_width, total_width);
     }
 
+    let model_caret = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        state
+            .preedit_preview
+            .as_ref()
+            .map_or((caret_row, local_cursor), |preview| {
+                layout
+                    .caret_position(preview.start + preview.text.len())
+                    .map_or((caret_row, local_cursor), |position| {
+                        (position.row, position.local)
+                    })
+            })
+    };
     shared
         .wysiwyg
         .borrow()
         .rows_model
-        .update(selection, (caret_row, local_cursor), &[]);
+        .update(selection, model_caret, &[]);
 
     let (measure_spans, measure_start, measure_font_size, measure_heading, measure_enabled) = {
         let state = shared.wysiwyg.borrow();
@@ -1420,7 +1578,15 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
             (Vec::new(), 0.0, row.font_size, false, false)
         } else {
             let line = row.line_for_local(local_cursor);
-            let visible = visible_markers_at_caret(layout, row, local_cursor);
+            let marker_local = local_cursor
+                .saturating_add(
+                    state
+                        .preedit_preview
+                        .as_ref()
+                        .map_or(0, |preview| preview.text.len()),
+                )
+                .min(row.text.len());
+            let visible = visible_markers_at_caret(layout, row, marker_local);
             let visual = row.visual_line(line);
             (
                 ui_spans_for_range(row, visual.start..local_cursor, &visible),
@@ -1842,6 +2008,7 @@ fn is_text_input(text: &str) -> bool {
 /// preedit are handled by the pending branch there.
 pub(crate) fn handle_hidden_preedit(ui: &AppWindow, shared: &Shared, preedit: &str) {
     if shared.tabs.borrow().is_read_only() {
+        end_preedit_preview(ui, shared);
         let active = {
             let mut state = shared.wysiwyg.borrow_mut();
             std::mem::replace(&mut state.preedit_active, false)
@@ -1857,13 +2024,22 @@ pub(crate) fn handle_hidden_preedit(ui: &AppWindow, shared: &Shared, preedit: &s
         let mut state = shared.wysiwyg.borrow_mut();
         std::mem::replace(&mut state.preedit_active, active)
     };
-    if active == was_active {
+    if !active {
+        end_preedit_preview(ui, shared);
+        if was_active {
+            end_ime_replacement(ui, shared);
+        }
         return;
     }
-    if active {
+    if shared.wysiwyg.borrow().preedit_preview.is_some() {
+        update_preedit_preview(ui, shared, preedit);
+        return;
+    }
+    if !was_active {
+        if start_preedit_preview(ui, shared, preedit) {
+            return;
+        }
         begin_ime_replacement(ui, shared);
-    } else {
-        end_ime_replacement(ui, shared);
     }
 }
 
@@ -1948,6 +2124,277 @@ fn cancel_ime_replacement(shared: &Shared) {
     }
 }
 
+/// Insert the composition into a temporary layout so it wraps and shifts the
+/// following text like real document text. Only collapsed compositions on
+/// ordinary rows take this path; selections keep the overlay fallback because
+/// restoring a replaced multi-line selection incrementally is not safe.
+fn start_preedit_preview(ui: &AppWindow, shared: &Shared, preedit: &str) -> bool {
+    if ui.get_suppress_input() {
+        return false;
+    }
+    // The first composition after launch can arrive before the debounced
+    // viewport rewrap. Capture the line after the current wrap is applied so
+    // the preview edit does not immediately trigger a width rewrap and fall
+    // back to the overlay.
+    refresh_active_wrap(ui, shared);
+    let (selection, cursor, anchor, document_read_only) = {
+        let controller = shared.tabs.borrow();
+        (
+            controller.selection(),
+            controller.cursor(),
+            controller.anchor(),
+            controller.is_read_only(),
+        )
+    };
+    if !selection.is_empty() || cursor != anchor || document_read_only {
+        return false;
+    }
+    let preview = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return false;
+        };
+        if layout.is_read_only() {
+            return false;
+        }
+        let Some(preview) = capture_preedit_preview(layout, cursor) else {
+            return false;
+        };
+        preview
+    };
+    let start = preview.start;
+    if apply_preedit_layout_edit(ui, shared, start..start, preedit).is_none() {
+        return false;
+    }
+    let mut preview = preview;
+    preview.text = preedit.to_owned();
+    {
+        let mut state = shared.wysiwyg.borrow_mut();
+        state.preedit_preview = Some(preview);
+        state
+            .rows_model
+            .set_preedit(Some(start..start + preedit.len()));
+    }
+    ui.set_preedit_inline(true);
+    sync_caret(ui, shared);
+    true
+}
+
+/// Capture the hidden input state before the preview layout is mutated.
+fn capture_preedit_preview(layout: &WysiwygLayout, cursor: usize) -> Option<PreeditPreview> {
+    let position = layout.caret_position(cursor)?;
+    let row = layout.rows.get(position.row)?;
+    if row.table.is_some() || row.readonly {
+        return None;
+    }
+    let visual = row.visual_line(position.line);
+    let line_text = row.text.get(visual.start..visual.end)?.to_owned();
+    let line_cursor = position
+        .local
+        .saturating_sub(visual.start)
+        .min(line_text.len());
+    Some(PreeditPreview {
+        text: String::new(),
+        start: cursor,
+        hidden_line_text: line_text,
+        hidden_line_start: row.source_start + visual.start,
+        hidden_line_cursor: line_cursor,
+        hidden_line_anchor: line_cursor,
+        hidden_offset: row.column_in_line(position.local) * row.char_width(),
+        hidden_width: row.column_in_line(visual.end) * row.char_width() + 240.0,
+        hidden_height: row.line_height,
+        hidden_font_size: row.font_size,
+    })
+}
+
+/// Apply one temporary layout edit for the inline composition.
+fn apply_preedit_layout_edit(
+    ui: &AppWindow,
+    shared: &Shared,
+    range: Range<usize>,
+    replacement: &str,
+) -> Option<LayoutEdit> {
+    let (selection, caret) = {
+        let controller = shared.tabs.borrow();
+        (controller.selection(), controller.cursor())
+    };
+    let mut state = shared.wysiwyg.borrow_mut();
+    let mut layout = state.layout.take()?;
+    state.rows_model.detach_layout();
+    let Some(edit) = Rc::make_mut(&mut layout).apply_local_edit(range, replacement) else {
+        state.rows_model.update_layout(layout.clone());
+        state.layout = Some(layout);
+        return None;
+    };
+    let caret_position = layout
+        .caret_position(caret)
+        .map_or((0, 0), |position| (position.row, position.local));
+    let content_width = layout.ui_content_width();
+    state.rows_model.update_layout(layout.clone());
+    state
+        .rows_model
+        .notify_local_edit(edit.clone(), &[], None, selection, caret_position);
+    state.layout = Some(layout);
+    drop(state);
+    ui.set_wysiwyg_content_width(content_width);
+    Some(edit)
+}
+
+/// Debug probe used by `CHAINNOTE_WYSIWYG_PREEDIT` evidence screenshots.
+pub(crate) fn start_debug_preedit(ui: &AppWindow, shared: &Shared, text: &str) {
+    if text.is_empty() || shared.wysiwyg.borrow().preedit_preview.is_some() {
+        return;
+    }
+    let _ = start_preedit_preview(ui, shared, text);
+}
+
+/// Debug probe: commit the active preview as if the IME inserted `suffix`
+/// at the saved hidden line end. Evidence tooling only.
+pub(crate) fn debug_commit_preedit(ui: &AppWindow, shared: &Shared, suffix: &str) {
+    let text = {
+        let state = shared.wysiwyg.borrow();
+        let Some(preview) = state.preedit_preview.as_ref() else {
+            return;
+        };
+        format!("{}{}", preview.hidden_line_text, suffix)
+    };
+    handle_hidden_edited(ui, shared, &text);
+    ui.set_preedit_preview("".into());
+}
+
+/// Update the inline composition after the IME reports a new preedit string.
+fn update_preedit_preview(ui: &AppWindow, shared: &Shared, preedit: &str) {
+    let (start, old) = {
+        let state = shared.wysiwyg.borrow();
+        let Some(preview) = state.preedit_preview.as_ref() else {
+            return;
+        };
+        (preview.start, preview.text.clone())
+    };
+    if old == preedit {
+        return;
+    }
+    let (prefix, suffix) = preedit_diff(&old, preedit);
+    let range_start = start + prefix;
+    let range_end = start + old.len() - suffix;
+    let replacement = &preedit[prefix..preedit.len() - suffix];
+    if apply_preedit_layout_edit(ui, shared, range_start..range_end, replacement).is_some() {
+        {
+            let mut state = shared.wysiwyg.borrow_mut();
+            if let Some(preview) = state.preedit_preview.as_mut() {
+                preview.text = preedit.to_owned();
+            }
+            state
+                .rows_model
+                .set_preedit(Some(start..start + preedit.len()));
+        }
+        sync_caret(ui, shared);
+    } else {
+        // The layout edit was rejected (for example, an IME inserted Markdown
+        // syntax). The helper restored the previous preview, so remove that
+        // preview too and fall back to the overlay for the rest of this
+        // composition.
+        end_preedit_preview(ui, shared);
+    }
+}
+
+/// Remove the temporary composition text without touching the hidden input.
+///
+/// Returns `Some(true)` when the layout was restored in place, `Some(false)`
+/// when a full rebuild was needed, and `None` when no preview was active.
+/// Commit calls this before reading the line so the hidden input's old text is
+/// not re-synchronized in the middle of Slint's edit callback.
+fn take_preedit_preview(ui: &AppWindow, shared: &Shared) -> Option<(PreeditPreview, bool)> {
+    let preview = shared.wysiwyg.borrow_mut().preedit_preview.take();
+    let Some(preview) = preview else {
+        ui.set_preedit_inline(false);
+        return None;
+    };
+    let range = preview.start..preview.start + preview.text.len();
+    let restored = apply_preedit_layout_edit(ui, shared, range, "").is_some();
+    shared.wysiwyg.borrow().rows_model.set_preedit(None);
+    ui.set_preedit_inline(false);
+    if !restored {
+        // The reverse edit failed; rebuild from the unchanged controller
+        // document instead of leaving preview bytes in the layout.
+        rebuild(ui, shared);
+    }
+    Some((preview, restored))
+}
+
+fn remove_preedit_preview_layout(ui: &AppWindow, shared: &Shared) -> Option<bool> {
+    take_preedit_preview(ui, shared).map(|(_, restored)| restored)
+}
+
+/// Remove the temporary composition text and restore the real layout.
+fn end_preedit_preview(ui: &AppWindow, shared: &Shared) {
+    match remove_preedit_preview_layout(ui, shared) {
+        Some(true) => sync_caret(ui, shared),
+        Some(false) => {}
+        None => ui.set_preedit_inline(false),
+    }
+}
+
+/// End an inline composition before a pointer action and map an offset from
+/// the preview layout back to the unchanged document.
+fn end_preedit_preview_for_offset(ui: &AppWindow, shared: &Shared, offset: usize) -> usize {
+    let mapped = {
+        let state = shared.wysiwyg.borrow();
+        state.preedit_preview.as_ref().map_or(offset, |preview| {
+            let end = preview.start + preview.text.len();
+            if offset <= preview.start {
+                offset
+            } else if offset >= end {
+                offset - preview.text.len()
+            } else {
+                preview.start
+            }
+        })
+    };
+    if shared.wysiwyg.borrow().preedit_preview.is_some() {
+        end_preedit_preview(ui, shared);
+    }
+    mapped
+}
+
+/// Visual line containing a source offset in the current layout.
+fn visual_for_source_offset(shared: &Shared, offset: usize) -> Option<usize> {
+    let state = shared.wysiwyg.borrow();
+    let layout = state.layout.as_ref()?;
+    let row = layout.row_for_offset(offset);
+    let info = layout.rows.get(row)?;
+    Some(info.visual_start + info.line_for_local(offset.saturating_sub(info.source_start)))
+}
+
+/// Common UTF-8 prefix/suffix lengths for one preedit replacement.
+///
+/// Preedit updates usually append one letter or delete the last one, but some
+/// IMEs replace the whole composition while the user picks candidates. The
+/// common prefix/suffix keeps every update a single local layout edit.
+fn preedit_diff(old: &str, new: &str) -> (usize, usize) {
+    let mut prefix = 0;
+    for ((index, old_char), (_, new_char)) in old.char_indices().zip(new.char_indices()) {
+        if old_char != new_char {
+            break;
+        }
+        prefix = index + old_char.len_utf8();
+    }
+    let old_rest = old.get(prefix..).unwrap_or_default();
+    let new_rest = new.get(prefix..).unwrap_or_default();
+    let mut suffix = 0;
+    for ((index, old_char), (_, new_char)) in old_rest
+        .char_indices()
+        .rev()
+        .zip(new_rest.char_indices().rev())
+    {
+        if old_char != new_char {
+            break;
+        }
+        suffix = old_rest.len() - index;
+    }
+    (prefix, suffix)
+}
+
 /// Text committed by the hidden input over `start..end` of its old line.
 ///
 /// The hidden input only edits the visual line under the caret, so its text
@@ -1996,9 +2443,15 @@ pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) 
     if shared.tabs.borrow().is_read_only() {
         // A read-only hidden input should never emit `edited`, but a stale
         // platform callback must not bypass the controller guard.
+        remove_preedit_preview_layout(ui, shared);
         sync_caret(ui, shared);
         return;
     }
+    // Some platforms commit straight from a non-empty preedit; restore the
+    // real layout before reading the line the commit applies to. Do not
+    // re-sync the hidden input in the middle of its own edit callback.
+    let removed_preview = take_preedit_preview(ui, shared);
+    shared.wysiwyg.borrow_mut().preedit_active = false;
     let (selection, cursor, anchor) = {
         let controller = shared.tabs.borrow();
         (
@@ -2028,43 +2481,55 @@ pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) 
         }
     }
 
-    let (line_start, line_text, readonly, table_cell) = {
-        let state = shared.wysiwyg.borrow();
-        let Some(layout) = state.layout.as_ref() else {
-            return;
-        };
-        let Some(position) = layout.caret_position(cursor) else {
-            return;
-        };
-        let row = &layout.rows[position.row];
-        let table_values = if row
-            .table
-            .as_ref()
-            .is_some_and(|info| info.kind() != markdown::TableRowKind::Delimiter)
-            && let Some(input) = table_cell_input(row, row.source_start + position.local)
-        {
-            Some((
-                input.start,
-                row.text.get(input.range).unwrap_or_default().to_owned(),
-                false,
-                true,
-            ))
-        } else {
-            None
-        };
-        table_values.unwrap_or_else(|| {
-            let visual = row.visual_line(position.line);
+    let (line_start, line_text, readonly, table_cell) =
+        if let Some((preview, _)) = removed_preview.as_ref() {
+            // The inline preview may have re-wrapped the row, so the layout's
+            // current visual line no longer necessarily matches the hidden
+            // input's line. The preview captured the original line before the
+            // insertion; use its offsets for the commit diff.
             (
-                row.source_start + visual.start,
-                row.text
-                    .get(visual.start..visual.end)
-                    .unwrap_or_default()
-                    .to_owned(),
-                row.readonly,
+                preview.hidden_line_start,
+                preview.hidden_line_text.clone(),
+                false,
                 false,
             )
-        })
-    };
+        } else {
+            let state = shared.wysiwyg.borrow();
+            let Some(layout) = state.layout.as_ref() else {
+                return;
+            };
+            let Some(position) = layout.caret_position(cursor) else {
+                return;
+            };
+            let row = &layout.rows[position.row];
+            let table_values = if row
+                .table
+                .as_ref()
+                .is_some_and(|info| info.kind() != markdown::TableRowKind::Delimiter)
+                && let Some(input) = table_cell_input(row, row.source_start + position.local)
+            {
+                Some((
+                    input.start,
+                    row.text.get(input.range).unwrap_or_default().to_owned(),
+                    false,
+                    true,
+                ))
+            } else {
+                None
+            };
+            table_values.unwrap_or_else(|| {
+                let visual = row.visual_line(position.line);
+                (
+                    row.source_start + visual.start,
+                    row.text
+                        .get(visual.start..visual.end)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    row.readonly,
+                    false,
+                )
+            })
+        };
     if readonly {
         sync_caret(ui, shared);
         return;
@@ -2191,6 +2656,7 @@ pub(crate) fn handle_row_pointer(
     let Some((offset, readonly)) = row_offset_at(shared, row, x) else {
         return;
     };
+    let offset = end_preedit_preview_for_offset(ui, shared, offset);
 
     if control
         && let Some(url) = {
@@ -2754,6 +3220,7 @@ pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32,
     let Some((offset, _)) = row_offset_at(shared, target, x) else {
         return;
     };
+    let offset = end_preedit_preview_for_offset(ui, shared, offset);
     cancel_ime_replacement(shared);
     let anchor = shared.tabs.borrow().anchor();
     shared.tabs.borrow_mut().update_cursor(offset, anchor);
@@ -2814,6 +3281,7 @@ pub(crate) fn handle_row_double_click(ui: &AppWindow, shared: &Shared, row: i32,
     let Some((offset, _)) = row_offset_at(shared, row, x) else {
         return;
     };
+    let offset = end_preedit_preview_for_offset(ui, shared, offset);
     let (start, end) = table_word_range(shared, offset).unwrap_or_else(|| {
         let controller = shared.tabs.borrow();
         word_range(controller.document().text(), offset)
@@ -2883,6 +3351,8 @@ pub(crate) fn handle_row_context_menu(
     let Some((offset, _)) = row_offset_at(shared, visual, x) else {
         return;
     };
+    let offset = end_preedit_preview_for_offset(ui, shared, offset);
+    let visual = visual_for_source_offset(shared, offset).unwrap_or(visual);
     // A context-menu click ends any composition, matching the old copy menu.
     // Recompute the selection afterwards because cancelling a pending IME
     // replacement can restore the previous selection.
@@ -3708,6 +4178,9 @@ fn apply_range(
     cursor: usize,
     anchor: usize,
 ) {
+    // Any real document change ends an inline composition first; otherwise
+    // the preview bytes would be treated as document text by the range math.
+    end_preedit_preview(ui, shared);
     if shared.tabs.borrow().is_read_only() {
         sync_caret(ui, shared);
         super::refresh_ui_status(ui, shared);
@@ -4178,6 +4651,7 @@ fn ime_range_on_line(
 
 // The row DTO needs the layout cursor plus the IME replacement range; grouping
 // them would only add indirection at the single model/test call sites.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn build_row(
     layout: &WysiwygLayout,
@@ -4187,6 +4661,31 @@ fn build_row(
     caret_row: usize,
     caret_local: usize,
     ime_selection: Option<&Range<usize>>,
+    images: &mut ImageCache,
+) -> RichRow {
+    build_row_with_preedit(
+        layout,
+        index,
+        line_index,
+        selection,
+        caret_row,
+        caret_local,
+        ime_selection,
+        None,
+        images,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_row_with_preedit(
+    layout: &WysiwygLayout,
+    index: usize,
+    line_index: usize,
+    selection: &Range<usize>,
+    caret_row: usize,
+    caret_local: usize,
+    ime_selection: Option<&Range<usize>>,
+    preedit: Option<&Range<usize>>,
     images: &mut ImageCache,
 ) -> RichRow {
     let row = &layout.rows[index];
@@ -4199,6 +4698,13 @@ fn build_row(
     // rows use the rich indent.
     let prefix_start = row.visible_text_start(&visible_markers, line_index);
     let ime_on_line = ime_range_on_line(row, &visual, ime_selection);
+    let preedit_on_line = ime_range_on_line(row, &visual, preedit);
+    let (preedit_x1, preedit_x2) = preedit_on_line.as_ref().map_or((0.0, 0.0), |range| {
+        (
+            row.x_at_local_in_line_visible(range.start, line_index, &visible_markers),
+            row.x_at_local_in_line_visible(range.end, line_index, &visible_markers),
+        )
+    });
     // While an IME composition replaces a selection, its text is not rendered:
     // the preedit box takes its place on the caret row and the remaining rows
     // show only the unselected parts.
@@ -4348,7 +4854,10 @@ fn build_row(
         show_task: first_line && task.is_some() && !raw_prefix_visible && table.is_none(),
         sel_x1: geometry.map_or(0.0, |value| value.x1),
         sel_x2: geometry.map_or(0.0, |value| value.x2),
-        sel_visible: geometry.is_some()
+        sel_visible: geometry.is_some(),
+        preedit_x1,
+        preedit_x2,
+        preedit_visible: preedit_on_line.is_some()
             && table.is_none()
             && (image_info.is_none() || image_active),
         source_start: row.source_start as i32,
@@ -6301,6 +6810,117 @@ plain
             .map(|span| span.text.to_string())
             .collect();
         assert_eq!(suffix, "hello world");
+    }
+
+    #[test]
+    fn inline_preedit_marks_the_inserted_range_for_backgrounds() {
+        let source = "hello world
+";
+        let mut layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let text = "nihaozhongwen";
+        layout
+            .apply_local_edit(0..0, text)
+            .expect("plain preedit insertion");
+        assert_eq!(layout.rows[0].text, format!("{text}hello world"));
+        let mut cache = ImageCache::default();
+        let row = build_row_with_preedit(
+            &layout,
+            0,
+            0,
+            &(0..0),
+            0,
+            text.len(),
+            None,
+            Some(&(0..text.len())),
+            &mut cache,
+        );
+        assert!(row.preedit_visible);
+        assert!(row.preedit_x2 > row.preedit_x1);
+    }
+
+    #[test]
+    fn preedit_reversal_restores_wrap_boundaries() {
+        use crate::ui_bridge::wysiwyg::wysiwyg::{FontMetrics, WysiwygLayout};
+        let source = include_str!("../../fixtures/files/long-line.md");
+        let doc = markdown::parse(source);
+        let at = source.find('\n').unwrap();
+        for width in [800.0, 900.0, 1000.0, 1100.0, 1200.0] {
+            let mut layout = WysiwygLayout::build_with_font_wrap(
+                source,
+                &doc,
+                16.0 / 14.0,
+                FontMetrics::default(),
+                Some(width),
+            );
+            layout.set_active_caret(0, at);
+            let row = &layout.rows[0];
+            let before: Vec<_> = (0..row.line_count())
+                .map(|line| {
+                    let v = row.visual_line(line);
+                    (v.start, v.end)
+                })
+                .collect();
+            layout
+                .apply_local_edit(at..at, "nihaozhongwenshurufashurufahenchangdepinyin")
+                .unwrap();
+            layout
+                .apply_local_edit(
+                    at..at + "nihaozhongwenshurufashurufahenchangdepinyin".len(),
+                    "",
+                )
+                .unwrap();
+            let row = &layout.rows[0];
+            let after: Vec<_> = (0..row.line_count())
+                .map(|line| {
+                    let v = row.visual_line(line);
+                    (v.start, v.end)
+                })
+                .collect();
+            assert_eq!(before, after, "width {width}");
+        }
+    }
+
+    #[test]
+    fn preedit_diff_handles_append_delete_and_candidate_replacement() {
+        assert_eq!(preedit_diff("nihao", "nihaozh"), (5, 0));
+        assert_eq!(preedit_diff("nihaozh", "nihao"), (5, 0));
+        assert_eq!(preedit_diff("nihao", "nishi"), (2, 0));
+        assert_eq!(preedit_diff("abXcd", "abYcd"), (2, 2));
+        assert_eq!(preedit_diff("中文", "中文字"), (6, 0));
+        assert_eq!(preedit_diff("nihao", "你好"), (0, 0));
+    }
+
+    #[test]
+    fn inline_preedit_insertion_rewraps_and_reverses() {
+        use crate::ui_bridge::wysiwyg::wysiwyg::FontMetrics;
+
+        let source = "one two three four five six seven
+next
+";
+        let doc = markdown::parse(source);
+        let mut layout = WysiwygLayout::build_with_font_wrap(
+            source,
+            &doc,
+            1.0,
+            FontMetrics::default(),
+            Some(120.0),
+        );
+        let original_lines = layout.visual_line_count();
+        let original_height = layout.total_height;
+        let at = 4;
+        let text = "longpinyin";
+        let edit = layout
+            .apply_local_edit(at..at, text)
+            .expect("preedit insertion");
+        assert!(edit.new_visual_count > edit.old_visual_count);
+        assert!(layout.rows[0].text.starts_with("one longpinyin"));
+        let reverse = layout
+            .apply_local_edit(at..at + text.len(), "")
+            .expect("preedit removal");
+        assert_eq!(reverse.new_visual_count, edit.old_visual_count);
+        assert_eq!(layout.visual_line_count(), original_lines);
+        assert!((layout.total_height - original_height).abs() < 0.01);
+        assert_eq!(layout.rows[0].text, "one two three four five six seven");
     }
 
     #[test]

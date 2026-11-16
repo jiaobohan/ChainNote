@@ -35,8 +35,9 @@ export struct EditorFontMetrics {
 }
 
 // W1 rich-text row DTO. Every visible character still maps to a source byte;
-// `prefix-spans`/`suffix-spans` are used only for the caret row so the native
-// IME preedit box can be inserted between them.
+// `prefix-spans`/`suffix-spans` describe the IME replacement split for the
+// caret row (the preedit box itself is an overlay); table cells use their own
+// prefix/suffix fields.
 export struct RichSpan {
     text: string,
     bold: bool,
@@ -106,6 +107,11 @@ export struct RichRow {
     sel-x1: length,
     sel-x2: length,
     sel-visible: bool,
+    // Inline IME composition segment on this visual line. The text is already
+    // part of `spans`; this only paints its background.
+    preedit-x1: length,
+    preedit-x2: length,
+    preedit-visible: bool,
     source-start: int,
     table: bool,
     table-header: bool,
@@ -315,6 +321,24 @@ export component AppWindow inherits Window {
     in-out property <bool> suppress-input: false;
     in-out property <string> hidden-text;
     in-out property <string> preedit-preview;
+    // True while the composition is inserted into the row layout. The overlay
+    // fallback is hidden and the hidden IME bridge keeps its unshifted anchor.
+    in-out property <bool> preedit-inline: false;
+    // Width of the active IME composition. The off-screen probe uses the
+    // hidden input's font size so the preedit box and the native composition
+    // window share one measurement.
+    private property <length> ime-preedit-width: ime-measure.preferred-width;
+    // Left shift that keeps the composition tail inside the writing pane. A
+    // long pinyin string typed at the end of a wrapped line otherwise starts
+    // at the caret and is clipped by the pane's right edge. `painted-caret-x`
+    // is row-local; `content-x` accounts for the virtual list's horizontal
+    // offset when word wrap is off. The 20 px inset keeps the box inside the
+    // writing column's right padding.
+    private property <length> ime-preedit-shift: max(
+        0px,
+        root.painted-caret-x - root.caret-table-offset() + root.ime-preedit-width + 2px
+            - (editor-view.visible-width - editor-view.content-x - 20px)
+    );
     // Appended to every rendered WYSIWYG span and preedit text. The line's
     // ascent depends on the first font run: an all-CJK line resolves the CJK
     // fallback font, while adding a Latin glyph switches the metrics and moves
@@ -713,6 +737,20 @@ export component AppWindow inherits Window {
             height: parent.height;
             opacity: 0;
         }
+    }
+
+    // Off-screen IME width probe. It is not part of the editor layout; only
+    // its preferred width drives `ime-preedit-shift` and the hidden input.
+    ime-measure := Text {
+        x: -10000px;
+        y: -10000px;
+        width: 10000px;
+        height: 20px;
+        text: (root.preedit-preview != "" ? root.preedit-preview : hidden.preedit-text);
+        font-family: Theme.font.editor-family;
+        font-size: root.hidden-font-size;
+        wrap: TextWrap.no-wrap;
+        opacity: 0;
     }
 
     measure-text := Text {
@@ -2141,8 +2179,12 @@ export component AppWindow inherits Window {
                     // is fully clipped, Slint treats it as invisible and drops
                     // keyboard focus on the next key press; a few pixels of
                     // drift at the end of a variable-height ListView must not
-                    // make arrows/Enter stop working.
-                    x: clamp(editor-view.x + root.painted-caret-x - root.caret-table-offset() - root.hidden-offset, 0px, max(0px, parent.width - root.hidden-width));
+                    // make arrows/Enter stop working. During a composition the
+                    // same shift as the painted preedit box moves the native
+                    // IME window left so its tail stays visible. The lower
+                    // bound still leaves 2 px of the wide bridge inside the
+                    // pane, so shifting cannot fully clip it.
+                    x: clamp(editor-view.x + root.painted-caret-x - root.caret-table-offset() - root.hidden-offset - (root.preedit-inline ? 0px : root.ime-preedit-shift), 2px - max(2px, root.hidden-width), max(0px, parent.width - root.hidden-width));
                     y: clamp(root.caret-viewport-y, 0px, max(0px, editor-view.height - root.hidden-height));
                     width: max(2px, root.hidden-width);
                     height: max(2px, root.hidden-height);
@@ -2412,6 +2454,10 @@ export component AppWindow inherits Window {
                                             height: parent.height;
                                         }
 
+                                        // Table cells keep their own column
+                                        // clip; the pane-level preedit shift
+                                        // only moves the hidden IME bridge
+                                        // here, not this painted box.
                                         Rectangle {
                                             y: 0px;
                                             width: max(2px, cell-preedit-text.preferred-width);
@@ -2567,6 +2613,19 @@ export component AppWindow inherits Window {
                             background: Theme.color.rule;
                         }
 
+                        // Inline IME composition background. The composition
+                        // text is already part of `row.spans`; this rectangle
+                        // only highlights the bytes it occupies, including
+                        // each visual line when the composition wraps.
+                        if row.preedit-visible : Rectangle {
+                            x: row.preedit-x1;
+                            y: row.image-source ? (parent.height - row.font-size * 1.5) / 2 : row.text-top;
+                            width: max(0px, row.preedit-x2 - row.preedit-x1);
+                            height: row.image-source ? row.font-size * 1.5 : parent.height;
+                            background: Theme.color.preedit-background;
+                            border-radius: Theme.radius.xs;
+                        }
+
                         // WYSIWYG rows top-align their text and offset the
                         // layout instead of using vertical centering. Slint's
                         // centered line box follows the fallback font's ascent,
@@ -2578,72 +2637,7 @@ export component AppWindow inherits Window {
                         if index == root.caret-row
                             && !row.table
                             && !row.show-image
-                            && !row.show-image-placeholder
-                            && (hidden.preedit-text != "" || root.preedit-preview != "") : HorizontalLayout {
-                            x: row.prefix-start;
-                            y: row.image-source ? (parent.height - row.font-size * 1.5) / 2 : row.text-top;
-                            width: parent.width - row.prefix-start;
-                            height: row.image-source ? row.font-size * 1.5 : parent.height;
-                            spacing: 0px;
-                            alignment: start;
-
-                            for span in row.prefix-spans : Text {
-                                text: span.text + root.baseline-sentinel;
-                                font-family: Theme.font.editor-family;
-                                font-size: row.font-size;
-                                font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
-                                font-italic: span.italic;
-                                color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : (span.italic ? Theme.color.text-muted : Theme.color.text))));
-                                wrap: TextWrap.no-wrap;
-                                vertical-alignment: top;
-                                horizontal-stretch: 0;
-                                vertical-stretch: 0;
-                                height: parent.height;
-                            }
-
-                            Rectangle {
-                                y: 0px;
-                                width: max(2px, preedit-text.preferred-width);
-                                height: parent.height;
-                                background: Theme.color.preedit-background;
-                                border-radius: Theme.radius.xs;
-                                clip: true;
-
-                                preedit-text := Text {
-                                    x: 0px;
-                                    text: (root.preedit-preview != "" ? root.preedit-preview : hidden.preedit-text) + root.baseline-sentinel;
-                                    font-family: Theme.font.editor-family;
-                                    font-size: row.font-size;
-                                    color: Theme.color.text;
-                                    vertical-alignment: top;
-                                    wrap: TextWrap.no-wrap;
-                                    horizontal-stretch: 0;
-                                    vertical-stretch: 0;
-                                    height: parent.height;
-                                }
-                            }
-
-                            for span in row.suffix-spans : Text {
-                                text: span.text + root.baseline-sentinel;
-                                font-family: Theme.font.editor-family;
-                                font-size: row.font-size;
-                                font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
-                                font-italic: span.italic;
-                                color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : (span.italic ? Theme.color.text-muted : Theme.color.text))));
-                                wrap: TextWrap.no-wrap;
-                                vertical-alignment: top;
-                                horizontal-stretch: 0;
-                                vertical-stretch: 0;
-                                height: parent.height;
-                            }
-                        }
-
-                        if index == root.caret-row
-                            && !row.table
-                            && !row.show-image
-                            && !row.show-image-placeholder
-                            && hidden.preedit-text == ""
-                            && root.preedit-preview == "" : HorizontalLayout {
+                            && !row.show-image-placeholder : HorizontalLayout {
                             x: row.prefix-start;
                             y: row.image-source ? (parent.height - row.font-size * 1.5) / 2 : row.text-top;
                             width: parent.width - row.prefix-start;
@@ -2699,6 +2693,42 @@ export component AppWindow inherits Window {
                             width: max(0px, strike.x2 - strike.x1);
                             height: Theme.border.width;
                             background: Theme.color.text-disabled;
+                        }
+
+                        // The active IME composition floats above the caret row
+                        // instead of participating in the text layout. Pushing
+                        // the suffix right would clip the rest of the line when
+                        // the composition starts near the left edge; the
+                        // overlay keeps every existing character in place and
+                        // only covers the text below its own width. At the line
+                        // end `ime-preedit-shift` moves the box left so it stays
+                        // inside the writing column.
+                        if index == root.caret-row
+                            && !row.table
+                            && !row.show-image
+                            && !row.show-image-placeholder
+                            && !root.preedit-inline
+                            && (hidden.preedit-text != "" || root.preedit-preview != "") : Rectangle {
+                            x: root.painted-caret-x - root.ime-preedit-shift;
+                            y: row.image-source ? (parent.height - row.font-size * 1.5) / 2 : row.text-top;
+                            width: max(2px, preedit-text.preferred-width);
+                            height: row.image-source ? row.font-size * 1.5 : parent.height;
+                            background: Theme.color.preedit-background;
+                            border-radius: Theme.radius.xs;
+                            clip: true;
+
+                            preedit-text := Text {
+                                x: 0px;
+                                text: (root.preedit-preview != "" ? root.preedit-preview : hidden.preedit-text) + root.baseline-sentinel;
+                                font-family: Theme.font.editor-family;
+                                font-size: row.font-size;
+                                color: Theme.color.text;
+                                vertical-alignment: top;
+                                wrap: TextWrap.no-wrap;
+                                horizontal-stretch: 0;
+                                vertical-stretch: 0;
+                                height: parent.height;
+                            }
                         }
 
                         if row.show-badge : Text {
@@ -5740,6 +5770,17 @@ export component AppWindow inherits Window {
     // changes, not when the input moves. Re-announce the same caret after a
     // scroll/layout move so the native candidate window follows the anchor.
     changed caret-viewport-y => {
+        if (hidden.has-focus) {
+            hidden.set-selection-offsets(
+                hidden.anchor-position-byte-offset,
+                hidden.cursor-position-byte-offset
+            );
+        }
+    }
+
+    // Move the native IME composition/candidate window together with the
+    // painted preedit box when a growing composition shifts left.
+    changed ime-preedit-shift => {
         if (hidden.has-focus) {
             hidden.set-selection-offsets(
                 hidden.anchor-position-byte-offset,

@@ -550,6 +550,46 @@ fn read_only_lock_button_and_status_are_wired_in_the_ui() {
 }
 
 #[test]
+fn ime_preedit_uses_inline_layout_with_an_overflow_fallback() {
+    let ui = include_str!("../ui/app-window.slint");
+    // One measurement feeds both the painted preedit box and the hidden input
+    // that positions the native composition/candidate window.
+    assert!(
+        ui.contains("private property <length> ime-preedit-width: ime-measure.preferred-width;")
+    );
+    assert!(ui.contains(
+        "root.painted-caret-x - root.caret-table-offset() + root.ime-preedit-width + 2px"
+    ));
+    // Inline compositions are inserted into `row.spans`; the yellow
+    // background is painted per visual line from the bridge-provided segment.
+    assert!(ui.contains("in-out property <bool> preedit-inline: false;"));
+    assert!(ui.contains("row.preedit-visible"));
+    assert!(ui.contains("x: row.preedit-x1;"));
+    assert!(ui.contains("width: max(0px, row.preedit-x2 - row.preedit-x1);"));
+    // The overlay remains the fallback for selections/table cells and for
+    // layout edits that cannot be applied incrementally. It keeps its
+    // overflow shift and is hidden while the inline path is active.
+    assert!(ui.contains("x: root.painted-caret-x - root.ime-preedit-shift;"));
+    assert!(ui.contains("&& !root.preedit-inline"));
+    assert_eq!(
+        ui.matches("width: max(2px, preedit-text.preferred-width);")
+            .count(),
+        1,
+        "the fallback box is the only standalone preedit layout"
+    );
+    assert!(
+        !ui.contains("for span in row.prefix-spans")
+            && !ui.contains("for span in row.suffix-spans"),
+        "normal rows must keep rendering row.spans while composing"
+    );
+    // The hidden bridge uses the overflow shift only in the overlay fallback,
+    // and the native IME cursor area is re-announced on a shift.
+    assert!(ui.contains("(root.preedit-inline ? 0px : root.ime-preedit-shift)"));
+    assert!(ui.contains("changed ime-preedit-shift => {"));
+    assert!(ui.contains("hidden.set-selection-offsets("));
+}
+
+#[test]
 fn plain_text_copy_context_menu_is_wired_in_the_ui() {
     let ui = include_str!("../ui/app-window.slint");
     assert!(ui.contains("callback row-context-menu-requested(int, length, length, length);"));

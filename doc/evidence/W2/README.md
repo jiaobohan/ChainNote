@@ -1,6 +1,6 @@
 # W2 证据（Wysiwyg 软换行）
 
-> 日期：2026-11-06（2026-11-07 增补字体度量修复；2026-11-13 记录 CJK hinting 可见字高差异、CJK 避头尾与按可见标记动态换行）
+> 日期：2026-11-06（2026-11-07 增补字体度量修复；2026-11-13 记录 CJK hinting 可见字高差异、CJK 避头尾与按可见标记动态换行；2026-11-16 增补行内 IME 组合输入与覆盖层回退）
 > 平台：Windows 11 专业版 10.0.26100 x64
 > 机器：AMD Ryzen 5 7500F（6C/12T），32 GB RAM
 > 工具链：rustc/cargo 1.99.1
@@ -14,7 +14,7 @@
 | 换行规则 | 非活动行按可见文本（隐藏标记 0 宽）；活动行按显示源码；单词边界/CJK 行首/行尾禁则/闭标点悬挂；链接标签整体、活动 URL 按字素断行；代码块按字素换行 |
 | 标记显隐 | 光标进入/离开链接或行内样式时仅重排受影响源行；非活动行忽略隐藏标记宽度，普通纯文本行不抖动 |
 | 光标/选区 | 按可视行命中、选择、拖选（按 y 映射到指针下的可视行）、双击选词；上下方向键跨可视行，Home/End 保持逻辑行 |
-| IME | 隐藏输入按可视行文本与行内偏移同步；预编辑框画在光标所在可视行 |
+| IME | 隐藏输入按可视行文本与行内偏移同步；普通行的预编辑通过临时布局编辑参与换行，跨行时逐行高亮；选区/表格回退到覆盖层 |
 | 宽度变化 | 100 ms 防抖 `rewrap`，不重新解析 Markdown；保存视口顶部源偏移锚点并在模型重置后恢复，光标不在视口内也不会跳回顶部 |
 | 开关 | `editor.word_wrap` 同时控制 Source 与 Wysiwyg；关闭时恢复 W1 单行 + 横向滚动 |
 | 自动化 | `scripts/check.ps1` 通过；`m9_reliability` 新增 wrapped proptest；bridge 可视行模型测试 |
@@ -24,7 +24,7 @@
 | AC | 结果 | 证据 |
 | --- | --- | --- |
 | W2-AC1 | 通过（Windows） | `wrap-on-800.png`、`wrap-on-1216.png`、`word-wrap-before.png`：段落/标题/列表/引用/代码按宽度换行、无横向滚动；`active_wrapped_list_continuation_aligns_with_the_text_after_its_prefix`、`clicking_any_wrapped_list_line_indents_the_whole_item` 覆盖活动列表项续行对齐与点击任意行整体缩进 |
-| W2-AC2 | 部分通过（Windows；真实 IME 待复核） | `word-wrap-after-click.png`（续行点击）、`preedit-wrapped-line.png`（IME 预编辑在续行）、`selection-visual-lines.png`（Shift+Down 跨可视行选择）、`drag-selection-visual-lines.png`（鼠标跨 4 条可视行拖选，Sel 396）、`selection-cross-lines-before/after.png` 与 `selection-later-line-before/after.png`（跨源行/非首行选择高亮修复）、`arrow-collapse-mouse-left/right.png` 与 `arrow-collapse-shift-left/right.png`（方向键折叠选区）、`shift-key-box-before/after.png`（Shift 键方框修复）；`wrapped_caret_and_hit_test_round_trip`、`selection_geometry_is_split_per_visual_line`、`selection_segments_cover_every_source_row`、`plain_arrows_collapse_a_selection_to_its_edges`、`named_keys_are_not_inserted_as_text`、`drag_offsets_cross_visual_lines_in_both_directions`；IME 证据为 `CHAINNOTE_WYSIWYG_PREEDIT` 探针，未替代真实微软拼音 |
+| W2-AC2 | 部分通过（Windows；真实 IME 待复核） | `word-wrap-after-click.png`（续行点击）、`preedit-wrapped-line.png`（IME 预编辑在续行）、`selection-visual-lines.png`（Shift+Down 跨可视行选择）、`drag-selection-visual-lines.png`（鼠标跨 4 条可视行拖选，Sel 396）、`selection-cross-lines-before/after.png` 与 `selection-later-line-before/after.png`（跨源行/非首行选择高亮修复）、`arrow-collapse-mouse-left/right.png` 与 `arrow-collapse-shift-left/right.png`（方向键折叠选区）、`shift-key-box-before/after.png`（Shift 键方框修复）、`ime-preedit-overflow-before/after.png` 与 `ime-preedit-overflow-800-after.png`/`ime-preedit-overflow-150-after.png`（行尾长拼音完整显示）、`ime-preedit-start-before/after.png`（覆盖层回退）、`ime-preedit-inline-start.png`/`ime-preedit-inline-line-end.png`/`ime-preedit-inline-start-800.png`/`ime-preedit-inline-start-150.png`（组合文本占据真实布局并换行）；`wrapped_caret_and_hit_test_round_trip`、`selection_geometry_is_split_per_visual_line`、`selection_segments_cover_every_source_row`、`plain_arrows_collapse_a_selection_to_its_edges`、`named_keys_are_not_inserted_as_text`、`drag_offsets_cross_visual_lines_in_both_directions`；IME 证据为 `CHAINNOTE_WYSIWYG_PREEDIT` 探针，未替代真实微软拼音 |
 | W2-AC3 | 通过（Windows） | `up_and_down_cross_visual_lines_and_home_end_stay_logical`、`up_down_across_wrapped_list_lines_preserves_horizontal_position`；手工方向键/Home/End |
 | W2-AC4 | 自动化 + Windows GUI 冒烟通过；项目所有者复核待 | 非活动行隐藏标记 0 宽；活动行只重排受影响源行：`inactive_rows_ignore_hidden_inline_marker_widths`、`active_row_rewraps_when_markers_are_revealed_and_restores_when_inactive` |
 | W2-AC5 | 部分通过（Windows） | `wrap-off-1216.png`（关闭后单行 + 横向滚动）；`rewrap_updates_geometry_without_reparsing_and_is_reversible`；设置持久化；设置对话框即时切换未单独截图 |
@@ -58,6 +58,8 @@ cargo test --release --test m9_performance twenty_thousand_lines_release -- --ig
   逐行选区、拖选 y 映射、按可见标记动态换行、rewrap 可逆、可视索引映射、
   内容 y → 可视行 → rewrap 锚点往返、CJK 行首/行尾禁则与闭标点悬挂；
 - `ui_bridge::wysiwyg`：可视行模型按需构建、续行无 bullet、续行 IME 前缀/后缀；
+- `tests/wysiwyg_editing.rs`：IME 预编辑宽度探针、溢出左移、隐藏输入平移与
+  IME 光标区域重新发送的 UI 静态接线；
 - `tests/m9_reliability.rs`：任意 Unicode + 宽度下可视行范围/光标位置合法。
 
 ## 4. 性能（release，Windows 11）
@@ -747,3 +749,105 @@ om/docs)。
 变化；这是“所见即所得换行”的刻意行为，普通纯文本行换行点不变。本轮 Windows
 GUI 冒烟已覆盖该切换；项目所有者复核与真实微软拼音续行复核仍待完成，W2
 仍保持“待验收”。
+
+## 18. 2026-11-16 行首/行尾长拼音预编辑溢出修复（覆盖层回退）
+
+> 普通行已在第 19 节改为行内组合输入；本节覆盖层仍用于选区替换、表格
+> 单元格和无法增量应用的组合。
+
+项目所有者反馈：在自动换行行末尾用中文输入法输入一长段拼音时，越靠后的拼音
+越靠右，最终被编辑区右缘裁掉；随后又反馈在行首输入长拼音时，预编辑框把正文
+向右挤，正文尾部同样被裁到显示区之外。
+
+根因与修复：
+
+- 旧实现把预编辑框作为行内布局的一部分插在前缀/后缀之间：行尾会裁掉后续
+  拼音，行首会把整行正文向右推。隐藏 `TextInput` 的 IME 光标区域也以未平移
+  的光标为锚点，原生组合/候选窗同样向右溢出。
+- 新增离屏预编辑宽度探针；预编辑框改为覆盖层，不参与行内布局，正文始终按
+  原位置绘制，行首长拼音不再推动正文，后缀也不会在组合期间移动。
+- 仅当“光标 x + 预编辑宽度”超过编辑列右缘（20 px 内缩）时整体左移覆盖层；
+  短拼音和行首位置不变，行尾仍能看到完整组合文本。
+- 隐藏输入使用同一左移量，并在 `changed ime-preedit-shift` 重新发送 IME 光标
+  区域；下界保留 2 px 可见宽度，避免 Slint 因完全裁剪而丢焦点。
+
+GUI 证据（Windows，debug；`CHAINNOTE_WYSIWYG_PREEDIT` 探针，
+`fixtures/files/long-line.md`）：
+
+| 文件 | 内容 |
+| --- | --- |
+| [`ime-preedit-overflow-before.png`](ime-preedit-overflow-before.png) | 行尾修复前 1100×760：只显示组合文本开头的 `ni`，其余被右缘裁掉 |
+| [`ime-preedit-overflow-after.png`](ime-preedit-overflow-after.png) | 行尾修复后同尺寸：43 字符拼音完整显示，尾部保持在编辑列内 |
+| [`ime-preedit-overflow-800-after.png`](ime-preedit-overflow-800-after.png) | 行尾 800×600：完整显示 |
+| [`ime-preedit-overflow-150-after.png`](ime-preedit-overflow-150-after.png) | 行尾 150% 缩放：完整显示 |
+| [`ime-preedit-start-before.png`](ime-preedit-start-before.png) | 行首修复前 1100×760：预编辑框把正文右推，第一可视行尾部被裁切 |
+| [`ime-preedit-start-after.png`](ime-preedit-start-after.png) | 行首修复后同尺寸：覆盖层遮住光标下文字，正文保持原位，剩余文字可见 |
+
+自动化：
+
+- `tests/wysiwyg_editing.rs::ime_preedit_uses_inline_layout_with_an_overflow_fallback`
+  （预编辑宽度探针、覆盖层不参与行内布局、隐藏输入平移上下界、IME 光标
+  重新发送）；
+- `cargo fmt --all -- --check`、
+  `cargo clippy --all-targets --all-features -- -D warnings`、
+  `cargo test --all-targets` 通过；
+- 同一二进制手工冒烟：长拼音在行首/行中不再移动正文；短拼音不左移；Source
+  模式与 Wysiwyg 行为一致；正常输入、保存状态和焦点未受隐藏输入平移影响。
+
+真实微软拼音组合窗/候选窗的跟手位移仍需项目所有者复核；W2 仍保持“待验收”。
+
+## 19. 2026-11-16 行内 IME 组合输入
+
+项目所有者希望中文输入法的拼音在组合期间像正文一样占据实际位置，而不是
+浮在文字上方。
+
+实现：
+
+- 首次非空 preedit 且无选区时，通过 `WysiwygLayout::apply_local_edit` 把
+  preedit 临时插入 caret 处的布局；当前行重新换行，后续行位置同步移动。
+  后续字母用 UTF-8 公共前后缀做局部 diff 编辑；提交/取消时反向删除。
+  controller 文档、撤销历史、脏状态和会话全程不变。
+- `RichRow` 新增 `preedit-x1/x2/visible`，UI 在 `row.spans` 文字背后按可视行
+  画 `Theme.color.preedit-background`；长组合跨行时每行都有自己的高亮段。
+- `sync_caret` 在预览期间把隐藏 `TextInput` 的原文/光标/宽度继续发给 Slint；
+  行模型用 preedit 末尾作为活动 caret 计算可见标记和换行。
+- 宽度变化（首次布局/rewrap）时先移除 preview、重排真实文本，再按新宽度
+  重新捕获隐藏行并重新插入，避免提交时行边界失配。
+- 提交前先静默还原真实布局，再走既有 `handle_hidden_edited`；取消、指针、
+  只读和重建走同一还原路径。指针命中把预览偏移映射回真实文档偏移。
+- 证据探针：`CHAINNOTE_WYSIWYG_PREEDIT_DELAY_MS` 延迟注入；
+  `CHAINNOTE_WYSIWYG_PREEDIT_AT=first-line-end` 把光标放到首行末尾；
+  `CHAINNOTE_WYSIWYG_PREEDIT_COMMIT_MS=2500` 在预览后模拟提交一个 `X`。
+- 选区替换、表格单元格、以及 `apply_local_edit` 拒绝的组合回退到第 18 节
+  覆盖层。
+
+GUI 证据（Windows，debug；`CHAINNOTE_WYSIWYG_PREEDIT` 探针，
+`fixtures/files/long-line.md`）：
+
+| 文件 | 内容 |
+| --- | --- |
+| [`ime-preedit-inline-start.png`](ime-preedit-inline-start.png) | 1100×760 行首：43 字符拼音占据首行，正文正常换行，不被覆盖/裁切 |
+| [`ime-preedit-inline-line-end.png`](ime-preedit-inline-line-end.png) | 1100×760 行尾：组合文本换到下一可视行，正文保持原位 |
+| [`ime-preedit-inline-start-800.png`](ime-preedit-inline-start-800.png) | 800×600 行首：正文换行、完整可见 |
+| [`ime-preedit-inline-start-150.png`](ime-preedit-inline-start-150.png) | 150% 缩放行首：正文换行、完整可见 |
+| [`ime-preedit-inline-commit.png`](ime-preedit-inline-commit.png) | 行尾组合提交探针：预览移除，文档仅 +1 字符，无残留拼音 |
+
+自动化：
+
+- `ui_bridge::wysiwyg::tests::preedit_diff_handles_append_delete_and_candidate_replacement`
+  （追加/退格/候选替换/CJK 的 UTF-8 diff）；
+- `ui_bridge::wysiwyg::tests::inline_preedit_insertion_rewraps_and_reverses`
+  （插入后 visual 行增加，反向删除恢复行数/高度/文本）；
+- `ui_bridge::wysiwyg::tests::inline_preedit_marks_the_inserted_range_for_backgrounds`
+  （每个可视行的预编辑高亮段）；
+- `ui_bridge::wysiwyg::tests::preedit_reversal_restores_wrap_boundaries`
+  （多种宽度下插入/反向删除后可视行边界一致）；
+- `tests/wysiwyg_editing.rs::ime_preedit_uses_inline_layout_with_an_overflow_fallback`
+  （inline 字段、逐行背景、覆盖层回退和隐藏输入锚点）；
+- `cargo fmt --all -- --check`、
+  `cargo clippy --all-targets --all-features -- -D warnings`、
+  `cargo test --all-targets` 通过。
+
+限制：行尾组合换到下一可视行时，原生 IME 候选窗仍锚定隐藏输入的组合起点；
+选区替换和表格单元格仍用覆盖层。真实微软拼音的组合/提交/取消仍需项目
+所有者手工复核；W2 保持“待验收”。

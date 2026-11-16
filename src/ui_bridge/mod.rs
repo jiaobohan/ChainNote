@@ -460,8 +460,9 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
             }
         });
     }
-    if let Ok(preview) = std::env::var("CHAINNOTE_WYSIWYG_PREEDIT") {
-        ui.set_preedit_preview(preview.into());
+    let debug_preedit = std::env::var("CHAINNOTE_WYSIWYG_PREEDIT").ok();
+    if let Some(preview) = debug_preedit.as_ref() {
+        ui.set_preedit_preview(preview.as_str().into());
     }
 
     // The window only exists once the event loop shows it, so upgrade the icon
@@ -482,6 +483,51 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     refresh_folder(&ui, &shared);
     load_active_tab(&ui, &shared);
     show_recovery_if_needed(&ui, &shared);
+
+    // Evidence probe: also install the same text as an inline composition
+    // after the initial layout and font metrics have settled.
+    if let Some(preview) = debug_preedit {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        let delay = std::env::var("CHAINNOTE_WYSIWYG_PREEDIT_DELAY_MS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(250);
+        Timer::single_shot(Duration::from_millis(delay), move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if std::env::var("CHAINNOTE_WYSIWYG_PREEDIT_AT")
+                .ok()
+                .as_deref()
+                == Some("first-line-end")
+            {
+                let end = {
+                    let controller = shared.tabs.borrow();
+                    controller
+                        .document()
+                        .text()
+                        .find('\n')
+                        .unwrap_or_else(|| controller.document().text().len())
+                };
+                shared.tabs.borrow_mut().update_cursor(end, end);
+                wysiwyg::sync_caret(&ui, &shared);
+            }
+            wysiwyg::start_debug_preedit(&ui, &shared, &preview);
+            if let Ok(commit_ms) = std::env::var("CHAINNOTE_WYSIWYG_PREEDIT_COMMIT_MS")
+                && let Ok(commit_ms) = commit_ms.parse::<u64>()
+            {
+                let weak = ui.as_weak();
+                let shared = shared.clone();
+                Timer::single_shot(Duration::from_millis(commit_ms), move || {
+                    let Some(ui) = weak.upgrade() else {
+                        return;
+                    };
+                    wysiwyg::debug_commit_preedit(&ui, &shared, "X");
+                });
+            }
+        });
+    }
 
     ui.run()
 }

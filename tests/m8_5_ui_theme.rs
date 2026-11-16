@@ -183,8 +183,8 @@ fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
     // top-align their text and offset the layout instead.
     assert_eq!(
         WINDOW.matches("row.text-top").count(),
-        3,
-        "all WYSIWYG row text layouts must use the row DTO text-top offset"
+        4,
+        "all WYSIWYG row text and inline preedit layouts share the text-top offset"
     );
     assert!(
         WINDOW.contains("row.font-size * 0.15 + row.strike-offset"),
@@ -192,8 +192,8 @@ fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
     );
     assert_eq!(
         WINDOW.matches("row.image-source ?").count(),
-        6,
-        "active image rows replace the top offset and height with centered source text"
+        8,
+        "active image rows, the inline preedit and the overlay share the centered source text geometry"
     );
     assert!(
         WINDOW.matches("vertical-alignment: top").count() >= 5,
@@ -212,12 +212,12 @@ fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
         WINDOW
             .matches("text: span.text + root.baseline-sentinel;")
             .count(),
-        8,
+        6,
         "every WYSIWYG span text must carry the baseline sentinel"
     );
     assert_eq!(
         WINDOW.matches("+ root.baseline-sentinel;").count(),
-        10,
+        8,
         "both preedit texts must carry the baseline sentinel too"
     );
 }

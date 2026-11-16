@@ -8,6 +8,21 @@ portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
 
+## [Unreleased] — Inline IME composition (2026-11-16)
+
+### Fixed
+
+- IME pinyin now occupies a real position in the row layout like body text. A
+  temporary incremental layout edit inserts/updates/removes the preedit without
+  touching the document, so the current line re-wraps, following rows move, and
+  each wrapped visual line paints its own composition background. Long pinyin
+  at the start or end of a line no longer clips the composition or pushes body
+  text out of view.
+- The previous overlay remains a fallback for selections, table cells and edits
+  that cannot be applied incrementally, including its overflow shift. The hidden
+  IME input keeps the original line/cursor while the preview is active and the
+  real layout is restored before commit. Source and Wysiwyg share the path.
+
 ## [Unreleased] — Activity rail child-panel control (2026-11-16)
 
 ### Changed
