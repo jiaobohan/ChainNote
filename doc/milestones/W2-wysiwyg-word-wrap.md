@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 待验收（实现、Windows 自动化/截图、2026-11-07 字体度量修复、英文行 CJK 行抖动修复、非等宽警告与预览面板移除完成；2026-11-13 局部 CJK 避头尾与按可见标记动态换行自动化通过，UAX #14 暂缓；2026-11-16 行内 IME 组合输入（覆盖层回退）；真实微软拼音续行复核待项目所有者；三平台随 M9 发布收尾） |
+| 状态 | 待验收（实现、Windows 自动化/截图、2026-11-07 字体度量修复、英文行 CJK 行抖动修复、非等宽警告与预览面板移除完成；2026-11-13 局部 CJK 避头尾与按可见标记动态换行自动化通过，UAX #14 暂缓；2026-11-16 行内 IME 组合输入（覆盖层回退）；2026-11-18 选区行内预编辑；真实微软拼音续行/选区复核待项目所有者；三平台随 M9 发布收尾） |
 | 阶段 | v1.0（M9 发布收尾前置） |
 | 依赖 | W1、M9 设置/字体/宽度 |
 | 验收方式 | headless 测试 + Windows GUI 冒烟 + 性能记录 |
@@ -447,7 +447,8 @@ Windows GUI 手工复核待项目所有者；W2 仍保持“待验收”。
   `handle_hidden_edited`。取消、指针操作、只读切换和重建也走同一还原路径；
   指针命中使用预览偏移映射回真实文档偏移。
 - 选区替换、表格单元格、以及 `apply_local_edit` 拒绝的组合（例如含 Markdown
-  结构字符）回退到 4.12 的覆盖层。
+  结构字符）回退到 4.12 的覆盖层。2026-11-18 起，同一可视行内的纯文本选区
+  也走行内预览，见 4.14。
 
 限制：
 
@@ -455,6 +456,8 @@ Windows GUI 手工复核待项目所有者；W2 仍保持“待验收”。
   app 内组合文本与高亮在换行后的可视行上。真实微软拼音仍需项目所有者
   手工复核。
 - 选区替换和表格单元格暂不参与真实行内布局，仍使用覆盖层。
+  （2026-11-18 已补同一可视行纯文本选区的行内预览；表格、跨可视行和含
+  Markdown 结构的选区仍回退。）
 
 自动化与 GUI 证据：
 
@@ -470,6 +473,34 @@ Windows GUI 手工复核待项目所有者；W2 仍保持“待验收”。
 - 截图见 `doc/evidence/W2/ime-preedit-inline-*.png`。
 
 **真实微软拼音组合/提交/取消仍需项目所有者手工复核**；W2 保持“待验收”。
+
+## 4.14 2026-11-18 选区 IME 行内预编辑
+
+项目所有者反馈：选中文本后用输入法输入，预编辑框会遮住选区后面的正文。
+
+实现（`src/core/wysiwyg.rs`、`src/ui_bridge/wysiwyg.rs`）：
+
+- 新增 `WysiwygLayout::supports_preview_replacement`：只对同一可视行、非表格、
+  普通输入字符组成的选区启用临时行内替换。
+- 首次非空 preedit 遇到可替换选区时，先把 controller caret 折叠到选区起点，
+  用 `apply_local_edit(selection, preedit)` 移除选区并插入组合文本；后续字母
+  继续做局部 diff，后续正文随组合宽度移动/换行。
+- `PreeditPreview` 保存原始选区、原文和 caret/anchor；取消、指针、只读、
+  重建和 rewrap 先恢复原文/选区；提交仍走 `handle_hidden_edited`。直接提交
+  非空 preedit 的平台路径按折叠点的插入文本处理，再一次性替换原选区。
+- 表格单元格、跨可视行/含 Markdown 标记的选区继续使用覆盖层。
+
+自动化：
+
+- `core::wysiwyg::tests::preview_replacement_supports_single_visual_line_selections`；
+- `ui_bridge::wysiwyg::tests::selection_preedit_replaces_and_restores_the_document_layout`；
+- `ui_bridge::wysiwyg::tests::ime_commit_handles_the_collapsed_pending_composition`
+  新增选区折叠提交用例；
+- `cargo fmt --all -- --check`、
+  `cargo clippy --all-targets --all-features -- -D warnings`、
+  `cargo test --all-targets` 通过。
+
+真实微软拼音的选区组合/提交/取消仍需项目所有者手工复核；W2 保持“待验收”。
 
 ## 5. 完成定义
 

@@ -568,7 +568,17 @@ struct ImeReplacement {
 /// and reused by [`sync_caret`] while the preview is active.
 struct PreeditPreview {
     text: String,
-    /// Document offset where the composition is inserted.
+    /// Document range this preview replaced with `text`. It is empty for a
+    /// collapsed composition and the original selection for a selection
+    /// replacement.
+    replaced: Range<usize>,
+    /// Original document text of `replaced`; re-inserted when the preview is
+    /// removed so the real selection layout comes back before commit/cancel.
+    replaced_text: String,
+    /// Caret/anchor to restore when a selection replacement ends. Collapsed
+    /// compositions keep the controller caret unchanged.
+    restore: Option<(usize, usize)>,
+    /// Document offset where the composition starts.
     start: usize,
     hidden_line_text: String,
     hidden_line_start: usize,
@@ -691,11 +701,18 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_
     // referred to the old layout must not survive a document/tab rebuild. The
     // preedit flag stays in sync with the still-running composition; an inline
     // preview, however, cannot be carried across a fresh layout and falls back
-    // to the overlay.
-    {
+    // to the overlay. Restore a selection the preview had collapsed so losing
+    // the preview does not also lose the user's selection.
+    let preview_restore = {
         let mut state = shared.wysiwyg.borrow_mut();
         state.ime = None;
-        state.preedit_preview = None;
+        state
+            .preedit_preview
+            .take()
+            .and_then(|preview| preview.restore)
+    };
+    if let Some((cursor, anchor)) = preview_restore {
+        shared.tabs.borrow_mut().update_cursor(cursor, anchor);
     }
     ui.set_preedit_inline(false);
     let scroll_before = if preserve_scroll {
@@ -985,20 +1002,28 @@ pub(crate) fn rewrap(ui: &AppWindow, shared: &Shared, wrap_width: Option<f32>) {
     state.rows_model.detach_layout();
     // A width change re-wraps the row, so the hidden input's line (captured
     // before the inline composition) may no longer match the layout. Remove
-    // the preview, rewrap the real text, and re-install the composition at
-    // the same cursor so the saved line is re-captured at the new width. If
-    // removal fails, keep the preview (commit still uses its saved offsets).
+    // the preview and restore its replaced text, rewrap the real document,
+    // and re-install the composition against the new wrap width. If removal
+    // fails, keep the old layout untouched; commit still uses the saved
+    // offsets.
     let mut reapply_preedit = None;
     if let Some(preview) = state.preedit_preview.take() {
         let range = preview.start..preview.start + preview.text.len();
+        let replacement = preview.replaced_text.clone();
         let removed = Rc::make_mut(&mut layout)
-            .apply_local_edit(range, "")
+            .apply_local_edit(range, &replacement)
             .is_some();
         if removed {
+            if let Some((caret, anchor)) = preview.restore {
+                shared.tabs.borrow_mut().update_cursor(caret, anchor);
+            }
             reapply_preedit = Some(preview.text);
             ui.set_preedit_inline(false);
         } else {
             state.preedit_preview = Some(preview);
+            state.rows_model.update_layout(layout.clone());
+            state.layout = Some(layout);
+            return;
         }
     }
     let anchor = capture_scroll_anchor(ui, &layout);
@@ -1025,6 +1050,7 @@ pub(crate) fn rewrap(ui: &AppWindow, shared: &Shared, wrap_width: Option<f32>) {
     if let Some(preedit) = reapply_preedit {
         if !start_preedit_preview(ui, shared, &preedit) {
             ui.set_preedit_inline(false);
+            begin_ime_replacement(ui, shared);
             sync_caret(ui, shared);
         }
     } else if changed {
@@ -1245,10 +1271,11 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
     };
     let (row, local, needs_update) = {
         let state = shared.wysiwyg.borrow();
-        // Replacing the row model would drop an active IME replacement mirror;
-        // leave the wrap state stable until the composition is committed or
-        // cancelled. The next caret sync applies it.
-        if state.ime.is_some() {
+        // Replacing the row model would drop an active IME replacement mirror
+        // or the inline composition range; leave the wrap state stable until
+        // the composition is committed or cancelled. The next caret sync
+        // applies it.
+        if state.ime.is_some() || state.preedit_preview.is_some() {
             return false;
         }
         let Some(layout) = state.layout.as_ref() else {
@@ -1998,9 +2025,10 @@ fn is_text_input(text: &str) -> bool {
 ///
 /// Slint inserts the preedit at the hidden cursor and leaves the selection
 /// untouched, so a composition started over selected text would draw the
-/// pinyin after that text. While the composition is active the bridge hides the
-/// selected text, moves the caret to its start and defers the replacement to
-/// the IME commit (or restores the selection when the user cancels).
+/// pinyin after that text. A plain single-line selection is first replaced in
+/// the real layout by [`start_preedit_preview`]; only fallback cases hide the
+/// selected text, move the caret to its start and defer the replacement to the
+/// IME commit (restoring the selection when the user cancels).
 ///
 /// Windows delivers `Preedit("")` before `Commit`, so the common path restores
 /// the selection and lets [`handle_hidden_edited`] apply the commit with the
@@ -2035,16 +2063,23 @@ pub(crate) fn handle_hidden_preedit(ui: &AppWindow, shared: &Shared, preedit: &s
         update_preedit_preview(ui, shared, preedit);
         return;
     }
-    if !was_active {
-        if start_preedit_preview(ui, shared, preedit) {
-            return;
-        }
-        begin_ime_replacement(ui, shared);
+    // An overlay composition is already active; the hidden input owns the
+    // preedit text and no layout edit is needed until it ends.
+    if shared.wysiwyg.borrow().ime.is_some() {
+        return;
     }
+    // Retry the inline path even when a previous update was active: a rebuild
+    // can drop the preview while the composition is still running, and the
+    // next preedit update should restore it from the real selection.
+    if start_preedit_preview(ui, shared, preedit) {
+        return;
+    }
+    begin_ime_replacement(ui, shared);
 }
 
-/// Collapse the selection behind the first preedit update so the composition
-/// is drawn where the selected text used to be.
+/// Overlay fallback: collapse the selection behind the first preedit update
+/// when the inline preview cannot replace it (table cells, cross-line or
+/// structured selections, rejected layout edits).
 fn begin_ime_replacement(ui: &AppWindow, shared: &Shared) {
     if ui.get_suppress_input() {
         return;
@@ -2125,18 +2160,14 @@ fn cancel_ime_replacement(shared: &Shared) {
 }
 
 /// Insert the composition into a temporary layout so it wraps and shifts the
-/// following text like real document text. Only collapsed compositions on
-/// ordinary rows take this path; selections keep the overlay fallback because
-/// restoring a replaced multi-line selection incrementally is not safe.
+/// following text like real document text. Collapsed compositions and plain
+/// single-visual-line selections take this path; table cells, cross-line
+/// selections and edits that `apply_local_edit` rejects keep the overlay
+/// fallback.
 fn start_preedit_preview(ui: &AppWindow, shared: &Shared, preedit: &str) -> bool {
     if ui.get_suppress_input() {
         return false;
     }
-    // The first composition after launch can arrive before the debounced
-    // viewport rewrap. Capture the line after the current wrap is applied so
-    // the preview edit does not immediately trigger a width rewrap and fall
-    // back to the overlay.
-    refresh_active_wrap(ui, shared);
     let (selection, cursor, anchor, document_read_only) = {
         let controller = shared.tabs.borrow();
         (
@@ -2146,28 +2177,96 @@ fn start_preedit_preview(ui: &AppWindow, shared: &Shared, preedit: &str) -> bool
             controller.is_read_only(),
         )
     };
-    if !selection.is_empty() || cursor != anchor || document_read_only {
+    if document_read_only {
         return false;
     }
-    let preview = {
-        let state = shared.wysiwyg.borrow();
-        let Some(layout) = state.layout.as_ref() else {
-            return false;
+    let replacing_selection = !selection.is_empty();
+    let mut selected_text = String::new();
+    if replacing_selection {
+        // Rectangular table selections are cleared by Delete, not replaced by
+        // typed text; keep the overlay for them and read-only rows.
+        let supported = {
+            let state = shared.wysiwyg.borrow();
+            let Some(layout) = state.layout.as_ref() else {
+                return false;
+            };
+            let table_rectangle = layout
+                .rows
+                .get(layout.row_for_offset(selection.start))
+                .and_then(|row| row.table.as_ref())
+                .and_then(|info| info.grid.cell_selection(&selection))
+                .is_some();
+            !table_rectangle
+                && layout.is_editable_range(&selection)
+                && layout.supports_preview_replacement(&selection)
         };
-        if layout.is_read_only() {
+        if !supported {
             return false;
         }
-        let Some(preview) = capture_preedit_preview(layout, cursor) else {
-            return false;
-        };
-        preview
+        // The preview removes the selected text from the layout, so the
+        // caret must move to its start exactly like the overlay fallback.
+        selected_text = shared
+            .tabs
+            .borrow()
+            .document()
+            .text()
+            .get(selection.clone())
+            .unwrap_or_default()
+            .to_owned();
+        shared
+            .tabs
+            .borrow_mut()
+            .update_cursor(selection.start, selection.start);
+    } else if cursor != anchor {
+        return false;
+    }
+    // The first composition after launch can arrive before the debounced
+    // viewport rewrap. Capture the line after the current wrap is applied so
+    // the preview edit does not immediately trigger a width rewrap and fall
+    // back to the overlay.
+    refresh_active_wrap(ui, shared);
+    let preview_offset = if replacing_selection {
+        selection.start
+    } else {
+        cursor
+    };
+    let preview = {
+        let state = shared.wysiwyg.borrow();
+        state
+            .layout
+            .as_ref()
+            .filter(|layout| !layout.is_read_only())
+            .and_then(|layout| capture_preedit_preview(layout, preview_offset))
+    };
+    let Some(preview) = preview else {
+        if replacing_selection {
+            shared.tabs.borrow_mut().update_cursor(cursor, anchor);
+            sync_caret(ui, shared);
+        }
+        return false;
     };
     let start = preview.start;
-    if apply_preedit_layout_edit(ui, shared, start..start, preedit).is_none() {
+    let replaced = if replacing_selection {
+        selection.clone()
+    } else {
+        start..start
+    };
+    if apply_preedit_layout_edit(ui, shared, replaced, preedit).is_none() {
+        if replacing_selection {
+            // Restore the user's selection before the overlay fallback tries
+            // the same composition again.
+            shared.tabs.borrow_mut().update_cursor(cursor, anchor);
+            sync_caret(ui, shared);
+        }
         return false;
     }
     let mut preview = preview;
     preview.text = preedit.to_owned();
+    if replacing_selection {
+        preview.replaced = selection.clone();
+        preview.replaced_text = selected_text;
+        preview.restore = Some((cursor, anchor));
+    }
     {
         let mut state = shared.wysiwyg.borrow_mut();
         state.preedit_preview = Some(preview);
@@ -2195,6 +2294,9 @@ fn capture_preedit_preview(layout: &WysiwygLayout, cursor: usize) -> Option<Pree
         .min(line_text.len());
     Some(PreeditPreview {
         text: String::new(),
+        replaced: cursor..cursor,
+        replaced_text: String::new(),
+        restore: None,
         start: cursor,
         hidden_line_text: line_text,
         hidden_line_start: row.source_start + visual.start,
@@ -2293,8 +2395,10 @@ fn update_preedit_preview(ui: &AppWindow, shared: &Shared, preedit: &str) {
         // The layout edit was rejected (for example, an IME inserted Markdown
         // syntax). The helper restored the previous preview, so remove that
         // preview too and fall back to the overlay for the rest of this
-        // composition.
+        // composition. A selection preview restored the real selection above;
+        // collapse it again so the overlay starts at the same anchor.
         end_preedit_preview(ui, shared);
+        begin_ime_replacement(ui, shared);
     }
 }
 
@@ -2311,9 +2415,16 @@ fn take_preedit_preview(ui: &AppWindow, shared: &Shared) -> Option<(PreeditPrevi
         return None;
     };
     let range = preview.start..preview.start + preview.text.len();
-    let restored = apply_preedit_layout_edit(ui, shared, range, "").is_some();
+    let restored =
+        apply_preedit_layout_edit(ui, shared, range, preview.replaced_text.as_str()).is_some();
     shared.wysiwyg.borrow().rows_model.set_preedit(None);
     ui.set_preedit_inline(false);
+    // A selection preview collapsed the controller caret at composition start.
+    // Restore the real selection before commit/cancel reads it, and before a
+    // rebuild so the rebuilt layout includes the selection again.
+    if let Some((cursor, anchor)) = preview.restore {
+        shared.tabs.borrow_mut().update_cursor(cursor, anchor);
+    }
     if !restored {
         // The reverse edit failed; rebuild from the unchanged controller
         // document instead of leaving preview bytes in the layout.
@@ -2345,7 +2456,7 @@ fn end_preedit_preview_for_offset(ui: &AppWindow, shared: &Shared, offset: usize
             if offset <= preview.start {
                 offset
             } else if offset >= end {
-                offset - preview.text.len()
+                offset - preview.text.len() + preview.replaced.len()
             } else {
                 preview.start
             }
@@ -2536,6 +2647,27 @@ pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) 
     }
     if line_text == text {
         sync_caret(ui, shared);
+        return;
+    }
+
+    // A selection preview collapsed the hidden input at the composition start,
+    // so a platform that commits straight from a non-empty preedit reports the
+    // committed bytes inserted at that offset while the real selection is
+    // still restored in the controller. Apply the whole original selection
+    // once instead of using the normal hidden-line replacement branch.
+    if let Some((preview, _)) = removed_preview.as_ref()
+        && preview.restore.is_some()
+    {
+        let selection = preview.replaced.clone();
+        let local_start = selection.start.saturating_sub(preview.hidden_line_start);
+        let inserted = ime_commit_text(&line_text, text, local_start, local_start)
+            .or_else(|| wysiwyg::line_diff(&line_text, text).map(|(_, inserted)| inserted));
+        let Some(inserted) = inserted else {
+            sync_caret(ui, shared);
+            return;
+        };
+        let cursor_after = selection.start + inserted.len();
+        apply_range(ui, shared, selection, &inserted, cursor_after, cursor_after);
         return;
     }
 
@@ -6961,6 +7093,31 @@ next
     }
 
     #[test]
+    fn selection_preedit_replaces_and_restores_the_document_layout() {
+        let source = "say hello world\nnext\n";
+        let mut layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let hello = source.find("hello").unwrap();
+        let selection = hello..hello + "hello".len();
+        assert!(layout.supports_preview_replacement(&selection));
+
+        let preedit = "nihao";
+        layout
+            .apply_local_edit(selection.clone(), preedit)
+            .expect("selection preview replacement");
+        assert_eq!(layout.rows[0].text, "say nihao world");
+        assert_eq!(
+            layout.rows[1].source_start,
+            source.find("next").unwrap() - "hello".len() + preedit.len()
+        );
+
+        layout
+            .apply_local_edit(hello..hello + preedit.len(), "hello")
+            .expect("selection preview reversal");
+        assert_eq!(layout.rows[0].text, "say hello world");
+        assert_eq!(layout.rows[1].source_start, source.find("next").unwrap());
+    }
+
+    #[test]
     fn reset_clears_a_pending_ime_replacement() {
         let source = "say hello world\n";
         let layout = Rc::new(WysiwygLayout::build(source, &markdown::parse(source)));
@@ -7037,6 +7194,17 @@ next
         assert_eq!(
             ime_selection_replacement("间", "时间间", 0, &(0..0)).as_deref(),
             Some("时间")
+        );
+        // A selection preview also collapses the hidden caret. The committed
+        // bytes stay in front of the original selected text, including when
+        // the commit is shorter than the selection.
+        assert_eq!(
+            ime_commit_text("say hello world", "say nihaohello world", 4, 4).as_deref(),
+            Some("nihao")
+        );
+        assert_eq!(
+            ime_commit_text("say hello world", "say hehello world", 4, 4).as_deref(),
+            Some("he")
         );
         // A cross-line selection reaching this line from the left starts at
         // its first byte.

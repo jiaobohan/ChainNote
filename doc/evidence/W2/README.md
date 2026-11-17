@@ -1,6 +1,6 @@
 # W2 证据（Wysiwyg 软换行）
 
-> 日期：2026-11-06（2026-11-07 增补字体度量修复；2026-11-13 记录 CJK hinting 可见字高差异、CJK 避头尾与按可见标记动态换行；2026-11-16 增补行内 IME 组合输入与覆盖层回退）
+> 日期：2026-11-06（2026-11-07 增补字体度量修复；2026-11-13 记录 CJK hinting 可见字高差异、CJK 避头尾与按可见标记动态换行；2026-11-16 增补行内 IME 组合输入与覆盖层回退；2026-11-18 增补选区行内预编辑）
 > 平台：Windows 11 专业版 10.0.26100 x64
 > 机器：AMD Ryzen 5 7500F（6C/12T），32 GB RAM
 > 工具链：rustc/cargo 1.99.1
@@ -14,7 +14,7 @@
 | 换行规则 | 非活动行按可见文本（隐藏标记 0 宽）；活动行按显示源码；单词边界/CJK 行首/行尾禁则/闭标点悬挂；链接标签整体、活动 URL 按字素断行；代码块按字素换行 |
 | 标记显隐 | 光标进入/离开链接或行内样式时仅重排受影响源行；非活动行忽略隐藏标记宽度，普通纯文本行不抖动 |
 | 光标/选区 | 按可视行命中、选择、拖选（按 y 映射到指针下的可视行）、双击选词；上下方向键跨可视行，Home/End 保持逻辑行 |
-| IME | 隐藏输入按可视行文本与行内偏移同步；普通行的预编辑通过临时布局编辑参与换行，跨行时逐行高亮；选区/表格回退到覆盖层 |
+| IME | 隐藏输入按可视行文本与行内偏移同步；普通行及同一可视行内的纯文本选区把预编辑通过临时布局编辑参与换行，跨行时逐行高亮；表格单元格、跨可视行/含 Markdown 结构的选区回退到覆盖层 |
 | 宽度变化 | 100 ms 防抖 `rewrap`，不重新解析 Markdown；保存视口顶部源偏移锚点并在模型重置后恢复，光标不在视口内也不会跳回顶部 |
 | 开关 | `editor.word_wrap` 同时控制 Source 与 Wysiwyg；关闭时恢复 W1 单行 + 横向滚动 |
 | 自动化 | `scripts/check.ps1` 通过；`m9_reliability` 新增 wrapped proptest；bridge 可视行模型测试 |
@@ -819,7 +819,7 @@ GUI 证据（Windows，debug；`CHAINNOTE_WYSIWYG_PREEDIT` 探针，
   `CHAINNOTE_WYSIWYG_PREEDIT_AT=first-line-end` 把光标放到首行末尾；
   `CHAINNOTE_WYSIWYG_PREEDIT_COMMIT_MS=2500` 在预览后模拟提交一个 `X`。
 - 选区替换、表格单元格、以及 `apply_local_edit` 拒绝的组合回退到第 18 节
-  覆盖层。
+  覆盖层（2026-11-18 起，同一可视行内的纯文本选区也走行内预览，见第 20 节）。
 
 GUI 证据（Windows，debug；`CHAINNOTE_WYSIWYG_PREEDIT` 探针，
 `fixtures/files/long-line.md`）：
@@ -851,3 +851,44 @@ GUI 证据（Windows，debug；`CHAINNOTE_WYSIWYG_PREEDIT` 探针，
 限制：行尾组合换到下一可视行时，原生 IME 候选窗仍锚定隐藏输入的组合起点；
 选区替换和表格单元格仍用覆盖层。真实微软拼音的组合/提交/取消仍需项目
 所有者手工复核；W2 保持“待验收”。
+
+## 20. 2026-11-18 选区 IME 行内预编辑
+
+项目所有者反馈：选中文本后用输入法输入，预编辑框会遮住选区后面的正文。
+
+根因：选区路径一直回退到覆盖层。覆盖层从选区起点绘制，选区文字被隐藏后，
+后续正文会移到起点附近，短选区上的长拼音就会盖住这些文字；普通折叠光标
+已经有行内预览，但选区被排除在外。
+
+实现（`src/core/wysiwyg.rs`、`src/ui_bridge/wysiwyg.rs`）：
+
+- `WysiwygLayout::supports_preview_replacement` 判断选区是否可在真实布局中
+  临时替换：必须位于同一可视行、非表格、内容为普通输入字符。
+- 首次非空 preedit 遇到可替换选区时，先把 controller caret 折叠到选区起点，
+  用 `apply_local_edit(selection, preedit)` 从临时布局移除选区并插入组合文本。
+  后续字母继续走 UTF-8 前后缀局部 diff，后续正文随组合宽度移动/换行。
+- `PreeditPreview` 保存原始选区、原文和 caret/anchor；结束预览时先反向恢复
+  原文，再恢复 controller 选区。提交沿用既有 `handle_hidden_edited`，取消、
+  指针、只读与重建走同一还原路径；宽度变化 rewrap 时先恢复原文再按新宽度
+  重新插入。
+- 平台从非空 preedit 直接提交且没有空 preedit 事件时，隐藏输入仍是折叠 caret；
+  该路径按“在选区起点插入”提取提交文本，再一次性替换原选区。
+- 表格单元格、跨可视行选区、含 Markdown 标记或 `apply_local_edit` 拒绝的
+  选区继续使用第 18 节覆盖层。
+
+自动化：
+
+- `core::wysiwyg::tests::preview_replacement_supports_single_visual_line_selections`
+  （同可视行、跨行、换行可视行、Markdown 标记和表格判断）；
+- `ui_bridge::wysiwyg::tests::selection_preedit_replaces_and_restores_the_document_layout`
+  （选区替换后后续行偏移更新，反向恢复原文与偏移）；
+- `ui_bridge::wysiwyg::tests::ime_commit_handles_the_collapsed_pending_composition`
+  新增选区预览折叠 caret 的提交字节提取用例；
+- `tests/wysiwyg_editing.rs::ime_preedit_uses_inline_layout_with_an_overflow_fallback`
+  继续锁定覆盖层回退与隐藏输入锚点；
+- `cargo fmt --all -- --check`、
+  `cargo clippy --all-targets --all-features -- -D warnings`、
+  `cargo test --all-targets` 通过。
+
+限制：本轮没有新增真实微软拼音 GUI 截图；选区行内预览、提交/取消、跨可视行
+回退仍需项目所有者手工复核，W2 保持“待验收”。

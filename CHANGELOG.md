@@ -8,6 +8,18 @@ portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
 
+## [Unreleased] — Selected-text IME inline preview (2026-11-18)
+
+### Fixed
+
+- 中文输入法在选中文本上开始组合时，拼音现在替换选区的真实布局，而不是浮在
+  选区起点上方遮住后面的正文。选中的纯文本会先从临时布局中移除，后续文本
+  随组合宽度移动/换行；提交/取消时恢复选区和原文，controller 文档与撤销历史
+  仍只在提交时改变。
+- 覆盖层继续用于表格单元格、跨可视行/含 Markdown 结构的选区，以及
+  `apply_local_edit` 拒绝的临时编辑。提交前恢复真实布局和隐藏输入选区的行为
+  保持不变，另处理平台从非空 preedit 直接提交的选区路径。
+
 ## [Unreleased] — Wysiwyg 斜体与光标附近标记修复（2026-11-17）
 
 ### Fixed

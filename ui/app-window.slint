@@ -2693,13 +2693,12 @@ export component AppWindow inherits Window {
                             background: Theme.color.text-disabled;
                         }
 
-                        // The active IME composition floats above the caret row
-                        // instead of participating in the text layout. Pushing
-                        // the suffix right would clip the rest of the line when
-                        // the composition starts near the left edge; the
-                        // overlay keeps every existing character in place and
-                        // only covers the text below its own width. At the line
-                        // end `ime-preedit-shift` moves the box left so it stays
+                        // Fallback IME composition overlay for table cells,
+                        // cross-line/styled selections and layout edits that
+                        // cannot be applied incrementally. Normal text and
+                        // plain single-line selections use `preedit-inline`
+                        // and reflow the real row instead. At the line end
+                        // `ime-preedit-shift` moves this box left so it stays
                         // inside the writing column.
                         if index == root.caret-row
                             && !row.table

@@ -3738,6 +3738,34 @@ impl WysiwygLayout {
         Some(first..=last.max(first))
     }
 
+    /// Whether a temporary IME preview may replace `range` in place.
+    ///
+    /// The preview edit is reversed before the composition commits, so the
+    /// selected text must stay inside one visual line. Rich rows additionally
+    /// require only plain insert characters; Source rows accept any source
+    /// text on that line because their local edit path is already unparsed.
+    /// Markers or multi-line selections need a full rebuild when they end;
+    /// both keep the overlay fallback instead.
+    pub fn supports_preview_replacement(&self, range: &Range<usize>) -> bool {
+        if range.is_empty() {
+            return true;
+        }
+        if range.start > range.end || range.end > self.source_len || self.rows.is_empty() {
+            return false;
+        }
+        let row = &self.rows[self.row_for_offset(range.start)];
+        if range.start < row.source_start || range.end > row.source_end || row.table.is_some() {
+            return false;
+        }
+        let local = range.start - row.source_start..range.end - row.source_start;
+        if row.line_for_local(local.start) != row.line_for_local(local.end.saturating_sub(1)) {
+            return false;
+        }
+        row.text
+            .get(local)
+            .is_some_and(|text| row.plain || text.chars().all(is_plain_insert_char))
+    }
+
     /// Whether an edit range is allowed in WYSIWYG mode.
     pub fn is_editable_range(&self, range: &Range<usize>) -> bool {
         if self.rows.is_empty() {
@@ -11007,6 +11035,34 @@ plain";
             layout.rows[0].visual_start + layout.rows[0].line_count()
         );
         assert_layout_matches(&layout, &wrapped(&edited, width));
+    }
+
+    #[test]
+    fn preview_replacement_supports_single_visual_line_selections() {
+        let source = "say hello world\nnext\n";
+        let plain = layout(source);
+        let hello = source.find("hello").unwrap();
+        assert!(plain.supports_preview_replacement(&(hello..hello + "hello".len())));
+        assert!(plain.supports_preview_replacement(&(hello..hello)));
+        // Cross-row selections cannot be reversed with one local edit.
+        assert!(!plain.supports_preview_replacement(&(2..source.find("next").unwrap())));
+        // Selections spanning wrapped visual lines use the overlay fallback
+        // because the hidden IME input only owns the caret's visual line.
+        let wrapped = wrapped("one two three four five six seven\n", 120.0);
+        assert!(wrapped.rows[0].line_count() > 1);
+        assert!(!wrapped.supports_preview_replacement(&(2..30)));
+        // Markdown markers need the full parser when the preview ends.
+        let markers = layout("**bold** tail\n");
+        assert!(!markers.supports_preview_replacement(&(0..8)));
+        assert!(markers.supports_preview_replacement(&(2..6)));
+        // Table cells keep the overlay path.
+        let table = layout("| a | b |\n| - | - |\n| one | two |\n");
+        let one = table.rows[2].text.find("one").unwrap();
+        let start = table.rows[2].source_start + one;
+        assert!(!table.supports_preview_replacement(&(start..start + 3)));
+        // Source rows are unparsed and accept Markdown marker text in place.
+        let source = WysiwygLayout::build_source("# heading\n", 1.0, FontMetrics::default(), None);
+        assert!(source.supports_preview_replacement(&(0..9)));
     }
 
     #[test]

@@ -566,9 +566,9 @@ fn ime_preedit_uses_inline_layout_with_an_overflow_fallback() {
     assert!(ui.contains("row.preedit-visible"));
     assert!(ui.contains("x: row.preedit-x1;"));
     assert!(ui.contains("width: max(0px, row.preedit-x2 - row.preedit-x1);"));
-    // The overlay remains the fallback for selections/table cells and for
-    // layout edits that cannot be applied incrementally. It keeps its
-    // overflow shift and is hidden while the inline path is active.
+    // The overlay remains the fallback for table cells, cross-line/styled
+    // selections and layout edits that cannot be applied incrementally. It
+    // keeps its overflow shift and is hidden while the inline path is active.
     assert!(ui.contains("x: root.painted-caret-x - root.ime-preedit-shift;"));
     assert!(ui.contains("&& !root.preedit-inline"));
     assert_eq!(
