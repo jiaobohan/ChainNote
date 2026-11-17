@@ -49,15 +49,16 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   `doc/evidence/M8.6-tab-close-menu/`，手工脚本见
   `doc/milestones/M8.6-tab-close-menu.md`。
 - **Obsidian 风格 UI 刷新（2026-11-08）**：活动栏、轻量页签、面包屑/操作行、默认隐藏的
-  上下文格式栏、溢出让位菜单、写作栏和新的浅/深色调色板；侧栏使用 folder/file 图标与
-  白色浮起选中卡片，页签/活动栏/格式开关统一使用中性白色高亮，活动栏查找按钮支持再次点击关闭，
+  上下文格式栏、溢出让位菜单、写作栏和新的浅/深色调色板；侧栏使用白色浮起选中卡片
+  （2026-11-16 起树行不再显示 folder/file 图标），页签/活动栏/格式开关统一使用中性白色高亮，活动栏查找按钮支持再次点击关闭，
   编辑区纵向滚动条靠近大纲侧栏，查找/替换面板只占中央编辑区且不影响侧栏。页签脏状态改为圆点。
   证据与截图见 `doc/evidence/UI-obsidian-refresh/`。
 - **M10 文件夹侧边栏（实现完成，待 Windows GUI 验收）**：`Folder`/`Primary+Shift+K`
   打开本地文件夹，左侧懒加载树浏览目录与所有可见文件（不限扩展名）；点击目录
   展开/折叠，点击文件在新标签打开或激活已有标签，活动文件高亮；关闭文件夹后
   工具栏 **Reopen** 可一键恢复上次目录，重启后仍可用；支持刷新、拖动调宽、
-  `Primary+Shift+B` 显示/隐藏，以及会话恢复根路径和侧边栏可见性。证据见
+  `Primary+Shift+B` 显示/隐藏，以及会话恢复根路径和侧边栏可见性。树行显示节点标题：
+  小写 `.md`/`.markdown` 从标题隐藏，同级冲突时文件显示完整物理名（ADR-0011）。证据见
   `doc/evidence/M10/`，手工脚本见 `doc/milestones/M10-folder-sidebar.md`。
 - **M10.5 文件夹右键菜单与文件操作（实现完成，待 Windows GUI 验收）**：
   文件/目录/空白区右键菜单提供打开、默认应用打开、文件管理器定位、复制路径/相对路径；
@@ -78,8 +79,10 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   路径绑定的 clean 空文档，首次保存才创建；页面底部提供当前文件夹文档的直接
   子节点只读面板，由左侧活动栏“子节点”按钮开关（图标与大纲区分），普通文件/无子节点时显示空状态；面板每行显示
   左侧子节点名称与右侧内容前 50 个可见字符；中间分割线默认居中、可拖动调整、
-  双击恢复；文件夹重命名同步笔记与标签路径。ADR 见 `doc/decisions/ADR-0010-folder-documents.md`，证据见
-  `doc/evidence/M10.7-folder-notes/`，手工脚本见
+  双击恢复；文件夹重命名同步笔记与标签路径。树行/标签/窗口标题使用节点标题，
+  小写 `.md`/`.markdown` 隐藏；新建/重命名笔记固定后缀。ADR 见
+  `doc/decisions/ADR-0010-folder-documents.md` 与 `doc/decisions/ADR-0011-node-titles.md`，
+  证据见 `doc/evidence/M10.7-folder-notes/` 与 `doc/evidence/UI-node-titles/`，手工脚本见
   `doc/milestones/M10.7-folder-documents.md`。
 - **M6 源码语法高亮**：已取消，保留 G5 验证记录。
 - **W2 Wysiwyg 软换行（实现完成，待真实 IME 复核）**：按编辑区宽度软换行，

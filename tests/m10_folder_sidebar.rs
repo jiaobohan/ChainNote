@@ -127,6 +127,8 @@ fn folder_sidebar_hides_absolute_path_tooltips() {
 fn folder_sidebar_ui_hooks_stay_wired() {
     for needle in [
         "export struct FolderEntry",
+        "file-name: string,",
+        "accessible-label: entry.file-name",
         "folder-items",
         "folder-visible",
         "folder-sidebar-visible",
@@ -155,21 +157,30 @@ fn folder_sidebar_ui_hooks_stay_wired() {
 #[test]
 fn folder_rows_follow_the_outline_metrics() {
     // Keep the left tree visually aligned with the right outline: same row
-    // height, 12 px per-level indent, chevron disclosure column and folder/file
-    // glyphs. The active row is a raised white card, not a flat accent fill;
-    // a valid drop target is the only row-level accent fill.
+    // height, 12 px per-level indent and chevron disclosure column. Rows no
+    // longer draw file/folder glyphs; labels start in the freed column. The
+    // active row is a raised white card, not a flat accent fill; a valid drop
+    // target is the only row-level accent fill.
     for needle in [
         "height: Theme.metrics.tree-row-height;",
         "x: 8px + entry.depth * 12px;",
         "x: 26px + entry.depth * 12px;",
         "Icons.chevron-down : Icons.chevron-right",
-        "entry.is-dir ? Icons.folder : Icons.file",
         "background: root.folder-drop-slot == index",
         "? Theme.color.surface-raised",
     ] {
         assert!(
             WINDOW.contains(needle),
             "folder rows must match the outline metric: {needle}"
+        );
+    }
+    for needle in [
+        "entry.is-dir ? Icons.folder : Icons.file",
+        "x: 44px + entry.depth * 12px;",
+    ] {
+        assert!(
+            !WINDOW.contains(needle),
+            "folder rows must not draw file/folder glyphs: {needle}"
         );
     }
 }

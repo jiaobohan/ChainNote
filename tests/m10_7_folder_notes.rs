@@ -139,6 +139,8 @@ fn a_missing_folder_note_session_restores_as_a_virtual_document() {
 fn folder_note_ui_hooks_are_wired() {
     for needle in [
         "export struct ChildEntry",
+        "file-name: string,",
+        "accessible-label: entry.file-name",
         "children-items",
         "children-panel-visible",
         "children-panel-available",

@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use crate::app::file_service::{self, FileError, SaveError};
 use crate::app::folder_tree::folder_node_for_document;
+use crate::app::node_title;
 use crate::core::analysis::{self as doc_analysis, DocumentAnalysis};
 use crate::core::document::{Document, LineCol};
 use crate::core::editor_window::EditorWindow;
@@ -1427,7 +1428,7 @@ impl EditorController {
         self.document
             .path()
             .and_then(|path| path.file_name())
-            .map(|name| name.to_string_lossy().into_owned())
+            .map(|name| node_title::node_title(&name.to_string_lossy(), false))
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "Untitled".to_owned())
     }

@@ -42,6 +42,7 @@ cargo build --release
 | 只读预览 | `core::wysiwyg`、`app::editor_controller`、`ui_bridge::wysiwyg` 单元测试 | 只读清除 active 标记、编辑/撤销守卫、表格/图片渲染不回退源码 | 是（W4 起） |
 | 设置/可靠性属性测试 | `tests/m9_settings.rs`、`tests/m9_reliability.rs` | 设置降级、编辑/撤销/搜索不变量 | 是（M9 起） |
 | 文件夹树 | `app::folder_tree` 单元测试、`tests/m10_folder_sidebar.rs` | 排序/所有文件展示、展开/折叠、刷新、打开失败保留旧树、Reopen/会话往返 | 是（M10 起） |
+| 节点标题 | `app::node_title` 单元测试、`tests/editor_controller.rs` | 大小写敏感的后缀隐藏、同级冲突消歧、固定后缀新建/重命名、标签/子节点标题 | 是（ADR-0011 起） |
 | 文件拖拽移动 | `app::file_ops` 单元测试、`tests/m10_6_folder_drag_move.rs` | 移动校验（自身/子目录/同父/冲突/缺失）、标签/最近文件路径同步、嵌套展开、UI 拖拽接线 | 是（M10.6 起） |
 | UI 自动化（可选） | 视 Slint 测试能力 | 减少手工回归 | 否 |
 

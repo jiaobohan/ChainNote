@@ -196,6 +196,7 @@ fn folder_context_menu_ui_hooks_stay_wired() {
         "folder-name-subtitle",
         "folder-name-location",
         "folder-name-hint",
+        "folder-name-suffix",
         "folder-name-error",
         "位置",
         "Esc 取消",

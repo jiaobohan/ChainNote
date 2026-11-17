@@ -23,6 +23,7 @@ use chainnote::app::file_ops;
 use chainnote::app::folder_tree::{
     FolderActivation, FolderRow, FolderTree, folder_node_for_document, folder_note_path,
 };
+use chainnote::app::node_title;
 use chainnote::app::platform::{file_dialog, opener, paths, reveal, shortcut, window_icon};
 use chainnote::app::preview;
 use chainnote::app::recovery;
@@ -66,6 +67,9 @@ struct PendingFolderName {
     parent: PathBuf,
     old_path: Option<PathBuf>,
     is_dir: bool,
+    /// Fixed note suffix for new/renamed notes. `None` means the input is the
+    /// complete physical name (folders and attachments).
+    suffix: Option<String>,
 }
 
 struct FolderNameDialog<'a> {
@@ -76,6 +80,9 @@ struct FolderNameDialog<'a> {
     label: &'a str,
     hint: &'a str,
     value: &'a str,
+    /// Displayed after the input as a fixed suffix; empty for folders and
+    /// attachments.
+    suffix: &'a str,
     confirm: &'a str,
 }
 
@@ -3935,14 +3942,15 @@ fn folder_context_new(ui: &AppWindow, shared: &Shared, action: FolderNameAction)
         return;
     }
     let location = folder_location_text(shared, &target.path);
-    let (kind, title, subtitle, label, hint, value, confirm) = match action {
+    let (kind, title, subtitle, label, hint, value, suffix, confirm) = match action {
         FolderNameAction::CreateFile => (
             0,
             "新建文件",
-            "创建一个新的 Markdown 文件".to_owned(),
-            "文件名",
-            "未写扩展名时会自动添加 .md；不会覆盖已有文件。",
-            "未命名.md",
+            "创建一个新的 Markdown 笔记".to_owned(),
+            "节点标题",
+            "只输入标题；将创建 .md 文件，不会覆盖已有文件。",
+            "未命名",
+            node_title::DEFAULT_NOTE_SUFFIX,
             "创建",
         ),
         FolderNameAction::CreateFolder => (
@@ -3952,6 +3960,7 @@ fn folder_context_new(ui: &AppWindow, shared: &Shared, action: FolderNameAction)
             "文件夹名",
             "不会覆盖已有文件夹；名称不能包含路径分隔符。",
             "新建文件夹",
+            "",
             "创建",
         ),
         FolderNameAction::Rename => return,
@@ -3961,6 +3970,8 @@ fn folder_context_new(ui: &AppWindow, shared: &Shared, action: FolderNameAction)
         parent: target.path,
         old_path: None,
         is_dir: action == FolderNameAction::CreateFolder,
+        suffix: (action == FolderNameAction::CreateFile)
+            .then(|| node_title::DEFAULT_NOTE_SUFFIX.to_owned()),
     });
     show_folder_name_dialog(
         ui,
@@ -3972,6 +3983,7 @@ fn folder_context_new(ui: &AppWindow, shared: &Shared, action: FolderNameAction)
             label,
             hint,
             value,
+            suffix,
             confirm,
         },
     );
@@ -3995,13 +4007,30 @@ fn folder_context_rename(ui: &AppWindow, shared: &Shared) {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let suffix = (!target.is_dir)
+        .then(|| node_title::note_suffix(&value))
+        .flatten();
+    let title = suffix
+        .and_then(|suffix| value.strip_suffix(suffix))
+        .unwrap_or(&value)
+        .to_owned();
     let location = folder_location_text(shared, &parent);
-    let subtitle = format!("给“{value}”起一个新名称");
+    let subtitle = format!("给“{title}”起一个新名称");
+    let label = if suffix.is_some() {
+        "节点标题"
+    } else {
+        "新名称"
+    };
+    let hint = suffix.map_or_else(
+        || "只修改名称；内容、位置和已打开的标签保持不变。".to_owned(),
+        |suffix| format!("只修改节点标题；扩展名 {suffix} 保持不变。"),
+    );
     *shared.pending_folder_name.borrow_mut() = Some(PendingFolderName {
         action: FolderNameAction::Rename,
         parent,
         old_path: Some(target.path),
         is_dir: target.is_dir,
+        suffix: suffix.map(str::to_owned),
     });
     show_folder_name_dialog(
         ui,
@@ -4010,9 +4039,10 @@ fn folder_context_rename(ui: &AppWindow, shared: &Shared) {
             title: "重命名",
             subtitle: &subtitle,
             location: &location,
-            label: "新名称",
-            hint: "只修改名称；内容、位置和已打开的标签保持不变。",
-            value: &value,
+            label,
+            hint: &hint,
+            value: &title,
+            suffix: suffix.unwrap_or(""),
             confirm: "重命名",
         },
     );
@@ -4025,6 +4055,7 @@ fn show_folder_name_dialog(ui: &AppWindow, dialog: FolderNameDialog<'_>) {
     ui.set_folder_name_location(dialog.location.into());
     ui.set_folder_name_label(dialog.label.into());
     ui.set_folder_name_hint(dialog.hint.into());
+    ui.set_folder_name_suffix(dialog.suffix.into());
     ui.set_folder_name_confirm_label(dialog.confirm.into());
     ui.set_folder_name_value(dialog.value.into());
     ui.set_folder_name_error("".into());
@@ -4041,18 +4072,22 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
         return;
     };
     let value = ui.get_folder_name_value().to_string();
+    let physical_value = pending.suffix.as_deref().map_or_else(
+        || value.clone(),
+        |suffix| node_title::file_name_for_title(&value, suffix),
+    );
     let result = match pending.action {
-        FolderNameAction::CreateFile => file_ops::create_file(&pending.parent, &value),
-        FolderNameAction::CreateFolder => file_ops::create_folder(&pending.parent, &value),
+        FolderNameAction::CreateFile => file_ops::create_file(&pending.parent, &physical_value),
+        FolderNameAction::CreateFolder => file_ops::create_folder(&pending.parent, &physical_value),
         FolderNameAction::Rename => pending
             .old_path
             .as_deref()
             .ok_or_else(|| file_ops::FileOpError::NotDirectory(pending.parent.clone()))
             .and_then(|path| {
                 if pending.is_dir && folder_document_mode(shared) {
-                    file_ops::rename_folder_with_note(path, &value)
+                    file_ops::rename_folder_with_note(path, &physical_value)
                 } else {
-                    file_ops::rename(path, &value)
+                    file_ops::rename(path, &physical_value)
                 }
             }),
     };
@@ -4585,7 +4620,8 @@ fn refresh_children_panel(ui: &AppWindow, shared: &Shared) {
     let entries: Vec<ChildEntry> = rows
         .iter()
         .map(|row| ChildEntry {
-            name: row.name.as_str().into(),
+            name: row.title.as_str().into(),
+            file_name: row.name.as_str().into(),
             preview: row
                 .content_path
                 .as_deref()
@@ -4686,7 +4722,8 @@ fn folder_entry(
     };
     let context = context_path.is_some_and(|context| row.path == context);
     FolderEntry {
-        name: row.name.into(),
+        name: row.title.into(),
+        file_name: row.name.into(),
         depth: i32::try_from(row.depth).unwrap_or(i32::MAX),
         is_dir: row.is_dir,
         expanded: row.expanded,
@@ -5365,7 +5402,7 @@ mod children_panel_tests {
         let shared = shared(manager, open_tree(directory.path()));
         let (folder, title) = children_panel_context(&shared).expect("panel context");
         assert!(folder.is_none(), "ordinary files have no child folder");
-        assert_eq!(title, "ordinary.md");
+        assert_eq!(title, "ordinary");
     }
 
     #[test]

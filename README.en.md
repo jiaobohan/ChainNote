@@ -96,8 +96,9 @@ Current implementation status:
   acceptance are deferred per the 2026-11-06 scope change.
 - **Obsidian-style UI refresh (2026-11-08)**: persistent activity rail, quieter
   tabs, breadcrumb/action row, contextual formatting bar, overflow menu, a
-  writing surface and retuned light/dark palettes; the sidebar uses folder/file
-  glyphs and white raised selection cards, while active tabs, rail buttons and
+  writing surface and retuned light/dark palettes; the sidebar uses white raised
+  selection cards (tree rows no longer draw folder/file glyphs as of
+  2026-11-16), while active tabs, rail buttons and
   format toggles use the same neutral raised treatment. The rail find button
   toggles the find bar open/closed, the find/replace panel only occupies the
   center editor region, the editor scrollbar sits next to the outline pane, and
@@ -110,7 +111,9 @@ Current implementation status:
   all visible files (not just Markdown/TXT) using the outline's row height,
   disclosure column, indentation and `+`/`−` markers. Clicking a file opens it as
   UTF-8 text or activates its tab; the active file is highlighted and its ancestor
-  folders are revealed. Closing the folder keeps the last root behind a one-click
+  folders are revealed. Tree rows use node titles: lowercase `.md`/`.markdown`
+  suffixes are hidden and colliding files fall back to their full physical names
+  (ADR-0011). Closing the folder keeps the last root behind a one-click
   **Reopen** toolbar button, including after a restart, and the root/visibility are
   restored with the session. Evidence: `doc/evidence/M10/`.
 - **M10.5** folder context menus and file operations are implemented and await

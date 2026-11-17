@@ -8,6 +8,28 @@ portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
 
+## [Unreleased] — Node titles (2026-11-16)
+
+### Changed
+
+- Tree rows, the child panel, tab labels and the window title now use a derived
+  node title. Lowercase `.md`/`.markdown` suffixes are hidden case-sensitively;
+  folder names and attachment extensions are unchanged. When visible siblings
+  collide, folders keep the bare title and colliding files show their full
+  physical name. Titles are never persisted; paths remain the node identity.
+- New and renamed notes edit the title with a fixed note suffix; the physical
+  extension is preserved. Folders and attachments still edit the full name.
+  Node-title collisions and sorting are case-sensitive.
+
+## [Unreleased] — Tree rows without type icons (2026-11-16)
+
+### Changed
+
+- The file-structure tree no longer draws folder/file glyphs on its rows; names
+  start in the former glyph column. Chevrons, row height, indentation, active
+  card, context menus and drag targets are unchanged. The drag ghost keeps its
+  temporary type icon.
+
 ## [Unreleased] — Inline IME composition (2026-11-16)
 
 ### Fixed

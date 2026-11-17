@@ -98,8 +98,8 @@ fn untitled_save_requires_a_path_then_save_as_clears_dirty() {
     assert_eq!(fs::read(&target).unwrap(), b"hello\n");
     assert!(!controller.is_dirty());
     assert_eq!(controller.path(), Some(target.as_path()));
-    assert_eq!(controller.title(), "note.md — ChainNote");
-    assert_eq!(controller.tab_title(), "note.md");
+    assert_eq!(controller.title(), "note — ChainNote");
+    assert_eq!(controller.tab_title(), "note");
     assert_eq!(controller.status().path_label, target.display().to_string());
 }
 

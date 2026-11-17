@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::app::node_title;
 use crate::app::platform::paths;
 
 /// Upper bound for one directory listing, so a huge folder stays responsive.
@@ -41,7 +42,12 @@ pub struct FolderRow {
     /// `<folder>/<folder-name>.md` and may point at a file that does not exist
     /// yet (the bridge then opens a path-bound empty document).
     pub content_path: Option<PathBuf>,
+    /// Physical file or folder name. Kept for operations, accessibility and
+    /// full-name disambiguation.
     pub name: String,
+    /// Presentation-only node title. Note extensions are hidden; sibling
+    /// collisions fall back to the physical name. Never persisted.
+    pub title: String,
     pub is_dir: bool,
     pub depth: usize,
     pub expanded: bool,
@@ -216,12 +222,12 @@ impl FolderTree {
     }
 
     /// Flatten currently visible rows. Tree mode keeps directories first; in
-    /// document mode all visible children are sorted by name and each folder's
-    /// note file is hidden.
+    /// document mode all visible children are sorted by node title and each
+    /// folder's note file is hidden.
     pub fn rows(&self) -> Vec<FolderRow> {
         let mut rows = Vec::new();
-        for index in self.visible_children(0) {
-            self.collect_rows(index, 0, &mut rows);
+        for (index, title) in self.titled_children(0) {
+            self.collect_rows(index, 0, title, &mut rows);
         }
         rows
     }
@@ -240,9 +246,9 @@ impl FolderTree {
         }
         self.ensure_children(index)?;
         Ok(self
-            .visible_children(index)
+            .titled_children(index)
             .into_iter()
-            .filter_map(|child| self.row_for_node(child, 0))
+            .filter_map(|(child, title)| self.row_for_node(child, 0, title))
             .collect())
     }
 
@@ -367,8 +373,8 @@ impl FolderTree {
         std::mem::take(&mut self.warnings)
     }
 
-    fn collect_rows(&self, index: usize, depth: usize, rows: &mut Vec<FolderRow>) {
-        let Some(row) = self.row_for_node(index, depth) else {
+    fn collect_rows(&self, index: usize, depth: usize, title: String, rows: &mut Vec<FolderRow>) {
+        let Some(row) = self.row_for_node(index, depth, title) else {
             return;
         };
         let expanded = row.expanded;
@@ -376,12 +382,12 @@ impl FolderTree {
         if !expanded {
             return;
         }
-        for child in self.visible_children(index) {
-            self.collect_rows(child, depth + 1, rows);
+        for (child, title) in self.titled_children(index) {
+            self.collect_rows(child, depth + 1, title, rows);
         }
     }
 
-    fn row_for_node(&self, index: usize, depth: usize) -> Option<FolderRow> {
+    fn row_for_node(&self, index: usize, depth: usize, title: String) -> Option<FolderRow> {
         let node = self.nodes.get(index)?;
         let expanded = node.is_dir && self.expanded.contains(&node.path);
         Some(FolderRow {
@@ -392,17 +398,15 @@ impl FolderTree {
                 Some(node.path.clone())
             },
             name: node.name.clone(),
+            title,
             is_dir: node.is_dir,
             depth,
             expanded,
         })
     }
 
-    /// Child indices visible in the current mode.
-    ///
-    /// Tree mode keeps the scan order (directories first). Document mode hides
-    /// the parent's note file and presents every visible child as a document,
-    /// so it sorts by name without a directory-first group.
+    /// Child indices visible in the current mode. Sorting and title collision
+    /// resolution happen in [`Self::titled_children`].
     fn visible_children(&self, index: usize) -> Vec<usize> {
         let Some(node) = self.nodes.get(index) else {
             return Vec::new();
@@ -410,22 +414,38 @@ impl FolderTree {
         let Some(children) = &node.children else {
             return Vec::new();
         };
-        let mut visible = children
+        children
             .iter()
             .copied()
             .filter(|&child| !self.hidden_folder_note(child))
-            .collect::<Vec<_>>();
-        if self.document_mode {
-            visible.sort_by(|&left, &right| {
-                let left = &self.nodes[left];
-                let right = &self.nodes[right];
-                left.name
-                    .to_lowercase()
-                    .cmp(&right.name.to_lowercase())
-                    .then_with(|| left.name.cmp(&right.name))
-            });
-        }
-        visible
+            .collect()
+    }
+
+    /// Visible children with resolved display titles, sorted by title.
+    ///
+    /// Tree mode keeps directories first; document mode sorts every node by
+    /// title. Titles are compared case-sensitively and physical names break
+    /// ties so refresh order stays deterministic.
+    fn titled_children(&self, index: usize) -> Vec<(usize, String)> {
+        let children = self.visible_children(index);
+        let titles = node_title::resolve_titles(children.iter().map(|&child| {
+            let node = &self.nodes[child];
+            (node.name.as_str(), node.is_dir)
+        }));
+        let mut titled = children.into_iter().zip(titles).collect::<Vec<_>>();
+        titled.sort_by(|(left_index, left_title), (right_index, right_title)| {
+            let left = &self.nodes[*left_index];
+            let right = &self.nodes[*right_index];
+            let directory_order = if self.document_mode {
+                std::cmp::Ordering::Equal
+            } else {
+                right.is_dir.cmp(&left.is_dir)
+            };
+            directory_order
+                .then_with(|| left_title.cmp(right_title))
+                .then_with(|| left.name.cmp(&right.name))
+        });
+        titled
     }
 
     fn hidden_folder_note(&self, index: usize) -> bool {
@@ -533,13 +553,9 @@ impl FolderTree {
                 path.display()
             ));
         }
-        entries.sort_by(|left, right| {
-            right
-                .is_dir
-                .cmp(&left.is_dir)
-                .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
-                .then_with(|| left.name.cmp(&right.name))
-        });
+        // Ordering is applied by `titled_children` after filtering hidden
+        // folder notes, so titles and collisions stay the single source of
+        // truth for display order.
         Ok(entries)
     }
 
@@ -649,6 +665,51 @@ mod tests {
         tree.rows().into_iter().map(|row| row.name).collect()
     }
 
+    fn titles(tree: &FolderTree) -> Vec<String> {
+        tree.rows().into_iter().map(|row| row.title).collect()
+    }
+
+    #[test]
+    fn rows_show_node_titles_and_disambiguate_collisions_case_sensitively() {
+        let directory = tempfile::tempdir().unwrap();
+        let docs = directory.path().join("docs");
+        fs::create_dir(&docs).unwrap();
+        write(&docs.join("child.md"));
+        write(&directory.path().join("docs.md"));
+        write(&directory.path().join("docs.markdown"));
+        write(&directory.path().join("README.MD"));
+        write(&directory.path().join("todo.md"));
+
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        assert_eq!(
+            titles(&tree),
+            ["docs", "README.MD", "docs.markdown", "docs.md", "todo"]
+        );
+        assert_eq!(
+            names(&tree),
+            ["docs", "README.MD", "docs.markdown", "docs.md", "todo.md"]
+        );
+        assert_eq!(titles(&tree)[0], "docs");
+        assert_eq!(titles(&tree)[2], "docs.markdown");
+        assert_eq!(titles(&tree)[3], "docs.md");
+
+        tree.set_document_mode(true);
+        let rows = tree.rows();
+        let docs_row = rows.iter().find(|row| row.name == "docs").unwrap();
+        assert_eq!(docs_row.title, "docs");
+        let docs_index = rows.iter().position(|row| row.name == "docs").unwrap();
+        tree.toggle(docs_index).unwrap();
+        assert_eq!(
+            tree.children_of(&docs)
+                .unwrap()
+                .iter()
+                .map(|row| (row.name.as_str(), row.title.as_str()))
+                .collect::<Vec<_>>(),
+            [("child.md", "child")]
+        );
+    }
+
     #[test]
     fn rows_list_directories_first_and_include_every_visible_file() {
         let directory = tempfile::tempdir().unwrap();
@@ -670,12 +731,12 @@ mod tests {
             [
                 "a-folder",
                 "z-folder",
+                "README.MD",
                 "archive.zip",
                 "image.png",
                 "no-extension",
                 "notes.md",
                 "plain.txt",
-                "README.MD",
             ]
         );
         assert!(rows[0].is_dir);
@@ -874,6 +935,13 @@ mod tests {
                 .map(|row| row.name.as_str())
                 .collect::<Vec<_>>(),
             ["nested", "one.md"]
+        );
+        assert_eq!(
+            children
+                .iter()
+                .map(|row| row.title.as_str())
+                .collect::<Vec<_>>(),
+            ["nested", "one"]
         );
         assert_eq!(names(&tree), before, "children_of must not expand the tree");
         assert!(children.iter().all(|row| row.depth == 0));
