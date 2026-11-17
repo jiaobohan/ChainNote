@@ -8,6 +8,22 @@ portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
 
+## [Unreleased] — Wysiwyg 斜体与光标附近标记修复（2026-11-17）
+
+### Fixed
+
+- 工具栏在空光标处插入 `**` 斜体占位后，输入第一个字符现在会重新解析行内
+  结构，`*文字*` 立即显示为斜体；此前增量布局把新字符并入普通 span，文字会
+  一直保持正体，直到下一次全量解析。
+- 行内增量编辑会在删除/替换可能改变强调边界时回退全量解析。例如删除
+  `*foo *`、`_ foo_` 中的空格，或在 `**foo**` 内边缘插入空格，不再保留旧的
+  正体/粗体 span；斜体是否成立以重新解析后的 Markdown 为准。
+- 光标标记显隐改为检查所有与光标相接的 span，并能跨连续标记组找到相邻行内
+  样式。缩进强调、标题/列表/任务正文左边界上的 `*`/`**` 现在会随光标显示；
+  普通正文仍只显示所在行或列表/引用前缀。
+- CJK 字体通常没有真正的 italic face，`font-italic` 仍不会让中文倾斜；当前
+  继续使用 `text-muted` 色调辅助区分，真正倾斜见 roadmap P6。
+
 ## [Unreleased] — Node titles (2026-11-16)
 
 ### Changed

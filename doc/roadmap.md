@@ -240,6 +240,13 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   `tests/m10_folder_sidebar.rs` 的 UI 接线断言以锁定行内无类型图标；
   fmt/clippy/test/release 门禁通过；Windows 截图见
   `doc/evidence/UI-folder-tree-plain-labels/`。
+- 2026-11-17：**Wysiwyg 斜体与光标附近标记修复（W1 follow-up）**。工具栏在空光标
+  插入 `**` 占位后，首个输入字符会强制重解析，`*文字*` 立即显示斜体；行内增量
+  编辑在删除/替换改变强调 flanking（如 `*foo *`、`_ foo_` 删空格、`**foo**` 内边缘
+  插空格）时回退全量解析，不再保留旧 span。`visible_markers_for_caret` 改为检查
+  所有与光标相接的 span，并跨越连续标记组寻找相邻样式，修复缩进强调、标题/
+  列表/任务正文左边界只显示块前缀、不显示行内 `*`/`**` 的问题。新增 core 与
+  UI 桥接测试；CJK 真正倾斜仍为 P6（无 italic face，仅色调辅助）。
 - 2026-11-16：**W2 行内 IME 组合输入（W2/IME follow-up）**。预编辑框最初参与行内
   布局会把行尾拼音裁掉、行首正文推走；中间版本改为覆盖层，但拼音不占真实位置。
   现在普通行首次非空 preedit 通过 `WysiwygLayout::apply_local_edit` 临时插入布局，

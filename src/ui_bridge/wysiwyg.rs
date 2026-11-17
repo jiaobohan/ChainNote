@@ -6518,6 +6518,43 @@ plain
     }
 
     #[test]
+    fn italic_runs_keep_their_font_style_active_and_inactive() {
+        let source = "*foo* bar
+";
+        let doc = markdown::parse(source);
+        let layout = Rc::new(WysiwygLayout::build(source, &doc));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        let italic_text = |model: &WysiwygRowsModel| -> String {
+            model
+                .row_data(0)
+                .expect("italic row")
+                .spans
+                .iter()
+                .filter(|span| span.italic)
+                .map(|span| span.text.to_string())
+                .collect()
+        };
+
+        // Inactive row: markers are hidden, the run keeps `font-italic`.
+        model.reset(layout.clone(), 0..0, (0, source.find('b').unwrap()));
+        assert_eq!(italic_text(&model), "foo");
+
+        // Active row near the left edge: markers are revealed, the styled run
+        // itself must not lose italic.
+        model.update(0..0, (0, source.find('f').unwrap()), &[]);
+        assert_eq!(italic_text(&model), "foo");
+        let visible: String = model
+            .row_data(0)
+            .expect("active row")
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(visible, "*foo* bar");
+    }
+
+    #[test]
     fn local_edit_notifies_rows_without_resetting_the_model() {
         let source = "alpha\nbeta\n";
         let doc = markdown::parse(source);

@@ -2720,6 +2720,12 @@ impl WysiwygLayout {
         {
             return None;
         }
+        if !row.plain
+            && !blank_first
+            && inline_edit_needs_reparse(row, &local, replacement, &new_text)
+        {
+            return None;
+        }
         if blank_first
             && (new_text.trim().is_empty()
                 || new_text.starts_with([' ', '\t'])
@@ -4180,24 +4186,36 @@ pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usi
         }
     }
 
-    if let Some(index) = row
-        .spans
-        .iter()
-        .position(|span| span.range.start <= caret_local && caret_local <= span.range.end)
-    {
-        let span = &row.spans[index];
+    // Reveal every construct the caret touches. Boundaries are inclusive: at
+    // an offset between a marker group and the styled run it belongs to, both
+    // spans match. Looking only at the first match made `# *text*`, indented
+    // emphasis and task-item content hide the inline markers when the caret
+    // sat on the marker boundary (the block prefix won because it comes
+    // first). Scanning across a contiguous marker group also keeps consecutive
+    // groups (leading indentation plus `*`/`**`) in sync.
+    for (index, span) in row.spans.iter().enumerate() {
+        if span.range.start > caret_local || caret_local > span.range.end {
+            continue;
+        }
         if !span.marker {
             add_style_marker_pair(row, index, block_prefix, &mut visible);
-        } else if Some(index) != block_prefix {
-            if index + 1 < row.spans.len() && !row.spans[index + 1].marker {
-                add_style_marker_pair(row, index + 1, block_prefix, &mut visible);
+        } else if Some(index) == block_prefix {
+            // The section above already painted the block prefix itself. At
+            // its right edge the caret also touches the first inline marker,
+            // so reveal the adjacent styled run through that marker group.
+            if caret_local == span.range.end
+                && let Some(text) = next_non_marker_span(row, index, block_prefix)
+            {
+                add_style_marker_pair(row, text, block_prefix, &mut visible);
             }
-            if index > 0 && !row.spans[index - 1].marker {
-                add_style_marker_pair(row, index - 1, block_prefix, &mut visible);
+        } else {
+            if let Some(text) = next_non_marker_span(row, index, block_prefix) {
+                add_style_marker_pair(row, text, block_prefix, &mut visible);
             }
-            if visible.is_empty() {
-                visible.push(span.range.clone());
+            if let Some(text) = previous_non_marker_span(row, index, block_prefix) {
+                add_style_marker_pair(row, text, block_prefix, &mut visible);
             }
+            visible.push(span.range.clone());
         }
         add_link_source_markers(row, index, block_prefix, &mut visible);
     }
@@ -4205,6 +4223,35 @@ pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usi
     visible.sort_by(|left, right| left.start.cmp(&right.start).then(left.end.cmp(&right.end)));
     visible.dedup();
     visible
+}
+
+/// First non-marker span after a contiguous marker group.
+///
+/// Searching only the immediate neighbour missed inline styles separated from
+/// the caret by leading indentation or a nested marker group. The structural
+/// block prefix is a hard stop: its following marker run belongs to the block
+/// layout, not to the borrowed prefix.
+fn next_non_marker_span(row: &Row, index: usize, block_prefix: Option<usize>) -> Option<usize> {
+    let mut next = index + 1;
+    while next < row.spans.len() && row.spans[next].marker {
+        if Some(next) == block_prefix {
+            return None;
+        }
+        next += 1;
+    }
+    (next < row.spans.len() && !row.spans[next].marker).then_some(next)
+}
+
+/// Last non-marker span before a contiguous marker group.
+fn previous_non_marker_span(row: &Row, index: usize, block_prefix: Option<usize>) -> Option<usize> {
+    let mut previous = index;
+    while previous > 0 && row.spans[previous - 1].marker {
+        if Some(previous - 1) == block_prefix {
+            return None;
+        }
+        previous -= 1;
+    }
+    (previous > 0 && !row.spans[previous - 1].marker).then(|| previous - 1)
 }
 
 /// Span index of the structural block prefix (`# `, `- `, `> `), if any.
@@ -7140,6 +7187,126 @@ fn is_thematic_break(text: &str) -> bool {
     count >= 3
 }
 
+/// Characters that can participate in inline Markdown syntax.
+///
+/// A local edit only keeps the old span styles when it cannot change how these
+/// delimiters pair. This covers emphasis, strikethrough, inline code, links,
+/// images, escapes and raw inline HTML; block prefixes (including table pipes)
+/// are checked separately by [`block_prefix_changed`].
+fn is_inline_syntax_char(character: char) -> bool {
+    matches!(
+        character,
+        '*' | '_' | '~' | '`' | '[' | ']' | '(' | ')' | '<' | '>' | '&' | '\\' | '!'
+    )
+}
+
+/// Whether an in-place edit can change inline Markdown parsing.
+///
+/// Deleting or inserting an ordinary word inside a paragraph keeps every
+/// delimiter pair unchanged, so the local layout path stays valid. Editing a
+/// character adjacent to a delimiter, deleting a delimiter (for example the
+/// space that made `*foo *` literal), or changing the inner edge of an
+/// emphasis run can turn emphasis on or off. Those edits must return `None` so
+/// the caller re-parses the document; otherwise a deleted space can leave the
+/// old plain spans painted and italic never appears.
+fn inline_edit_needs_reparse(
+    row: &Row,
+    local: &Range<usize>,
+    replacement: &str,
+    new_text: &str,
+) -> bool {
+    // Code-block content is literal, and fenced markers are already protected
+    // by the marker-span checks in `plan_*_spans`.
+    if row.kind == RowKind::CodeBlock {
+        return false;
+    }
+    let syntax = |text: &str| text.chars().any(is_inline_syntax_char);
+    let old_text = row.text.as_str();
+    if !syntax(old_text) && !syntax(new_text) {
+        return false;
+    }
+    let Some(removed) = old_text.get(local.clone()) else {
+        return true;
+    };
+    if syntax(removed) || syntax(replacement) {
+        return true;
+    }
+
+    let before = old_text
+        .get(..local.start)
+        .and_then(|text| text.chars().next_back());
+    let after = old_text
+        .get(local.end..)
+        .and_then(|text| text.chars().next());
+    let inserted_end = local.start + replacement.len();
+    let new_before = new_text
+        .get(..local.start)
+        .and_then(|text| text.chars().next_back());
+    let new_after = new_text
+        .get(inserted_end..)
+        .and_then(|text| text.chars().next());
+    let adjacent_syntax = [before, after, new_before, new_after]
+        .into_iter()
+        .flatten()
+        .any(is_inline_syntax_char);
+
+    // A run boundary adjacent to its own marker is safe when the run keeps a
+    // non-whitespace inner edge. Adjacency to a literal delimiter inside the
+    // run still needs the parser.
+    if let Some(index) = row.spans.iter().position(|span| {
+        !span.marker && span.range.start <= local.start && local.end <= span.range.end
+    }) {
+        let span = &row.spans[index];
+        let styled = span.bold || span.italic || span.strikethrough || span.code || span.link;
+        let touches_start = local.start == span.range.start;
+        let touches_end = local.end == span.range.end;
+        // Delimiters on the touched run boundary are the markers of this very
+        // span; they stay paired as long as the inner edge remains valid.
+        // A delimiter adjacent to an edit inside the span is a literal piece
+        // of text and still needs the parser.
+        let internal_adjacency = ((before.is_some_and(is_inline_syntax_char)
+            || new_before.is_some_and(is_inline_syntax_char))
+            && !touches_start)
+            || ((after.is_some_and(is_inline_syntax_char)
+                || new_after.is_some_and(is_inline_syntax_char))
+                && !touches_end);
+        if styled && !internal_adjacency {
+            if !touches_start && !touches_end {
+                return false;
+            }
+            let new_end = span
+                .range
+                .end
+                .saturating_add(replacement.len())
+                .saturating_sub(removed.len());
+            let Some(new_span) = new_text.get(span.range.start..new_end) else {
+                return true;
+            };
+            if new_span.is_empty() {
+                return true;
+            }
+            // `*`, `_`, `~` cannot keep emphasis when their inner edge becomes
+            // whitespace. Code spans and link labels allow edge spaces.
+            if span.bold || span.italic || span.strikethrough {
+                if touches_start && new_span.chars().next().is_some_and(char::is_whitespace) {
+                    return true;
+                }
+                if touches_end
+                    && new_span
+                        .chars()
+                        .next_back()
+                        .is_some_and(char::is_whitespace)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    adjacent_syntax
+}
+
 /// Reject edits that would change the row's Markdown block prefix.
 fn block_prefix_changed(old_text: &str, new_text: &str, old_kind: RowKind) -> bool {
     // Code-block content is literal; only fenced markers matter, and those are
@@ -9791,6 +9958,68 @@ code
     }
 
     #[test]
+    fn marker_reveal_follows_the_caret_across_adjacent_marker_groups() {
+        // Leading indentation is a hidden marker run before the emphasis
+        // marker. The caret at the left text boundary used to reveal only the
+        // indentation because the first matching span won.
+        let indented = "  *foo*";
+        let indented_layout = layout(indented);
+        let indented_row = &indented_layout.rows[0];
+        for caret in [0, 2] {
+            let visible = visible_markers_for_caret(indented_row, caret);
+            assert!(
+                visible.contains(&(0..2)),
+                "indent at caret {caret}: {visible:?}"
+            );
+            assert!(
+                visible.contains(&(2..3)) && visible.contains(&(6..7)),
+                "italic markers at caret {caret}: {visible:?}"
+            );
+        }
+
+        // The heading prefix owns the first span at the content boundary; the
+        // inline marker immediately after it must still be revealed.
+        let heading = "# *foo*";
+        let heading_layout = layout(heading);
+        let heading_row = &heading_layout.rows[0];
+        let visible = visible_markers_for_caret(heading_row, 2);
+        assert!(visible.contains(&(0..2)), "heading prefix: {visible:?}");
+        assert!(
+            visible.contains(&(2..3)) && visible.contains(&(6..7)),
+            "heading emphasis markers: {visible:?}"
+        );
+
+        // List content starts after `- `; the italic marker at that boundary
+        // is local to the styled run, while the plain marker further left
+        // stays structural.
+        let list = "- *foo*";
+        let list_layout = layout(list);
+        let list_row = &list_layout.rows[0];
+        let visible = visible_markers_for_caret(list_row, 2);
+        assert!(visible.contains(&(0..2)), "list prefix: {visible:?}");
+        assert!(
+            visible.contains(&(2..3)) && visible.contains(&(6..7)),
+            "list emphasis markers: {visible:?}"
+        );
+
+        // Task content keeps the checkbox and hides `- [ ] `, but the inline
+        // marker at the start of the task text is selected by the caret and
+        // must be shown.
+        let task = "- [ ] *foo*";
+        let task_layout = layout(task);
+        let task_row = &task_layout.rows[0];
+        let visible = visible_markers_for_caret(task_row, 6);
+        assert!(
+            !visible.iter().any(|range| range.start == 0),
+            "raw task prefix stays hidden: {visible:?}"
+        );
+        assert!(
+            visible.contains(&(6..7)) && visible.contains(&(10..11)),
+            "task emphasis markers: {visible:?}"
+        );
+    }
+
+    #[test]
     fn hidden_markers_map_display_columns_back_to_source() {
         let source = "a **b** c";
         let layout = layout(source);
@@ -10803,6 +11032,67 @@ plain";
         let mut heading = layout("# heading\n");
         assert!(heading.apply_local_edit(2..2, "x").is_some());
         assert!(heading.apply_local_edit(0..0, "x").is_none());
+    }
+
+    #[test]
+    fn local_edits_reparse_when_inline_delimiter_flanking_can_change() {
+        for (source, range, replacement) in [
+            // Removing the space that made the opener invalid must turn the
+            // run into real emphasis, not keep the old plain spans.
+            ("*foo *", 4..5, ""),
+            ("_ foo_", 1..2, ""),
+            ("~~ foo~~", 2..3, ""),
+            // Adding whitespace on an emphasis inner edge disables it.
+            ("**foo**", 2..2, " "),
+            ("***foo***", 3..3, " "),
+            // Replacing the first/last word character with whitespace does
+            // the same without touching a marker byte.
+            ("*foo*", 1..2, " "),
+            ("**foo**", 4..5, " "),
+        ] {
+            let mut layout = layout(source);
+            assert!(
+                layout
+                    .apply_local_edit(range.clone(), replacement)
+                    .is_none(),
+                "flanking edit must reparse: source={source:?} range={range:?} replacement={replacement:?}"
+            );
+        }
+
+        // Ordinary edits inside a styled run stay on the local path and keep
+        // the same emphasis metadata as a full rebuild.
+        let mut bold = layout("**foo bar**");
+        let edit = bold
+            .apply_local_edit(4..5, "")
+            .expect("delete inside bold run");
+        assert!(edit.byte_delta == -1);
+        assert!(
+            bold.rows[0]
+                .spans
+                .iter()
+                .any(|span| span.bold && span.range == (2..8))
+        );
+
+        let mut plain = layout("*foo* bar");
+        assert!(plain.apply_local_edit(7..7, "X").is_some());
+    }
+
+    #[test]
+    fn typing_into_a_toolbar_italic_placeholder_reparses() {
+        // `Ctrl+I` with no selection inserts `**` and puts the caret between
+        // the markers. Until text arrives the pair is literal, so the first
+        // typed byte must reparse instead of extending a plain local span;
+        // otherwise the finished `*text*` stays upright.
+        let mut placeholder = layout("**");
+        assert!(placeholder.apply_local_edit(1..1, "中").is_none());
+
+        let italic = layout("*中*");
+        let run = italic.rows[0]
+            .spans
+            .iter()
+            .find(|span| &italic.rows[0].text[span.range.clone()] == "中")
+            .expect("typed run");
+        assert!(run.italic && !run.marker);
     }
 
     #[test]
