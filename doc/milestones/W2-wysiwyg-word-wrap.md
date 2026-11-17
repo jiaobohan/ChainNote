@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 待验收（实现、Windows 自动化/截图、2026-11-07 字体度量修复、英文行 CJK 行抖动修复、非等宽警告与预览面板移除完成；2026-11-13 局部 CJK 避头尾与按可见标记动态换行自动化通过，UAX #14 暂缓；2026-11-16 行内 IME 组合输入（覆盖层回退）；2026-11-18 选区行内预编辑；真实微软拼音续行/选区复核待项目所有者；三平台随 M9 发布收尾） |
+| 状态 | 待验收（实现、Windows 自动化/截图、2026-11-07 字体度量修复、英文行 CJK 行抖动修复、非等宽警告与预览面板移除完成；2026-11-13 局部 CJK 避头尾与按可见标记动态换行自动化通过，UAX #14 暂缓；2026-11-16 行内 IME 组合输入（覆盖层回退）；2026-11-18 选区行内预编辑；2026-11-19 鼠标跨行拖选卡死修复；真实微软拼音续行/选区复核待项目所有者；三平台随 M9 发布收尾） |
 | 阶段 | v1.0（M9 发布收尾前置） |
 | 依赖 | W1、M9 设置/字体/宽度 |
 | 验收方式 | headless 测试 + Windows GUI 冒烟 + 性能记录 |
@@ -501,6 +501,37 @@ Windows GUI 手工复核待项目所有者；W2 仍保持“待验收”。
   `cargo test --all-targets` 通过。
 
 真实微软拼音的选区组合/提交/取消仍需项目所有者手工复核；W2 保持“待验收”。
+
+## 4.15 2026-11-19 鼠标跨行拖选卡死修复
+
+项目所有者反馈：鼠标长按拖动连续多行文本时，选区可能在选中途中卡住、无法
+继续移动；`Shift+方向键` 选择同一范围正常。
+
+根因：拖选由被按下那一行的 `TouchArea` 持有鼠标抓取。拖动经过活动行时，
+`refresh_active_wrap` 为按光标附近可见标记重新换行会重置行模型；自动滚动
+也会在指针越过视口边缘后把被按下的行移出虚拟化视口。两者都会销毁持有抓取
+的行项，后续 Move/Up 事件不再送达，选区停在半途。
+
+实现（`src/core/wysiwyg.rs`、`src/ui_bridge/wysiwyg.rs`、`ui/app-window.slint`）：
+
+- 行的按下/拖动走 `finish_pointer_selection` / `sync_caret_for_pointer`：
+  手势期间不重置行模型、不自动滚动；`handle_row_release` 在释放后调用正常
+  `sync_caret`，应用活动行标记换行并把最终光标滚入视口。只有真正改变选区的
+  按下才在释放时回滚（`pointer_selection_active`）；任务复选框、Ctrl+链接
+  等点击保持视口。
+- 保留 `WysiwygLayout::visual_for_drag` 的按下行相对偏移映射：把偏移加到
+  按下可视行的真实布局 top，再经 `visual_at_content_y` 按真实行高解析；
+  `ListView` 的 `content-y`/`row.y` 是平均行高虚拟空间，绝对内容坐标在标题/
+  换行行高不一致时会漂移。
+- `row-drag` 传原始行内 x，bridge 按目标行所属表格的 `table-scroll-offsets`
+  补上横向平移，跨表格拖选不会误用按下行的偏移。
+- Pointer Cancel 与 Up 一样结束手势。
+
+自动化：`core::wysiwyg::tests::drag_offsets_cross_visual_lines_in_both_directions`、
+`core::wysiwyg::tests::drag_offsets_use_real_visual_heights_for_mixed_rows`、
+`tests/wysiwyg_editing.rs::multi_line_mouse_drag_keeps_the_pressed_row_alive`；
+fmt/clippy/test/release 通过，项目所有者于 2026-11-19 手工复核通过；
+拖选期间不再自动滚动，越过视口继续拖动会选中屏外行并在释放时滚到最终光标。
 
 ## 5. 完成定义
 

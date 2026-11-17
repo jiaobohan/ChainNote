@@ -1,8 +1,8 @@
 # 验证与验收规范
 
-> 状态：M0–M5 已完成（Windows 本地证据）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；M8.6 标签页关闭右键菜单实现完成、待 Windows GUI 验收；W2 Wysiwyg 软换行实现完成（2026-11-07 字体度量实测修复；2026-11-16 行内 IME 组合输入（覆盖层回退）；2026-11-18 选区行内预编辑）、待真实 IME 复核；W4 只读预览实现完成、待 Windows GUI 手工验收；M9 非发布部分完成（M9 整体进行中；打包与 CI 暂缓）；M10 文件夹侧边栏实现完成、待 Windows GUI 验收；M10.5 文件夹右键菜单与文件操作实现完成、待 Windows GUI 验收；M10.6 文件夹拖拽移动实现完成、待 Windows GUI 验收；M10.7 文件夹文档与底部子节点面板实现完成、待 Windows GUI 验收；M6 已取消；CI 门禁暂缓
+> 状态：M0–M5 已完成（Windows 本地证据）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；M8.6 标签页关闭右键菜单实现完成、待 Windows GUI 验收；W2 Wysiwyg 软换行实现完成（2026-11-07 字体度量实测修复；2026-11-16 行内 IME 组合输入（覆盖层回退）；2026-11-18 选区行内预编辑；2026-11-19 鼠标跨行拖选卡死修复）、待真实 IME 复核；W4 只读预览实现完成、待 Windows GUI 手工验收；M9 非发布部分完成（M9 整体进行中；打包与 CI 暂缓）；M10 文件夹侧边栏实现完成、待 Windows GUI 验收；M10.5 文件夹右键菜单与文件操作实现完成、待 Windows GUI 验收；M10.6 文件夹拖拽移动实现完成、待 Windows GUI 验收；M10.7 文件夹文档与底部子节点面板实现完成、待 Windows GUI 验收；M6 已取消；CI 门禁暂缓
 >
-> 更新日期：2026-11-16
+> 更新日期：2026-11-19
 > 适用：所有路标
 
 本规范定义“怎样才算验证通过”。每个路标的文档只写该路标特有的验收项；通用门禁、证据格式和手工验收方法以本文为准。
@@ -38,7 +38,7 @@ cargo build --release
 | 性能基准 | `benches/` 或带标记的测试 | 大文件、解析、高亮、搜索 | M9 起作为发布门禁；各里程碑的局部性能 AC 仍阻塞该路标 |
 | UI 手工脚本 | 路标文档 | 真实窗口、IME、对话框、视觉 | 是 |
 | UI token 静态检查 | `tests/m8_5_ui_theme.rs`、`tests/m9_theme.rs` | 颜色/字号集中、光标矩阵、浅/深色 token 与 WCAG 对比度 | 是（M8.5/M9 起） |
-| Wysiwyg 软换行 | `core::wysiwyg` 单元测试、`tests/m9_reliability.rs` | 可视行覆盖/断点、光标/选区/拖选映射、可见标记动态换行、rewrap 可逆 | 是（W2 起） |
+| Wysiwyg 软换行 | `core::wysiwyg` 单元测试、`tests/m9_reliability.rs`、`tests/wysiwyg_editing.rs` | 可视行覆盖/断点、光标/选区/拖选映射、可见标记动态换行、rewrap 可逆、拖选延迟换行/释放接线 | 是（W2 起） |
 | 只读预览 | `core::wysiwyg`、`app::editor_controller`、`ui_bridge::wysiwyg` 单元测试 | 只读清除 active 标记、编辑/撤销守卫、表格/图片渲染不回退源码 | 是（W4 起） |
 | 设置/可靠性属性测试 | `tests/m9_settings.rs`、`tests/m9_reliability.rs` | 设置降级、编辑/撤销/搜索不变量 | 是（M9 起） |
 | 文件夹树 | `app::folder_tree` 单元测试、`tests/m10_folder_sidebar.rs` | 排序/所有文件展示、展开/折叠、刷新、打开失败保留旧树、Reopen/会话往返 | 是（M10 起） |

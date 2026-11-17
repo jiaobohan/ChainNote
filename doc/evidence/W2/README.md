@@ -1,6 +1,6 @@
 # W2 证据（Wysiwyg 软换行）
 
-> 日期：2026-11-06（2026-11-07 增补字体度量修复；2026-11-13 记录 CJK hinting 可见字高差异、CJK 避头尾与按可见标记动态换行；2026-11-16 增补行内 IME 组合输入与覆盖层回退；2026-11-18 增补选区行内预编辑）
+> 日期：2026-11-06（2026-11-07 增补字体度量修复；2026-11-13 记录 CJK hinting 可见字高差异、CJK 避头尾与按可见标记动态换行；2026-11-16 增补行内 IME 组合输入与覆盖层回退；2026-11-18 增补选区行内预编辑；2026-11-19 增补鼠标跨行拖选修复）
 > 平台：Windows 11 专业版 10.0.26100 x64
 > 机器：AMD Ryzen 5 7500F（6C/12T），32 GB RAM
 > 工具链：rustc/cargo 1.99.1
@@ -892,3 +892,47 @@ GUI 证据（Windows，debug；`CHAINNOTE_WYSIWYG_PREEDIT` 探针，
 
 限制：本轮没有新增真实微软拼音 GUI 截图；选区行内预览、提交/取消、跨可视行
 回退仍需项目所有者手工复核，W2 保持“待验收”。
+
+## 21. 2026-11-19 鼠标跨行拖选卡死修复
+
+项目所有者反馈：鼠标长按拖动连续多行文本时，选区可能在拖动途中卡住、无法
+继续移动；同一范围的 `Shift+方向键` 选择正常。
+
+根因：拖选由被按下那一行的 `TouchArea` 持有鼠标抓取。拖动经过活动行时，
+`refresh_active_wrap` 为了按光标附近可见标记重新换行会调用
+`rows_model.reset()`；`ListView` 因此销毁并重建全部可见行。自动滚动也会在
+指针越过视口边缘后把被按下的行移出虚拟化视口并销毁它。两者都会丢失鼠标
+抓取，后续 Move/Up 事件不再送达，选区停在上一次移动的位置。
+
+实现（`src/core/wysiwyg.rs`、`src/ui_bridge/wysiwyg.rs`、`ui/app-window.slint`）：
+
+- 行的按下/拖动使用 `finish_pointer_selection` / `sync_caret_for_pointer`：
+  手势期间不重置行模型、不自动滚动，释放时再由 `handle_row_release` 调用
+  正常的 `sync_caret` 应用活动行标记换行并把最终光标滚入视口。只有真正改变
+  选区的按下才会在释放时回滚（`pointer_selection_active`）；任务复选框、
+  Ctrl+链接等点击不改变视口。
+- 保留 `WysiwygLayout::visual_for_drag` 的按下行相对偏移映射：把偏移加到
+  按下可视行的真实布局 top，再经 `visual_at_content_y` 按真实行高解析；
+  `ListView` 的 `content-y`/`row.y` 是平均行高虚拟空间，绝对内容坐标在标题/
+  换行行高不一致时会漂移。
+- `row-drag` 改传指针原始行内 x，桥接层按目标行所属表格的
+  `table-scroll-offsets` 补上横向平移，跨表格/表格外拖选不再误用按下行的偏移。
+- Pointer Cancel（指针离开窗口）与 Up 一样结束手势，避免拖动状态粘滞。
+
+自动化：
+
+- `core::wysiwyg::tests::drag_offsets_cross_visual_lines_in_both_directions`
+  （多源行/换行/向前向后/文档末尾越界映射）；
+- `core::wysiwyg::tests::drag_offsets_use_real_visual_heights_for_mixed_rows`
+  （标题/正文/代码块混合行高下每一条可视行的中点与底边归属）；
+- `tests/wysiwyg_editing.rs::multi_line_mouse_drag_keeps_the_pressed_row_alive`
+  （原始 x、Cancel、延迟换行/自动滚动与释放接线）；
+- 完整门禁输出见 [`drag-selection-quality-gate.txt`](drag-selection-quality-gate.txt)：
+  `cargo fmt --all -- --check`、
+  `cargo clippy --all-targets --all-features -- -D warnings`、
+  `cargo test --all-targets`（37 suites，655 passed）、`cargo build --release`
+  与 `cargo test --release --test large_file` 通过。
+
+限制：本轮未新增 Windows GUI 截图；拖选期间不再自动滚动，指针越过视口
+继续拖动会选中屏外行，释放时滚动到最终光标。项目所有者于 2026-11-19
+手工复核通过；W2 因真实微软拼音复核仍保持“待验收”。

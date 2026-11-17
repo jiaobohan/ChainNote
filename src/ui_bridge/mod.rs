@@ -1589,8 +1589,13 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
     });
 
     ui.on_row_release({
+        let weak = ui.as_weak();
         let shared = shared.clone();
-        move || wysiwyg::handle_row_release(&shared)
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::handle_row_release(&ui, &shared);
+            }
+        }
     });
 
     ui.on_row_double_clicked({

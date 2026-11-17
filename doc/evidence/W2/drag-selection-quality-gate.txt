@@ -1,0 +1,13 @@
+==> cargo fmt --all -- --check
+    ok (0s)
+==> cargo clippy --all-targets --all-features -- -D warnings
+    ok (0s)
+==> cargo test --all-targets
+    37 suites, 655 passed, 0 failed, 19 ignored
+    ok (13s)
+==> cargo build --release
+    ok (58s)
+==> cargo test --release --test large_file
+    1 suite, 1 passed, 0 failed, 0 ignored
+    ok (57s)
+All quality gates passed.

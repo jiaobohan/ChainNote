@@ -4092,40 +4092,23 @@ impl WysiwygLayout {
     /// Visual line under a drag offset measured from `visual`'s top.
     ///
     /// Mouse drag events are delivered to the row where the press started, so
-    /// the bridge converts the pointer's y offset in content space to the
-    /// visual line currently under the pointer. Heights are the per-visual-line
-    /// `line_height` of each source row.
+    /// the bridge reports a y offset relative to that visual line. The offset
+    /// is added to the line's real layout top and resolved through
+    /// [`Self::visual_at_content_y`]: relative offsets match the real row
+    /// heights even though the `ListView` paints rows in its average-height
+    /// virtual content space.
     pub fn visual_for_drag(&self, visual: usize, y: f32) -> usize {
-        let count = self.visual_line_count();
-        if count == 0 {
+        if self.rows.is_empty() {
             return 0;
         }
-        let height = |visual: usize| {
-            self.row_for_visual(visual)
-                .map_or(1.0, |(row, _)| self.rows[row].line_height.max(1.0))
+        let visual = visual.min(self.visual_line_count().saturating_sub(1));
+        let Some((row, line)) = self.row_for_visual(visual) else {
+            return 0;
         };
-        let mut visual = visual.min(count - 1);
-        if y >= 0.0 {
-            let mut remaining = y;
-            loop {
-                let line_height = height(visual);
-                if remaining < line_height || visual + 1 >= count {
-                    break;
-                }
-                remaining -= line_height;
-                visual += 1;
-            }
-        } else {
-            let mut remaining = -y;
-            while remaining > 0.0 && visual > 0 {
-                visual -= 1;
-                if remaining <= height(visual) {
-                    break;
-                }
-                remaining -= height(visual);
-            }
-        }
-        visual
+        let Some((row, line)) = self.visual_at_content_y(self.visual_top(row, line) + y) else {
+            return 0;
+        };
+        self.rows[row].visual_start + line
     }
 
     /// First flat visual line that should sit at the viewport top when
@@ -10823,7 +10806,7 @@ Sub
 
     #[test]
     fn drag_offsets_cross_visual_lines_in_both_directions() {
-        let source = "one two three four five six seven eight nine ten eleven twelve";
+        let source = "one two three four five six seven eight nine ten eleven twelve\n\nsecond paragraph continues after the first visual block\n";
         let layout = wrapped(source, width_for_columns(10.0));
         let row = &layout.rows[0];
         assert!(row.line_count() >= 3);
@@ -10831,10 +10814,42 @@ Sub
         assert_eq!(layout.visual_for_drag(0, row.line_height * 1.5), 1);
         assert_eq!(layout.visual_for_drag(0, row.line_height * 2.5), 2);
         assert_eq!(layout.visual_for_drag(2, -1.0), 1);
+        // A press on a later source row still maps to the real visual-line
+        // sequence instead of the ListView's average-height virtual space.
+        let later = layout.rows.len() - 1;
+        let later_visual = layout.rows[later].visual_start;
+        assert_eq!(layout.visual_for_drag(later_visual, 0.0), later_visual);
         assert_eq!(
             layout.visual_for_drag(0, layout.total_height + 100.0),
             layout.visual_line_count() - 1
         );
+    }
+
+    #[test]
+    fn drag_offsets_use_real_visual_heights_for_mixed_rows() {
+        let source =
+            "# Heading\n\nbody one two three four five six seven eight\n\n```\ncode\n```\n";
+        let layout = wrapped(source, width_for_columns(10.0));
+        // Press on any visual line: half a line height stays on it, and the
+        // line's bottom belongs to the next visual line, regardless of the
+        // heading/body/code row heights mixed around it.
+        for (row, info) in layout.rows.iter().enumerate() {
+            for line in 0..info.line_count() {
+                let visual = info.visual_start + line;
+                assert_eq!(
+                    layout.visual_for_drag(visual, info.line_height * 0.5),
+                    visual,
+                    "row {row} line {line}"
+                );
+                if visual + 1 < layout.visual_line_count() {
+                    assert_eq!(
+                        layout.visual_for_drag(visual, info.line_height),
+                        visual + 1,
+                        "row {row} line {line} bottom"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

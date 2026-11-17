@@ -537,7 +537,6 @@ struct ScrollAnchor {
 pub(crate) struct WysiwygState {
     pub(crate) layout: Option<Rc<WysiwygLayout>>,
     pub(crate) rows_model: Rc<WysiwygRowsModel>,
-    pub(crate) dragging: bool,
     /// Selection temporarily replaced by the active IME composition. The
     /// document itself only changes on commit, so cancelling restores it.
     ime: Option<ImeReplacement>,
@@ -550,6 +549,10 @@ pub(crate) struct WysiwygState {
     /// commands use this offset instead of the caret so right-clicking inside
     /// a selection still acts on the clicked link/table cell/task row.
     context: Option<ContextMenuTarget>,
+    /// A row press/move changed the caret or selection and still owes the
+    /// release a deferred marker wrap and caret scroll. Cleared by the release
+    /// (or by a press that never starts a text gesture, such as a task toggle).
+    pointer_selection_active: bool,
 }
 
 struct ImeReplacement {
@@ -614,11 +617,11 @@ impl WysiwygState {
         Self {
             layout: None,
             rows_model: Rc::new(WysiwygRowsModel::new(data)),
-            dragging: false,
             ime: None,
             preedit_active: false,
             preedit_preview: None,
             context: None,
+            pointer_selection_active: false,
         }
     }
 }
@@ -706,6 +709,7 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_
     let preview_restore = {
         let mut state = shared.wysiwyg.borrow_mut();
         state.ime = None;
+        state.pointer_selection_active = false;
         state
             .preedit_preview
             .take()
@@ -1344,7 +1348,24 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
 
 /// Update the visible caret and the hidden IME input for the current line.
 pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
-    refresh_active_wrap(ui, shared);
+    sync_caret_inner(ui, shared, false);
+}
+
+/// Sync the caret during a mouse gesture that owns the row `TouchArea`.
+///
+/// `ListView` destroys and recreates row items when the active-row marker
+/// wrap resets the model or when auto-scroll moves the pressed row out of the
+/// viewport. Either one drops the mouse grab held by the row's `TouchArea`, so
+/// the rest of the drag is never delivered and the selection appears frozen.
+/// Defer both until [`handle_row_release`] runs after the button is released.
+fn sync_caret_for_pointer(ui: &AppWindow, shared: &Shared) {
+    sync_caret_inner(ui, shared, true);
+}
+
+fn sync_caret_inner(ui: &AppWindow, shared: &Shared, pointer_gesture: bool) {
+    if !pointer_gesture {
+        refresh_active_wrap(ui, shared);
+    }
     let (cursor, anchor, selection, document_read_only) = {
         let controller = shared.tabs.borrow();
         (
@@ -1637,7 +1658,11 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
     ui.set_caret_row_top(caret_row_top);
     ui.set_caret_height(caret_height);
     ui.set_caret_visible(caret_visible);
-    ui.invoke_ensure_caret_visible(caret_y, caret_height);
+    if !pointer_gesture {
+        // Keep the pressed row in the instantiated viewport for the whole
+        // gesture; the release below scrolls to the final caret again.
+        ui.invoke_ensure_caret_visible(caret_y, caret_height);
+    }
     ui.invoke_sync_hidden(
         line_text.as_str().into(),
         line_cursor as i32,
@@ -2785,6 +2810,9 @@ pub(crate) fn handle_row_pointer(
     control: bool,
 ) {
     let row = row.max(0) as usize;
+    // A press that only opens a link or starts a context gesture must not make
+    // the release apply a stale selection scroll.
+    shared.wysiwyg.borrow_mut().pointer_selection_active = false;
     let Some((offset, readonly)) = row_offset_at(shared, row, x) else {
         return;
     };
@@ -2820,7 +2848,7 @@ pub(crate) fn handle_row_pointer(
     // Read-only rows already show a persistent "只读占位" badge. Do not open
     // the error strip on click: its layout height would shift the whole
     // document while the user is inspecting a table/image/HTML placeholder.
-    finish_selection(ui, shared);
+    finish_pointer_selection(ui, shared);
     ui.invoke_focus_hidden();
 }
 
@@ -2832,6 +2860,7 @@ pub(crate) fn handle_row_pointer(
 /// Keeping the viewport is important when the old caret is off-screen: a
 /// deferred caret-visibility pass would jump away from the clicked task.
 pub(crate) fn toggle_task_at_visual(ui: &AppWindow, shared: &Shared, visual: i32) {
+    shared.wysiwyg.borrow_mut().pointer_selection_active = false;
     if shared.tabs.borrow().is_read_only() {
         ui.invoke_focus_hidden();
         return;
@@ -3337,11 +3366,14 @@ fn apply_table_edit(ui: &AppWindow, shared: &Shared, edit: markdown::TableEdit) 
 }
 
 /// Dragging extends the selection from the existing anchor.
+///
+/// `y` is the pointer's offset from the pressed row's top. The pressed row
+/// keeps receiving the gesture even when the pointer has moved over other
+/// visual lines; resolving the offset against the layout's real row heights
+/// stays correct even though the `ListView` scrolls and anchors rows in its
+/// average-height virtual space.
 pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32, y: f32) {
     let row = row.max(0) as usize;
-    // The pressed visual row keeps receiving drag events even when the pointer
-    // moves over later visual lines, so map the pointer's y offset to the
-    // visual line currently under it.
     let target = {
         let state = shared.wysiwyg.borrow();
         state
@@ -3349,18 +3381,42 @@ pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32,
             .as_ref()
             .map_or(row, |layout| layout.visual_for_drag(row, y))
     };
-    let Some((offset, _)) = row_offset_at(shared, target, x) else {
+    let Some((offset, _)) = row_offset_at(shared, target, drag_content_x(ui, shared, target, x))
+    else {
         return;
     };
     let offset = end_preedit_preview_for_offset(ui, shared, offset);
     cancel_ime_replacement(shared);
     let anchor = shared.tabs.borrow().anchor();
     shared.tabs.borrow_mut().update_cursor(offset, anchor);
-    {
-        let mut state = shared.wysiwyg.borrow_mut();
-        state.dragging = true;
-    }
-    finish_selection(ui, shared);
+    finish_pointer_selection(ui, shared);
+}
+
+/// Unpanned content x for a drag target.
+///
+/// Drag events report the raw row-local x because the pressed row may differ
+/// from the row under the pointer. A table pans its cells inside the row, so
+/// add the target table's current horizontal offset before hit-testing.
+fn drag_content_x(ui: &AppWindow, shared: &Shared, visual: usize, x: f32) -> f32 {
+    let table_index = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return x;
+        };
+        let Some((row, _)) = layout.row_for_visual(visual) else {
+            return x;
+        };
+        layout.rows[row]
+            .table
+            .as_ref()
+            .map(|table| table.table_index)
+    };
+    let Some(table_index) = table_index else {
+        return x;
+    };
+    ui.get_table_scroll_offsets()
+        .row_data(table_index)
+        .map_or(x, |offset| x + offset)
 }
 
 /// Hovering a link switches the row cursor to a pointer without changing text
@@ -3387,8 +3443,17 @@ pub(crate) fn handle_row_hover_exit(ui: &AppWindow, row: i32) {
     }
 }
 
-pub(crate) fn handle_row_release(shared: &Shared) {
-    shared.wysiwyg.borrow_mut().dragging = false;
+/// Finish a pointer gesture. Only a gesture that actually moved the selection
+/// owes the deferred marker wrap and the final caret scroll; a task checkbox
+/// or link press must leave the viewport alone.
+pub(crate) fn handle_row_release(ui: &AppWindow, shared: &Shared) {
+    let selection_active = {
+        let mut state = shared.wysiwyg.borrow_mut();
+        std::mem::take(&mut state.pointer_selection_active)
+    };
+    if selection_active {
+        sync_caret(ui, shared);
+    }
 }
 
 /// Queue/confirm an external link through the controller. Shared by
@@ -3420,7 +3485,7 @@ pub(crate) fn handle_row_double_click(ui: &AppWindow, shared: &Shared, row: i32,
     });
     cancel_ime_replacement(shared);
     shared.tabs.borrow_mut().update_cursor(end, start);
-    finish_selection(ui, shared);
+    finish_pointer_selection(ui, shared);
     ui.invoke_focus_hidden();
 }
 
@@ -3478,6 +3543,7 @@ pub(crate) fn handle_row_context_menu(
     if shared.tabs.borrow().is_closing() || ui.get_unsaved_visible() {
         return;
     }
+    shared.wysiwyg.borrow_mut().pointer_selection_active = false;
     super::dismiss_folder_menu(ui, shared);
     let visual = row.max(0) as usize;
     let Some((offset, _)) = row_offset_at(shared, visual, x) else {
@@ -3935,8 +4001,24 @@ fn page_move(ui: &AppWindow, shared: &Shared, up: bool, shift: bool) -> bool {
 }
 
 fn finish_selection(ui: &AppWindow, shared: &Shared) {
+    finish_selection_inner(ui, shared, false);
+}
+
+/// Selection update for a pointer press/move. The active-row wrap and the
+/// caret auto-scroll are deferred so the pressed `TouchArea` is not recycled
+/// mid-drag; see [`sync_caret_for_pointer`].
+fn finish_pointer_selection(ui: &AppWindow, shared: &Shared) {
+    shared.wysiwyg.borrow_mut().pointer_selection_active = true;
+    finish_selection_inner(ui, shared, true);
+}
+
+fn finish_selection_inner(ui: &AppWindow, shared: &Shared, pointer_gesture: bool) {
     update_selection(shared);
-    sync_caret(ui, shared);
+    if pointer_gesture {
+        sync_caret_for_pointer(ui, shared);
+    } else {
+        sync_caret(ui, shared);
+    }
     super::refresh_ui_status(ui, shared);
 }
 

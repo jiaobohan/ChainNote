@@ -8,6 +8,22 @@ portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
 
+## [Unreleased] — Wysiwyg 鼠标跨行拖选修复（2026-11-19）
+
+### Fixed
+
+- 长按鼠标拖动跨越多行选择文本时，不再在拖选途中卡住。此前拖动经过带
+  Markdown 标记的行会让活动行标记换行重置整个 `ListView` 行模型，
+  自动滚动也会把被按下的行移出虚拟化视口；两者都会销毁持有鼠标抓取的
+  行 `TouchArea`，后续移动事件不再送达，选区停在半途。
+- 拖选继续使用按下行的相对偏移，并按真实可视行高解析目标行，不使用
+  `ListView` 的平均行高虚拟 `content-y`；标题/换行混排时光标与选区端点
+  不会漂移。表格拖选按目标表格的横向偏移命中。
+- 拖动期间不再自动滚动编辑区，释放时统一应用活动行标记换行并滚动到最终
+  光标；越过视口继续拖动会选中屏外行。指针离开窗口（Cancel）也会结束手势。
+  任务复选框、Ctrl+链接等不改变选区的按下不会在释放时触发滚动，保持点击前
+  的视口。
+
 ## [Unreleased] — Selected-text IME inline preview (2026-11-18)
 
 ### Fixed

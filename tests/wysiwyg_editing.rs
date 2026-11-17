@@ -1183,3 +1183,29 @@ fn find_replace_renumbers_ordered_lists() {
     assert!(controller.undo());
     assert_eq!(controller.document().text(), source);
 }
+
+#[test]
+fn multi_line_mouse_drag_keeps_the_pressed_row_alive() {
+    let ui = include_str!("../ui/app-window.slint");
+    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+
+    // The `ListView` destroys row items when the active-row marker wrap resets
+    // the lazy model or when auto-scroll moves the pressed row out of the
+    // viewport. That drops the mouse grab owned by the row `TouchArea` and
+    // freezes the selection mid-drag, so the gesture must:
+    // 1. keep the press on the row and pass the pointer offset from it, while
+    //    raw x lets the bridge add the target table's pan offset;
+    assert!(ui.contains("root.row-drag(index, self.mouse-x, self.mouse-y)"));
+    assert!(ui.contains("root.row-hover(index, content-x)"));
+    // 2. finish on Cancel as well, when the pointer leaves the window;
+    assert!(ui.contains("event.kind == PointerEventKind.cancel"));
+    // 3. defer the active-row rewrap and the caret auto-scroll until release,
+    //    and only re-apply them when a text selection gesture actually ran
+    //    (task-checkbox / link clicks must keep the viewport);
+    assert!(bridge.contains("fn sync_caret_for_pointer("));
+    assert!(bridge.contains("fn finish_pointer_selection("));
+    assert!(bridge.contains("visual_for_drag(row, y)"));
+    assert!(bridge.contains("fn drag_content_x("));
+    assert!(bridge.contains("pointer_selection_active"));
+    assert!(bridge.contains("pub(crate) fn handle_row_release(ui: &AppWindow, shared: &Shared)"));
+}

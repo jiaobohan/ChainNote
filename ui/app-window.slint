@@ -2784,11 +2784,15 @@ export component AppWindow inherits Window {
                                     );
                                 } else if (event.kind == PointerEventKind.move) {
                                     if (self.pressed) {
-                                        root.row-drag(index, content-x, self.mouse-y);
+                                        // The press stays on this row; raw x lets
+                                        // the bridge add the target table's own
+                                        // horizontal pan offset.
+                                        root.row-drag(index, self.mouse-x, self.mouse-y);
                                     } else {
                                         root.row-hover(index, content-x);
                                     }
-                                } else if (event.kind == PointerEventKind.up) {
+                                } else if (event.kind == PointerEventKind.up
+                                    || event.kind == PointerEventKind.cancel) {
                                     root.row-release();
                                 }
                             }
