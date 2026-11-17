@@ -9,6 +9,23 @@ portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
 
+## [Unreleased] — File-node children (2026-11-17)
+
+### Added
+
+- A Markdown file node can now create its first child. `foo.md` is promoted to
+  `foo/.foo.md`, and the child is created at `foo/bar.md`; the logical node
+  keeps its title, content, history, dirty state and read-only state.
+- File context menu “新建子节点…” and the child-panel `+` button both trigger
+  the flow. The existing name dialog is used without an extra path-conversion
+  explanation or confirmation.
+- An existing folder without `.<stem>.md` is adopted and its children are kept.
+  An existing hidden note or child name is rejected without moving the source.
+  Attachments stay leaf nodes; `.markdown` sources move to the canonical
+  `.<stem>.md` note.
+- The operation is transactional: failed child creation restores the source
+  file and removes a newly created empty folder. See ADR-0013.
+
 ## [Unreleased] — Hidden folder notes (2026-11-17)
 
 ### Changed

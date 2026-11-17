@@ -5,6 +5,7 @@
 //! operation and returns the new path. Callers refresh the affected tree and
 //! update open-tab paths through `TabManager`.
 
+use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -38,6 +39,8 @@ pub enum FileOpError {
     NameTooLong,
     #[error("名称未改变")]
     Unchanged,
+    #[error("只有 Markdown 笔记可以创建子节点：{0}")]
+    NotNote(PathBuf),
     #[error("已经位于该文件夹中")]
     SameParent,
     #[error("不能将文件夹移动到自己或子文件夹中")]
@@ -87,20 +90,149 @@ pub enum FileOpError {
 /// A name without an extension gets `.md`; an explicit extension is preserved.
 pub fn create_file(parent: &Path, input: &str) -> Result<PathBuf, FileOpError> {
     ensure_directory(parent)?;
+    let name = new_note_file_name(input)?;
+    let path = parent.join(&name);
+    ensure_available(parent, &path, None)?;
+    create_empty_file(&path).map(|()| path)
+}
+
+/// Create a child note under `source` and promote the source file when needed.
+///
+/// A file node is promoted to the folder node `<stem>/` and its content moves
+/// to the hidden note `<stem>/.<stem>.md`. Existing folder contents are kept.
+/// The source is restored if creating the child fails.
+pub fn create_child_note(source: &Path, input: &str) -> Result<CreatedChild, FileOpError> {
+    let child_name = new_note_file_name(input)?;
+    let metadata = fs::symlink_metadata(source).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            FileOpError::Missing(source.to_path_buf())
+        } else {
+            FileOpError::Move {
+                path: source.to_path_buf(),
+                source: error,
+            }
+        }
+    })?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(FileOpError::NotNote(source.to_path_buf()));
+    }
+
+    let folder =
+        note_folder_path(source).ok_or_else(|| FileOpError::NotNote(source.to_path_buf()))?;
+    let note =
+        folder_note_path(&folder).ok_or_else(|| FileOpError::NotNote(source.to_path_buf()))?;
+    if fs::symlink_metadata(&note).is_ok() {
+        return Err(FileOpError::AlreadyExists(note));
+    }
+    let child = folder.join(&child_name);
+    if fs::symlink_metadata(&child).is_ok() {
+        return Err(FileOpError::AlreadyExists(child));
+    }
+
+    let promotion = promote_note_to_folder(source, &folder, &note)?;
+    if let Err(error) = create_empty_file(&child) {
+        let _ = fs::rename(&promotion.note, source);
+        if promotion.created_folder {
+            let _ = fs::remove_dir(&promotion.folder);
+        }
+        return Err(error);
+    }
+    Ok(CreatedChild {
+        folder: promotion.folder,
+        note: promotion.note,
+        child,
+        created_folder: promotion.created_folder,
+    })
+}
+
+/// Result of promoting a file node and creating its first child.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreatedChild {
+    pub folder: PathBuf,
+    pub note: PathBuf,
+    pub child: PathBuf,
+    pub created_folder: bool,
+}
+
+/// Folder that backs a Markdown file node, for `<stem>.md` and
+/// `<stem>.markdown`. Attachments and hidden notes have no folder target.
+pub fn note_folder_path(note: &Path) -> Option<PathBuf> {
+    let extension = note.extension()?;
+    if extension != OsStr::new("md") && extension != OsStr::new("markdown") {
+        return None;
+    }
+    let stem = note.file_stem()?;
+    if stem.is_empty() || stem.to_string_lossy().starts_with('.') {
+        return None;
+    }
+    Some(note.parent()?.join(stem))
+}
+
+fn promote_note_to_folder(
+    source: &Path,
+    folder: &Path,
+    note: &Path,
+) -> Result<Promotion, FileOpError> {
+    let created_folder = match fs::symlink_metadata(folder) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => false,
+        Ok(_) => return Err(FileOpError::NotDirectory(folder.to_path_buf())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir(folder).map_err(|source| FileOpError::Create {
+                path: folder.to_path_buf(),
+                source,
+            })?;
+            true
+        }
+        Err(source) => {
+            return Err(FileOpError::Create {
+                path: folder.to_path_buf(),
+                source,
+            });
+        }
+    };
+
+    if let Err(error) = fs::rename(source, note) {
+        if created_folder {
+            let _ = fs::remove_dir(folder);
+        }
+        return Err(FileOpError::Rename {
+            path: source.to_path_buf(),
+            source: error,
+        });
+    }
+    Ok(Promotion {
+        folder: folder.to_path_buf(),
+        note: note.to_path_buf(),
+        created_folder,
+    })
+}
+
+struct Promotion {
+    folder: PathBuf,
+    note: PathBuf,
+    created_folder: bool,
+}
+
+fn new_note_file_name(input: &str) -> Result<String, FileOpError> {
     let mut name = normalize_name(input)?;
     if Path::new(&name).extension().is_none() {
         name.push('.');
         name.push_str(DEFAULT_NOTE_EXTENSION);
     }
     validate_length(&name)?;
-    let path = parent.join(&name);
-    ensure_available(parent, &path, None)?;
-    match OpenOptions::new().write(true).create_new(true).open(&path) {
-        Ok(_) => Ok(path),
+    Ok(name)
+}
+
+fn create_empty_file(path: &Path) -> Result<(), FileOpError> {
+    match OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(_) => Ok(()),
         Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {
-            Err(FileOpError::AlreadyExists(path))
+            Err(FileOpError::AlreadyExists(path.to_path_buf()))
         }
-        Err(source) => Err(FileOpError::Create { path, source }),
+        Err(source) => Err(FileOpError::Create {
+            path: path.to_path_buf(),
+            source,
+        }),
     }
 }
 
@@ -621,16 +753,114 @@ mod tests {
     }
 
     #[test]
-    fn renaming_a_folder_note_does_not_overwrite_an_existing_target() {
+    fn creating_a_child_promotes_a_file_node_and_keeps_its_content() {
         let directory = tempfile::tempdir().unwrap();
-        let folder = create_folder(directory.path(), "docs").unwrap();
-        fs::write(folder.join(".docs.md"), b"# Docs\n").unwrap();
-        create_folder(directory.path(), "notes").unwrap();
+        let source = create_file(directory.path(), "topic").unwrap();
+        fs::write(&source, b"# Topic\n").unwrap();
+
+        let created = create_child_note(&source, "child").unwrap();
+        assert!(created.created_folder);
+        assert_eq!(created.folder, directory.path().join("topic"));
+        assert_eq!(created.note, created.folder.join(".topic.md"));
+        assert_eq!(created.child, created.folder.join("child.md"));
+        assert!(!source.exists());
+        assert_eq!(fs::read(&created.note).unwrap(), b"# Topic\n");
+        assert!(created.child.is_file());
+    }
+
+    #[test]
+    fn creating_a_child_adopts_an_existing_folder_and_keeps_its_children() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = create_file(directory.path(), "topic").unwrap();
+        fs::write(&source, b"topic").unwrap();
+        let folder = create_folder(directory.path(), "topic").unwrap();
+        fs::write(folder.join("existing.md"), b"existing").unwrap();
+
+        let created = create_child_note(&source, "child").unwrap();
+        assert!(!created.created_folder);
+        assert_eq!(created.folder, folder);
+        assert_eq!(fs::read(folder.join(".topic.md")).unwrap(), b"topic");
+        assert!(folder.join("existing.md").is_file());
+        assert!(folder.join("child.md").is_file());
+        assert!(!source.exists());
+    }
+
+    #[test]
+    fn creating_a_child_refuses_an_existing_folder_note_without_moving_the_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = create_file(directory.path(), "topic").unwrap();
+        fs::write(&source, b"source").unwrap();
+        let folder = create_folder(directory.path(), "topic").unwrap();
+        fs::write(folder.join(".topic.md"), b"folder").unwrap();
 
         assert!(matches!(
-            rename_folder_with_note(&folder, "notes"),
+            create_child_note(&source, "child"),
             Err(FileOpError::AlreadyExists(_))
         ));
-        assert!(folder.join(".docs.md").is_file());
+        assert!(source.is_file());
+        assert_eq!(fs::read(folder.join(".topic.md")).unwrap(), b"folder");
+        assert!(!folder.join("child.md").exists());
+    }
+
+    #[test]
+    fn creating_a_child_refuses_an_existing_child_without_moving_the_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = create_file(directory.path(), "topic").unwrap();
+        fs::write(&source, b"source").unwrap();
+        let folder = create_folder(directory.path(), "topic").unwrap();
+        fs::write(folder.join("child.md"), b"existing").unwrap();
+
+        assert!(matches!(
+            create_child_note(&source, "child"),
+            Err(FileOpError::AlreadyExists(_))
+        ));
+        assert!(source.is_file());
+        assert!(!folder.join(".topic.md").exists());
+        assert_eq!(fs::read(folder.join("child.md")).unwrap(), b"existing");
+    }
+
+    #[test]
+    fn creating_a_child_validates_the_name_before_promoting() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = create_file(directory.path(), "topic").unwrap();
+        fs::write(&source, b"source").unwrap();
+
+        assert!(matches!(
+            create_child_note(&source, "bad/name"),
+            Err(FileOpError::InvalidCharacter(_))
+        ));
+        assert!(source.is_file());
+        assert!(!directory.path().join("topic").exists());
+    }
+
+    #[test]
+    fn creating_a_child_rejects_attachments_and_hidden_notes() {
+        let directory = tempfile::tempdir().unwrap();
+        let attachment = create_file(directory.path(), "photo.png").unwrap();
+        assert!(matches!(
+            create_child_note(&attachment, "child"),
+            Err(FileOpError::NotNote(_))
+        ));
+
+        let folder = create_folder(directory.path(), "private").unwrap();
+        let hidden = folder.join(".private.md");
+        fs::write(&hidden, b"hidden").unwrap();
+        assert!(matches!(
+            create_child_note(&hidden, "child"),
+            Err(FileOpError::NotNote(_))
+        ));
+        assert!(hidden.is_file());
+    }
+
+    #[test]
+    fn creating_a_child_from_markdown_moves_content_to_the_canonical_md_note() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = create_file(directory.path(), "topic.markdown").unwrap();
+        fs::write(&source, b"# Topic\n").unwrap();
+
+        let created = create_child_note(&source, "child").unwrap();
+        assert_eq!(created.note, directory.path().join("topic/.topic.md"));
+        assert_eq!(fs::read(&created.note).unwrap(), b"# Topic\n");
+        assert!(!source.exists());
     }
 }

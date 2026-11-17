@@ -61,6 +61,7 @@ struct FolderMenuTarget {
 enum FolderNameAction {
     CreateFile,
     CreateFolder,
+    CreateChild,
     Rename,
 }
 
@@ -679,6 +680,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
+    ui.on_children_panel_create_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                create_child_from_panel(&ui, &shared);
+            }
+        }
+    });
+
     ui.on_folder_refresh_requested({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -795,6 +806,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 folder_context_new(&ui, &shared, FolderNameAction::CreateFolder);
+            }
+        }
+    });
+
+    ui.on_folder_context_new_child({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                folder_context_new(&ui, &shared, FolderNameAction::CreateChild);
             }
         }
     });
@@ -4192,6 +4213,7 @@ fn show_folder_row_menu(ui: &AppWindow, shared: &Shared, index: i32, x: f32, y: 
     } else {
         shared.tabs.borrow().find_tab_by_path(&row.path).is_some()
     };
+    let can_create_child = !row.is_dir && node_title::note_suffix(&row.name).is_some();
     *shared.folder_menu_target.borrow_mut() = Some(FolderMenuTarget {
         path: row.path.clone(),
         is_dir: row.is_dir,
@@ -4202,6 +4224,7 @@ fn show_folder_row_menu(ui: &AppWindow, shared: &Shared, index: i32, x: f32, y: 
     ui.set_folder_menu_on_dir(row.is_dir);
     ui.set_folder_menu_on_root(false);
     ui.set_folder_menu_has_open_tab(has_open_tab);
+    ui.set_folder_menu_can_create_child(can_create_child);
     ui.set_folder_menu_x(x.max(0.0));
     ui.set_folder_menu_y(y.max(0.0));
     ui.set_folder_menu_visible(true);
@@ -4227,6 +4250,7 @@ fn show_folder_empty_menu(ui: &AppWindow, shared: &Shared, x: f32, y: f32) {
     ui.set_folder_menu_on_dir(false);
     ui.set_folder_menu_on_root(true);
     ui.set_folder_menu_has_open_tab(false);
+    ui.set_folder_menu_can_create_child(false);
     ui.set_folder_menu_x(x.max(0.0));
     ui.set_folder_menu_y(y.max(0.0));
     ui.set_folder_menu_visible(true);
@@ -4351,10 +4375,31 @@ fn folder_context_new(ui: &AppWindow, shared: &Shared, action: FolderNameAction)
     let Some(target) = take_folder_target(ui, shared) else {
         return;
     };
-    if !target.is_dir {
+    show_folder_new_dialog(ui, shared, action, target);
+}
+
+fn show_folder_new_dialog(
+    ui: &AppWindow,
+    shared: &Shared,
+    action: FolderNameAction,
+    target: FolderMenuTarget,
+) {
+    if action == FolderNameAction::CreateChild {
+        if target.is_dir || file_ops::note_folder_path(&target.path).is_none() {
+            return;
+        }
+    } else if !target.is_dir {
         return;
     }
-    let location = folder_location_text(shared, &target.path);
+    let location = if action == FolderNameAction::CreateChild {
+        target
+            .path
+            .parent()
+            .map(|parent| folder_location_text(shared, parent))
+            .unwrap_or_default()
+    } else {
+        folder_location_text(shared, &target.path)
+    };
     let (kind, title, subtitle, label, hint, value, suffix, confirm) = match action {
         FolderNameAction::CreateFile => (
             0,
@@ -4362,6 +4407,16 @@ fn folder_context_new(ui: &AppWindow, shared: &Shared, action: FolderNameAction)
             "创建一个新的 Markdown 笔记".to_owned(),
             "节点标题",
             "只输入标题；将创建 .md 文件，不会覆盖已有文件。",
+            "未命名",
+            node_title::DEFAULT_NOTE_SUFFIX,
+            "创建",
+        ),
+        FolderNameAction::CreateChild => (
+            0,
+            "新建子节点",
+            "为当前节点创建一个 Markdown 子节点".to_owned(),
+            "节点标题",
+            "只输入标题；将创建 .md 子节点，不会覆盖已有文件。",
             "未命名",
             node_title::DEFAULT_NOTE_SUFFIX,
             "创建",
@@ -4383,7 +4438,7 @@ fn folder_context_new(ui: &AppWindow, shared: &Shared, action: FolderNameAction)
         parent: target.path,
         old_path: None,
         is_dir: action == FolderNameAction::CreateFolder,
-        suffix: (action == FolderNameAction::CreateFile)
+        suffix: (action == FolderNameAction::CreateFile || action == FolderNameAction::CreateChild)
             .then(|| node_title::DEFAULT_NOTE_SUFFIX.to_owned()),
     });
     show_folder_name_dialog(
@@ -4400,6 +4455,48 @@ fn folder_context_new(ui: &AppWindow, shared: &Shared, action: FolderNameAction)
             confirm,
         },
     );
+}
+
+fn create_child_from_panel(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Some((folder, _)) = children_panel_context(shared) else {
+        return;
+    };
+    let Some(active) = shared.tabs.borrow().active().path().map(Path::to_path_buf) else {
+        return;
+    };
+    let target = if let Some(folder) = folder {
+        if !shared.folder.borrow().is_directory_node(&folder) {
+            return;
+        }
+        FolderMenuTarget {
+            path: folder,
+            is_dir: true,
+            is_root: false,
+        }
+    } else {
+        let within_root = shared
+            .folder
+            .borrow()
+            .root()
+            .is_some_and(|root| paths::is_within(&active, root));
+        if !within_root || file_ops::note_folder_path(&active).is_none() {
+            return;
+        }
+        FolderMenuTarget {
+            path: active,
+            is_dir: false,
+            is_root: false,
+        }
+    };
+    let action = if target.is_dir {
+        FolderNameAction::CreateFile
+    } else {
+        FolderNameAction::CreateChild
+    };
+    show_folder_new_dialog(ui, shared, action, target);
 }
 
 fn folder_context_rename(ui: &AppWindow, shared: &Shared) {
@@ -4489,7 +4586,12 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
         || value.clone(),
         |suffix| node_title::file_name_for_title(&value, suffix),
     );
+    if pending.action == FolderNameAction::CreateChild {
+        confirm_create_child(ui, shared, &pending, &physical_value);
+        return;
+    }
     let result = match pending.action {
+        FolderNameAction::CreateChild => return,
         FolderNameAction::CreateFile => file_ops::create_file(&pending.parent, &physical_value),
         FolderNameAction::CreateFolder => file_ops::create_folder(&pending.parent, &physical_value),
         FolderNameAction::Rename => pending
@@ -4515,6 +4617,7 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
     shared.pending_folder_name.borrow_mut().take();
     ui.set_folder_name_visible(false);
     match pending.action {
+        FolderNameAction::CreateChild => (),
         FolderNameAction::CreateFile | FolderNameAction::CreateFolder => {
             shared.folder.borrow_mut().reveal(&new_path);
             refresh_workspace_folder(ui, shared);
@@ -4578,6 +4681,56 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
             ui.invoke_focus_editor();
         }
     }
+}
+
+fn confirm_create_child(
+    ui: &AppWindow,
+    shared: &Shared,
+    pending: &PendingFolderName,
+    physical_value: &str,
+) {
+    let source = pending.parent.clone();
+    if let Some(target_note) =
+        file_ops::note_folder_path(&source).and_then(|folder| folder_note_path(&folder))
+        && paths::path_key(&target_note) != paths::path_key(&source)
+        && shared
+            .tabs
+            .borrow()
+            .find_tab_by_path(&target_note)
+            .is_some()
+    {
+        ui.set_folder_name_error("目标文件夹笔记已在标签中打开，请先关闭它再创建子节点。".into());
+        ui.invoke_focus_folder_name();
+        return;
+    }
+
+    let created = match file_ops::create_child_note(&source, physical_value) {
+        Ok(created) => created,
+        Err(error) => {
+            ui.set_folder_name_error(error.to_string().into());
+            ui.invoke_focus_folder_name();
+            return;
+        }
+    };
+    shared.pending_folder_name.borrow_mut().take();
+    ui.set_folder_name_visible(false);
+
+    shared
+        .tabs
+        .borrow_mut()
+        .rename_paths(&source, &created.note);
+    refresh_workspace_folder(ui, shared);
+    // The folder may have been created by this operation, so expand it only
+    // after the tree has rescanned and the child row exists.
+    shared.folder.borrow_mut().reveal(&created.child);
+    refresh_folder(ui, shared);
+    refresh_tabs(ui, shared);
+    refresh_recent(ui, shared);
+    refresh_ui_status(ui, shared);
+    open_folder_file(ui, shared, &created.child);
+    schedule_recovery(ui, shared);
+    save_session(ui, shared);
+    ui.invoke_focus_editor();
 }
 
 fn cancel_folder_name(ui: &AppWindow, shared: &Shared) {
@@ -5011,6 +5164,7 @@ fn refresh_children_panel(ui: &AppWindow, shared: &Shared) {
     let enabled = shared.children_panel_enabled.get();
     let available = context.is_some();
     let visible = available && enabled;
+    let can_create = visible && children_panel_can_create(shared);
     let mut title = context
         .as_ref()
         .map(|(_, title)| format!("{title} · 子节点"))
@@ -5047,7 +5201,27 @@ fn refresh_children_panel(ui: &AppWindow, shared: &Shared) {
     shared.children_model.set_vec(entries);
     ui.set_children_panel_title(title.into());
     ui.set_children_panel_available(available);
+    ui.set_children_panel_can_create(can_create);
     ui.set_children_panel_visible(visible);
+}
+
+fn children_panel_can_create(shared: &Shared) -> bool {
+    if !folder_document_mode(shared) {
+        return false;
+    }
+    let Some(path) = shared.tabs.borrow().active().path().map(Path::to_path_buf) else {
+        return false;
+    };
+    let tree = shared.folder.borrow();
+    let Some(root) = tree.root() else {
+        return false;
+    };
+    if folder_node_for_document(&path)
+        .is_some_and(|folder| paths::is_within(&folder, root) && tree.is_directory_node(&folder))
+    {
+        return true;
+    }
+    paths::is_within(&path, root) && file_ops::note_folder_path(&path).is_some()
 }
 
 /// Rebuild the Slint folder rows from the app-level tree. The active file is
@@ -5813,9 +5987,21 @@ mod children_panel_tests {
         let mut manager = TabManager::new();
         manager.open_in_new_tab(&file).unwrap();
         let shared = shared(manager, open_tree(directory.path()));
+        assert!(children_panel_can_create(&shared));
         let (folder, title) = children_panel_context(&shared).expect("panel context");
         assert!(folder.is_none(), "ordinary files have no child folder");
         assert_eq!(title, "ordinary");
+    }
+
+    #[test]
+    fn attachment_cannot_create_child_nodes() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("photo.png");
+        std::fs::write(&file, b"png").unwrap();
+        let mut manager = TabManager::new();
+        manager.open_in_new_tab(&file).unwrap();
+        let shared = shared(manager, open_tree(directory.path()));
+        assert!(!children_panel_can_create(&shared));
     }
 
     #[test]

@@ -181,6 +181,8 @@ fn folder_note_ui_hooks_are_wired() {
         "children-panel-visible",
         "children-panel-available",
         "children-panel-toggle-requested",
+        "children-panel-create-requested",
+        "children-panel-can-create",
         "children-panel-row-clicked",
         "preview: string",
         "entry.preview",

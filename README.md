@@ -92,6 +92,14 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   文件删除或 metadata 不可读时保留缓冲区并提示。不引入文件监视或后台轮询。
   证据见 `doc/evidence/M10.8-external-change-detection/`，手工脚本见
   `doc/milestones/M10.8-external-change-detection.md`。
+- **M10.9 文件节点与子节点创建（实现完成，待 Windows GUI 验收）**：
+  普通 Markdown 文件首次创建子节点时提升为文件夹节点：`foo.md` 变为
+  `foo/.foo.md` 并创建 `foo/bar.md`；用户看到的节点标题、标签、正文和历史保持不变。
+  文件右键“新建子节点…”与子节点面板 `+` 均可触发；附件保持叶子节点；已有
+  `foo/` 且无隐藏笔记时直接采用，已有 `foo/.foo.md` 或同名子节点时拒绝覆盖。
+  首次创建不额外显示转换说明。ADR 见 `doc/decisions/ADR-0013-file-node-children.md`，
+  证据见 `doc/evidence/M10.9-file-node-children/`，手工脚本见
+  `doc/milestones/M10.9-file-node-children.md`。
 - **M6 源码语法高亮**：已取消，保留 G5 验证记录。
 - **W2 Wysiwyg 软换行（实现完成，待真实 IME 复核）**：按编辑区宽度软换行，
   光标/选区/IME/大纲仍按源字节定位；关闭自动换行恢复单行横向滚动；2026-11-13

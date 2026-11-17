@@ -390,6 +390,7 @@ export component AppWindow inherits Window {
     in-out property <[ChildEntry]> children-items;
     in-out property <bool> children-panel-visible: false;
     in-out property <bool> children-panel-available: false;
+    in-out property <bool> children-panel-can-create: false;
     in-out property <string> children-panel-title: "";
     in-out property <length> children-panel-height: 220px;
     in-out property <length> children-panel-drag-start-y: 0px;
@@ -409,6 +410,7 @@ export component AppWindow inherits Window {
     in-out property <bool> folder-menu-on-dir: false;
     in-out property <bool> folder-menu-on-root: false;
     in-out property <bool> folder-menu-has-open-tab: false;
+    in-out property <bool> folder-menu-can-create-child: false;
     property <length> folder-menu-card-x: clamp(
         root.folder-menu-x,
         Theme.space.xs,
@@ -540,6 +542,7 @@ export component AppWindow inherits Window {
     callback children-panel-close-requested();
     callback children-panel-refresh-requested();
     callback children-panel-row-clicked(int);
+    callback children-panel-create-requested();
     // M10.5: file-tree context menu and file-operation dialogs.
     callback folder-row-context-menu-requested(int, length, length);
     callback folder-empty-context-menu-requested(length, length);
@@ -551,6 +554,7 @@ export component AppWindow inherits Window {
     callback folder-context-copy-relative-path();
     callback folder-context-new-file();
     callback folder-context-new-folder();
+    callback folder-context-new-child();
     callback folder-context-rename();
     callback folder-context-delete();
     callback folder-context-close-tab();
@@ -3027,6 +3031,14 @@ export component AppWindow inherits Window {
                             IconButton {
                                 button-size: 24px;
                                 icon-size: 14px;
+                                icon: Icons.plus;
+                                enabled: root.children-panel-can-create;
+                                tooltip: "新建子节点";
+                                clicked => { root.children-panel-create-requested(); }
+                            }
+                            IconButton {
+                                button-size: 24px;
+                                icon-size: 14px;
                                 icon: Icons.refresh;
                                 tooltip: "刷新子节点";
                                 clicked => { root.children-panel-refresh-requested(); }
@@ -4055,6 +4067,14 @@ export component AppWindow inherits Window {
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-open();
+                        }
+                    }
+                    if root.folder-menu-on-file && root.folder-menu-can-create-child : MenuItem {
+                        icon: Icons.plus;
+                        text: "新建子节点…";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-new-child();
                         }
                     }
                     if root.folder-menu-on-file : MenuItem {
