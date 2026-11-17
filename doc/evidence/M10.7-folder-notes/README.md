@@ -7,6 +7,10 @@
 > 规范：[`doc/milestones/M10.7-folder-documents.md`](../../milestones/M10.7-folder-documents.md)
 >
 > 决策：[`ADR-0010`](../../decisions/ADR-0010-folder-documents.md)
+>
+> 后续变更：2026-11-17 起文件夹笔记统一为 `<folder>/.<folder-name>.md`，
+> 见 [ADR-0012](../../decisions/ADR-0012-hidden-folder-notes.md)。本证据保留
+> 当时实现记录；当前路径以 ADR-0012 为准。
 
 ## 1. 交付摘要
 

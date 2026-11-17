@@ -4127,6 +4127,14 @@ export component AppWindow inherits Window {
                     }
 
                     if root.folder-menu-on-dir : MenuItem {
+                        icon: Icons.file;
+                        text: "打开";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-open();
+                        }
+                    }
+                    if root.folder-menu-on-dir : MenuItem {
                         icon: Icons.new-file;
                         text: "新建文件…";
                         clicked => {

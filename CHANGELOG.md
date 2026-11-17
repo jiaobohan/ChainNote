@@ -9,6 +9,19 @@ portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
 
+## [Unreleased] — Hidden folder notes (2026-11-17)
+
+### Changed
+
+- Folder-backed documents now use `<folder>/.<folder-name>.md` for every folder,
+  including the workspace root. The previous visible `<folder>/<folder-name>.md`
+  path is no longer recognised as a folder note.
+- Dot-prefixed folder notes are skipped by the normal directory scan, so they no
+  longer appear as children in either Tree or Document mode. Tree mode exposes
+  them through the folder context menu (“打开”).
+- Folder rename continues to sync the hidden note path and open-tab/recent-file
+  paths. See ADR-0012.
+
 ## [Unreleased] — 外部修改检测与保存保护（2026-11-20）
 
 ### Added

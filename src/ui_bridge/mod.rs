@@ -4275,9 +4275,7 @@ fn folder_context_open(ui: &AppWindow, shared: &Shared) {
         return;
     };
     if target.is_dir {
-        if folder_document_mode(shared)
-            && let Some(note) = folder_note_path(&target.path)
-        {
+        if let Some(note) = folder_note_path(&target.path) {
             open_node_path(ui, shared, &note, true);
         } else {
             ui.invoke_focus_editor();
@@ -4534,7 +4532,7 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
             };
             shared.tabs.borrow_mut().rename_paths(&old_path, &new_path);
             // A folder note's filename also changes with the folder name.
-            // The first rebase moved `<old>/<old>.md` to `<new>/<old>.md`;
+            // The first rebase moved `<old>/.<old>.md` to `<new>/.<old>.md`;
             // move the tab/recent entry to the convention-correct note path.
             if pending.is_dir
                 && folder_document_mode(shared)

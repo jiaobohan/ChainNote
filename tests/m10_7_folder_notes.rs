@@ -44,7 +44,7 @@ fn row_index(tree: &FolderTree, name: &str) -> usize {
 fn folder_document_opens_its_same_name_note_and_lists_direct_children() {
     let directory = tempfile::tempdir().unwrap();
     let folder = directory.path().join("notes");
-    write(&folder.join("notes.md"), "# Notes\n");
+    write(&folder.join(".notes.md"), "# Notes\n");
     write(&folder.join("one.md"), "# One\n");
     write(&folder.join("nested/two.md"), "# Two\n");
 
@@ -69,9 +69,45 @@ fn folder_document_opens_its_same_name_note_and_lists_direct_children() {
         ["nested", "one.md"]
     );
     assert!(
-        children.iter().all(|row| row.name != "notes.md"),
+        children.iter().all(|row| row.name != ".notes.md"),
         "the folder's own note must not be one of its children"
     );
+}
+
+#[test]
+fn hidden_folder_note_is_skipped_in_tree_and_document_modes() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("notes");
+    write(&folder.join(".notes.md"), "# Notes\n");
+    write(&folder.join("one.md"), "# One\n");
+
+    let mut tree = FolderTree::default();
+    tree.open(directory.path()).unwrap();
+    assert_eq!(
+        tree.rows()
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect::<Vec<_>>(),
+        ["notes"]
+    );
+    assert_eq!(
+        tree.children_of(&folder)
+            .unwrap()
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect::<Vec<_>>(),
+        ["one.md"]
+    );
+
+    tree.set_document_mode(true);
+    assert_eq!(
+        tree.rows()
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect::<Vec<_>>(),
+        ["notes"]
+    );
+    assert_eq!(folder_note_path(&folder), Some(folder.join(".notes.md")));
 }
 
 #[test]

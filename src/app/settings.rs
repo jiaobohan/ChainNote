@@ -85,9 +85,9 @@ impl ThemeChoice {
 /// How folder nodes are presented in the workspace tree.
 ///
 /// `Tree` preserves the M10 file/folder browser. `Document` treats a folder as
-/// a document whose content is `<folder>/<folder>.md`; the tree keeps its
+/// a document whose content is `<folder>/.<folder>.md`; the tree keeps its
 /// hierarchy/disclosure controls, but a main-row click opens that note. The
-/// folder note itself is hidden from its own children in this mode.
+/// folder note is always hidden from the tree by its dot prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FolderDisplayMode {
     #[default]

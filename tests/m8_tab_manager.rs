@@ -21,7 +21,7 @@ fn missing_folder_note_opens_a_clean_virtual_document_and_saves_on_demand() {
     let directory = tempfile::tempdir().unwrap();
     let folder = directory.path().join("notes");
     fs::create_dir_all(&folder).unwrap();
-    let note = folder.join("notes.md");
+    let note = folder.join(".notes.md");
     let mut manager = TabManager::new();
     let id = manager
         .open_node_in_new_tab(&note, true)
@@ -55,7 +55,7 @@ fn invalid_utf8_is_never_treated_as_a_missing_folder_note() {
     let directory = tempfile::tempdir().unwrap();
     let folder = directory.path().join("notes");
     fs::create_dir_all(&folder).unwrap();
-    let note = folder.join("notes.md");
+    let note = folder.join(".notes.md");
     fs::write(&note, [0xFF, 0xFE, 0xFD]).unwrap();
     let mut manager = TabManager::new();
     assert!(manager.open_node_in_new_tab(&note, true).is_err());

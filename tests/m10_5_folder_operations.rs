@@ -183,6 +183,7 @@ fn folder_context_menu_ui_hooks_stay_wired() {
         "folder-menu-on-dir",
         "folder-menu-on-root",
         "folder-context-open-external",
+        "打开",
         "folder-context-reveal",
         "folder-context-copy-path",
         "folder-context-copy-relative-path",

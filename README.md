@@ -75,14 +75,15 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   `doc/milestones/M10.6-folder-drag-move.md`。
 - **M10.7 文件夹文档与底部子节点面板（实现完成，待 Windows GUI 验收）**：
   设置可在“树形 / 文档节点”之间切换；文档节点模式保留树层级和 chevron，
-  主行打开 `<文件夹>/<文件夹名>.md`，同名笔记从自身子节点隐藏；根目录使用隐藏笔记 `.<根目录名>.md`；缺失笔记打开
+  主行打开隐藏文件夹笔记 `<文件夹>/.<文件夹名>.md`；缺失笔记打开
   路径绑定的 clean 空文档，首次保存才创建；页面底部提供当前文件夹文档的直接
   子节点只读面板，由左侧活动栏“子节点”按钮开关（图标与大纲区分），普通文件/无子节点时显示空状态；面板每行显示
   左侧子节点名称与右侧内容前 50 个可见字符；中间分割线默认居中、可拖动调整、
   双击恢复；文件夹重命名同步笔记与标签路径。树行/标签/窗口标题使用节点标题，
   小写 `.md`/`.markdown` 隐藏；新建/重命名笔记固定后缀。ADR 见
-  `doc/decisions/ADR-0010-folder-documents.md` 与 `doc/decisions/ADR-0011-node-titles.md`，
-  证据见 `doc/evidence/M10.7-folder-notes/` 与 `doc/evidence/UI-node-titles/`，手工脚本见
+  `doc/decisions/ADR-0010-folder-documents.md`、`doc/decisions/ADR-0011-node-titles.md` 与
+  `doc/decisions/ADR-0012-hidden-folder-notes.md`，
+  证据见 `doc/evidence/M10.7-folder-notes/`、`doc/evidence/M10.7-hidden-folder-notes/` 与 `doc/evidence/UI-node-titles/`，手工脚本见
   `doc/milestones/M10.7-folder-documents.md`。
 - **M10.8 外部修改检测与保存保护（实现完成，待 Windows GUI 验收）**：
   切换/点击标签、再次打开已打开路径时比较磁盘 `mtime + len`；干净文档自动
