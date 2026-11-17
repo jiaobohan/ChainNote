@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chainnote::app::editor_controller::ViewMode;
+use chainnote::app::file_service::SaveError;
 use chainnote::app::tab_manager::{CloseScope, CloseStep, SaveAsError, TabManager, TabViewState};
 
 fn temp_file(directory: &tempfile::TempDir, name: &str, text: &str) -> PathBuf {
@@ -60,6 +61,79 @@ fn invalid_utf8_is_never_treated_as_a_missing_folder_note() {
     assert!(manager.open_node_in_new_tab(&note, true).is_err());
     assert_eq!(manager.tab_count(), 1);
     assert_eq!(fs::read(&note).unwrap(), [0xFF, 0xFE, 0xFD]);
+}
+
+#[test]
+fn save_active_reports_external_change_and_force_overwrites() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = temp_file(&directory, "note.md", "disk\n");
+    let mut manager = TabManager::new();
+    manager.open_in_new_tab(&path).unwrap();
+    type_text(&mut manager, "local\n");
+
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(&path, "external\n").unwrap();
+    assert!(matches!(
+        manager.save_active(),
+        Err(SaveError::ExternalChange { .. })
+    ));
+    assert_eq!(fs::read(&path).unwrap(), b"external\n");
+    assert!(manager.active().is_dirty());
+
+    manager.save_active_force().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"local\n");
+    assert!(!manager.active().is_dirty());
+}
+
+#[test]
+fn close_save_reports_external_change_and_force_finishes_the_flow() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = temp_file(&directory, "note.md", "disk\n");
+    let mut manager = TabManager::new();
+    let id = manager.open_in_new_tab(&path).unwrap();
+    type_text(&mut manager, "local\n");
+
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(&path, "external\n").unwrap();
+    assert_eq!(
+        manager.begin_close(CloseScope::Tab(id)),
+        CloseStep::Prompt(id)
+    );
+    assert_eq!(manager.close_save(), CloseStep::ExternalChange(id));
+    assert!(manager.is_closing());
+    // The opened file replaced the initial Untitled tab, so closing it is
+    // also the last-tab/window-close case.
+    assert_eq!(
+        manager.close_save_force(),
+        CloseStep::Done(CloseScope::Window)
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"local\n");
+    assert!(manager.tab_by_id(id).is_none());
+}
+
+#[test]
+fn close_save_as_to_the_same_changed_path_keeps_the_conflict_step() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = temp_file(&directory, "note.md", "disk\n");
+    let mut manager = TabManager::new();
+    let id = manager.open_in_new_tab(&path).unwrap();
+    type_text(&mut manager, "local\n");
+
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(&path, "external\n").unwrap();
+    assert_eq!(
+        manager.begin_close(CloseScope::Tab(id)),
+        CloseStep::Prompt(id)
+    );
+    // Save As may resolve to the same path; it must still go through the
+    // overwrite confirmation instead of aborting the close flow.
+    assert_eq!(manager.close_save_as(&path), CloseStep::ExternalChange(id));
+    assert!(manager.is_closing());
+    assert_eq!(
+        manager.close_save_force(),
+        CloseStep::Done(CloseScope::Window)
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"local\n");
 }
 
 #[test]

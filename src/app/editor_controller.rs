@@ -11,6 +11,7 @@ use std::time::Instant;
 use crate::app::file_service::{self, FileError, SaveError};
 use crate::app::folder_tree::folder_node_for_document;
 use crate::app::node_title;
+use crate::app::platform::paths;
 use crate::core::analysis::{self as doc_analysis, DocumentAnalysis};
 use crate::core::document::{Document, LineCol};
 use crate::core::editor_window::EditorWindow;
@@ -102,8 +103,32 @@ pub enum UnsavedResolution {
     NeedsSaveAs,
     /// Saving failed. The pending action and dirty state are kept.
     SaveFailed,
+    /// The file changed on disk since it was loaded or last saved. The
+    /// pending action and dirty state are kept so the UI can ask whether to
+    /// overwrite, save as, or cancel.
+    ExternalChange,
     /// The user cancelled; nothing changed.
     Cancelled,
+}
+
+/// A change made to the file on disk after the document was loaded or saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExternalChange {
+    /// The file exists but its stamp differs from the loaded version.
+    Modified,
+    /// The file no longer exists.
+    Missing,
+    /// Metadata could not be read (permission or transient I/O failure).
+    Unavailable,
+}
+
+/// Result of reloading a document from disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReloadOutcome {
+    /// The document text or encoding metadata changed and was replaced.
+    Reloaded,
+    /// The file's stamp changed but the normalized content is identical.
+    Unchanged,
 }
 
 /// Single-document editor state.
@@ -129,6 +154,11 @@ pub struct EditorController {
     /// `formatting/link` commands use this instead of rebuilding the layout
     /// just to reject table/image/HTML placeholder rows.
     wysiwyg_readonly_cache: Option<(u64, Vec<Range<usize>>)>,
+    /// Disk version this document text is based on. `Unknown` for Untitled.
+    disk_base: file_service::DiskVersion,
+    /// Last disk version the user has acknowledged (reloaded or chose to keep
+    /// local changes). Prevents the same external edit from prompting twice.
+    disk_seen: file_service::DiskVersion,
 }
 
 impl Default for EditorController {
@@ -164,6 +194,8 @@ impl EditorController {
             read_only: false,
             document_serial: 0,
             wysiwyg_readonly_cache: None,
+            disk_base: file_service::DiskVersion::Unknown,
+            disk_seen: file_service::DiskVersion::Unknown,
         }
     }
 
@@ -179,6 +211,79 @@ impl EditorController {
 
     pub fn is_dirty(&self) -> bool {
         self.document.is_dirty()
+    }
+
+    /// Whether the on-disk file has changed since the document was loaded or
+    /// last saved/acknowledged.
+    ///
+    /// This only reads metadata. Callers should reload a clean document or ask
+    /// the user before touching a dirty one.
+    pub fn check_external_change(&self) -> Option<ExternalChange> {
+        let path = self.document.path()?;
+        let current = file_service::disk_version(path);
+        if current == self.disk_seen {
+            return None;
+        }
+        match current {
+            file_service::DiskVersion::Unknown => Some(ExternalChange::Unavailable),
+            file_service::DiskVersion::Missing => Some(ExternalChange::Missing),
+            file_service::DiskVersion::Present(_) => Some(ExternalChange::Modified),
+        }
+    }
+
+    /// Acknowledge the current disk version without changing the local text.
+    ///
+    /// Used after the user chooses "keep local changes" or after a missing /
+    /// unreadable file has been reported, so the same state does not prompt on
+    /// every tab switch. A later save still detects `disk_base != disk_seen`
+    /// and asks before overwriting the external version.
+    pub fn keep_local_changes(&mut self) {
+        self.disk_seen = self.document.path().map_or(
+            file_service::DiskVersion::Unknown,
+            file_service::disk_version,
+        );
+    }
+
+    /// Replace the document with the current file contents.
+    ///
+    /// View mode, read-only state, cursor and selection are preserved (offsets
+    /// are clamped to the new text); undo/redo history and search state are
+    /// reset because they refer to the old text.
+    pub fn reload_from_disk(&mut self) -> Result<ReloadOutcome, FileError> {
+        let Some(path) = self.document.path().map(Path::to_path_buf) else {
+            return Ok(ReloadOutcome::Unchanged);
+        };
+        let (content, stamp) = file_service::read_with_stamp(&path)?;
+        let same_text = content.text == self.document.text();
+        let same_metadata = content.line_ending == self.document.line_ending()
+            && content.has_bom == self.document.has_bom()
+            && content.mixed_line_endings == self.document.mixed_line_endings();
+        self.disk_base = file_service::DiskVersion::Present(stamp);
+        self.disk_seen = self.disk_base;
+        if same_text && same_metadata {
+            return Ok(ReloadOutcome::Unchanged);
+        }
+
+        let cursor = self.cursor;
+        let anchor = self.anchor;
+        self.document = Document::from_file(path, content);
+        self.document_serial = self.document_serial.saturating_add(1);
+        self.history.reset(&self.document);
+        self.search.clear();
+        self.pending_link = None;
+        self.pending = None;
+        self.error = None;
+        self.wysiwyg_readonly_cache = None;
+        self.cursor = cursor;
+        self.anchor = anchor;
+        self.clamp_cursors_to_document();
+        let line = self
+            .document
+            .line_index()
+            .line_col(self.document.text(), self.cursor)
+            .map_or(1, |position| position.line);
+        self.window = EditorWindow::around_line(&self.document, line, self.window_lines);
+        Ok(ReloadOutcome::Reloaded)
     }
 
     pub fn can_undo(&self) -> bool {
@@ -1240,6 +1345,12 @@ impl EditorController {
 
     /// Replace the loaded document and reset all per-document view state.
     pub fn adopt_document(&mut self, document: Document) {
+        let disk = document.path().map_or(
+            file_service::DiskVersion::Unknown,
+            file_service::disk_version,
+        );
+        self.disk_base = disk;
+        self.disk_seen = disk;
         self.document = document;
         self.document_serial = self.document_serial.saturating_add(1);
         self.reset_view();
@@ -1247,14 +1358,18 @@ impl EditorController {
 
     pub fn new_document(&mut self) {
         self.document = Document::untitled();
+        self.disk_base = file_service::DiskVersion::Unknown;
+        self.disk_seen = file_service::DiskVersion::Unknown;
         self.document_serial = self.document_serial.saturating_add(1);
         self.reset_view();
     }
 
     pub fn open_path(&mut self, path: &Path) -> Result<(), FileError> {
-        match file_service::read(path) {
-            Ok(content) => {
+        match file_service::read_with_stamp(path) {
+            Ok((content, stamp)) => {
                 self.document = Document::from_file(path.to_path_buf(), content);
+                self.disk_base = file_service::DiskVersion::Present(stamp);
+                self.disk_seen = self.disk_base;
                 self.document_serial = self.document_serial.saturating_add(1);
                 self.reset_view();
                 Ok(())
@@ -1275,6 +1390,8 @@ impl EditorController {
     /// permission failure.
     pub fn open_empty_at(&mut self, path: PathBuf) {
         self.document = Document::empty_at(path);
+        self.disk_base = file_service::DiskVersion::Missing;
+        self.disk_seen = self.disk_base;
         self.document_serial = self.document_serial.saturating_add(1);
         self.reset_view();
     }
@@ -1282,14 +1399,34 @@ impl EditorController {
     /// Update only the document path after an on-disk rename. Dirty state,
     /// history and view state are intentionally preserved.
     pub fn rename_path(&mut self, path: PathBuf) {
+        // The rename/move was performed by this application, so the loaded
+        // stamp carries over to the new path. A later external edit still
+        // differs and is detected normally.
         self.document.rename_path(path);
     }
 
     pub fn save(&mut self) -> Result<(), SaveError> {
+        self.save_inner(false)
+    }
+
+    /// Save even when the file changed on disk. Only call this after the user
+    /// explicitly confirmed overwriting the external version.
+    pub fn save_force(&mut self) -> Result<(), SaveError> {
+        self.save_inner(true)
+    }
+
+    fn save_inner(&mut self, force: bool) -> Result<(), SaveError> {
+        if !force && let Some(path) = self.document.path().map(Path::to_path_buf) {
+            let current = file_service::disk_version(&path);
+            if current != self.disk_base {
+                return Err(SaveError::ExternalChange { path });
+            }
+        }
         match file_service::save_document(&mut self.document) {
             Ok(()) => {
                 self.history.break_merge();
                 self.error = None;
+                self.refresh_disk_after_save();
                 Ok(())
             }
             Err(error) => {
@@ -1299,11 +1436,28 @@ impl EditorController {
         }
     }
 
+    fn refresh_disk_after_save(&mut self) {
+        let disk = self.document.path().map_or(
+            file_service::DiskVersion::Unknown,
+            file_service::disk_version,
+        );
+        self.disk_base = disk;
+        self.disk_seen = disk;
+    }
+
     pub fn save_as(&mut self, path: &Path) -> Result<(), SaveError> {
+        if self
+            .document
+            .path()
+            .is_some_and(|current| paths::path_key(current) == paths::path_key(path))
+        {
+            return self.save();
+        }
         match file_service::save_document_as(&mut self.document, path) {
             Ok(()) => {
                 self.history.break_merge();
                 self.error = None;
+                self.refresh_disk_after_save();
                 Ok(())
             }
             Err(error) => {
@@ -1351,6 +1505,7 @@ impl EditorController {
                             self.pending = None;
                             UnsavedResolution::Continue(action)
                         }
+                        Err(SaveError::ExternalChange { .. }) => UnsavedResolution::ExternalChange,
                         Err(_) => UnsavedResolution::SaveFailed,
                     }
                 }
@@ -1670,6 +1825,9 @@ fn file_error_message(error: &FileError) -> String {
 fn save_error_message(error: &SaveError) -> String {
     match error {
         SaveError::NoPath => "当前文档还没有保存路径，请使用“另存为”。".to_owned(),
+        SaveError::ExternalChange { path } => {
+            format!("磁盘文件已被外部修改，保存已取消：{}", path.display())
+        }
         SaveError::File(error) => file_error_message(error),
     }
 }

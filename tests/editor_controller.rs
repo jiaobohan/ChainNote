@@ -2,7 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chainnote::app::editor_controller::{
-    ActionDecision, EditorController, PendingAction, UnsavedChoice, UnsavedResolution,
+    ActionDecision, EditorController, ExternalChange, PendingAction, ReloadOutcome, UnsavedChoice,
+    UnsavedResolution, ViewMode,
 };
 use chainnote::app::file_service::SaveError;
 use chainnote::core::document::LineEnding;
@@ -116,6 +117,145 @@ fn save_failure_keeps_document_dirty_and_path_unchanged() {
     assert_eq!(controller.path(), None);
     assert!(controller.error_message().is_some());
     assert_eq!(controller.document().text(), "draft");
+}
+
+#[test]
+fn external_edit_is_detected_and_clean_reload_preserves_view() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("note.md");
+    fs::write(&path, "one\ntwo\n").unwrap();
+    let mut controller = EditorController::new();
+    controller.open_path(&path).unwrap();
+    controller.update_cursor(4, 4);
+    controller.set_view_mode(ViewMode::Source);
+    controller.set_read_only(true);
+
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(&path, "one changed\nthree\n").unwrap();
+    assert_eq!(
+        controller.check_external_change(),
+        Some(ExternalChange::Modified)
+    );
+    assert_eq!(
+        controller.reload_from_disk().unwrap(),
+        ReloadOutcome::Reloaded
+    );
+    assert_eq!(controller.document().text(), "one changed\nthree\n");
+    assert_eq!(controller.view_mode(), ViewMode::Source);
+    assert!(controller.is_read_only());
+    assert!(!controller.is_dirty());
+    assert_eq!(controller.check_external_change(), None);
+    assert!(controller.cursor() <= controller.document().text().len());
+}
+
+#[test]
+fn save_refuses_to_overwrite_external_change_until_forced() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("note.md");
+    fs::write(&path, "disk\n").unwrap();
+    let mut controller = EditorController::new();
+    controller.open_path(&path).unwrap();
+    controller.on_full_text_edited_with_cursor("local\n".to_owned(), 6, 6);
+
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(&path, "external\n").unwrap();
+    let error = controller.save().unwrap_err();
+    assert!(matches!(error, SaveError::ExternalChange { .. }));
+    assert_eq!(fs::read(&path).unwrap(), b"external\n");
+    assert!(controller.is_dirty());
+
+    controller.save_force().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"local\n");
+    assert!(!controller.is_dirty());
+    assert_eq!(controller.check_external_change(), None);
+}
+
+#[test]
+fn clean_save_does_not_overwrite_an_external_edit() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("note.md");
+    fs::write(&path, "disk\n").unwrap();
+    let mut controller = EditorController::new();
+    controller.open_path(&path).unwrap();
+    assert!(!controller.is_dirty());
+
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(&path, "external\n").unwrap();
+    assert!(matches!(
+        controller.save(),
+        Err(SaveError::ExternalChange { .. })
+    ));
+    assert_eq!(fs::read(&path).unwrap(), b"external\n");
+    assert!(!controller.is_dirty());
+}
+
+#[test]
+fn keeping_local_changes_suppresses_repeated_prompts_but_still_guards_save() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("note.md");
+    fs::write(&path, "disk\n").unwrap();
+    let mut controller = EditorController::new();
+    controller.open_path(&path).unwrap();
+    controller.on_full_text_edited_with_cursor("local\n".to_owned(), 6, 6);
+
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(&path, "external\n").unwrap();
+    assert_eq!(
+        controller.check_external_change(),
+        Some(ExternalChange::Modified)
+    );
+    controller.keep_local_changes();
+    assert_eq!(controller.check_external_change(), None);
+    assert!(matches!(
+        controller.save(),
+        Err(SaveError::ExternalChange { .. })
+    ));
+}
+
+#[test]
+fn missing_file_is_reported_and_force_save_recreates_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("note.md");
+    fs::write(&path, "disk\n").unwrap();
+    let mut controller = EditorController::new();
+    controller.open_path(&path).unwrap();
+    controller.on_full_text_edited_with_cursor("local\n".to_owned(), 6, 6);
+    fs::remove_file(&path).unwrap();
+
+    assert_eq!(
+        controller.check_external_change(),
+        Some(ExternalChange::Missing)
+    );
+    assert!(matches!(
+        controller.save(),
+        Err(SaveError::ExternalChange { .. })
+    ));
+    assert!(!path.exists());
+
+    controller.save_force().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"local\n");
+    assert_eq!(controller.check_external_change(), None);
+}
+
+#[test]
+fn virtual_note_created_externally_conflicts_with_the_first_save() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("folder-note.md");
+    let mut controller = EditorController::new();
+    controller.open_empty_at(path.clone());
+    assert!(!path.exists());
+
+    fs::write(&path, "created elsewhere\n").unwrap();
+    assert_eq!(
+        controller.check_external_change(),
+        Some(ExternalChange::Modified)
+    );
+    controller.on_full_text_edited_with_cursor("local\n".to_owned(), 6, 6);
+    assert!(matches!(
+        controller.save(),
+        Err(SaveError::ExternalChange { .. })
+    ));
+    assert_eq!(fs::read(&path).unwrap(), b"created elsewhere\n");
 }
 
 #[test]

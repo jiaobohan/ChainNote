@@ -156,6 +156,9 @@ pub enum CloseScope {
 pub enum CloseStep {
     /// The tab is dirty; the UI must show Save/Discard/Cancel.
     Prompt(TabId),
+    /// Saving would overwrite a file that changed on disk. The close flow is
+    /// kept open so the UI can ask Overwrite / Save As / Cancel.
+    ExternalChange(TabId),
     /// Saving needs a path; the UI must show the Save As dialog.
     NeedsSaveAs(TabId),
     /// All decisions are complete. A `Tab` scope removed one tab; `Tabs`
@@ -447,6 +450,18 @@ impl TabManager {
         Ok(())
     }
 
+    /// Save the active tab even when the file changed on disk.
+    ///
+    /// Only call this after the user explicitly confirmed overwriting the
+    /// external version.
+    pub fn save_active_force(&mut self) -> Result<(), SaveError> {
+        self.active_mut().save_force()?;
+        if let Some(path) = self.active().path().map(Path::to_path_buf) {
+            self.recent_files.record(&path);
+        }
+        Ok(())
+    }
+
     /// Save the active tab under a new path. Rejects a path that is already
     /// open in another tab so two tabs can never point at one file.
     pub fn save_active_as(&mut self, path: &Path) -> Result<(), SaveAsError> {
@@ -610,6 +625,7 @@ impl TabManager {
             .resolve_unsaved(UnsavedChoice::Save)
         {
             UnsavedResolution::Continue(_) => self.finish_current(current),
+            UnsavedResolution::ExternalChange => CloseStep::ExternalChange(current),
             UnsavedResolution::NeedsSaveAs => CloseStep::NeedsSaveAs(current),
             UnsavedResolution::SaveFailed => {
                 self.abort_close();
@@ -620,6 +636,22 @@ impl TabManager {
                 CloseStep::Cancelled
             }
         }
+    }
+
+    /// Save the currently prompted tab after the user confirmed overwriting
+    /// external changes.
+    pub fn close_save_force(&mut self) -> CloseStep {
+        let Some(current) = self.close_prompted_tab() else {
+            return CloseStep::Cancelled;
+        };
+        let Some(index) = self.tab_index(current) else {
+            return self.finish_current(current);
+        };
+        if self.tabs[index].controller.save_force().is_err() {
+            self.abort_close();
+            return CloseStep::SaveFailed;
+        }
+        self.finish_current(current)
     }
 
     /// Complete Save As for the currently prompted tab.
@@ -640,9 +672,15 @@ impl TabManager {
         let Some(index) = self.tab_index(current) else {
             return self.finish_current(current);
         };
-        if self.tabs[index].controller.save_as(path).is_err() {
-            self.abort_close();
-            return CloseStep::SaveFailed;
+        match self.tabs[index].controller.save_as(path) {
+            Ok(()) => {}
+            Err(SaveError::ExternalChange { .. }) => {
+                return CloseStep::ExternalChange(current);
+            }
+            Err(_) => {
+                self.abort_close();
+                return CloseStep::SaveFailed;
+            }
         }
         self.recent_files.record(path);
         self.finish_current(current)

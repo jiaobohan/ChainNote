@@ -84,6 +84,13 @@ ChainNote 是一个使用 Rust + Slint 编写的本地优先 Markdown 桌面编�
   `doc/decisions/ADR-0010-folder-documents.md` 与 `doc/decisions/ADR-0011-node-titles.md`，
   证据见 `doc/evidence/M10.7-folder-notes/` 与 `doc/evidence/UI-node-titles/`，手工脚本见
   `doc/milestones/M10.7-folder-documents.md`。
+- **M10.8 外部修改检测与保存保护（实现完成，待 Windows GUI 验收）**：
+  切换/点击标签、再次打开已打开路径时比较磁盘 `mtime + len`；干净文档自动
+  重新加载并保留光标/滚动/模式/只读，脏文档选择“重新加载 / 保留本地修改 / 取消”；
+  普通保存与关闭流程保存在写入前检查，冲突时提供“覆盖保存 / 另存为… / 取消”；
+  文件删除或 metadata 不可读时保留缓冲区并提示。不引入文件监视或后台轮询。
+  证据见 `doc/evidence/M10.8-external-change-detection/`，手工脚本见
+  `doc/milestones/M10.8-external-change-detection.md`。
 - **M6 源码语法高亮**：已取消，保留 G5 验证记录。
 - **W2 Wysiwyg 软换行（实现完成，待真实 IME 复核）**：按编辑区宽度软换行，
   光标/选区/IME/大纲仍按源字节定位；关闭自动换行恢复单行横向滚动；2026-11-13
@@ -360,7 +367,8 @@ CJK 标点采用局部避头尾表而非完整 UAX #14，泰文/高棉文等复�
 无斜体字形的 CJK 仅用色调区分，不是真正倾斜（真正倾斜列为 roadmap P6，未排期）；
 行内图片仍显示原始 Markdown；独立本地图片按文档目录显示只读缩略图（P7 第一阶段，待验收），
 缺失/远程/损坏图片降级为占位；图片刷新、自然尺寸与插入仍在 roadmap P7 后续阶段；
-文件夹侧边栏没有文件监视，外部新增/删除需手动刷新；隐藏项、符号链接不列出，
+文件夹侧边栏没有文件监视，外部新增/删除需手动刷新；编辑器在标签切换/点击当前标签/重新保存时检查外部修改，
+停留在当前标签且不交互时不会自动刷新；隐藏项、符号链接不列出，
 非 UTF-8/二进制文件会显示但点击后按文本打开会提示错误；非 UTF-8 根路径不写入会话；
 文件树右键菜单不提供键盘 F2/Delete、批量多选、拖拽移动或文件操作撤销；
 HTML 实体不还原；

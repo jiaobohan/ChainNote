@@ -90,6 +90,11 @@ pub enum SaveError {
     #[error("document has no path; use save_as")]
     NoPath,
 
+    /// The on-disk file no longer matches the version this document was
+    /// loaded from or last saved to. The caller must ask before overwriting.
+    #[error("file changed on disk: {path}")]
+    ExternalChange { path: PathBuf },
+
     #[error(transparent)]
     File(#[from] FileError),
 }
@@ -113,6 +118,71 @@ pub fn save_document_as(document: &mut Document, path: &Path) -> Result<(), Save
     write_atomic(path, document.save_content())?;
     document.mark_saved_as(path.to_path_buf());
     Ok(())
+}
+
+/// Cheap on-disk identity used to detect edits made by another program.
+///
+/// `mtime` and length are read from one metadata snapshot. Some filesystems
+/// have coarse timestamps; the length covers the common "same second, new
+/// content" case. A content hash is intentionally not computed here because
+/// this check runs on tab activation and must stay metadata-only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileStamp {
+    pub modified_ms: Option<u64>,
+    pub len: u64,
+}
+
+/// The current state of a document path on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiskVersion {
+    /// Metadata could not be read (permission, transient I/O, unsupported).
+    Unknown,
+    /// The path does not exist.
+    Missing,
+    /// The path exists with this stamp.
+    Present(FileStamp),
+}
+
+impl FileStamp {
+    fn from_metadata(metadata: &fs::Metadata) -> Self {
+        let modified_ms = metadata
+            .modified()
+            .ok()
+            .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+            .and_then(|duration| u64::try_from(duration.as_millis()).ok());
+        Self {
+            modified_ms,
+            len: metadata.len(),
+        }
+    }
+}
+
+/// Read a document and the stamp captured immediately before its bytes.
+///
+/// The stamp intentionally describes the state *before* the read. If another
+/// program replaces the file between this metadata call and `read`, the next
+/// [`disk_version`] check will differ and the document is reloaded once more
+/// instead of silently keeping stale content.
+pub fn read_with_stamp(path: &Path) -> Result<(FileContent, FileStamp), FileError> {
+    let metadata = fs::metadata(path).map_err(|error| FileError::from_io(path, error))?;
+    if metadata.is_dir() {
+        return Err(FileError::IsDirectory(path.to_path_buf()));
+    }
+    let stamp = FileStamp::from_metadata(&metadata);
+    let content = read(path)?;
+    Ok((content, stamp))
+}
+
+/// Current disk state for a path without reading the file body.
+pub fn disk_version(path: &Path) -> DiskVersion {
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => {
+            DiskVersion::Present(FileStamp::from_metadata(&metadata))
+        }
+        Ok(_) => DiskVersion::Unknown,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => DiskVersion::Missing,
+        Err(_) => DiskVersion::Unknown,
+    }
 }
 
 /// Read a UTF-8 file, strip a leading BOM, normalize newlines to `\n`, and
@@ -303,12 +373,18 @@ pub fn delete_file_if_exists(path: &Path) -> Result<(), FileError> {
 
 /// Last modification time in milliseconds since the Unix epoch, if available.
 pub fn file_modified_ms(path: &Path) -> Option<u64> {
-    let modified = fs::metadata(path).ok()?.modified().ok()?;
-    let millis = modified
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
-    u64::try_from(millis).ok()
+    match disk_version(path) {
+        DiskVersion::Present(stamp) => stamp.modified_ms,
+        DiskVersion::Unknown | DiskVersion::Missing => None,
+    }
+}
+
+/// Stamp of an existing file, or `None` when it is missing/unreadable.
+pub fn file_stamp(path: &Path) -> Option<FileStamp> {
+    match disk_version(path) {
+        DiskVersion::Present(stamp) => Some(stamp),
+        DiskVersion::Unknown | DiskVersion::Missing => None,
+    }
 }
 
 /// Normalize CRLF, lone CR and LF to the internal `\n` representation.

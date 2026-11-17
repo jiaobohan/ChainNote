@@ -17,9 +17,11 @@ use slint::{
 };
 
 use chainnote::app::editor_controller::{
-    ActionDecision, EditorController, PendingAction, UnsavedChoice, UnsavedResolution, ViewMode,
+    ActionDecision, EditorController, ExternalChange, PendingAction, UnsavedChoice,
+    UnsavedResolution, ViewMode,
 };
 use chainnote::app::file_ops;
+use chainnote::app::file_service::{FileError, SaveError};
 use chainnote::app::folder_tree::{
     FolderActivation, FolderRow, FolderTree, folder_node_for_document, folder_note_path,
 };
@@ -29,7 +31,9 @@ use chainnote::app::preview;
 use chainnote::app::recovery;
 use chainnote::app::session::{self, WindowBounds};
 use chainnote::app::settings::{self, FolderDisplayMode, Settings, ThemeChoice, WorkspaceSettings};
-use chainnote::app::tab_manager::{CloseScope, CloseStep, TabId, TabManager, TabViewState};
+use chainnote::app::tab_manager::{
+    CloseScope, CloseStep, SaveAsError, TabId, TabManager, TabViewState,
+};
 use chainnote::core::analysis::{self, DocumentAnalysis, OutlineItem};
 use chainnote::core::wysiwyg::{BlockStyle, FontMetrics, InlineStyle};
 
@@ -103,6 +107,24 @@ struct FolderDrag {
     is_dir: bool,
     checked_target: Option<PathBuf>,
     target_valid: bool,
+}
+
+/// What the external-file-change dialog will do on its primary action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExternalPromptMode {
+    /// Dirty document after a tab switch: reload or keep local changes.
+    Reload,
+    /// Normal Save hit an external change: overwrite or save as.
+    Save,
+    /// Save triggered by a pending action (New/Open/Quit).
+    PendingSave,
+    /// Save inside the close-with-unsaved-changes flow.
+    CloseSave,
+}
+
+#[derive(Clone, Debug)]
+struct ExternalPrompt {
+    mode: ExternalPromptMode,
 }
 
 /// Drop-slot values shared with `ui/app-window.slint`.
@@ -212,6 +234,7 @@ pub(crate) struct Shared {
     pending_folder_delete: Rc<RefCell<Option<PathBuf>>>,
     pending_folder_move: Rc<RefCell<Option<PendingFolderMove>>>,
     folder_drag: Rc<RefCell<Option<FolderDrag>>>,
+    external_prompt: Rc<RefCell<Option<ExternalPrompt>>>,
     meta_generation: Rc<Cell<u64>>,
     meta_key: Rc<Cell<Option<(u64, u64)>>>,
     top_scroll_generation: Rc<Cell<u64>>,
@@ -269,6 +292,7 @@ impl Shared {
             pending_folder_delete: Rc::new(RefCell::new(None)),
             pending_folder_move: Rc::new(RefCell::new(None)),
             folder_drag: Rc::new(RefCell::new(None)),
+            external_prompt: Rc::new(RefCell::new(None)),
             meta_generation: Rc::new(Cell::new(0)),
             meta_key: Rc::new(Cell::new(None)),
             top_scroll_generation: Rc::new(Cell::new(0)),
@@ -1415,6 +1439,36 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
+    ui.on_external_primary({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                resolve_external_primary(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_external_secondary({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                resolve_external_secondary(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_external_cancel({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                resolve_external_cancel(&ui, &shared);
+            }
+        }
+    });
+
     ui.on_mode_toggled({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -1903,8 +1957,13 @@ fn install_close_handler(ui: &AppWindow, shared: &Shared) {
     });
 }
 
+/// Whether an external-change dialog currently owns the interaction.
+fn external_prompt_active(shared: &Shared) -> bool {
+    shared.external_prompt.borrow().is_some()
+}
+
 fn request_window_close(ui: &AppWindow, shared: &Shared) -> bool {
-    if shared.tabs.borrow().is_closing() {
+    if shared.tabs.borrow().is_closing() || external_prompt_active(shared) {
         return false;
     }
     dismiss_tab_menu(ui, shared);
@@ -1914,7 +1973,7 @@ fn request_window_close(ui: &AppWindow, shared: &Shared) -> bool {
 }
 
 fn request_close_active_tab(ui: &AppWindow, shared: &Shared) {
-    if shared.tabs.borrow().is_closing() {
+    if shared.tabs.borrow().is_closing() || external_prompt_active(shared) {
         return;
     }
     let id = shared.tabs.borrow().active_id();
@@ -1922,7 +1981,7 @@ fn request_close_active_tab(ui: &AppWindow, shared: &Shared) {
 }
 
 fn request_close_tab_id(ui: &AppWindow, shared: &Shared, id: TabId) {
-    if shared.tabs.borrow().is_closing() {
+    if shared.tabs.borrow().is_closing() || external_prompt_active(shared) {
         return;
     }
     dismiss_tab_menu(ui, shared);
@@ -1941,6 +2000,11 @@ fn handle_close_step(ui: &AppWindow, shared: &Shared, step: CloseStep) -> bool {
             show_unsaved(ui, shared, PendingAction::Close);
             false
         }
+        CloseStep::ExternalChange(_) => {
+            ui.set_unsaved_visible(false);
+            show_save_prompt(ui, shared, ExternalPromptMode::CloseSave);
+            false
+        }
         CloseStep::NeedsSaveAs(_) => {
             let Some(path) = choose_save_path(ui, shared) else {
                 let step = shared.tabs.borrow_mut().close_cancel();
@@ -1954,7 +2018,11 @@ fn handle_close_step(ui: &AppWindow, shared: &Shared, step: CloseStep) -> bool {
             match scope {
                 CloseScope::Tab(id) => {
                     delete_recovery_snapshot(id.value());
+                    let conflict = prepare_active_disk(shared);
                     load_active_tab_keep_layout(ui, shared);
+                    if let Some(change) = conflict {
+                        show_reload_prompt(ui, shared, change);
+                    }
                     refresh_ui_status(ui, shared);
                     ui.invoke_focus_editor();
                     false
@@ -1963,7 +2031,11 @@ fn handle_close_step(ui: &AppWindow, shared: &Shared, step: CloseStep) -> bool {
                     for id in ids {
                         delete_recovery_snapshot(id.value());
                     }
+                    let conflict = prepare_active_disk(shared);
                     load_active_tab_keep_layout(ui, shared);
+                    if let Some(change) = conflict {
+                        show_reload_prompt(ui, shared, change);
+                    }
                     refresh_ui_status(ui, shared);
                     ui.invoke_focus_editor();
                     false
@@ -2347,7 +2419,7 @@ fn load_active_tab_keep_layout(ui: &AppWindow, shared: &Shared) {
 }
 
 fn new_tab(ui: &AppWindow, shared: &Shared) {
-    if shared.tabs.borrow().is_closing() {
+    if shared.tabs.borrow().is_closing() || external_prompt_active(shared) {
         return;
     }
     dismiss_tab_menu(ui, shared);
@@ -2360,7 +2432,7 @@ fn new_tab(ui: &AppWindow, shared: &Shared) {
 }
 
 fn select_tab(ui: &AppWindow, shared: &Shared, index: i32) {
-    if shared.tabs.borrow().is_closing() {
+    if shared.tabs.borrow().is_closing() || external_prompt_active(shared) {
         return;
     }
     dismiss_tab_menu(ui, shared);
@@ -2368,19 +2440,33 @@ fn select_tab(ui: &AppWindow, shared: &Shared, index: i32) {
         return;
     };
     if index == shared.tabs.borrow().active_index() {
+        // Clicking the active tab is also an explicit refresh: keep the
+        // current viewport, then let a clean reload rebuild the rows.
+        capture_view(ui, shared);
+        let conflict = prepare_active_disk(shared);
+        reset_search_ui(ui, shared);
+        load_active_tab_keep_layout(ui, shared);
+        if let Some(change) = conflict {
+            show_reload_prompt(ui, shared, change);
+        }
+        ui.invoke_focus_editor();
         return;
     }
     capture_view(ui, shared);
     if !shared.tabs.borrow_mut().activate(index) {
         return;
     }
+    let conflict = prepare_active_disk(shared);
     reset_search_ui(ui, shared);
     load_active_tab_keep_layout(ui, shared);
+    if let Some(change) = conflict {
+        show_reload_prompt(ui, shared, change);
+    }
     ui.invoke_focus_editor();
 }
 
 fn switch_tab(ui: &AppWindow, shared: &Shared, backwards: bool) {
-    if shared.tabs.borrow().is_closing() {
+    if shared.tabs.borrow().is_closing() || external_prompt_active(shared) {
         return;
     }
     dismiss_tab_menu(ui, shared);
@@ -2391,8 +2477,12 @@ fn switch_tab(ui: &AppWindow, shared: &Shared, backwards: bool) {
         shared.tabs.borrow_mut().next_tab()
     };
     if changed {
+        let conflict = prepare_active_disk(shared);
         reset_search_ui(ui, shared);
         load_active_tab_keep_layout(ui, shared);
+        if let Some(change) = conflict {
+            show_reload_prompt(ui, shared, change);
+        }
         ui.invoke_focus_editor();
     }
 }
@@ -2459,8 +2549,12 @@ fn open_recent(ui: &AppWindow, shared: &Shared, index: i32) {
     }
     match shared.tabs.borrow_mut().open_in_new_tab(&path) {
         Ok(_) => {
+            let conflict = prepare_active_disk(shared);
             reset_search_ui(ui, shared);
             load_active_tab_keep_layout(ui, shared);
+            if let Some(change) = conflict {
+                show_reload_prompt(ui, shared, change);
+            }
             refresh_recent(ui, shared);
             ui.invoke_focus_editor();
         }
@@ -2472,7 +2566,7 @@ fn open_recent(ui: &AppWindow, shared: &Shared, index: i32) {
 }
 
 pub(crate) fn request_action(ui: &AppWindow, shared: &Shared, action: PendingAction) {
-    if shared.tabs.borrow().is_closing() {
+    if shared.tabs.borrow().is_closing() || external_prompt_active(shared) {
         return;
     }
     let decision = shared.tabs.borrow_mut().request_action(action);
@@ -2512,8 +2606,12 @@ fn open_path(ui: &AppWindow, shared: &Shared, path: &Path) {
     let result = shared.tabs.borrow_mut().open_in_active(path);
     match result {
         Ok(_) => {
+            let conflict = prepare_active_disk(shared);
             reset_search_ui(ui, shared);
             load_active_tab_keep_layout(ui, shared);
+            if let Some(change) = conflict {
+                show_reload_prompt(ui, shared, change);
+            }
             refresh_recent(ui, shared);
             ui.invoke_focus_editor();
         }
@@ -2524,7 +2622,306 @@ fn open_path(ui: &AppWindow, shared: &Shared, path: &Path) {
     }
 }
 
+/// Check the active document against its path before loading a tab.
+///
+/// A clean document is reloaded in place. A dirty document is returned so the
+/// caller can show the reload/keep prompt after the tab content is visible.
+/// Missing or unreadable files keep the current buffer and surface a banner;
+/// the save guard still blocks an accidental overwrite later.
+fn prepare_active_disk(shared: &Shared) -> Option<ExternalChange> {
+    let (change, dirty) = {
+        let tabs = shared.tabs.borrow();
+        (
+            tabs.active().check_external_change(),
+            tabs.active().is_dirty(),
+        )
+    };
+    let change = change?;
+    match change {
+        ExternalChange::Modified if !dirty => {
+            let path = shared
+                .tabs
+                .borrow()
+                .path()
+                .map(Path::to_path_buf)
+                .unwrap_or_default();
+            let result = shared.tabs.borrow_mut().active_mut().reload_from_disk();
+            match result {
+                Ok(_) => {
+                    let id = shared.tabs.borrow().active_id();
+                    forget_recovery_for(shared, id);
+                    shared.preview_cache.borrow_mut().clear();
+                    None
+                }
+                Err(error) => {
+                    let message = match error {
+                        FileError::NotFound(_) => {
+                            format!("磁盘文件已被删除：{}", path.display())
+                        }
+                        other => format!("无法重新加载磁盘文件：{other}"),
+                    };
+                    let mut tabs = shared.tabs.borrow_mut();
+                    tabs.active_mut().set_error(message);
+                    tabs.active_mut().keep_local_changes();
+                    None
+                }
+            }
+        }
+        ExternalChange::Modified => Some(change),
+        ExternalChange::Missing | ExternalChange::Unavailable => {
+            let path = shared
+                .tabs
+                .borrow()
+                .path()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default();
+            let message = match change {
+                ExternalChange::Missing => format!(
+                    "磁盘文件已被删除：{path}。当前内容仍保留在标签中，保存将重新创建该文件。"
+                ),
+                ExternalChange::Unavailable => {
+                    format!("无法检查磁盘文件是否被外部修改：{path}。")
+                }
+                ExternalChange::Modified => unreachable!("handled above"),
+            };
+            let mut tabs = shared.tabs.borrow_mut();
+            tabs.active_mut().set_error(message);
+            tabs.active_mut().keep_local_changes();
+            None
+        }
+    }
+}
+
+fn forget_recovery_for(shared: &Shared, id: TabId) {
+    let value = id.value();
+    delete_recovery_snapshot(value);
+    shared.recovery_saved.borrow_mut().remove(&value);
+    shared.recovery_pending.borrow_mut().remove(&value);
+}
+
+/// Move focus into the external-change dialog after the current callback.
+///
+/// Callers often return focus to the editor after checking a tab; deferring
+/// this one tick keeps the modal dialog's Escape/cancel handling reachable.
+fn focus_external_after_prompt(ui: &AppWindow) {
+    let weak = ui.as_weak();
+    Timer::single_shot(Duration::from_millis(0), move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.invoke_focus_external();
+        }
+    });
+}
+
+fn show_reload_prompt(ui: &AppWindow, shared: &Shared, _change: ExternalChange) {
+    let title = shared.tabs.borrow().active().tab_title();
+    *shared.external_prompt.borrow_mut() = Some(ExternalPrompt {
+        mode: ExternalPromptMode::Reload,
+    });
+    ui.set_external_title("文件已在磁盘上修改".into());
+    ui.set_external_message(
+        format!("“{title}” 已被其他程序修改。重新加载会丢弃当前未保存的修改。").into(),
+    );
+    ui.set_external_primary_label("重新加载".into());
+    ui.set_external_secondary_label("保留本地修改".into());
+    ui.set_external_visible(true);
+    focus_external_after_prompt(ui);
+}
+
+fn show_save_prompt(ui: &AppWindow, shared: &Shared, mode: ExternalPromptMode) {
+    let title = shared.tabs.borrow().active().tab_title();
+    *shared.external_prompt.borrow_mut() = Some(ExternalPrompt { mode });
+    let message = match mode {
+        ExternalPromptMode::CloseSave => {
+            format!("“{title}” 已在磁盘上被其他程序修改。关闭前保存会覆盖这些外部修改。")
+        }
+        ExternalPromptMode::Save | ExternalPromptMode::PendingSave => {
+            format!("“{title}” 已在磁盘上被其他程序修改。保存会覆盖这些外部修改。")
+        }
+        ExternalPromptMode::Reload => format!("“{title}” 已被其他程序修改。"),
+    };
+    ui.set_external_title("磁盘文件已变化".into());
+    ui.set_external_message(message.into());
+    ui.set_external_primary_label("覆盖保存".into());
+    ui.set_external_secondary_label("另存为…".into());
+    ui.set_external_visible(true);
+    focus_external_after_prompt(ui);
+}
+
+fn reload_active_from_disk(ui: &AppWindow, shared: &Shared) {
+    capture_view(ui, shared);
+    let (id, path) = {
+        let tabs = shared.tabs.borrow();
+        (
+            tabs.active_id(),
+            tabs.path()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
+        )
+    };
+    let result = shared.tabs.borrow_mut().active_mut().reload_from_disk();
+    match result {
+        Ok(_) => {
+            forget_recovery_for(shared, id);
+            shared.preview_cache.borrow_mut().clear();
+            load_active_tab_keep_layout(ui, shared);
+        }
+        Err(error) => {
+            let message = match error {
+                FileError::NotFound(_) => format!("磁盘文件已被删除：{path}"),
+                other => format!("无法重新加载磁盘文件：{other}"),
+            };
+            let mut tabs = shared.tabs.borrow_mut();
+            tabs.active_mut().set_error(message);
+            tabs.active_mut().keep_local_changes();
+            drop(tabs);
+            refresh_ui_status(ui, shared);
+        }
+    }
+}
+
+fn keep_local_active(shared: &Shared) {
+    shared.tabs.borrow_mut().active_mut().keep_local_changes();
+}
+
+/// Force-save the active tab after the user confirmed overwriting. Returns
+/// true on success so pending-action callers can continue.
+fn save_active_force_with_ui(ui: &AppWindow, shared: &Shared) -> bool {
+    let path = shared.tabs.borrow().path().map(Path::to_path_buf);
+    let missing_folder_note = path
+        .as_deref()
+        .is_some_and(|path| !path.is_file() && is_workspace_folder_note(shared, path));
+    let id = shared.tabs.borrow().active_id();
+    let result = shared.tabs.borrow_mut().save_active_force();
+    match result {
+        Ok(()) => {
+            forget_recovery_for(shared, id);
+            shared.preview_cache.borrow_mut().clear();
+            ui.invoke_focus_editor();
+            refresh_ui_status(ui, shared);
+            refresh_recent(ui, shared);
+            if missing_folder_note {
+                refresh_workspace_folder(ui, shared);
+            }
+            true
+        }
+        Err(_) => {
+            ui.invoke_focus_editor();
+            refresh_ui_status(ui, shared);
+            false
+        }
+    }
+}
+
+fn save_pending_as(ui: &AppWindow, shared: &Shared) {
+    ui.set_unsaved_visible(false);
+    let Some(path) = choose_save_path(ui, shared) else {
+        shared.tabs.borrow_mut().cancel_pending();
+        ui.invoke_focus_editor();
+        refresh_ui_status(ui, shared);
+        return;
+    };
+    let result = shared.tabs.borrow_mut().save_active_as(&path);
+    if matches!(
+        &result,
+        Err(SaveAsError::Save(SaveError::ExternalChange { .. }))
+    ) {
+        show_save_prompt(ui, shared, ExternalPromptMode::PendingSave);
+        return;
+    }
+    if result.is_ok() {
+        let id = shared.tabs.borrow().active_id();
+        forget_recovery_for(shared, id);
+        shared.preview_cache.borrow_mut().clear();
+        let action = shared.tabs.borrow_mut().take_pending_action();
+        if let Some(action) = action {
+            perform_action(ui, shared, action);
+            return;
+        }
+    }
+    ui.invoke_focus_editor();
+    refresh_ui_status(ui, shared);
+    refresh_recent(ui, shared);
+}
+
+fn resolve_external_primary(ui: &AppWindow, shared: &Shared) {
+    let Some(prompt) = shared.external_prompt.borrow_mut().take() else {
+        ui.set_external_visible(false);
+        return;
+    };
+    ui.set_external_visible(false);
+    match prompt.mode {
+        ExternalPromptMode::Reload => reload_active_from_disk(ui, shared),
+        ExternalPromptMode::Save => {
+            let _ = save_active_force_with_ui(ui, shared);
+        }
+        ExternalPromptMode::PendingSave => {
+            if save_active_force_with_ui(ui, shared) {
+                let action = shared.tabs.borrow_mut().take_pending_action();
+                if let Some(action) = action {
+                    perform_action(ui, shared, action);
+                }
+            }
+        }
+        ExternalPromptMode::CloseSave => {
+            let step = shared.tabs.borrow_mut().close_save_force();
+            handle_close_step(ui, shared, step);
+        }
+    }
+}
+
+fn resolve_external_secondary(ui: &AppWindow, shared: &Shared) {
+    let Some(prompt) = shared.external_prompt.borrow_mut().take() else {
+        ui.set_external_visible(false);
+        return;
+    };
+    ui.set_external_visible(false);
+    match prompt.mode {
+        ExternalPromptMode::Reload => {
+            keep_local_active(shared);
+            ui.invoke_focus_editor();
+            refresh_ui_status(ui, shared);
+        }
+        ExternalPromptMode::Save => save_as_current(ui, shared),
+        ExternalPromptMode::PendingSave => save_pending_as(ui, shared),
+        ExternalPromptMode::CloseSave => {
+            let Some(path) = choose_save_path(ui, shared) else {
+                let step = shared.tabs.borrow_mut().close_cancel();
+                handle_close_step(ui, shared, step);
+                return;
+            };
+            let step = shared.tabs.borrow_mut().close_save_as(&path);
+            handle_close_step(ui, shared, step);
+        }
+    }
+}
+
+fn resolve_external_cancel(ui: &AppWindow, shared: &Shared) {
+    let Some(prompt) = shared.external_prompt.borrow_mut().take() else {
+        ui.set_external_visible(false);
+        return;
+    };
+    ui.set_external_visible(false);
+    match prompt.mode {
+        ExternalPromptMode::Reload | ExternalPromptMode::Save => {
+            ui.invoke_focus_editor();
+            refresh_ui_status(ui, shared);
+        }
+        ExternalPromptMode::PendingSave => {
+            shared.tabs.borrow_mut().cancel_pending();
+            ui.invoke_focus_editor();
+            refresh_ui_status(ui, shared);
+        }
+        ExternalPromptMode::CloseSave => {
+            let step = shared.tabs.borrow_mut().close_cancel();
+            handle_close_step(ui, shared, step);
+        }
+    }
+}
+
 pub(crate) fn save_current(ui: &AppWindow, shared: &Shared) {
+    if external_prompt_active(shared) {
+        return;
+    }
     let path = shared.tabs.borrow().path().map(Path::to_path_buf);
     let Some(path) = path else {
         save_as_current(ui, shared);
@@ -2533,8 +2930,19 @@ pub(crate) fn save_current(ui: &AppWindow, shared: &Shared) {
     let missing_folder_note = !path.is_file() && is_workspace_folder_note(shared, &path);
     let id = shared.tabs.borrow().active_id();
     let result = shared.tabs.borrow_mut().save_active();
+    if matches!(&result, Err(SaveError::ExternalChange { .. })) {
+        if shared.tabs.borrow().is_dirty() {
+            show_save_prompt(ui, shared, ExternalPromptMode::Save);
+        } else {
+            // A clean buffer must never write over content that changed on
+            // disk. Ctrl+S after an external edit reloads instead.
+            reload_active_from_disk(ui, shared);
+            ui.invoke_focus_editor();
+        }
+        return;
+    }
     if result.is_ok() {
-        delete_recovery_snapshot(id.value());
+        forget_recovery_for(shared, id);
         shared.preview_cache.borrow_mut().clear();
     }
     ui.invoke_focus_editor();
@@ -2559,7 +2967,7 @@ fn is_workspace_folder_note(shared: &Shared, path: &Path) -> bool {
 }
 
 pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
-    if shared.tabs.borrow().is_closing() {
+    if shared.tabs.borrow().is_closing() || external_prompt_active(shared) {
         return;
     }
     let id = shared.tabs.borrow().active_id();
@@ -2569,8 +2977,15 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
     };
     let missing_folder_note = !path.is_file() && is_workspace_folder_note(shared, &path);
     let result = shared.tabs.borrow_mut().save_active_as(&path);
+    if matches!(
+        &result,
+        Err(SaveAsError::Save(SaveError::ExternalChange { .. }))
+    ) {
+        show_save_prompt(ui, shared, ExternalPromptMode::Save);
+        return;
+    }
     if result.is_ok() {
-        delete_recovery_snapshot(id.value());
+        forget_recovery_for(shared, id);
         shared.preview_cache.borrow_mut().clear();
     }
     ui.invoke_focus_editor();
@@ -2591,7 +3006,8 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
     if wysiwyg_active {
         wysiwyg::rebuild(ui, shared);
     }
-    if let Some(action) = shared.tabs.borrow_mut().take_pending_action() {
+    let action = shared.tabs.borrow_mut().take_pending_action();
+    if let Some(action) = action {
         ui.set_unsaved_visible(false);
         perform_action(ui, shared, action);
     }
@@ -2638,26 +3054,10 @@ fn resolve_save(ui: &AppWindow, shared: &Shared) {
             ui.set_unsaved_visible(false);
             perform_action(ui, shared, action);
         }
-        UnsavedResolution::NeedsSaveAs => {
+        UnsavedResolution::NeedsSaveAs => save_pending_as(ui, shared),
+        UnsavedResolution::ExternalChange => {
             ui.set_unsaved_visible(false);
-            let Some(path) = choose_save_path(ui, shared) else {
-                shared.tabs.borrow_mut().cancel_pending();
-                ui.invoke_focus_editor();
-                refresh_ui_status(ui, shared);
-                return;
-            };
-            let result = shared.tabs.borrow_mut().save_active_as(&path);
-            if result.is_ok() {
-                let id = shared.tabs.borrow().active_id();
-                delete_recovery_snapshot(id.value());
-                if let Some(action) = shared.tabs.borrow_mut().take_pending_action() {
-                    perform_action(ui, shared, action);
-                    return;
-                }
-            }
-            ui.invoke_focus_editor();
-            refresh_ui_status(ui, shared);
-            refresh_recent(ui, shared);
+            show_save_prompt(ui, shared, ExternalPromptMode::PendingSave);
         }
         UnsavedResolution::SaveFailed | UnsavedResolution::Cancelled => {
             ui.set_unsaved_visible(false);
@@ -3725,7 +4125,13 @@ fn open_node_path(ui: &AppWindow, shared: &Shared, path: &Path, allow_missing: b
         .path()
         .is_some_and(|active| paths::path_key(active) == paths::path_key(path));
     if already_active {
-        refresh_children_panel(ui, shared);
+        capture_view(ui, shared);
+        let conflict = prepare_active_disk(shared);
+        reset_search_ui(ui, shared);
+        load_active_tab_keep_layout(ui, shared);
+        if let Some(change) = conflict {
+            show_reload_prompt(ui, shared, change);
+        }
         ui.invoke_focus_editor();
         return;
     }
@@ -3736,8 +4142,12 @@ fn open_node_path(ui: &AppWindow, shared: &Shared, path: &Path, allow_missing: b
         .open_node_in_new_tab(path, allow_missing);
     match result {
         Ok(_) => {
+            let conflict = prepare_active_disk(shared);
             reset_search_ui(ui, shared);
             load_active_tab_keep_layout(ui, shared);
+            if let Some(change) = conflict {
+                show_reload_prompt(ui, shared, change);
+            }
             refresh_recent(ui, shared);
             ui.invoke_focus_editor();
         }

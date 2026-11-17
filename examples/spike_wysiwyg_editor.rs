@@ -1076,7 +1076,9 @@ fn install_callbacks(ui: &WysiwygSpike, state: &Rc<RefCell<State>>) {
                 UnsavedResolution::NeedsSaveAs => {
                     save_as_current(&ui, &mut state, action);
                 }
-                UnsavedResolution::SaveFailed | UnsavedResolution::Cancelled => {
+                UnsavedResolution::ExternalChange
+                | UnsavedResolution::SaveFailed
+                | UnsavedResolution::Cancelled => {
                     refresh_status(&ui, &state);
                 }
             }
@@ -1244,7 +1246,9 @@ fn finish_save(ui: &WysiwygSpike, state: &mut State, pending: Option<PendingActi
         UnsavedResolution::NeedsSaveAs => {
             save_as_current(ui, state, pending);
         }
-        UnsavedResolution::SaveFailed | UnsavedResolution::Cancelled => {}
+        UnsavedResolution::ExternalChange
+        | UnsavedResolution::SaveFailed
+        | UnsavedResolution::Cancelled => {}
     }
 }
 

@@ -97,6 +97,12 @@ M10.7 文件夹文档与底部子节点面板实现完成、待 Windows GUI 验�
 证据见 [`evidence/M10.7-folder-notes/`](evidence/M10.7-folder-notes/README.md) 与
 [`evidence/UI-node-titles/`](evidence/UI-node-titles/README.md)，
 手工脚本见 [`milestones/M10.7-folder-documents.md`](milestones/M10.7-folder-documents.md)。
+M10.8 外部修改检测与保存保护实现完成、待 Windows GUI 验收：切换/点击标签、再次打开
+已打开路径时比较磁盘 `mtime + len`；干净文档自动重载并保留光标/滚动/模式/只读，
+脏文档提供“重新加载 / 保留本地修改 / 取消”；普通保存与关闭流程保存统一在写入前检查，
+冲突时提供“覆盖保存 / 另存为… / 取消”；文件删除或 metadata 不可读时保留缓冲区并提示；
+不引入文件监视或后台轮询。证据见
+[`evidence/M10.8-external-change-detection/`](evidence/M10.8-external-change-detection/README.md)。
 W2 Wysiwyg 软换行实现完成（待真实微软拼音续行复核）：按编辑区宽度换行、
 光标/选区/IME/大纲字节精确、关闭自动换行恢复单行横向滚动；2026-11-07 修复编辑后
 视口/行基线抖动与字体度量近似（CJK/emoji/space 改为隐藏 Text 实测），2026-11-13
@@ -181,12 +187,13 @@ MVP **不要求**：
 - 大纲面板与跳转、格式化快捷键、字数统计（M7，按 WYSIWYG 模型）；
 - 源码语法高亮不再作为 v0.2 目标。
 
-### 3.3 v1.0（M8–M10.6，含 M8.5）
+### 3.3 v1.0（M8–M10.8，含 M8.5）
 
 - 多标签、最近文件、会话恢复、崩溃恢复（M8）；标签页右键关闭/关闭其他/左右/全部（M8.6）；
 - Wysiwyg 表格网格渲染、单元格内联编辑、快速增行/增列与每表独立横向滚动条（W3，实现完成、待验收）；
 - 文件夹侧边栏与本地工作区浏览（M10，实现完成、待 GUI 验收）；
 - 文件树拖拽移动，松开后确认（M10.6，实现完成、待 GUI 验收）；
+- 标签切换/保存前检测外部修改，干净文档自动重载，脏文档不静默覆盖（M10.8，实现完成、待 GUI 验收）；
 - UI 设计 token、统一组件状态与鼠标光标（M8.5，已完成）；
 - 主题、字体、换行等设置；
 - 性能、可靠性、可访问性加固；
@@ -351,6 +358,8 @@ Slint 输入事件
 | [M10](milestones/M10-folder-sidebar.md) | 文件夹侧边栏 | 打开文件夹、左侧树、会话恢复 | v1.0 |
 | [M10.5](milestones/M10.5-folder-context-menu.md) | 文件夹右键菜单与文件操作 | 右键菜单、新建/重命名、回收站删除、标签路径同步 | v1.0 |
 | [M10.6](milestones/M10.6-folder-drag-move.md) | 文件夹拖拽移动 | 拖动文件/文件夹、确认后移动、路径/展开状态同步 | v1.0 |
+| [M10.7](milestones/M10.7-folder-documents.md) | 文件夹文档与底部子节点面板 | 同名笔记文档、直接子节点只读面板、树形/文档节点模式 | v1.0 |
+| [M10.8](milestones/M10.8-external-change-detection.md) | 外部修改检测与保存保护 | 标签激活/保存前检查、干净重载、脏冲突、覆盖/另存为 | v1.0 |
 | [P7](milestones/P7-local-images.md) | WYSIWYG 本地图片显示（第一阶段） | 独立本地图片只读缩略图、路径安全、缓存/降级 | v0.3+ 候选 |
 
 详细依赖、发布切片和状态见 [roadmap.md](roadmap.md)；具体实施顺序与每步任务见 [implementation-steps.md](implementation-steps.md)。
@@ -378,6 +387,8 @@ graph TD
     M8_5 --> M10
     M10 --> M10_5[M10.5 右键菜单/文件操作]
     M10_5 --> M10_6[M10.6 拖拽移动]
+    M10_6 --> M10_7[M10.7 文件夹文档]
+    M10_7 --> M10_8[M10.8 外部修改检测]
     M8_5 --> M9[M9 发布加固]
 ```
 

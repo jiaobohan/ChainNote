@@ -3,10 +3,31 @@
 All notable changes to ChainNote are recorded here. The project is pre-1.0; the
 version below describes the M9 code-hardening, W2 soft-wrap, W3 table-rendering,
 P7 local-image-display, M8.6 tab-close menu, M10 folder-sidebar, M10.5
-folder-context-menu, M10.6 folder drag-move and M10.7 folder-document scope. Packaging is limited to
+folder-context-menu, M10.6 folder drag-move, M10.7 folder-document and M10.8
+external-change detection scope. Packaging is limited to
 portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
+
+## [Unreleased] — 外部修改检测与保存保护（2026-11-20）
+
+### Added
+
+- 切换标签、点击当前标签、再次打开已打开路径时比较磁盘 `mtime + len`；
+  干净的文档自动重新加载，保留光标、滚动、`Wysiwyg`/`Source` 与只读状态。
+- 脏文档发现外部修改时显示“重新加载 / 保留本地修改 / 取消”，不会自动丢弃
+  未保存内容；保留本地后同一次外部修改不再重复弹窗。
+- 所有保存入口在写入前检查磁盘版本：普通保存、关闭流程保存和待执行动作保存
+  冲突时提供“覆盖保存 / 另存为… / 取消”。干净文档按 `Ctrl+S` 时只重新加载，
+  不会把旧内容写回磁盘。
+- 文件被删除或 metadata 不可读时保留缓冲区并显示提示；覆盖保存可重新创建文件。
+  重载或丢弃本地修改后会清理该标签的崩溃恢复快照。
+
+### Limits
+
+- 没有文件监视或后台轮询；停留在当前标签且不点击、不保存时不会自动刷新。
+- 只比较 `mtime + len`，不计算内容哈希；保存检查与原子替换之间仍有极小
+  TOCTOU 窗口。
 
 ## [Unreleased] — Wysiwyg 鼠标跨行拖选修复（2026-11-19）
 

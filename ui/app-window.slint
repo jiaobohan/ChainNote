@@ -239,6 +239,13 @@ export component AppWindow inherits Window {
     in-out property <bool> suppress-caret-scroll: false;
     in-out property <bool> unsaved-visible: false;
     in-out property <string> unsaved-action: "";
+    // M10.8: an external file change needs a reload/keep or overwrite/save-as
+    // decision. Labels are set by the bridge for the two prompt modes.
+    in-out property <bool> external-visible: false;
+    in-out property <string> external-title: "";
+    in-out property <string> external-message: "";
+    in-out property <string> external-primary-label: "";
+    in-out property <string> external-secondary-label: "";
 
     // W1: one page is either rich text (Wysiwyg) or Markdown source.
     in-out property <bool> source-mode: false;
@@ -599,6 +606,9 @@ export component AppWindow inherits Window {
     callback unsaved-save();
     callback unsaved-discard();
     callback unsaved-cancel();
+    callback external-primary();
+    callback external-secondary();
+    callback external-cancel();
     callback link-open-confirmed();
     callback link-cancel();
 
@@ -709,6 +719,7 @@ export component AppWindow inherits Window {
     callback focus-search();
     callback focus-search-input();
     callback focus-unsaved();
+    callback focus-external();
     callback focus-link();
     callback scroll-top();
     callback scroll-bottom();
@@ -4986,6 +4997,93 @@ export component AppWindow inherits Window {
         }
     }
 
+    // External file-change prompt. The bridge uses the same dialog for
+    // "reload / keep local" and "overwrite / save as" decisions.
+    Rectangle {
+        visible: root.external-visible;
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: Theme.color.overlay;
+        z: 120;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            mouse-cursor: MouseCursor.default;
+            clicked => {}
+        }
+
+        external-focus := FocusScope {
+            focus-on-tab-navigation: false;
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.external-cancel();
+                    accept
+                } else {
+                    reject
+                }
+            }
+
+            external-dialog := Rectangle {
+                width: Theme.metrics.dialog-width-sm;
+                height: 196px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                background: Theme.color.surface-raised;
+                border-radius: Theme.radius.lg;
+                border-width: Theme.border.width;
+                border-color: Theme.color.border;
+
+                VerticalLayout {
+                    padding: Theme.space.xxl;
+                    spacing: Theme.space.ml;
+
+                    Text {
+                        text: root.external-title;
+                        font-size: Theme.font.dialog-title-size;
+                        font-weight: 600;
+                        color: Theme.color.text;
+                    }
+                    Text {
+                        text: root.external-message;
+                        font-size: Theme.font.ui-size;
+                        color: Theme.color.text-muted;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: transparent;
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space.md;
+                        alignment: end;
+
+                        external-cancel-button := AppButton {
+                            text: "取消";
+                            width: 84px;
+                            clicked => { root.external-cancel(); }
+                        }
+                        AppButton {
+                            text: root.external-secondary-label;
+                            width: 120px;
+                            clicked => { root.external-secondary(); }
+                        }
+                        AppButton {
+                            text: root.external-primary-label;
+                            width: 104px;
+                            primary: true;
+                            clicked => { root.external-primary(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // External-link confirmation (M5). Links are never opened automatically.
     Rectangle {
         visible: root.link-visible;
@@ -5765,6 +5863,9 @@ export component AppWindow inherits Window {
     }
     focus-unsaved => {
         cancel-button.focus();
+    }
+    focus-external => {
+        external-cancel-button.focus();
     }
     focus-link => {
         link-cancel-button.focus();
