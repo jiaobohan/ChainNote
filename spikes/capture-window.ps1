@@ -11,7 +11,10 @@ param(
     [int]$Width = 0,
     [int]$Height = 0,
     [int]$HoverX = -1,
-    [int]$HoverY = -1
+    [int]$HoverY = -1,
+    [int]$ClickX = -1,
+    [int]$ClickY = -1,
+    [int]$ClickCount = 1
 )
 
 $ErrorActionPreference = "Stop"
@@ -49,6 +52,9 @@ public static class WindowCaptureNative {
 
     [DllImport("user32.dll")]
     public static extern bool SetCursorPos(int x, int y);
+
+    [DllImport("user32.dll")]
+    public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
 }
 "@
 
@@ -114,6 +120,17 @@ try {
         [void][WindowCaptureNative]::GetWindowRect($handle, [ref]$rect)
         [void][WindowCaptureNative]::SetCursorPos($rect.Left + $HoverX, $rect.Top + $HoverY)
         Start-Sleep -Milliseconds 3000
+    }
+    if ($ClickX -ge 0 -and $ClickY -ge 0) {
+        $rect = New-Object WindowCaptureNative+RECT
+        [void][WindowCaptureNative]::GetWindowRect($handle, [ref]$rect)
+        for ($i = 0; $i -lt $ClickCount; $i++) {
+            [void][WindowCaptureNative]::SetCursorPos($rect.Left + $ClickX, $rect.Top + $ClickY)
+            Start-Sleep -Milliseconds 200
+            [WindowCaptureNative]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+            [WindowCaptureNative]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 800
+        }
     }
 
     $rect = New-Object WindowCaptureNative+RECT

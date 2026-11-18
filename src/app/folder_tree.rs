@@ -62,6 +62,19 @@ pub enum FolderActivation {
     File(PathBuf),
 }
 
+/// Result of collapsing the directory that contains the active document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActiveDirectoryCollapse {
+    /// The closest expanded directory was collapsed and is no longer expanded.
+    Collapsed(PathBuf),
+    NoWorkspace,
+    OutsideWorkspace,
+    /// No ancestor directory of the active document is currently expanded, so
+    /// there is nothing left to fold. The fixed root header is never a
+    /// foldable row.
+    NothingExpanded,
+}
+
 #[derive(Debug, Clone)]
 struct Node {
     path: PathBuf,
@@ -325,6 +338,51 @@ impl FolderTree {
             }
         }
         changed
+    }
+
+    /// Collapse the closest expanded directory that contains `path`.
+    ///
+    /// The search starts at the directory that represents the active document.
+    /// In document mode a folder note starts at its own folder node (the note
+    /// row itself is hidden); every other document starts at its parent
+    /// directory. Repeated calls therefore walk upward one expanded directory
+    /// per click. The workspace root header is always expanded and is not a
+    /// foldable row, so the walk stops before it. Directories that are already
+    /// collapsed are skipped instead of being re-collapsed, so the button can
+    /// never fold a hidden parent before it is visible.
+    pub fn collapse_active_directory(&mut self, path: &Path) -> ActiveDirectoryCollapse {
+        let Some(root) = self.root.clone() else {
+            return ActiveDirectoryCollapse::NoWorkspace;
+        };
+        let absolute = paths::storage_path(&paths::absolute_path(path));
+        if !paths::is_within(&absolute, &root) {
+            return ActiveDirectoryCollapse::OutsideWorkspace;
+        }
+        let start = if self.document_mode {
+            folder_node_for_document(&absolute).unwrap_or(absolute)
+        } else {
+            absolute
+        };
+        let root_key = paths::path_key(&root);
+        let mut current = Some(start.as_path());
+        while let Some(directory) = current {
+            if !paths::is_within(directory, &root) {
+                break;
+            }
+            // The root is a fixed header, not a tree row: `rows()` always
+            // lists its children, so its expanded flag has no visible effect.
+            if paths::path_key(directory) == root_key {
+                break;
+            }
+            if let Some(index) = self.node_index_for_key(directory)
+                && self.nodes[index].is_dir
+                && self.expanded.remove(directory)
+            {
+                return ActiveDirectoryCollapse::Collapsed(directory.to_path_buf());
+            }
+            current = directory.parent();
+        }
+        ActiveDirectoryCollapse::NothingExpanded
     }
 
     /// Expand/collapse a directory row or return the path of a file row.
@@ -769,6 +827,109 @@ mod tests {
 
         // A second reveal of the same file is a no-op for visible state.
         assert!(!tree.reveal(&note));
+    }
+
+    #[test]
+    fn collapse_active_directory_walks_up_one_expanded_ancestor_at_a_time() {
+        let directory = tempfile::tempdir().unwrap();
+        let note = directory.path().join("chapter/section/note.md");
+        write(&note);
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        assert!(tree.reveal(&note));
+        assert_eq!(names(&tree), ["chapter", "section", "note.md"]);
+
+        assert_eq!(
+            tree.collapse_active_directory(&note),
+            ActiveDirectoryCollapse::Collapsed(directory.path().join("chapter/section"))
+        );
+        assert_eq!(names(&tree), ["chapter", "section"]);
+
+        assert_eq!(
+            tree.collapse_active_directory(&note),
+            ActiveDirectoryCollapse::Collapsed(directory.path().join("chapter"))
+        );
+        assert_eq!(names(&tree), ["chapter"]);
+
+        // The workspace root header is not a foldable row, so the walk stops
+        // after the last real directory row.
+        assert_eq!(
+            tree.collapse_active_directory(&note),
+            ActiveDirectoryCollapse::NothingExpanded
+        );
+    }
+
+    #[test]
+    fn collapse_active_directory_skips_an_already_collapsed_parent() {
+        let directory = tempfile::tempdir().unwrap();
+        let note = directory.path().join("chapter/section/note.md");
+        write(&note);
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        assert!(tree.reveal(&note));
+        let section_index = names(&tree)
+            .iter()
+            .position(|name| name == "section")
+            .expect("section row");
+        tree.toggle(section_index).unwrap();
+        assert_eq!(names(&tree), ["chapter", "section"]);
+
+        // The note's own folder is already folded, so the first click must
+        // fold the next expanded ancestor instead of consuming a no-op click.
+        assert_eq!(
+            tree.collapse_active_directory(&note),
+            ActiveDirectoryCollapse::Collapsed(directory.path().join("chapter"))
+        );
+    }
+
+    #[test]
+    fn collapse_active_directory_maps_a_folder_note_to_its_folder() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("a/b");
+        let note = folder.join(".b.md");
+        write(&note);
+        write(&folder.join("child.md"));
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        tree.set_document_mode(true);
+        assert!(tree.reveal(&note));
+        let folder_index = names(&tree)
+            .iter()
+            .position(|name| name == "b")
+            .expect("folder row");
+        tree.toggle(folder_index).unwrap();
+        assert_eq!(names(&tree), ["a", "b", "child.md"]);
+
+        assert_eq!(
+            tree.collapse_active_directory(&note),
+            ActiveDirectoryCollapse::Collapsed(folder.clone())
+        );
+        assert_eq!(names(&tree), ["a", "b"]);
+        assert_eq!(
+            tree.collapse_active_directory(&note),
+            ActiveDirectoryCollapse::Collapsed(directory.path().join("a"))
+        );
+    }
+
+    #[test]
+    fn collapse_active_directory_reports_missing_workspace_and_outside_paths() {
+        let directory = tempfile::tempdir().unwrap();
+        let note = directory.path().join("note.md");
+        write(&note);
+        let mut tree = FolderTree::default();
+        assert_eq!(
+            tree.collapse_active_directory(&note),
+            ActiveDirectoryCollapse::NoWorkspace
+        );
+
+        tree.open(directory.path()).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let outside_note = outside.path().join("outside.md");
+        write(&outside_note);
+        assert_eq!(
+            tree.collapse_active_directory(&outside_note),
+            ActiveDirectoryCollapse::OutsideWorkspace
+        );
     }
 
     #[test]

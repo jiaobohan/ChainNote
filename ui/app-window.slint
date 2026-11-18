@@ -546,6 +546,7 @@ export component AppWindow inherits Window {
     callback folder-row-toggle-requested(int);
     callback folder-root-open-requested();
     callback folder-locate-requested();
+    callback folder-collapse-requested();
     callback folder-refresh-requested();
     callback children-panel-toggle-requested();
     callback children-panel-close-requested();
@@ -1793,6 +1794,13 @@ export component AppWindow inherits Window {
                             IconButton {
                                 button-size: 24px;
                                 icon-size: 14px;
+                                icon: Icons.chevrons-up;
+                                tooltip: "折叠当前标签所在目录（连续点击折叠上级目录）";
+                                clicked => { root.folder-collapse-requested(); }
+                            }
+                            IconButton {
+                                button-size: 24px;
+                                icon-size: 14px;
                                 icon: Icons.refresh;
                                 tooltip: "刷新文件夹";
                                 clicked => { root.folder-refresh-requested(); }
@@ -1800,11 +1808,11 @@ export component AppWindow inherits Window {
                         }
 
                         // The root header is the workspace root's document node.
-                        // Keep the locate/refresh buttons outside this hit area.
+                        // Keep the locate/collapse/refresh buttons outside this hit area.
                         TouchArea {
                             x: 0;
                             y: 0;
-                            width: max(0px, parent.width - 100px);
+                            width: max(0px, parent.width - 124px);
                             height: parent.height;
                             mouse-cursor: MouseCursor.pointer;
                             accessible-role: button;

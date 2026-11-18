@@ -1,0 +1,18 @@
+# UI folder collapse automated checks
+# date: 2026-11-18
+# platform: Windows 11 x64 (x86_64-pc-windows-msvc)
+# command: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1
+
+==> cargo fmt --all -- --check
+    ok (1s)
+==> cargo clippy --all-targets --all-features -- -D warnings
+    ok (0s)
+==> cargo test --all-targets
+    40 suites, 691 passed, 0 failed, 19 ignored
+    ok (15s)
+==> cargo build --release
+    ok (67s)
+==> cargo test --release --test large_file
+    1 suite, 1 passed, 0 failed, 0 ignored
+    ok (68s)
+All quality gates passed.

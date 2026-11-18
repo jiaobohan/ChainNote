@@ -9,6 +9,19 @@ portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
 
+## [Unreleased] — 文件结构逐级折叠当前标签目录（2026-11-18）
+
+### Added
+
+- A chevrons-up button in the file-tree header collapses the directory that holds
+  the active tab. Consecutive clicks keep folding parent directories; already
+  collapsed folders and the fixed workspace-root header are skipped. Folder notes
+  in document mode start from their own folder row.
+- The tree owns the ancestor walk (`FolderTree::collapse_active_directory`); the
+  bridge only maps outcomes to one-shot error-strip notices and rebuilds the row
+  model. Unit and bridge tests cover nested walks, document mode, already
+  collapsed parents, untitled tabs and paths outside the workspace.
+
 ## [Unreleased] — 文件树切换标签保持展开状态（2026-11-18）
 
 ### Added

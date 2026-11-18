@@ -23,7 +23,8 @@ use chainnote::app::editor_controller::{
 use chainnote::app::file_ops;
 use chainnote::app::file_service::{FileError, SaveError};
 use chainnote::app::folder_tree::{
-    FolderActivation, FolderRow, FolderTree, folder_node_for_document, folder_note_path,
+    ActiveDirectoryCollapse, FolderActivation, FolderRow, FolderTree, folder_node_for_document,
+    folder_note_path,
 };
 use chainnote::app::node_title;
 use chainnote::app::platform::{file_dialog, opener, paths, reveal, shortcut, window_icon};
@@ -647,6 +648,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 locate_active_folder_node(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_folder_collapse_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                collapse_active_folder_directory(&ui, &shared);
             }
         }
     });
@@ -4887,7 +4898,7 @@ fn folder_context_delete(ui: &AppWindow, shared: &Shared) {
         format!("将“{name}”移到回收站？")
     };
     let message = if has_open_tab {
-        format!("{message}")
+        message
     } else {
         format!("{message} 可以从系统回收站恢复。")
     };
@@ -5592,6 +5603,59 @@ fn locate_active_folder_node(ui: &AppWindow, shared: &Shared) {
     match prepare_folder_locate(shared) {
         Ok(row) => {
             schedule_folder_scroll(ui, shared, row, false);
+            show_folder_warnings(ui, shared);
+        }
+        Err(error) => set_transient_error(ui, shared, error.message()),
+    }
+    ui.invoke_focus_editor();
+}
+
+/// Why the header's collapse action folded nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FolderCollapseError {
+    NoWorkspace,
+    Untitled,
+    OutsideWorkspace,
+    NothingExpanded,
+}
+
+impl FolderCollapseError {
+    fn message(self) -> &'static str {
+        match self {
+            Self::NoWorkspace => "当前没有打开的文件结构。",
+            Self::Untitled => "当前标签尚未保存，文件结构中没有可折叠的目录。",
+            Self::OutsideWorkspace => "当前标签不在已打开的文件结构中，无法折叠目录。",
+            Self::NothingExpanded => "当前标签所在目录已全部折叠，没有可折叠的上级目录。",
+        }
+    }
+}
+
+/// Fold the closest expanded directory above the active document.
+///
+/// The tree walks at most one level per call, so consecutive clicks keep
+/// folding parents until the top-level folder row is collapsed. The bridge only
+/// translates the tree outcome into a user-facing notice; it never reimplements
+/// the ancestor walk.
+fn prepare_folder_collapse(shared: &Shared) -> Result<PathBuf, FolderCollapseError> {
+    let Some(path) = shared.tabs.borrow().active().path().map(Path::to_path_buf) else {
+        return Err(FolderCollapseError::Untitled);
+    };
+    match shared.folder.borrow_mut().collapse_active_directory(&path) {
+        ActiveDirectoryCollapse::Collapsed(path) => Ok(path),
+        ActiveDirectoryCollapse::NoWorkspace => Err(FolderCollapseError::NoWorkspace),
+        ActiveDirectoryCollapse::OutsideWorkspace => Err(FolderCollapseError::OutsideWorkspace),
+        ActiveDirectoryCollapse::NothingExpanded => Err(FolderCollapseError::NothingExpanded),
+    }
+}
+
+/// Header action: collapse the active document's directory, then its parents.
+fn collapse_active_folder_directory(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    match prepare_folder_collapse(shared) {
+        Ok(_) => {
+            refresh_folder(ui, shared);
             show_folder_warnings(ui, shared);
         }
         Err(error) => set_transient_error(ui, shared, error.message()),
@@ -6470,6 +6534,59 @@ mod folder_active_refresh_tests {
                 .filter_map(|index| shared.folder_model.row_data(index))
                 .any(|row| row.active && row.name == "note"),
             "the active node must be highlighted"
+        );
+    }
+
+    #[test]
+    fn collapse_action_walks_up_the_active_file_ancestors() {
+        let directory = tempfile::tempdir().unwrap();
+        let nested = directory.path().join("alpha/beta");
+        let note = nested.join("note.md");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(&note, "nested").unwrap();
+
+        let mut manager = TabManager::new();
+        manager.open_in_new_tab(&note).unwrap();
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        tree.reveal(&note);
+        let shared = shared_with_settings(manager, tree);
+
+        assert_eq!(prepare_folder_collapse(&shared), Ok(nested.clone()));
+        assert_eq!(
+            prepare_folder_collapse(&shared),
+            Ok(directory.path().join("alpha"))
+        );
+        assert_eq!(
+            prepare_folder_collapse(&shared),
+            Err(FolderCollapseError::NothingExpanded)
+        );
+    }
+
+    #[test]
+    fn collapse_action_reports_untitled_and_outside_workspace_tabs() {
+        let directory = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let outside_file = outside.path().join("outside.md");
+        std::fs::write(&outside_file, "outside").unwrap();
+
+        let mut manager = TabManager::new();
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        let shared = shared_with_settings(manager, tree);
+        assert_eq!(
+            prepare_folder_collapse(&shared),
+            Err(FolderCollapseError::Untitled)
+        );
+
+        manager = TabManager::new();
+        manager.open_in_new_tab(&outside_file).unwrap();
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        let shared = shared_with_settings(manager, tree);
+        assert_eq!(
+            prepare_folder_collapse(&shared),
+            Err(FolderCollapseError::OutsideWorkspace)
         );
     }
 
