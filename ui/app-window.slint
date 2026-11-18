@@ -229,6 +229,13 @@ export component AppWindow inherits Window {
             ? (root.search-replace-mode ? 112px : 76px)
             : (root.search-replace-mode ? 76px : 40px))
         : 0px;
+    // Warnings live inside the center editor column. Their height resizes the
+    // document viewport only, never the activity rail, folder tree or outline.
+    private property <length> error-banner-height:
+        root.error-visible ? Theme.metrics.banner-height : 0px;
+    private property <length> editor-banner-height:
+        root.error-banner-height
+            + (root.font-warning-visible ? Theme.metrics.banner-height : 0px);
     in-out property <string> search-query;
     in-out property <string> search-replacement;
     in-out property <string> search-count: "0/0";
@@ -1336,73 +1343,6 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Non-blocking error strip.
-        if root.error-visible : Rectangle {
-            height: Theme.metrics.banner-height;
-            background: Theme.color.danger-background;
-            border-color: Theme.color.danger-border;
-            border-width: Theme.border.width;
-
-            HorizontalLayout {
-                cross-axis-alignment: center;
-                padding-left: Theme.space.ms;
-                padding-right: Theme.space.sm;
-                spacing: Theme.space.md;
-
-                Text {
-                    text: root.error-message;
-                    color: Theme.color.danger;
-                    font-size: Theme.font.caption-size;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    wrap: TextWrap.no-wrap;
-                    horizontal-stretch: 1;
-                }
-
-                AppButton {
-                    text: "×";
-                    width: 32px;
-                    tooltip: "关闭错误提示";
-                    clicked => { root.error-dismissed(); }
-                }
-            }
-        }
-
-        // Non-blocking non-monospace font warning. Both Source and Wysiwyg
-        // caret/selection geometry assume a monospace grid; this is a
-        // dismissible warning rather than an error.
-        if root.font-warning-visible : Rectangle {
-            height: Theme.metrics.banner-height;
-            background: Theme.color.warning-background;
-            border-color: Theme.color.warning;
-            border-width: Theme.border.width;
-
-            HorizontalLayout {
-                cross-axis-alignment: center;
-                padding-left: Theme.space.ms;
-                padding-right: Theme.space.sm;
-                spacing: Theme.space.md;
-
-                Text {
-                    text: root.font-warning;
-                    color: Theme.color.text;
-                    font-size: Theme.font.caption-size;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    wrap: TextWrap.no-wrap;
-                    horizontal-stretch: 1;
-                }
-
-                AppButton {
-                    text: "×";
-                    width: 32px;
-                    tooltip: "关闭字体提示";
-                    clicked => { root.font-warning-dismissed(); }
-                }
-            }
-        }
-
-
         // Editor area. The controller owns the full document; the text
         // control only contains the current line window.
         Rectangle {
@@ -1414,7 +1354,7 @@ export component AppWindow inherits Window {
             // rail, folder tree, outline or their drag handles.
             Rectangle {
                 x: root.folder-offset;
-                y: 0;
+                y: root.editor-banner-height;
                 width: max(0px, root.width - root.folder-offset - root.outline-offset);
                 height: root.search-bar-height;
                 visible: root.search-visible;
@@ -1585,6 +1525,79 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+            // Non-blocking error strip. It stays inside the center editor
+            // column so an open failure never shortens the side panels.
+            if root.error-visible : Rectangle {
+                x: root.folder-offset;
+                y: 0;
+                width: max(0px, root.width - root.folder-offset - root.outline-offset);
+                height: root.error-banner-height;
+                background: Theme.color.danger-background;
+                border-color: Theme.color.danger-border;
+                border-width: Theme.border.width;
+
+                HorizontalLayout {
+                    cross-axis-alignment: center;
+                    padding-left: Theme.space.ms;
+                    padding-right: Theme.space.sm;
+                    spacing: Theme.space.md;
+
+                    Text {
+                        text: root.error-message;
+                        color: Theme.color.danger;
+                        font-size: Theme.font.caption-size;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        wrap: TextWrap.no-wrap;
+                        horizontal-stretch: 1;
+                    }
+
+                    AppButton {
+                        text: "×";
+                        width: 32px;
+                        tooltip: "关闭错误提示";
+                        clicked => { root.error-dismissed(); }
+                    }
+                }
+            }
+
+            // Non-blocking non-monospace font warning. Both Source and Wysiwyg
+            // caret/selection geometry assume a monospace grid; this is a
+            // dismissible warning rather than an error.
+            if root.font-warning-visible : Rectangle {
+                x: root.folder-offset;
+                y: root.error-banner-height;
+                width: max(0px, root.width - root.folder-offset - root.outline-offset);
+                height: Theme.metrics.banner-height;
+                background: Theme.color.warning-background;
+                border-color: Theme.color.warning;
+                border-width: Theme.border.width;
+
+                HorizontalLayout {
+                    cross-axis-alignment: center;
+                    padding-left: Theme.space.ms;
+                    padding-right: Theme.space.sm;
+                    spacing: Theme.space.md;
+
+                    Text {
+                        text: root.font-warning;
+                        color: Theme.color.text;
+                        font-size: Theme.font.caption-size;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        wrap: TextWrap.no-wrap;
+                        horizontal-stretch: 1;
+                    }
+
+                    AppButton {
+                        text: "×";
+                        width: 32px;
+                        tooltip: "关闭字体提示";
+                        clicked => { root.font-warning-dismissed(); }
+                    }
+                }
+            }
+
             // Obsidian-style activity rail. It stays visible at every window
             // width and keeps the primary navigation one click away.
             activity-rail := Rectangle {
@@ -2172,9 +2185,9 @@ export component AppWindow inherits Window {
             // plain source rows; Wysiwyg feeds rich Markdown rows.
             wysiwyg-pane := Rectangle {
                 x: root.folder-offset;
-                y: root.search-bar-height;
+                y: root.editor-banner-height + root.search-bar-height;
                 width: max(0px, root.width - root.folder-offset - root.outline-offset);
-                height: max(0px, parent.height - root.search-bar-height
+                height: max(0px, parent.height - root.editor-banner-height - root.search-bar-height
                     - (root.children-panel-visible ? root.children-panel-effective-height : 0px));
                 background: Theme.color.editor-background;
                 clip: true;

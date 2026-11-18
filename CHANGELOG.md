@@ -9,6 +9,16 @@ portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
 
+## [Unreleased] — 打开失败提示与横幅范围（2026-11-18）
+
+### Fixed
+
+- 点击无法打开的文件（二进制/非 UTF-8、已删除或无权限）时，“无法打开…”提示
+  改为窗口级一次性提示，不再写入当前标签的错误状态；切换标签、关闭标签、加载
+  或新建文档后清除，点击提示的关闭按钮同样清除。
+- 错误与字体警告横幅限制在中央编辑区列内，不再压缩活动栏、文件夹树和大纲的
+  高度；搜索栏与编辑视口只在编辑区内向下让位。
+
 ## [Unreleased] — File-node children (2026-11-17)
 
 ### Added

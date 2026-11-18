@@ -2843,7 +2843,7 @@ pub(crate) fn handle_row_pointer(
     };
     shared.tabs.borrow_mut().update_cursor(offset, anchor);
     if !readonly {
-        shared.tabs.borrow_mut().dismiss_error();
+        super::dismiss_all_errors(shared);
     }
     // Read-only rows already show a persistent "只读占位" badge. Do not open
     // the error strip on click: its layout height would shift the whole
@@ -3357,7 +3357,7 @@ fn apply_table_edit(ui: &AppWindow, shared: &Shared, edit: markdown::TableEdit) 
         edit.anchor,
     );
     if applied.is_some() {
-        shared.tabs.borrow_mut().dismiss_error();
+        super::dismiss_all_errors(shared);
         super::after_edit(ui, shared);
     } else {
         sync_caret(ui, shared);
@@ -4444,7 +4444,7 @@ fn apply_range(
         anchor,
     );
     if let Some(applied) = applied {
-        shared.tabs.borrow_mut().dismiss_error();
+        super::dismiss_all_errors(shared);
         // Ordered-list renumbering can expand the edit beyond this row; use
         // the controller's actual range/replacement so the local layout path
         // never misses a marker change. Multi-row edits fall back to rebuild.

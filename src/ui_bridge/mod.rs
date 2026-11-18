@@ -237,6 +237,10 @@ pub(crate) struct Shared {
     pending_folder_move: Rc<RefCell<Option<PendingFolderMove>>>,
     folder_drag: Rc<RefCell<Option<FolderDrag>>>,
     external_prompt: Rc<RefCell<Option<ExternalPrompt>>>,
+    /// One-shot shell notice that is not owned by a document tab (for example
+    /// a file that cannot be opened). Loading another document or dismissing
+    /// the strip clears it.
+    transient_error: Rc<RefCell<Option<String>>>,
     meta_generation: Rc<Cell<u64>>,
     meta_key: Rc<Cell<Option<(u64, u64)>>>,
     top_scroll_generation: Rc<Cell<u64>>,
@@ -295,6 +299,7 @@ impl Shared {
             pending_folder_move: Rc::new(RefCell::new(None)),
             folder_drag: Rc::new(RefCell::new(None)),
             external_prompt: Rc::new(RefCell::new(None)),
+            transient_error: Rc::new(RefCell::new(None)),
             meta_generation: Rc::new(Cell::new(0)),
             meta_key: Rc::new(Cell::new(None)),
             top_scroll_generation: Rc::new(Cell::new(0)),
@@ -1414,7 +1419,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         let shared = shared.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
-                shared.tabs.borrow_mut().dismiss_error();
+                dismiss_all_errors(&shared);
                 ui.invoke_focus_editor();
                 refresh_ui_status(&ui, &shared);
             }
@@ -2500,6 +2505,10 @@ fn switch_tab(ui: &AppWindow, shared: &Shared, backwards: bool) {
 }
 
 fn load_active_tab(ui: &AppWindow, shared: &Shared) {
+    // A notice about a previous open failure belongs to the shell, not to the
+    // newly active document. Any document load (switch, close, new, reload)
+    // ends its lifetime.
+    clear_transient_error(shared);
     reset_search_ui(ui, shared);
     // Per-table scroll offsets belong to the previous document.
     wysiwyg::reset_table_scroll_offsets(ui);
@@ -2550,13 +2559,8 @@ fn open_recent(ui: &AppWindow, shared: &Shared, index: i32) {
     capture_view(ui, shared);
     if !path.is_file() {
         shared.tabs.borrow_mut().remove_recent(&path);
-        shared
-            .tabs
-            .borrow_mut()
-            .active_mut()
-            .set_error(format!("最近文件不存在：{}", path.display()));
+        set_transient_error(ui, shared, format!("最近文件不存在：{}", path.display()));
         refresh_recent(ui, shared);
-        refresh_ui_status(ui, shared);
         return;
     }
     match shared.tabs.borrow_mut().open_in_new_tab(&path) {
@@ -2570,9 +2574,10 @@ fn open_recent(ui: &AppWindow, shared: &Shared, index: i32) {
             refresh_recent(ui, shared);
             ui.invoke_focus_editor();
         }
-        Err(_) => {
+        Err(error) => {
+            set_transient_error(ui, shared, format!("无法打开 {}：{error}", path.display()));
             refresh_recent(ui, shared);
-            refresh_ui_status(ui, shared);
+            ui.invoke_focus_editor();
         }
     }
 }
@@ -2627,9 +2632,12 @@ fn open_path(ui: &AppWindow, shared: &Shared, path: &Path) {
             refresh_recent(ui, shared);
             ui.invoke_focus_editor();
         }
-        Err(_) => {
+        Err(error) => {
+            // `open_in_active` records the error on the current controller;
+            // set_transient_error moves it to the shell notice so switching
+            // tabs cannot revive it.
+            set_transient_error(ui, shared, format!("无法打开 {}：{error}", path.display()));
             ui.invoke_focus_editor();
-            refresh_ui_status(ui, shared);
         }
     }
 }
@@ -3834,8 +3842,50 @@ pub(crate) fn after_edit(ui: &AppWindow, shared: &Shared) {
 }
 
 pub(crate) fn refresh_ui_status(ui: &AppWindow, shared: &Shared) {
-    refresh_status(ui, &shared.tabs.borrow());
+    let transient = shared.transient_error.borrow().clone();
+    let controller_error = shared.tabs.borrow().active().error_message().is_some();
+    if controller_error {
+        // A document error is newer than the shell notice and must take over.
+        clear_transient_error(shared);
+    }
+    refresh_status(
+        ui,
+        &shared.tabs.borrow(),
+        if controller_error {
+            None
+        } else {
+            transient.as_deref()
+        },
+    );
     refresh_tabs(ui, shared);
+}
+
+/// Show a shell-level notice that is not owned by any document tab.
+fn set_transient_error(ui: &AppWindow, shared: &Shared, message: impl Into<String>) {
+    // The notice describes the action the user just attempted; a previous
+    // document error must not shadow it.
+    shared.tabs.borrow_mut().dismiss_error();
+    *shared.transient_error.borrow_mut() = Some(message.into());
+    refresh_ui_status(ui, shared);
+}
+
+fn clear_transient_error(shared: &Shared) {
+    shared.transient_error.borrow_mut().take();
+}
+
+/// Dismiss both the shell notice and the active document error.
+fn dismiss_all_errors(shared: &Shared) {
+    clear_transient_error(shared);
+    shared.tabs.borrow_mut().dismiss_error();
+}
+
+/// A document error wins over a shell notice; `refresh_ui_status` clears the
+/// notice whenever the active controller reports a newer error.
+fn visible_error_message<'a>(
+    transient: Option<&'a str>,
+    controller: Option<&'a str>,
+) -> Option<&'a str> {
+    controller.or(transient)
 }
 
 fn refresh_tabs(ui: &AppWindow, shared: &Shared) {
@@ -4152,12 +4202,7 @@ fn open_node_path(ui: &AppWindow, shared: &Shared, path: &Path, allow_missing: b
             ui.invoke_focus_editor();
         }
         Err(error) => {
-            shared
-                .tabs
-                .borrow_mut()
-                .active_mut()
-                .set_error(format!("无法打开 {}：{error}", path.display()));
-            refresh_ui_status(ui, shared);
+            set_transient_error(ui, shared, format!("无法打开 {}：{error}", path.display()));
             ui.invoke_focus_editor();
         }
     }
@@ -5851,7 +5896,11 @@ fn repeat_recovery(weak: slint::Weak<AppWindow>, shared: Shared, generation: u64
     });
 }
 
-pub(crate) fn refresh_status(ui: &AppWindow, controller: &EditorController) {
+pub(crate) fn refresh_status(
+    ui: &AppWindow,
+    controller: &EditorController,
+    transient_error: Option<&str>,
+) {
     if controller.selection().is_empty() {
         ui.set_context_menu_visible(false);
     }
@@ -5875,7 +5924,7 @@ pub(crate) fn refresh_status(ui: &AppWindow, controller: &EditorController) {
         }
         .into(),
     );
-    match controller.error_message() {
+    match visible_error_message(transient_error, controller.error_message()) {
         Some(message) => {
             ui.set_error_message(message.into());
             ui.set_error_visible(true);
@@ -5919,6 +5968,46 @@ fn load_window_with_focus(
         ui.invoke_focus_editor();
     }
     refresh_document_meta(ui, shared);
+}
+
+#[cfg(test)]
+mod transient_error_tests {
+    use super::*;
+
+    #[test]
+    fn shell_notice_is_not_stored_on_the_active_tab() {
+        let shared = Shared::new(
+            TabManager::new(),
+            Settings::default(),
+            FolderTree::default(),
+            None,
+        );
+        *shared.transient_error.borrow_mut() = Some("无法打开图片.png".to_owned());
+        assert!(shared.tabs.borrow().active().error_message().is_none());
+        assert_eq!(
+            visible_error_message(
+                shared.transient_error.borrow().as_deref(),
+                shared.tabs.borrow().active().error_message(),
+            ),
+            Some("无法打开图片.png")
+        );
+
+        clear_transient_error(&shared);
+        assert!(shared.transient_error.borrow().is_none());
+        assert!(visible_error_message(None, None).is_none());
+    }
+
+    #[test]
+    fn controller_error_remains_visible_without_a_shell_notice() {
+        assert_eq!(
+            visible_error_message(None, Some("保存失败")),
+            Some("保存失败")
+        );
+        assert_eq!(
+            visible_error_message(Some("打开失败"), Some("保存失败")),
+            Some("保存失败")
+        );
+    }
 }
 
 #[cfg(test)]
