@@ -251,6 +251,7 @@ pub(crate) struct Shared {
     /// Last rendered tab title/dirty/active key. Avoids resetting the tab
     /// `VecModel` on every keystroke when nothing visible changed.
     tab_entries_key: Rc<RefCell<Vec<(String, bool, bool)>>>,
+    /// Display strings for recently opened workspace folders, newest first.
     recent_model: Rc<VecModel<SharedString>>,
     recovery_model: Rc<VecModel<RecoveryEntry>>,
     recovery_entries: Rc<RefCell<Vec<recovery::StoredSnapshot>>>,
@@ -409,6 +410,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
         let mut last_folder = None;
         if let Ok(Some(dto)) = &loaded_session {
             manager.set_recent_files(session::recent_files_from(dto));
+            manager.set_recent_folders(session::recent_folders_from(dto));
             last_folder = dto.last_workspace_folder.as_deref().map(PathBuf::from);
         }
         let report = manager.open_paths(&initial_paths);
@@ -448,12 +450,15 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     if let Some(warning) = folder_restore_warning {
         warnings.push(warning);
     }
+    // Recent files remain session bookkeeping only; the overflow menu now
+    // lists workspace folders. Missing folder roots are still pruned so the
+    // menu never offers a dead workspace.
     manager.set_recent_limit(profile.recent.max);
-    let missing_recent = manager.remove_missing_recent();
-    if !missing_recent.is_empty() {
+    let missing_folders = manager.remove_missing_recent_folders();
+    if !missing_folders.is_empty() {
         warnings.push(format!(
-            "已从最近文件移除 {} 个不存在的路径。",
-            missing_recent.len()
+            "已从最近文件夹移除 {} 个不存在的路径。",
+            missing_folders.len()
         ));
     }
     let shared = Shared::new(manager, profile, folder, last_folder);
@@ -467,7 +472,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     ui.set_children_items(ModelRc::new(shared.children_model.clone()));
     ui.set_folder_sidebar_visible(folder_open && folder_sidebar_visible);
     ui.set_tab_items(ModelRc::new(shared.tab_model.clone()));
-    ui.set_recent_files(ModelRc::new(shared.recent_model.clone()));
+    ui.set_recent_folders(ModelRc::new(shared.recent_model.clone()));
     ui.set_recovery_items(ModelRc::new(shared.recovery_model.clone()));
 
     install_callbacks(&ui, &shared);
@@ -518,7 +523,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
             .set_error(warnings.join("；"));
     }
     refresh_tabs(&ui, &shared);
-    refresh_recent(&ui, &shared);
+    refresh_recent(&shared);
     refresh_folder(&ui, &shared);
     load_active_tab(&ui, &shared);
     show_recovery_if_needed(&ui, &shared);
@@ -1144,23 +1149,23 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
-    ui.on_recent_selected({
+    ui.on_recent_folder_selected({
         let weak = ui.as_weak();
         let shared = shared.clone();
         move |index| {
             if let Some(ui) = weak.upgrade() {
-                open_recent(&ui, &shared, index);
+                open_recent_folder(&ui, &shared, index);
             }
         }
     });
 
-    ui.on_recent_clear_requested({
+    ui.on_recent_folders_clear_requested({
         let weak = ui.as_weak();
         let shared = shared.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
-                shared.tabs.borrow_mut().clear_recent();
-                refresh_recent(&ui, &shared);
+                shared.tabs.borrow_mut().clear_recent_folders();
+                refresh_recent(&shared);
                 ui.invoke_focus_editor();
             }
         }
@@ -2363,7 +2368,7 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
         wysiwyg::rewrap_current(ui, shared);
     }
     if recent_changed {
-        refresh_recent(ui, shared);
+        refresh_recent(shared);
     }
     if folder_display_changed {
         refresh_folder(ui, shared);
@@ -2468,7 +2473,7 @@ fn new_tab(ui: &AppWindow, shared: &Shared) {
     shared.tabs.borrow_mut().new_tab();
     reset_search_ui(ui, shared);
     load_active_tab_keep_layout(ui, shared);
-    refresh_recent(ui, shared);
+    refresh_recent(shared);
     ui.invoke_focus_editor();
 }
 
@@ -2567,7 +2572,7 @@ fn load_active_tab(ui: &AppWindow, shared: &Shared) {
     refresh_ui_status(ui, shared);
 }
 
-fn open_recent(ui: &AppWindow, shared: &Shared, index: i32) {
+fn open_recent_folder(ui: &AppWindow, shared: &Shared, index: i32) {
     if shared.tabs.borrow().is_closing() {
         return;
     }
@@ -2577,36 +2582,18 @@ fn open_recent(ui: &AppWindow, shared: &Shared, index: i32) {
     let Some(path) = shared
         .tabs
         .borrow()
-        .recent_path(index)
+        .recent_folder_path(index)
         .map(Path::to_path_buf)
     else {
         return;
     };
-    capture_view(ui, shared);
-    if !path.is_file() {
-        shared.tabs.borrow_mut().remove_recent(&path);
-        set_transient_error(ui, shared, format!("最近文件不存在：{}", path.display()));
-        refresh_recent(ui, shared);
+    if !path.is_dir() {
+        shared.tabs.borrow_mut().remove_recent_folder(&path);
+        set_transient_error(ui, shared, format!("最近文件夹不存在：{}", path.display()));
+        refresh_recent(shared);
         return;
     }
-    match shared.tabs.borrow_mut().open_in_new_tab(&path) {
-        Ok(_) => {
-            let conflict = prepare_active_disk(shared);
-            reset_search_ui(ui, shared);
-            reveal_active_file(shared);
-            load_active_tab_keep_layout(ui, shared);
-            if let Some(change) = conflict {
-                show_reload_prompt(ui, shared, change);
-            }
-            refresh_recent(ui, shared);
-            ui.invoke_focus_editor();
-        }
-        Err(error) => {
-            set_transient_error(ui, shared, format!("无法打开 {}：{error}", path.display()));
-            refresh_recent(ui, shared);
-            ui.invoke_focus_editor();
-        }
-    }
+    open_workspace_folder(ui, shared, &path);
 }
 
 pub(crate) fn request_action(ui: &AppWindow, shared: &Shared, action: PendingAction) {
@@ -2657,7 +2644,7 @@ fn open_path(ui: &AppWindow, shared: &Shared, path: &Path) {
             if let Some(change) = conflict {
                 show_reload_prompt(ui, shared, change);
             }
-            refresh_recent(ui, shared);
+            refresh_recent(shared);
             ui.invoke_focus_editor();
         }
         Err(error) => {
@@ -2846,7 +2833,7 @@ fn save_active_force_with_ui(ui: &AppWindow, shared: &Shared) -> bool {
             shared.preview_cache.borrow_mut().clear();
             ui.invoke_focus_editor();
             refresh_ui_status(ui, shared);
-            refresh_recent(ui, shared);
+            refresh_recent(shared);
             if missing_folder_note {
                 refresh_workspace_folder(ui, shared);
             }
@@ -2888,7 +2875,7 @@ fn save_pending_as(ui: &AppWindow, shared: &Shared) {
     }
     ui.invoke_focus_editor();
     refresh_ui_status(ui, shared);
-    refresh_recent(ui, shared);
+    refresh_recent(shared);
 }
 
 fn resolve_external_primary(ui: &AppWindow, shared: &Shared) {
@@ -2995,7 +2982,7 @@ pub(crate) fn save_current(ui: &AppWindow, shared: &Shared) {
     }
     ui.invoke_focus_editor();
     refresh_ui_status(ui, shared);
-    refresh_recent(ui, shared);
+    refresh_recent(shared);
     if result.is_ok() && missing_folder_note {
         // The note was just created. Rescan expanded folders so a later
         // Tree-mode switch sees it (and Document mode keeps it hidden).
@@ -3043,7 +3030,7 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
         scroll_folder_to_row(ui, shared, row);
     }
     refresh_children_panel(ui, shared);
-    refresh_recent(ui, shared);
+    refresh_recent(shared);
     if result.is_err() {
         return;
     }
@@ -4011,16 +3998,15 @@ fn tab_wheel_target(delta: f32, current_scroll_x: f32, viewport: f32, content: f
     (next != current_scroll_x).then_some(next)
 }
 
-fn refresh_recent(ui: &AppWindow, shared: &Shared) {
+fn refresh_recent(shared: &Shared) {
     let entries: Vec<SharedString> = shared
         .tabs
         .borrow()
-        .recent_files()
+        .recent_folders()
         .iter()
         .map(|path| SharedString::from(path.display().to_string()))
         .collect();
     shared.recent_model.set_vec(entries);
-    ui.set_recent_index(-1);
 }
 
 fn choose_workspace_folder(ui: &AppWindow, shared: &Shared) {
@@ -4063,9 +4049,13 @@ fn open_workspace_folder(ui: &AppWindow, shared: &Shared, path: &Path) {
             // Opening an explicit folder always reveals the sidebar; a
             // restored workspace keeps the visibility saved in the session.
             *shared.last_folder.borrow_mut() = shared.folder.borrow().root().map(Path::to_path_buf);
+            if let Some(root) = shared.last_folder.borrow().clone() {
+                shared.tabs.borrow_mut().record_recent_folder(&root);
+            }
             reveal_active_file(shared);
             ui.set_folder_sidebar_visible(true);
             refresh_folder(ui, shared);
+            refresh_recent(shared);
             show_folder_warnings(ui, shared);
         }
         Err(error) => {
@@ -4231,7 +4221,7 @@ fn open_node_path(ui: &AppWindow, shared: &Shared, path: &Path, allow_missing: b
             if let Some(change) = conflict {
                 show_reload_prompt(ui, shared, change);
             }
-            refresh_recent(ui, shared);
+            refresh_recent(shared);
             ui.invoke_focus_editor();
         }
         Err(error) => {
@@ -4777,7 +4767,7 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
                 Err(error) => set_folder_error(ui, shared, format!("无法刷新文件夹：{error}")),
             }
             refresh_tabs(ui, shared);
-            refresh_recent(ui, shared);
+            refresh_recent(shared);
             refresh_ui_status(ui, shared);
             if active_changed && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
                 wysiwyg::rebuild(ui, shared);
@@ -4849,7 +4839,7 @@ fn confirm_node_child(
     shared.folder.borrow_mut().reveal(&created.child);
     refresh_folder(ui, shared);
     refresh_tabs(ui, shared);
-    refresh_recent(ui, shared);
+    refresh_recent(shared);
     refresh_ui_status(ui, shared);
     open_folder_file(ui, shared, &created.child);
     schedule_recovery(ui, shared);
@@ -4947,7 +4937,7 @@ fn confirm_folder_delete(ui: &AppWindow, shared: &Shared) {
             ui.set_folder_delete_error("".into());
             refresh_workspace_folder(ui, shared);
             refresh_tabs(ui, shared);
-            refresh_recent(ui, shared);
+            refresh_recent(shared);
             if removed.is_empty() {
                 refresh_ui_status(ui, shared);
             } else {
@@ -5123,7 +5113,7 @@ fn confirm_folder_move(ui: &AppWindow, shared: &Shared) {
         Err(error) => set_folder_error(ui, shared, format!("无法刷新文件夹：{error}")),
     }
     refresh_tabs(ui, shared);
-    refresh_recent(ui, shared);
+    refresh_recent(shared);
     refresh_ui_status(ui, shared);
     if active_changed && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
         wysiwyg::rebuild(ui, shared);
@@ -5946,7 +5936,7 @@ fn restore_recovery(ui: &AppWindow, shared: &Shared, index: i32) {
             reset_search_ui(ui, shared);
             reveal_active_file(shared);
             load_active_tab_keep_layout(ui, shared);
-            refresh_recent(ui, shared);
+            refresh_recent(shared);
             schedule_recovery(ui, shared);
             ui.invoke_focus_editor();
         }

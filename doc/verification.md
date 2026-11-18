@@ -1,6 +1,6 @@
 # 验证与验收规范
 
-> 状态：M0–M5 已完成（Windows 本地证据）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；M8.6 标签页关闭右键菜单实现完成、待 Windows GUI 验收；W2 Wysiwyg 软换行实现完成（2026-11-07 字体度量实测修复；2026-11-16 行内 IME 组合输入（覆盖层回退）；2026-11-18 选区行内预编辑；2026-11-19 鼠标跨行拖选卡死修复）、待真实 IME 复核；W4 只读预览实现完成、待 Windows GUI 手工验收；M9 非发布部分完成（M9 整体进行中；打包与 CI 暂缓）；M10 文件夹侧边栏实现完成、待 Windows GUI 验收；M10.5 文件夹右键菜单与文件操作实现完成、待 Windows GUI 验收；M10.6 文件夹拖拽移动实现完成、待 Windows GUI 验收；M10.7 文件夹文档与底部子节点面板实现完成、待 Windows GUI 验收；M10.8 外部修改检测与保存保护实现完成、待 Windows GUI 验收；M6 已取消；CI 门禁暂缓
+> 状态：M0–M5 已完成（Windows 本地证据）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；M8.6 标签页关闭右键菜单实现完成、待 Windows GUI 验收；W2 Wysiwyg 软换行实现完成（2026-11-07 字体度量实测修复；2026-11-16 行内 IME 组合输入（覆盖层回退）；2026-11-18 选区行内预编辑；2026-11-19 鼠标跨行拖选卡死修复）、待真实 IME 复核；W4 只读预览实现完成、待 Windows GUI 手工验收；M9 非发布部分完成（M9 整体进行中；打包与 CI 暂缓）；M10 文件夹侧边栏实现完成、待 Windows GUI 验收；M10.5 文件夹右键菜单与文件操作实现完成、待 Windows GUI 验收；M10.6 文件夹拖拽移动实现完成、待 Windows GUI 验收；M10.7 文件夹文档与底部子节点面板实现完成、待 Windows GUI 验收；M10.8 外部修改检测与保存保护实现完成、待 Windows GUI 验收；M10 follow-up 最近文件夹已完成并验收通过（2026-11-20，项目所有者 Windows GUI 手工验收）；M6 已取消；CI 门禁暂缓
 >
 > 更新日期：2026-11-20
 > 适用：所有路标
@@ -45,6 +45,7 @@ cargo build --release
 | 节点标题 | `app::node_title` 单元测试、`tests/editor_controller.rs` | 大小写敏感的后缀隐藏、同级冲突消歧、固定后缀新建/重命名、标签/子节点标题 | 是（ADR-0011 起） |
 | 外部修改检测 | `app::editor_controller` 单元测试、`tests/editor_controller.rs`、`tests/m8_tab_manager.rs` | 磁盘版本检测、干净重载、脏标签保留、保存/关闭保护、删除与虚拟笔记 | 是（M10.8 起） |
 | 文件拖拽移动 | `app::file_ops` 单元测试、`tests/m10_6_folder_drag_move.rs` | 移动校验（自身/子目录/同父/冲突/缺失）、标签/最近文件路径同步、嵌套展开、UI 拖拽接线 | 是（M10.6 起） |
+| 最近文件夹 | `app::recent_files` 单元测试、`tests/m8_tab_manager.rs`、`tests/m8_session.rs`、`tests/m10_folder_sidebar.rs` | 去重/上限、缺失目录清理、会话往返、重命名/移动/删除同步、溢出菜单静态接线 | 是（M10 follow-up 起） |
 | UI 自动化（可选） | 视 Slint 测试能力 | 减少手工回归 | 否 |
 
 ### 2.1 为什么不把 GUI 自动化作为唯一验收

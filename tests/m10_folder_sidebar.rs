@@ -164,6 +164,42 @@ fn folder_sidebar_ui_hooks_stay_wired() {
 }
 
 #[test]
+fn overflow_menu_lists_recent_folders_not_files() {
+    for needle in [
+        "in-out property <[string]> recent-folders;",
+        "callback recent-folder-selected(int);",
+        "callback recent-folders-clear-requested();",
+        "text: \"最近文件夹\";",
+        "text: \"暂无最近文件夹\";",
+        "for recent[index] in root.recent-folders : MenuItem",
+        "text: root.recent-folders[index];",
+        "icon: Icons.folder;",
+        "root.recent-folder-selected(index);",
+        "text: \"清除最近文件夹\";",
+        "root.recent-folders-clear-requested();",
+    ] {
+        assert!(
+            WINDOW.contains(needle),
+            "app-window.slint is missing the recent-folder hook {needle}"
+        );
+    }
+    for stale in [
+        "recent-files",
+        "recent-index",
+        "recent-selected",
+        "recent-clear-requested",
+        "text: \"暂无最近文件\";",
+        "text: \"清除最近文件\";",
+        "text: \"最近文件\";",
+    ] {
+        assert!(
+            !WINDOW.contains(stale),
+            "app-window.slint still contains the old recent-file hook {stale}"
+        );
+    }
+}
+
+#[test]
 fn folder_rows_follow_the_outline_metrics() {
     // Keep the left tree visually aligned with the right outline: same row
     // height, 12 px per-level indent and chevron disclosure column. Rows no

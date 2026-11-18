@@ -214,6 +214,20 @@ fn recent_files_survive_a_session_that_is_not_restored() {
 }
 
 #[test]
+fn recent_folders_roundtrip_through_the_session_dto() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("notes");
+    fs::create_dir(&folder).unwrap();
+    let mut manager = TabManager::new();
+    manager.record_recent_folder(&folder);
+
+    let dto = session::to_dto(&manager, WindowBounds::default());
+    assert_eq!(dto.recent_folders, [folder.to_string_lossy().into_owned()]);
+    let restored = session::restore(&dto);
+    assert_eq!(restored.manager.recent_folders(), [folder]);
+}
+
+#[test]
 fn legacy_session_preview_fields_are_ignored() {
     // The M5 split preview panel was removed in 2026-11-07. Older session files
     // still contain preview_* fields; serde must ignore them instead of

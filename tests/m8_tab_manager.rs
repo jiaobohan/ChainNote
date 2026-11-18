@@ -440,6 +440,51 @@ fn missing_recent_files_are_removed_and_returned() {
 }
 
 #[test]
+fn recent_folders_record_newest_first_with_limit() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut manager = TabManager::new();
+    let folders: Vec<PathBuf> = (0..12)
+        .map(|index| {
+            let path = directory.path().join(format!("folder-{index}"));
+            fs::create_dir(&path).unwrap();
+            path
+        })
+        .collect();
+    for folder in &folders {
+        manager.record_recent_folder(folder);
+    }
+    assert_eq!(manager.recent_folders().len(), 10);
+    assert_eq!(manager.recent_folders()[0], folders[11]);
+    assert_eq!(manager.recent_folders()[9], folders[2]);
+
+    manager.record_recent_folder(&folders[5]);
+    assert_eq!(manager.recent_folders()[0], folders[5]);
+    assert_eq!(manager.recent_folders().len(), 10);
+}
+
+#[test]
+fn missing_recent_folders_are_removed_and_returned() {
+    let directory = tempfile::tempdir().unwrap();
+    let existing = directory.path().join("notes");
+    fs::create_dir(&existing).unwrap();
+    let missing = directory.path().join("gone");
+    let file = temp_file(&directory, "file.md", "x");
+    let dto = chainnote::app::session::SessionDto {
+        recent_folders: vec![
+            missing.to_string_lossy().into_owned(),
+            existing.to_string_lossy().into_owned(),
+            file.to_string_lossy().into_owned(),
+        ],
+        ..Default::default()
+    };
+    let mut manager = TabManager::new();
+    manager.set_recent_folders(chainnote::app::session::recent_folders_from(&dto));
+    let removed = manager.remove_missing_recent_folders();
+    assert_eq!(removed, [missing, file]);
+    assert_eq!(manager.recent_folders(), std::slice::from_ref(&existing));
+}
+
+#[test]
 fn open_in_active_reuses_a_clean_untitled_tab() {
     let directory = tempfile::tempdir().unwrap();
     let a = temp_file(&directory, "a.md", "a\n");

@@ -2,8 +2,8 @@
 //!
 //! Every [`Tab`] owns a complete [`EditorController`], so document text,
 //! history, cursor, search state and `Wysiwyg`/`Source` mode never leak between
-//! tabs. The manager also owns the per-tab UI view state, recent files and the
-//! close-with-unsaved-changes state machine. It has no Slint or filesystem
+//! tabs. The manager also owns the per-tab UI view state, recent files/folders
+//! and the close-with-unsaved-changes state machine. It has no Slint or filesystem
 //! dependencies beyond the controller/file service used for open/save.
 
 use std::collections::HashSet;
@@ -21,7 +21,7 @@ use crate::app::editor_controller::{
 };
 use crate::app::file_service::{FileError, SaveError};
 use crate::app::platform::paths;
-use crate::app::recent_files::RecentFiles;
+use crate::app::recent_files::{MAX_RECENT_FOLDERS, RecentFiles};
 use crate::core::document::Document;
 
 /// Stable identity of a tab during one process lifetime.
@@ -205,6 +205,9 @@ pub struct TabManager {
     tabs: Vec<Tab>,
     active: usize,
     recent_files: RecentFiles,
+    /// Recently opened folder-sidebar roots. Kept separately from recent files
+    /// so the overflow menu can switch the workspace without opening a tab.
+    recent_folders: RecentFiles,
     close: Option<CloseFlow>,
 }
 
@@ -221,6 +224,7 @@ impl TabManager {
             tabs: vec![Tab::new_untitled()],
             active: 0,
             recent_files: RecentFiles::default(),
+            recent_folders: RecentFiles::with_max(std::iter::empty(), MAX_RECENT_FOLDERS),
             close: None,
         }
     }
@@ -238,6 +242,7 @@ impl TabManager {
             tabs,
             active,
             recent_files,
+            recent_folders: RecentFiles::with_max(std::iter::empty(), MAX_RECENT_FOLDERS),
             close: None,
         }
     }
@@ -537,9 +542,42 @@ impl TabManager {
         self.recent_files.clear();
     }
 
-    /// Apply the configured recent-file limit (M9 settings).
+    /// Apply the configured recent-entry limit (M9 settings) to both lists.
     pub fn set_recent_limit(&mut self, max: usize) {
         self.recent_files.set_max(max);
+        self.recent_folders.set_max(max);
+    }
+
+    // -- recent folders -------------------------------------------------
+
+    pub fn recent_folders(&self) -> &[PathBuf] {
+        self.recent_folders.paths()
+    }
+
+    /// Replace the recent-folder list loaded from a session.
+    pub fn set_recent_folders(&mut self, recent_folders: RecentFiles) {
+        self.recent_folders = recent_folders;
+    }
+
+    /// Record a folder that opened successfully as the newest workspace.
+    pub fn record_recent_folder(&mut self, path: &Path) {
+        self.recent_folders.record(path);
+    }
+
+    pub fn recent_folder_path(&self, index: usize) -> Option<&Path> {
+        self.recent_folders.paths().get(index).map(PathBuf::as_path)
+    }
+
+    pub fn remove_missing_recent_folders(&mut self) -> Vec<PathBuf> {
+        self.recent_folders.remove_missing_folders()
+    }
+
+    pub fn remove_recent_folder(&mut self, path: &Path) {
+        self.recent_folders.remove(path);
+    }
+
+    pub fn clear_recent_folders(&mut self) {
+        self.recent_folders.clear();
     }
 
     // -- close flow -----------------------------------------------------
@@ -873,6 +911,7 @@ impl TabManager {
             }
         }
         self.recent_files.rename_paths(old_root, new_root);
+        self.recent_folders.rename_paths(old_root, new_root);
     }
 
     /// Remove clean tabs at or below `root` after a successful delete.
@@ -894,6 +933,7 @@ impl TabManager {
             return Err(dirty);
         }
         self.recent_files.remove_paths_under(root);
+        self.recent_folders.remove_paths_under(root);
 
         let indexes: Vec<usize> = self
             .tabs

@@ -465,7 +465,7 @@ export component AppWindow inherits Window {
     property <length> folder-offset: Theme.metrics.rail-width + (root.folder-visible && root.folder-sidebar-visible ? root.folder-width + 5px : 0px);
     property <length> outline-offset: root.outline-visible ? root.outline-width + 5px : 0px;
 
-    // M8 tabs, recent files and crash recovery.
+    // M8 tabs, recent workspace folders and crash recovery.
     in-out property <[TabEntry]> tab-items;
     in-out property <int> tab-drag-index: -1;
     in-out property <int> tab-drag-target: -1;
@@ -481,8 +481,7 @@ export component AppWindow inherits Window {
         Theme.space.xs,
         max(Theme.space.xs, root.width - 220px - Theme.space.xs)
     );
-    in-out property <[string]> recent-files;
-    in-out property <int> recent-index: -1;
+    in-out property <[string]> recent-folders;
     in-out property <[RecoveryEntry]> recovery-items;
     in-out property <int> recovery-selected: 0;
     in-out property <bool> recovery-visible: false;
@@ -595,8 +594,8 @@ export component AppWindow inherits Window {
     callback tab-reorder(int, int);
     callback tabs-viewport-changed();
     callback tabs-wheel-scrolled(length);
-    callback recent-selected(int);
-    callback recent-clear-requested();
+    callback recent-folder-selected(int);
+    callback recent-folders-clear-requested();
     callback recovery-restore(int);
     callback recovery-discard(int);
     callback settings-open-requested();
@@ -3356,7 +3355,7 @@ export component AppWindow inherits Window {
     }
 
     // Obsidian-style overflow menu. It keeps secondary actions (Save As,
-    // replace, workspace, recent files, settings) out of the permanent chrome.
+    // replace, workspace, recent folders, settings) out of the permanent chrome.
     if root.more-visible : Rectangle {
         x: 0;
         y: 0;
@@ -3473,7 +3472,7 @@ export component AppWindow inherits Window {
                     padding-right: Theme.space.sm;
 
                     Text {
-                        text: "最近文件";
+                        text: "最近文件夹";
                         color: Theme.color.text-subtle;
                         font-size: Theme.font.status-size;
                         vertical-alignment: center;
@@ -3482,14 +3481,14 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                if root.recent-files.length == 0 : Rectangle {
+                if root.recent-folders.length == 0 : Rectangle {
                     height: 30px;
 
                     Text {
                         x: Theme.space.sm;
                         width: parent.width - 2 * Theme.space.sm;
                         height: parent.height;
-                        text: "暂无最近文件";
+                        text: "暂无最近文件夹";
                         color: Theme.color.text-subtle;
                         font-size: Theme.font.caption-size;
                         vertical-alignment: center;
@@ -3498,28 +3497,28 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                if root.recent-files.length > 0 : ScrollView {
-                    height: min(154px, root.recent-files.length * (Theme.metrics.control-height + 2px));
+                if root.recent-folders.length > 0 : ScrollView {
+                    height: min(154px, root.recent-folders.length * (Theme.metrics.control-height + 2px));
                     vertical-stretch: 0;
 
                     VerticalLayout {
-                        for recent[index] in root.recent-files : MenuItem {
-                            text: root.recent-files[index];
-                            icon: Icons.file;
+                        for recent[index] in root.recent-folders : MenuItem {
+                            text: root.recent-folders[index];
+                            icon: Icons.folder;
                             clicked => {
                                 root.more-visible = false;
-                                root.recent-selected(index);
+                                root.recent-folder-selected(index);
                             }
                         }
                     }
                 }
 
-                if root.recent-files.length > 0 : MenuItem {
+                if root.recent-folders.length > 0 : MenuItem {
                     icon: Icons.close;
-                    text: "清除最近文件";
+                    text: "清除最近文件夹";
                     clicked => {
                         root.more-visible = false;
-                        root.recent-clear-requested();
+                        root.recent-folders-clear-requested();
                     }
                 }
 
@@ -4953,7 +4952,7 @@ export component AppWindow inherits Window {
                                 color: Theme.color.text;
                             }
                             Text {
-                                text: "移动不会修改文件内容；已打开的标签、最近文件和历史记录会跟随新路径。";
+                                text: "移动不会修改文件内容；已打开的标签、最近文件夹和历史记录会跟随新路径。";
                                 font-size: Theme.font.caption-size;
                                 color: Theme.color.text-muted;
                                 wrap: word-wrap;

@@ -15,7 +15,7 @@ use crate::app::editor_controller::{EditorController, ViewMode};
 use crate::app::file_service::{self, FileError};
 use crate::app::folder_tree::folder_node_for_document;
 use crate::app::platform::paths;
-use crate::app::recent_files::RecentFiles;
+use crate::app::recent_files::{MAX_RECENT_FOLDERS, RecentFiles};
 use crate::app::tab_manager::{Tab, TabManager, TabViewState};
 
 /// Current session schema version.
@@ -103,6 +103,8 @@ pub struct SessionDto {
     pub active_tab: usize,
     pub tabs: Vec<SessionTabDto>,
     pub recent_files: Vec<String>,
+    /// Recently opened folder-sidebar roots, newest first.
+    pub recent_folders: Vec<String>,
     /// Root of the M10 folder sidebar. `None` means no workspace is open.
     pub workspace_folder: Option<String>,
     pub folder_sidebar_visible: bool,
@@ -119,6 +121,7 @@ impl Default for SessionDto {
             active_tab: 0,
             tabs: Vec::new(),
             recent_files: Vec::new(),
+            recent_folders: Vec::new(),
             workspace_folder: None,
             folder_sidebar_visible: false,
             last_workspace_folder: None,
@@ -229,6 +232,11 @@ pub fn to_dto_with_workspace(
         .iter()
         .filter_map(|path| storage_string(path))
         .collect();
+    let recent_folders: Vec<String> = manager
+        .recent_folders()
+        .iter()
+        .filter_map(|path| storage_string(path))
+        .collect();
     let workspace_folder = workspace_folder.and_then(storage_string);
     SessionDto {
         version: SESSION_VERSION,
@@ -236,6 +244,7 @@ pub fn to_dto_with_workspace(
         active_tab: manager.active_index(),
         tabs,
         recent_files,
+        recent_folders,
         last_workspace_folder: workspace_folder.clone(),
         workspace_folder,
         folder_sidebar_visible,
@@ -298,7 +307,8 @@ pub fn restore(dto: &SessionDto) -> RestoredSession {
             .filter(|value| !value.is_empty())
             .map(PathBuf::from),
     );
-    let manager = TabManager::from_restored(tabs, dto.active_tab, recent_files);
+    let mut manager = TabManager::from_restored(tabs, dto.active_tab, recent_files);
+    manager.set_recent_folders(recent_folders_from(dto));
     let workspace_folder = non_empty_path(dto.workspace_folder.as_deref());
     let last_workspace_folder = non_empty_path(dto.last_workspace_folder.as_deref());
     RestoredSession {
@@ -318,6 +328,17 @@ pub fn recent_files_from(dto: &SessionDto) -> RecentFiles {
             .iter()
             .filter(|value| !value.is_empty())
             .map(PathBuf::from),
+    )
+}
+
+/// Recent workspace folders from a session that is not fully restored.
+pub fn recent_folders_from(dto: &SessionDto) -> RecentFiles {
+    RecentFiles::with_max(
+        dto.recent_folders
+            .iter()
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from),
+        MAX_RECENT_FOLDERS,
     )
 }
 

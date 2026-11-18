@@ -1,4 +1,7 @@
 //! Recently opened/saved paths, de-duplicated through the platform path key.
+//!
+//! The same bounded list backs recent files and recent workspace folders; the
+//! caller decides which paths to record and which existence check to apply.
 
 use std::path::{Path, PathBuf};
 
@@ -6,6 +9,9 @@ use crate::app::platform::paths;
 
 /// M8 default: keep the most recent ten files (M9 makes this configurable).
 pub const MAX_RECENT_FILES: usize = 10;
+
+/// Recent workspace folders use the same bounded history as files.
+pub const MAX_RECENT_FOLDERS: usize = MAX_RECENT_FILES;
 
 /// Most-recently-used path list. Only paths are stored, never document text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,9 +104,18 @@ impl RecentFiles {
 
     /// Remove entries whose file no longer exists and return them for prompting.
     pub fn remove_missing(&mut self) -> Vec<PathBuf> {
+        self.remove_missing_where(Path::is_file)
+    }
+
+    /// Remove folder entries that no longer exist and return them for prompting.
+    pub fn remove_missing_folders(&mut self) -> Vec<PathBuf> {
+        self.remove_missing_where(Path::is_dir)
+    }
+
+    fn remove_missing_where(&mut self, exists: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
         let mut missing = Vec::new();
         self.paths.retain(|path| {
-            if path.is_file() {
+            if exists(path) {
                 true
             } else {
                 missing.push(path.clone());
@@ -197,6 +212,21 @@ mod tests {
         assert_eq!(recent.paths(), [PathBuf::from("b.md")]);
         recent.clear();
         assert!(recent.is_empty());
+    }
+
+    #[test]
+    fn missing_folders_are_removed_and_existing_folders_kept() {
+        let directory = tempfile::tempdir().unwrap();
+        let existing = directory.path().join("notes");
+        std::fs::create_dir(&existing).unwrap();
+        let missing = directory.path().join("gone");
+        let file = directory.path().join("notes.md");
+        std::fs::write(&file, b"x").unwrap();
+
+        let mut recent = RecentFiles::new([existing.clone(), missing.clone(), file.clone()]);
+        let removed = recent.remove_missing_folders();
+        assert_eq!(removed, [missing, file]);
+        assert_eq!(recent.paths(), [existing]);
     }
 
     #[cfg(target_os = "windows")]
