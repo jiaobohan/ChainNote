@@ -641,6 +641,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
+    ui.on_folder_locate_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                locate_active_folder_node(&ui, &shared);
+            }
+        }
+    });
+
     ui.on_children_panel_toggle_requested({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -2195,6 +2205,7 @@ pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
     ui.set_settings_word_wrap(settings.editor.word_wrap);
     ui.set_settings_center_layout(settings.editor.center_layout);
     ui.set_settings_folder_display_mode(settings.workspace.folder_display.as_slint_mode());
+    ui.set_settings_reveal_on_tab_switch(settings.workspace.reveal_active_on_tab_switch);
     ui.set_settings_session_restore(settings.session.restore);
     ui.set_settings_recovery_enabled(settings.recovery.enabled);
     ui.set_settings_error("".into());
@@ -2210,6 +2221,7 @@ fn reset_settings_dialog(ui: &AppWindow) {
     ui.set_settings_word_wrap(defaults.editor.word_wrap);
     ui.set_settings_center_layout(defaults.editor.center_layout);
     ui.set_settings_folder_display_mode(defaults.workspace.folder_display.as_slint_mode());
+    ui.set_settings_reveal_on_tab_switch(defaults.workspace.reveal_active_on_tab_switch);
     ui.set_settings_session_restore(defaults.session.restore);
     ui.set_settings_recovery_enabled(defaults.recovery.enabled);
     ui.set_settings_error("".into());
@@ -2254,6 +2266,7 @@ fn apply_settings_from_ui(ui: &AppWindow, shared: &Shared) {
                 1 => FolderDisplayMode::Document,
                 _ => FolderDisplayMode::Tree,
             },
+            reveal_active_on_tab_switch: ui.get_settings_reveal_on_tab_switch(),
         },
         editor: chainnote::app::settings::EditorSettings {
             font_family: ui.get_settings_editor_font().to_string(),
@@ -2520,7 +2533,9 @@ fn load_active_tab(ui: &AppWindow, shared: &Shared) {
     };
     ui.set_source_mode(mode == ViewMode::Source);
     ui.set_outline_visible(view.outline_visible);
-    refresh_folder_active(shared);
+    if let Some(row) = refresh_folder_active(shared, false) {
+        scroll_folder_to_row(ui, shared, row);
+    }
     refresh_children_panel(ui, shared);
     load_window(ui, shared, ScrollTarget::Top);
     let weak = ui.as_weak();
@@ -2567,6 +2582,7 @@ fn open_recent(ui: &AppWindow, shared: &Shared, index: i32) {
         Ok(_) => {
             let conflict = prepare_active_disk(shared);
             reset_search_ui(ui, shared);
+            reveal_active_file(shared);
             load_active_tab_keep_layout(ui, shared);
             if let Some(change) = conflict {
                 show_reload_prompt(ui, shared, change);
@@ -2625,6 +2641,7 @@ fn open_path(ui: &AppWindow, shared: &Shared, path: &Path) {
         Ok(_) => {
             let conflict = prepare_active_disk(shared);
             reset_search_ui(ui, shared);
+            reveal_active_file(shared);
             load_active_tab_keep_layout(ui, shared);
             if let Some(change) = conflict {
                 show_reload_prompt(ui, shared, change);
@@ -3007,10 +3024,13 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
     if result.is_ok() {
         forget_recovery_for(shared, id);
         shared.preview_cache.borrow_mut().clear();
+        reveal_active_file(shared);
     }
     ui.invoke_focus_editor();
     refresh_ui_status(ui, shared);
-    refresh_folder_active(shared);
+    if let Some(row) = refresh_folder_active(shared, false) {
+        scroll_folder_to_row(ui, shared, row);
+    }
     refresh_children_panel(ui, shared);
     refresh_recent(ui, shared);
     if result.is_err() {
@@ -4178,6 +4198,7 @@ fn open_node_path(ui: &AppWindow, shared: &Shared, path: &Path, allow_missing: b
         capture_view(ui, shared);
         let conflict = prepare_active_disk(shared);
         reset_search_ui(ui, shared);
+        reveal_active_file(shared);
         load_active_tab_keep_layout(ui, shared);
         if let Some(change) = conflict {
             show_reload_prompt(ui, shared, change);
@@ -4194,6 +4215,7 @@ fn open_node_path(ui: &AppWindow, shared: &Shared, path: &Path, allow_missing: b
         Ok(_) => {
             let conflict = prepare_active_disk(shared);
             reset_search_ui(ui, shared);
+            reveal_active_file(shared);
             load_active_tab_keep_layout(ui, shared);
             if let Some(change) = conflict {
                 show_reload_prompt(ui, shared, change);
@@ -5410,22 +5432,37 @@ fn folder_entry(
     }
 }
 
-/// Refresh only when the active tab's file identity changed. `load_active_tab`
-/// runs on tab switches; update just the `active` flags so the tree's scroll
-/// position is not reset by a full model rebuild.
-fn refresh_folder_active(shared: &Shared) {
+/// Refresh the active-row flags when the active tab's file identity changed.
+///
+/// Switching tabs keeps the workspace tree's visible content by default so the
+/// sidebar does not jump around. The `reveal_active_on_tab_switch` setting
+/// restores the old behaviour for users who want the active file's ancestors
+/// expanded automatically. Explicit opens (recent files, dialogs, workspace
+/// nodes) always call [`reveal_active_file`] before loading the tab.
+///
+/// `force` rebuilds the model even when the active path key did not change; the
+/// header's manual locate action uses it after revealing collapsed ancestors.
+///
+/// Returns the visible row index of the active file when it is present in the
+/// current tree. [`load_active_tab`] uses it to scroll the sidebar to that row
+/// when the setting is enabled.
+fn refresh_folder_active(shared: &Shared, force: bool) -> Option<usize> {
     let active_path = shared.tabs.borrow().active().path().map(Path::to_path_buf);
     let active_key = active_path.as_deref().map(paths::path_key);
-    if *shared.folder_active_key.borrow() == active_key {
-        return;
+    if !force && *shared.folder_active_key.borrow() == active_key {
+        return None;
     }
     if !shared.folder.borrow().is_open() {
         *shared.folder_active_key.borrow_mut() = active_key;
-        return;
+        return None;
     }
-    if let Some(path) = active_path.as_deref() {
-        // Mirror the outline's current-section behaviour: switching to a file
-        // expands its ancestor folders so the active row is visible.
+    if shared
+        .settings
+        .borrow()
+        .workspace
+        .reveal_active_on_tab_switch
+        && let Some(path) = active_path.as_deref()
+    {
         shared.folder.borrow_mut().reveal(path);
     }
     let context_path = shared.folder_context_key.borrow().clone();
@@ -5439,6 +5476,7 @@ fn refresh_folder_active(shared: &Shared) {
             folder.is_document_mode(),
         )
     };
+    let active_row = entries.iter().position(|entry| entry.active);
     if shared.folder_model.row_count() == entries.len() {
         for (index, entry) in entries.into_iter().enumerate() {
             if shared
@@ -5453,6 +5491,112 @@ fn refresh_folder_active(shared: &Shared) {
         shared.folder_model.set_vec(entries);
     }
     *shared.folder_active_key.borrow_mut() = active_key;
+    active_row
+}
+
+/// Center a folder row after the tree model/layout has updated.
+///
+/// `require_setting` is true for automatic tab-switch scrolling, which is
+/// disabled unless `reveal_active_on_tab_switch` is on. The header's explicit
+/// locate button passes false and always scrolls. A zero-delay timer lets
+/// `ListView` finish laying out newly revealed rows before
+/// `scroll-folder-to-index` computes the target.
+fn schedule_folder_scroll(ui: &AppWindow, shared: &Shared, row: usize, require_setting: bool) {
+    let index = i32::try_from(row).unwrap_or(i32::MAX);
+    let weak = ui.as_weak();
+    let shared = shared.clone();
+    Timer::single_shot(Duration::from_millis(0), move || {
+        if require_setting
+            && !shared
+                .settings
+                .borrow()
+                .workspace
+                .reveal_active_on_tab_switch
+        {
+            return;
+        }
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        ui.invoke_scroll_folder_to_index(index);
+    });
+}
+
+fn scroll_folder_to_row(ui: &AppWindow, shared: &Shared, row: usize) {
+    if !shared
+        .settings
+        .borrow()
+        .workspace
+        .reveal_active_on_tab_switch
+    {
+        return;
+    }
+    schedule_folder_scroll(ui, shared, row, true);
+}
+
+/// Why the header's locate action has no row to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FolderLocateError {
+    NoWorkspace,
+    Untitled,
+    OutsideWorkspace,
+    NoVisibleRow,
+}
+
+impl FolderLocateError {
+    fn message(self) -> &'static str {
+        match self {
+            Self::NoWorkspace => "当前没有打开的文件结构。",
+            Self::Untitled => "当前标签尚未保存，文件结构中没有可定位的节点。",
+            Self::OutsideWorkspace => "当前标签不在已打开的文件结构中，无法定位。",
+            Self::NoVisibleRow => "当前标签在文件结构中没有可见节点，无法定位。",
+        }
+    }
+}
+
+/// Reveal the active file and rebuild the tree so its row exists.
+///
+/// This is the model half of the header's locate action; it works regardless
+/// of the tab-switch setting. A missing workspace, an untitled tab, a path
+/// outside the workspace, and a target without a visible row all report a
+/// distinct error so the caller can show a useful notice instead of silently
+/// doing nothing.
+fn prepare_folder_locate(shared: &Shared) -> Result<usize, FolderLocateError> {
+    let Some(path) = shared.tabs.borrow().active().path().map(Path::to_path_buf) else {
+        return Err(FolderLocateError::Untitled);
+    };
+    let (root, document_mode) = {
+        let folder = shared.folder.borrow();
+        let Some(root) = folder.root().map(Path::to_path_buf) else {
+            return Err(FolderLocateError::NoWorkspace);
+        };
+        (root, folder.is_document_mode())
+    };
+    let target = if document_mode {
+        folder_node_for_document(&path).unwrap_or(path)
+    } else {
+        path
+    };
+    if !paths::is_within(&target, &root) {
+        return Err(FolderLocateError::OutsideWorkspace);
+    }
+    reveal_active_file(shared);
+    refresh_folder_active(shared, true).ok_or(FolderLocateError::NoVisibleRow)
+}
+
+/// Header action: expand the active file's ancestors and scroll to its row.
+fn locate_active_folder_node(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    match prepare_folder_locate(shared) {
+        Ok(row) => {
+            schedule_folder_scroll(ui, shared, row, false);
+            show_folder_warnings(ui, shared);
+        }
+        Err(error) => set_transient_error(ui, shared, error.message()),
+    }
+    ui.invoke_focus_editor();
 }
 
 /// Update only the context-menu highlight. The active row and scroll position
@@ -5736,6 +5880,7 @@ fn restore_recovery(ui: &AppWindow, shared: &Shared, index: i32) {
             }
             remove_recovery_entry(ui, shared, index);
             reset_search_ui(ui, shared);
+            reveal_active_file(shared);
             load_active_tab_keep_layout(ui, shared);
             refresh_recent(ui, shared);
             schedule_recovery(ui, shared);
@@ -6101,6 +6246,7 @@ mod children_panel_tests {
         let settings = Settings {
             workspace: WorkspaceSettings {
                 folder_display: FolderDisplayMode::Document,
+                ..WorkspaceSettings::default()
             },
             ..Settings::default()
         };
@@ -6180,5 +6326,193 @@ mod children_panel_tests {
         let directory = tempfile::tempdir().unwrap();
         let shared = shared(TabManager::new(), open_tree(directory.path()));
         assert!(children_panel_context(&shared).is_none());
+    }
+}
+
+#[cfg(test)]
+mod folder_active_refresh_tests {
+    use super::*;
+    use chainnote::app::settings::{FolderDisplayMode, WorkspaceSettings};
+
+    fn shared_with_settings(manager: TabManager, folder: FolderTree) -> Shared {
+        let settings = Settings {
+            workspace: WorkspaceSettings {
+                folder_display: FolderDisplayMode::Tree,
+                ..WorkspaceSettings::default()
+            },
+            ..Settings::default()
+        };
+        Shared::new(manager, settings, folder, None)
+    }
+
+    /// Root file active, nested file in a second tab, `sub/` collapsed.
+    fn switching_setup() -> (tempfile::TempDir, PathBuf, Shared) {
+        let directory = tempfile::tempdir().unwrap();
+        let root_file = directory.path().join("root.md");
+        let nested = directory.path().join("sub");
+        let nested_file = nested.join("note.md");
+        std::fs::create_dir(&nested).unwrap();
+        std::fs::write(&root_file, "root").unwrap();
+        std::fs::write(&nested_file, "nested").unwrap();
+
+        let mut manager = TabManager::new();
+        manager.open_in_new_tab(&root_file).unwrap();
+        manager.open_in_new_tab(&nested_file).unwrap();
+        manager.activate(0);
+
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+
+        let shared = shared_with_settings(manager, tree);
+        let root_key = paths::path_key(&root_file);
+        let entries = build_folder_entries(
+            &shared.folder.borrow(),
+            Some(root_file.as_path()),
+            Some(&root_key),
+            None,
+            false,
+        );
+        shared.folder_model.set_vec(entries);
+        *shared.folder_active_key.borrow_mut() = Some(root_key);
+        (directory, nested, shared)
+    }
+
+    fn visible_rows(shared: &Shared) -> Vec<(String, i32, bool, bool)> {
+        (0..shared.folder_model.row_count())
+            .filter_map(|index| shared.folder_model.row_data(index))
+            .map(|row| (row.name.to_string(), row.depth, row.is_dir, row.expanded))
+            .collect()
+    }
+
+    #[test]
+    fn switching_to_a_nested_tab_keeps_the_tree_collapsed() {
+        let (_directory, nested, shared) = switching_setup();
+        assert!(
+            shared
+                .folder
+                .borrow()
+                .rows()
+                .iter()
+                .all(|row| !row.expanded),
+            "subdirectory starts collapsed"
+        );
+        let before = visible_rows(&shared);
+
+        shared.tabs.borrow_mut().activate(1);
+        assert_eq!(
+            refresh_folder_active(&shared, false),
+            None,
+            "the hidden active row has no scroll target"
+        );
+
+        let rows = shared.folder.borrow().rows();
+        let sub = rows.iter().find(|row| row.path == nested).expect("sub row");
+        assert!(
+            !sub.expanded,
+            "switching tabs must preserve the collapsed subdirectory"
+        );
+        assert_eq!(
+            before,
+            visible_rows(&shared),
+            "the visible tree rows must not change"
+        );
+        assert!(
+            (0..shared.folder_model.row_count())
+                .filter_map(|index| shared.folder_model.row_data(index))
+                .all(|row| !row.active),
+            "a hidden active file must not highlight a different row"
+        );
+    }
+
+    #[test]
+    fn tab_switch_setting_reveals_the_nested_file_when_enabled() {
+        let (_directory, nested, shared) = switching_setup();
+        shared
+            .settings
+            .borrow_mut()
+            .workspace
+            .reveal_active_on_tab_switch = true;
+
+        shared.tabs.borrow_mut().activate(1);
+        let active_row = refresh_folder_active(&shared, false).expect("visible active row");
+        assert!(active_row > 0, "the active row must be a nested row");
+
+        let rows = shared.folder.borrow().rows();
+        let sub = rows.iter().find(|row| row.path == nested).expect("sub row");
+        assert!(sub.expanded, "the enabled setting must reveal ancestors");
+        assert!(
+            (0..shared.folder_model.row_count())
+                .filter_map(|index| shared.folder_model.row_data(index))
+                .any(|row| row.active && row.name == "note"),
+            "the nested row must be highlighted"
+        );
+    }
+
+    #[test]
+    fn manual_locate_reveals_the_tree_even_when_the_setting_is_off() {
+        let (_directory, nested, shared) = switching_setup();
+        assert!(
+            !shared
+                .settings
+                .borrow()
+                .workspace
+                .reveal_active_on_tab_switch
+        );
+        shared.tabs.borrow_mut().activate(1);
+
+        let active_row = prepare_folder_locate(&shared).expect("visible active row");
+        assert!(active_row > 0, "the active row must be a nested row");
+        let rows = shared.folder.borrow().rows();
+        let sub = rows.iter().find(|row| row.path == nested).expect("sub row");
+        assert!(sub.expanded, "manual locate must expand the ancestors");
+        assert!(
+            (0..shared.folder_model.row_count())
+                .filter_map(|index| shared.folder_model.row_data(index))
+                .any(|row| row.active && row.name == "note"),
+            "the active node must be highlighted"
+        );
+    }
+
+    #[test]
+    fn locate_reports_untitled_and_outside_workspace_tabs() {
+        let directory = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let outside_file = outside.path().join("outside.md");
+        std::fs::write(&outside_file, "outside").unwrap();
+
+        let mut manager = TabManager::new();
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        let shared = shared_with_settings(manager, tree);
+        assert_eq!(
+            prepare_folder_locate(&shared),
+            Err(FolderLocateError::Untitled)
+        );
+
+        manager = TabManager::new();
+        manager.open_in_new_tab(&outside_file).unwrap();
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        let shared = shared_with_settings(manager, tree);
+        assert_eq!(
+            prepare_folder_locate(&shared),
+            Err(FolderLocateError::OutsideWorkspace)
+        );
+    }
+
+    #[test]
+    fn locate_reports_a_hidden_node_without_a_visible_row() {
+        let directory = tempfile::tempdir().unwrap();
+        let hidden = directory.path().join(".hidden.md");
+        std::fs::write(&hidden, "hidden").unwrap();
+        let mut manager = TabManager::new();
+        manager.open_in_new_tab(&hidden).unwrap();
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        let shared = shared_with_settings(manager, tree);
+        assert_eq!(
+            prepare_folder_locate(&shared),
+            Err(FolderLocateError::NoVisibleRow)
+        );
     }
 }

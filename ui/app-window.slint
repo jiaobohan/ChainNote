@@ -495,6 +495,7 @@ export component AppWindow inherits Window {
     in-out property <bool> settings-word-wrap: true;
     in-out property <bool> settings-center-layout: false;
     in-out property <int> settings-folder-display-mode: 0;
+    in-out property <bool> settings-reveal-on-tab-switch: false;
     in-out property <bool> settings-session-restore: true;
     in-out property <bool> settings-recovery-enabled: true;
     in-out property <string> settings-error: "";
@@ -544,6 +545,7 @@ export component AppWindow inherits Window {
     callback folder-row-clicked(int);
     callback folder-row-toggle-requested(int);
     callback folder-root-open-requested();
+    callback folder-locate-requested();
     callback folder-refresh-requested();
     callback children-panel-toggle-requested();
     callback children-panel-close-requested();
@@ -711,6 +713,21 @@ export component AppWindow inherits Window {
     function caret-table-offset() -> length {
         return root.table-scroll-offset(root.caret-table-index);
     }
+
+    // Bridge -> UI: center the active folder row after the tree model has
+    // expanded and laid out. Rows are uniform, so the target is simply the row
+    // index times the tree row height; clamp it to the available scroll range.
+    public function scroll-folder-to-index(index: int) {
+        if (index < 0 || index >= root.folder-items.length) {
+            return;
+        }
+        let row-height = Theme.metrics.tree-row-height;
+        let centered = index * row-height
+            - max(0px, (folder-view.visible-height - row-height) / 2);
+        let max-scroll = max(0px, folder-view.content-height - folder-view.visible-height);
+        folder-view.content-y = -clamp(centered, 0px, max-scroll);
+    }
+
     callback table-delete-row-at-cursor-requested();
     callback table-delete-column-at-cursor-requested();
     callback editor-key(string, bool, bool, bool) -> bool;
@@ -1769,6 +1786,13 @@ export component AppWindow inherits Window {
                             IconButton {
                                 button-size: 24px;
                                 icon-size: 14px;
+                                icon: Icons.locate;
+                                tooltip: "定位到当前文件";
+                                clicked => { root.folder-locate-requested(); }
+                            }
+                            IconButton {
+                                button-size: 24px;
+                                icon-size: 14px;
                                 icon: Icons.refresh;
                                 tooltip: "刷新文件夹";
                                 clicked => { root.folder-refresh-requested(); }
@@ -1776,7 +1800,7 @@ export component AppWindow inherits Window {
                         }
 
                         // The root header is the workspace root's document node.
-                        // Keep the refresh/close buttons outside this hit area.
+                        // Keep the locate/refresh buttons outside this hit area.
                         TouchArea {
                             x: 0;
                             y: 0;
@@ -5655,6 +5679,16 @@ export component AppWindow inherits Window {
                                             clicked => { root.settings-folder-display-mode = 1; }
                                         }
                                     }
+                                }
+                            }
+
+                            SettingRow {
+                                label: "切换标签展开";
+                                hint: "展开并滚动到活动文件";
+
+                                ToggleSwitch {
+                                    label: "切换标签时展开文件树";
+                                    checked <=> root.settings-reveal-on-tab-switch;
                                 }
                             }
                         }

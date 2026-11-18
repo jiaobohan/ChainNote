@@ -124,6 +124,13 @@ impl FolderDisplayMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WorkspaceSettings {
     pub folder_display: FolderDisplayMode,
+    /// Expand the active file's ancestor folders after switching tabs and
+    /// scroll the workspace tree to the active row.
+    ///
+    /// Off by default so the workspace tree keeps its visible content and
+    /// scroll position during tab navigation. Explicit opens always reveal the
+    /// target ancestors.
+    pub reveal_active_on_tab_switch: bool,
 }
 
 /// Editor typography and wrapping.
@@ -381,6 +388,7 @@ impl From<&Settings> for SettingsDto {
             theme: settings.theme.as_str().to_owned(),
             workspace: WorkspaceDto {
                 folder_display: settings.workspace.folder_display.as_str().to_owned(),
+                reveal_active_on_tab_switch: settings.workspace.reveal_active_on_tab_switch,
             },
             editor: EditorDto {
                 font_family: settings.editor.font_family.clone(),
@@ -423,7 +431,10 @@ impl SettingsDto {
             });
         let settings = Settings {
             theme,
-            workspace: WorkspaceSettings { folder_display },
+            workspace: WorkspaceSettings {
+                folder_display,
+                reveal_active_on_tab_switch: self.workspace.reveal_active_on_tab_switch,
+            },
             editor: EditorSettings {
                 font_family: self.editor.font_family,
                 font_size: self.editor.font_size,
@@ -451,15 +462,15 @@ impl SettingsDto {
 #[serde(default)]
 struct WorkspaceDto {
     folder_display: String,
+    reveal_active_on_tab_switch: bool,
 }
 
 impl Default for WorkspaceDto {
     fn default() -> Self {
+        let workspace = WorkspaceSettings::default();
         Self {
-            folder_display: WorkspaceSettings::default()
-                .folder_display
-                .as_str()
-                .to_owned(),
+            folder_display: workspace.folder_display.as_str().to_owned(),
+            reveal_active_on_tab_switch: workspace.reveal_active_on_tab_switch,
         }
     }
 }
@@ -575,6 +586,7 @@ mod tests {
         let settings = Settings::default();
         assert_eq!(settings.theme, ThemeChoice::System);
         assert_eq!(settings.workspace.folder_display, FolderDisplayMode::Tree);
+        assert!(!settings.workspace.reveal_active_on_tab_switch);
         assert_eq!(settings.editor.font_family, DEFAULT_FONT_FAMILY);
         assert_eq!(settings.editor.font_size, DEFAULT_FONT_SIZE);
         assert!(settings.editor.word_wrap);
@@ -591,6 +603,7 @@ mod tests {
             theme: ThemeChoice::Dark,
             workspace: WorkspaceSettings {
                 folder_display: FolderDisplayMode::Document,
+                reveal_active_on_tab_switch: true,
             },
             editor: EditorSettings {
                 font_family: "   ".to_owned(),
@@ -607,6 +620,7 @@ mod tests {
         };
         let (settings, warnings) = settings.sanitized();
         assert_eq!(settings.theme, ThemeChoice::Dark);
+        assert!(settings.workspace.reveal_active_on_tab_switch);
         assert_eq!(settings.editor.font_family, DEFAULT_FONT_FAMILY);
         assert_eq!(settings.editor.font_size, DEFAULT_FONT_SIZE);
         assert!(!settings.editor.word_wrap);
@@ -641,6 +655,7 @@ mod tests {
             theme: ThemeChoice::Dark,
             workspace: WorkspaceSettings {
                 folder_display: FolderDisplayMode::Document,
+                reveal_active_on_tab_switch: true,
             },
             editor: EditorSettings {
                 font_family: "Consolas".to_owned(),

@@ -73,7 +73,9 @@ M8.6 标签页关闭右键菜单实现完成、待 Windows GUI 验收：标签�
 [`evidence/M8.6-tab-close-menu/`](evidence/M8.6-tab-close-menu/README.md)。
 M10 文件夹侧边栏实现完成、待 Windows GUI 验收：`app::folder_tree` 懒加载目录树、
 左侧可调宽侧边栏（沿用大纲行高/缩进/展开标记）、打开/刷新文件夹、展示所有
-可见文件、点击文件按 UTF-8 文本打开、活动文件高亮并自动展开祖先目录、关闭后
+可见文件、点击文件按 UTF-8 文本打开、活动文件高亮、切换标签默认保持树展开状态
+（设置可开启自动展开祖先并定位活动节点）、标题栏定位按钮可手动定位当前标签节点
+（不在文件结构时错误条提示）、显式打开时展开祖先目录、关闭后
 **Reopen** 恢复上次文件夹、会话恢复根路径/可见性；不提供关闭文件夹；自动化门禁通过，证据见
 [`evidence/M10/`](evidence/M10/README.md)，手工脚本见
 [`milestones/M10-folder-sidebar.md`](milestones/M10-folder-sidebar.md)。

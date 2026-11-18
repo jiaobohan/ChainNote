@@ -9,6 +9,30 @@ portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
 
+## [Unreleased] — 文件树切换标签保持展开状态（2026-11-18）
+
+### Added
+
+- New setting `workspace.reveal_active_on_tab_switch` (Settings → “切换标签展开”,
+  off by default). When enabled, switching tabs reveals the active file's ancestor
+  folders again and scrolls the tree so the active row is centered; explicit opens
+  always reveal them.
+- A locate button next to the file-tree refresh button expands the active tab's
+  ancestors and scrolls to its row on demand, regardless of the setting above.
+  Untitled tabs, paths outside the workspace, and targets without a visible row
+  show a one-shot error-strip notice explaining why they cannot be located.
+
+### Changed
+
+- By default, switching tabs no longer expands the active file's ancestor folders
+  in the workspace tree. The tree keeps its current expansion state, visible rows
+  and scroll position; the active row only moves when it is already visible.
+  Explicitly opening a file (recent files, file dialog, workspace node, recovery)
+  still reveals its ancestors before loading the tab.
+- Added the `switching_to_a_nested_tab_keeps_the_tree_collapsed` and
+  `tab_switch_setting_reveals_the_nested_file_when_enabled` bridge regression
+  tests and updated the M10/M10.7 acceptance notes, settings UI and README scope.
+
 ## [Unreleased] — 打开失败提示与横幅范围（2026-11-18）
 
 ### Fixed

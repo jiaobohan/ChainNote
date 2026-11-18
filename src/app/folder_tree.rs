@@ -264,10 +264,11 @@ impl FolderTree {
     }
 
     /// Expand every ancestor directory of `path` that lies inside the
-    /// workspace, so the active file can be shown and highlighted. This is the
-    /// folder-tree counterpart of the outline's active-section highlight; it is
-    /// best-effort and stores scan warnings instead of failing tab switches.
-    /// Returns whether the visible tree changed.
+    /// workspace, so an explicitly opened file can be shown and highlighted.
+    /// Tab switches intentionally do not call this: they must preserve the
+    /// tree's current expansion state. The operation is best-effort and stores
+    /// scan warnings instead of failing the open action. Returns whether the
+    /// visible tree changed.
     pub fn reveal(&mut self, path: &Path) -> bool {
         let Some(root) = self.root.clone() else {
             return false;

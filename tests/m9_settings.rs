@@ -24,6 +24,7 @@ fn save_and_load_roundtrip() {
         theme: ThemeChoice::Dark,
         workspace: WorkspaceSettings {
             folder_display: FolderDisplayMode::Document,
+            reveal_active_on_tab_switch: true,
         },
         editor: EditorSettings {
             font_family: "Consolas".to_owned(),
@@ -43,6 +44,7 @@ fn save_and_load_roundtrip() {
     assert!(text.contains("\"version\": 1"));
     assert!(text.contains("\"theme\": \"dark\""));
     assert!(text.contains("\"folder_display\": \"document\""));
+    assert!(text.contains("\"reveal_active_on_tab_switch\": true"));
     assert!(text.contains("\"font_size\": 18.0"));
     assert!(text.contains("\"center_layout\": true"));
     assert!(!text.to_lowercase().contains("document text"));

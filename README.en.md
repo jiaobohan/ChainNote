@@ -110,10 +110,17 @@ Current implementation status:
   disabled until a folder is open; the left pane lazily lists
   all visible files (not just Markdown/TXT) using the outline's row height,
   disclosure column, indentation and `+`/`−` markers. Clicking a file opens it as
-  UTF-8 text or activates its tab; the active file is highlighted and its ancestor
-  folders are revealed. Tree rows use node titles: lowercase `.md`/`.markdown`
-  suffixes are hidden and colliding files fall back to their full physical names
-  (ADR-0011). Closing the folder keeps the last root behind a one-click
+  UTF-8 text or activates its tab; the active file is highlighted, switching tabs
+  keeps the tree's expansion state and scroll position unchanged by default (the
+  “Expand tree on tab switch” setting restores ancestor reveal and scrolls to the
+  active row), and explicitly opening a file (recent files or the file dialog)
+  always reveals its ancestor folders. A locate button next to the tree refresh
+  action reveals the active file's ancestors and scrolls to its row regardless of
+  the tab-switch setting; if the tab has no node in the current tree, the error
+  strip explains why. Tree rows use node titles: lowercase
+  `.md`/`.markdown` suffixes are hidden and colliding files fall back to their full
+  physical names (ADR-0011). Closing the folder keeps the last root behind a
+  one-click
   **Reopen** toolbar button, including after a restart, and the root/visibility are
   restored with the session. Evidence: `doc/evidence/M10/`.
 - **M10.5** folder context menus and file operations are implemented and await
@@ -193,9 +200,10 @@ Open settings from the toolbar or `Primary+,`. Available: light/dark/system them
 editor font family and size (10–32, default Maple Mono Normal NL NF CN 16),
 word wrap for Source and Wysiwyg, a shared “center with original margins” option
 (off by default; when word wrap is on it centers an 860 px column inside the
-28 px margins), session restore and
-crash-recovery toggles; `recent.max` (1–50) is config-file only. Invalid values and
-corrupt/unsupported files fall back to defaults with a warning. Wysiwyg wraps at the
+28 px margins), “expand tree on tab switch” (off by default; reveals ancestors and
+scrolls to the active row), session restore and crash-recovery toggles;
+`recent.max` (1–50) is config-file only. Invalid values and corrupt/unsupported
+files fall back to defaults with a warning. Wysiwyg wraps at the
 editor viewport width; wrap points use measured glyph-class advances (ASCII/space/
 CJK/emoji/ZWJ/flag/VS16). CJK closing punctuation never starts a wrapped line and
 opening punctuation never ends one (local 避头尾; full UAX #14 is deferred because

@@ -138,6 +138,7 @@ fn document_mode_roundtrips_through_settings_without_changing_defaults() {
     let settings = Settings {
         workspace: WorkspaceSettings {
             folder_display: FolderDisplayMode::Document,
+            ..WorkspaceSettings::default()
         },
         ..Settings::default()
     };
@@ -153,6 +154,7 @@ fn document_mode_roundtrips_through_settings_without_changing_defaults() {
         loaded.settings.workspace.folder_display,
         FolderDisplayMode::Tree
     );
+    assert!(!loaded.settings.workspace.reveal_active_on_tab_switch);
 }
 
 #[test]
