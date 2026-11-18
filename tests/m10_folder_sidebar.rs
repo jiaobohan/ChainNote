@@ -139,7 +139,6 @@ fn folder_sidebar_ui_hooks_stay_wired() {
         "reopen-folder-requested",
         "folder-row-clicked",
         "folder-refresh-requested",
-        "folder-close-requested",
         "folder-width",
         "icon: Icons.folder-open;",
         "tooltip: \"打开文件夹 (Ctrl+Shift+K)\";",

@@ -408,6 +408,7 @@ export component AppWindow inherits Window {
     in-out property <length> folder-menu-y: 0px;
     in-out property <bool> folder-menu-on-file: false;
     in-out property <bool> folder-menu-on-dir: false;
+    in-out property <bool> folder-menu-on-node: false;
     in-out property <bool> folder-menu-on-root: false;
     in-out property <bool> folder-menu-has-open-tab: false;
     in-out property <bool> folder-menu-can-create-child: false;
@@ -537,7 +538,6 @@ export component AppWindow inherits Window {
     callback folder-row-toggle-requested(int);
     callback folder-root-open-requested();
     callback folder-refresh-requested();
-    callback folder-close-requested();
     callback children-panel-toggle-requested();
     callback children-panel-close-requested();
     callback children-panel-refresh-requested();
@@ -555,11 +555,11 @@ export component AppWindow inherits Window {
     callback folder-context-new-file();
     callback folder-context-new-folder();
     callback folder-context-new-child();
+    callback folder-context-new-sibling();
     callback folder-context-rename();
     callback folder-context-delete();
     callback folder-context-close-tab();
     callback folder-context-refresh();
-    callback folder-context-close-folder();
     callback folder-name-confirm();
     callback folder-name-cancel();
     callback folder-delete-confirm();
@@ -1759,13 +1759,6 @@ export component AppWindow inherits Window {
                                 icon: Icons.refresh;
                                 tooltip: "刷新文件夹";
                                 clicked => { root.folder-refresh-requested(); }
-                            }
-                            IconButton {
-                                button-size: 24px;
-                                icon-size: 14px;
-                                icon: Icons.close;
-                                tooltip: "关闭文件夹";
-                                clicked => { root.folder-close-requested(); }
                             }
                         }
 
@@ -4061,7 +4054,7 @@ export component AppWindow inherits Window {
                     padding: Theme.space.sm;
                     spacing: 1px;
 
-                    if root.folder-menu-on-file : MenuItem {
+                    if root.folder-menu-on-node : MenuItem {
                         icon: Icons.file;
                         text: "打开";
                         clicked => {
@@ -4069,7 +4062,7 @@ export component AppWindow inherits Window {
                             root.folder-context-open();
                         }
                     }
-                    if root.folder-menu-on-file && root.folder-menu-can-create-child : MenuItem {
+                    if root.folder-menu-on-node && root.folder-menu-can-create-child : MenuItem {
                         icon: Icons.plus;
                         text: "新建子节点…";
                         clicked => {
@@ -4077,7 +4070,19 @@ export component AppWindow inherits Window {
                             root.folder-context-new-child();
                         }
                     }
-                    if root.folder-menu-on-file : MenuItem {
+                    if root.folder-menu-on-node : MenuItem {
+                        icon: Icons.new-file;
+                        text: "新建同级节点…";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-new-sibling();
+                        }
+                    }
+                    if root.folder-menu-on-node : Rectangle {
+                        height: Theme.border.width;
+                        background: Theme.color.border;
+                    }
+                    if root.folder-menu-on-node : MenuItem {
                         icon: Icons.external-link;
                         text: "用默认应用打开";
                         clicked => {
@@ -4085,11 +4090,7 @@ export component AppWindow inherits Window {
                             root.folder-context-open-external();
                         }
                     }
-                    if root.folder-menu-on-file : Rectangle {
-                        height: Theme.border.width;
-                        background: Theme.color.border;
-                    }
-                    if root.folder-menu-on-file : MenuItem {
+                    if root.folder-menu-on-node : MenuItem {
                         icon: Icons.folder-open;
                         text: "在文件管理器中显示";
                         clicked => {
@@ -4097,7 +4098,7 @@ export component AppWindow inherits Window {
                             root.folder-context-reveal();
                         }
                     }
-                    if root.folder-menu-on-file : MenuItem {
+                    if root.folder-menu-on-node : MenuItem {
                         icon: Icons.copy;
                         text: "复制路径";
                         clicked => {
@@ -4105,7 +4106,7 @@ export component AppWindow inherits Window {
                             root.folder-context-copy-path();
                         }
                     }
-                    if root.folder-menu-on-file : MenuItem {
+                    if root.folder-menu-on-node : MenuItem {
                         icon: Icons.copy;
                         text: "复制相对路径";
                         clicked => {
@@ -4113,11 +4114,19 @@ export component AppWindow inherits Window {
                             root.folder-context-copy-relative-path();
                         }
                     }
-                    if root.folder-menu-on-file : Rectangle {
+                    if root.folder-menu-on-node : MenuItem {
+                        icon: Icons.refresh;
+                        text: "刷新";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-refresh();
+                        }
+                    }
+                    if root.folder-menu-on-node : Rectangle {
                         height: Theme.border.width;
                         background: Theme.color.border;
                     }
-                    if root.folder-menu-on-file : MenuItem {
+                    if root.folder-menu-on-node : MenuItem {
                         icon: Icons.pencil;
                         text: "重命名…";
                         clicked => {
@@ -4125,7 +4134,7 @@ export component AppWindow inherits Window {
                             root.folder-context-rename();
                         }
                     }
-                    if root.folder-menu-on-file : MenuItem {
+                    if root.folder-menu-on-node : MenuItem {
                         icon: Icons.trash;
                         text: "删除…";
                         clicked => {
@@ -4133,11 +4142,11 @@ export component AppWindow inherits Window {
                             root.folder-context-delete();
                         }
                     }
-                    if root.folder-menu-on-file && root.folder-menu-has-open-tab : Rectangle {
+                    if root.folder-menu-on-node && root.folder-menu-has-open-tab : Rectangle {
                         height: Theme.border.width;
                         background: Theme.color.border;
                     }
-                    if root.folder-menu-on-file && root.folder-menu-has-open-tab : MenuItem {
+                    if root.folder-menu-on-node && root.folder-menu-has-open-tab : MenuItem {
                         icon: Icons.close;
                         text: "关闭标签页";
                         clicked => {
@@ -4146,7 +4155,7 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    if root.folder-menu-on-dir : MenuItem {
+                    if root.folder-menu-on-root : MenuItem {
                         icon: Icons.file;
                         text: "打开";
                         clicked => {
@@ -4154,35 +4163,35 @@ export component AppWindow inherits Window {
                             root.folder-context-open();
                         }
                     }
-                    if root.folder-menu-on-dir : MenuItem {
-                        icon: Icons.new-file;
-                        text: "新建文件…";
+                    if root.folder-menu-on-root : MenuItem {
+                        icon: Icons.plus;
+                        text: "新建子节点…";
                         clicked => {
                             root.folder-menu-visible = false;
-                            root.folder-context-new-file();
+                            root.folder-context-new-child();
                         }
                     }
-                    if root.folder-menu-on-dir : MenuItem {
-                        icon: Icons.folder-plus;
-                        text: "新建文件夹…";
-                        clicked => {
-                            root.folder-menu-visible = false;
-                            root.folder-context-new-folder();
-                        }
-                    }
-                    if root.folder-menu-on-dir : Rectangle {
+                    if root.folder-menu-on-root : Rectangle {
                         height: Theme.border.width;
                         background: Theme.color.border;
                     }
-                    if root.folder-menu-on-dir : MenuItem {
+                    if root.folder-menu-on-root : MenuItem {
+                        icon: Icons.external-link;
+                        text: "用默认应用打开";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-open-external();
+                        }
+                    }
+                    if root.folder-menu-on-root : MenuItem {
                         icon: Icons.folder-open;
-                        text: "在文件管理器中打开";
+                        text: "在文件管理器中显示";
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-reveal();
                         }
                     }
-                    if root.folder-menu-on-dir : MenuItem {
+                    if root.folder-menu-on-root : MenuItem {
                         icon: Icons.copy;
                         text: "复制路径";
                         clicked => {
@@ -4190,7 +4199,7 @@ export component AppWindow inherits Window {
                             root.folder-context-copy-path();
                         }
                     }
-                    if root.folder-menu-on-dir : MenuItem {
+                    if root.folder-menu-on-root : MenuItem {
                         icon: Icons.copy;
                         text: "复制相对路径";
                         clicked => {
@@ -4198,55 +4207,6 @@ export component AppWindow inherits Window {
                             root.folder-context-copy-relative-path();
                         }
                     }
-                    if root.folder-menu-on-dir : MenuItem {
-                        icon: Icons.refresh;
-                        text: "刷新";
-                        clicked => {
-                            root.folder-menu-visible = false;
-                            root.folder-context-refresh();
-                        }
-                    }
-                    if root.folder-menu-on-dir : Rectangle {
-                        height: Theme.border.width;
-                        background: Theme.color.border;
-                    }
-                    if root.folder-menu-on-dir : MenuItem {
-                        icon: Icons.pencil;
-                        text: "重命名…";
-                        clicked => {
-                            root.folder-menu-visible = false;
-                            root.folder-context-rename();
-                        }
-                    }
-                    if root.folder-menu-on-dir : MenuItem {
-                        icon: Icons.trash;
-                        text: "删除…";
-                        clicked => {
-                            root.folder-menu-visible = false;
-                            root.folder-context-delete();
-                        }
-                    }
-
-                    if root.folder-menu-on-root : MenuItem {
-                        icon: Icons.new-file;
-                        text: "新建文件…";
-                        clicked => {
-                            root.folder-menu-visible = false;
-                            root.folder-context-new-file();
-                        }
-                    }
-                    if root.folder-menu-on-root : MenuItem {
-                        icon: Icons.folder-plus;
-                        text: "新建文件夹…";
-                        clicked => {
-                            root.folder-menu-visible = false;
-                            root.folder-context-new-folder();
-                        }
-                    }
-                    if root.folder-menu-on-root : Rectangle {
-                        height: Theme.border.width;
-                        background: Theme.color.border;
-                    }
                     if root.folder-menu-on-root : MenuItem {
                         icon: Icons.refresh;
                         text: "刷新";
@@ -4255,32 +4215,16 @@ export component AppWindow inherits Window {
                             root.folder-context-refresh();
                         }
                     }
-                    if root.folder-menu-on-root : MenuItem {
-                        icon: Icons.folder-open;
-                        text: "在文件管理器中打开";
-                        clicked => {
-                            root.folder-menu-visible = false;
-                            root.folder-context-reveal();
-                        }
-                    }
-                    if root.folder-menu-on-root : MenuItem {
-                        icon: Icons.copy;
-                        text: "复制路径";
-                        clicked => {
-                            root.folder-menu-visible = false;
-                            root.folder-context-copy-path();
-                        }
-                    }
-                    if root.folder-menu-on-root : Rectangle {
+                    if root.folder-menu-on-root && root.folder-menu-has-open-tab : Rectangle {
                         height: Theme.border.width;
                         background: Theme.color.border;
                     }
-                    if root.folder-menu-on-root : MenuItem {
+                    if root.folder-menu-on-root && root.folder-menu-has-open-tab : MenuItem {
                         icon: Icons.close;
-                        text: "关闭文件夹";
+                        text: "关闭标签页";
                         clicked => {
                             root.folder-menu-visible = false;
-                            root.folder-context-close-folder();
+                            root.folder-context-close-tab();
                         }
                     }
                 }

@@ -19,6 +19,9 @@ packages and three-platform release acceptance are still deferred
 - File context menu “新建子节点…” and the child-panel `+` button both trigger
   the flow. The existing name dialog is used without an extra path-conversion
   explanation or confirmation.
+- File and folder rows share one node context menu with “新建同级节点…” for
+  creating a Markdown note in the node’s parent directory. The empty tree area
+  exposes the same node actions (without rename/delete for the workspace root).
 - An existing folder without `.<stem>.md` is adopted and its children are kept.
   An existing hidden note or child name is rejected without moving the source.
   Attachments stay leaf nodes; `.markdown` sources move to the canonical

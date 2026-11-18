@@ -72,13 +72,13 @@ M8.6 标签页关闭右键菜单实现完成、待 Windows GUI 验收：标签�
 自动化门禁通过，证据见
 [`evidence/M8.6-tab-close-menu/`](evidence/M8.6-tab-close-menu/README.md)。
 M10 文件夹侧边栏实现完成、待 Windows GUI 验收：`app::folder_tree` 懒加载目录树、
-左侧可调宽侧边栏（沿用大纲行高/缩进/展开标记）、打开/刷新/关闭文件夹、展示所有
+左侧可调宽侧边栏（沿用大纲行高/缩进/展开标记）、打开/刷新文件夹、展示所有
 可见文件、点击文件按 UTF-8 文本打开、活动文件高亮并自动展开祖先目录、关闭后
-**Reopen** 恢复上次文件夹、会话恢复根路径/可见性；自动化门禁通过，证据见
+**Reopen** 恢复上次文件夹、会话恢复根路径/可见性；不提供关闭文件夹；自动化门禁通过，证据见
 [`evidence/M10/`](evidence/M10/README.md)，手工脚本见
 [`milestones/M10-folder-sidebar.md`](milestones/M10-folder-sidebar.md)。
 M10.5 文件夹右键菜单与文件操作实现完成、待 Windows GUI 验收：文件/目录/空白区
-右键菜单、默认应用打开、文件管理器定位、复制绝对/相对路径、新建/重命名、
+共用节点右键菜单、默认应用打开、文件管理器定位、复制绝对/相对路径、新建子节点/同级节点/重命名、
 系统回收站删除；重命名同步标签/最近文件，删除阻止脏标签并关闭干净标签；
 自动化门禁通过，证据见
 [`evidence/M10.5-folder-context-menu/`](evidence/M10.5-folder-context-menu/README.md)。
@@ -104,8 +104,11 @@ M10.8 外部修改检测与保存保护实现完成、待 Windows GUI 验收：�
 不引入文件监视或后台轮询。证据见
 [`evidence/M10.8-external-change-detection/`](evidence/M10.8-external-change-detection/README.md)。
 M10.9 文件节点与子节点创建实现完成、待 Windows GUI 验收：普通 Markdown 文件首次
-创建子节点时提升为文件夹节点（`foo.md` → `foo/.foo.md` + `foo/bar.md`），文件右键
-“新建子节点…”和子节点面板 `+` 均可触发；已有文件夹无隐藏笔记时采用，冲突时拒绝；
+创建子节点时提升为文件夹节点（`foo.md` → `foo/.foo.md` + `foo/bar.md`）；文件与
+文件夹行共用一套节点右键菜单（新建子节点、新建同级节点、默认应用、文件管理器、复制、
+刷新、重命名、删除、关闭标签页）；文件结构空白区同步节点菜单；文件右键
+“新建子节点…”和子节点面板 `+` 均可触发；
+已有文件夹无隐藏笔记时采用，冲突时拒绝；
 首次创建不额外显示转换说明；附件保持叶子节点。ADR 见
 [`ADR-0013`](decisions/ADR-0013-file-node-children.md)，证据见
 [`evidence/M10.9-file-node-children/`](evidence/M10.9-file-node-children/README.md)。
@@ -200,7 +203,7 @@ MVP **不要求**：
 - 文件夹侧边栏与本地工作区浏览（M10，实现完成、待 GUI 验收）；
 - 文件树拖拽移动，松开后确认（M10.6，实现完成、待 GUI 验收）；
 - 标签切换/保存前检测外部修改，干净文档自动重载，脏文档不静默覆盖（M10.8，实现完成、待 GUI 验收）；
-- 文件节点首次创建子节点时提升为文件夹节点，复用文件夹子节点/移动/删除（M10.9，实现完成、待 GUI 验收）；
+- 文件节点首次创建子节点时提升为文件夹节点，文件与文件夹共用节点右键菜单（M10.9，实现完成、待 GUI 验收）；
 - UI 设计 token、统一组件状态与鼠标光标（M8.5，已完成）；
 - 主题、字体、换行等设置；
 - 性能、可靠性、可访问性加固；
@@ -367,7 +370,7 @@ Slint 输入事件
 | [M10.6](milestones/M10.6-folder-drag-move.md) | 文件夹拖拽移动 | 拖动文件/文件夹、确认后移动、路径/展开状态同步 | v1.0 |
 | [M10.7](milestones/M10.7-folder-documents.md) | 文件夹文档与底部子节点面板 | 同名笔记文档、直接子节点只读面板、树形/文档节点模式 | v1.0 |
 | [M10.8](milestones/M10.8-external-change-detection.md) | 外部修改检测与保存保护 | 标签激活/保存前检查、干净重载、脏冲突、覆盖/另存为 | v1.0 |
-| [M10.9](milestones/M10.9-file-node-children.md) | 文件节点与子节点创建 | 文件首次创建子节点时提升为文件夹节点，复用子节点/移动/删除 | v1.0 |
+| [M10.9](milestones/M10.9-file-node-children.md) | 文件节点与子节点创建 | 文件首次创建子节点时提升为文件夹节点；文件与文件夹共用节点右键菜单 | v1.0 |
 | [P7](milestones/P7-local-images.md) | WYSIWYG 本地图片显示（第一阶段） | 独立本地图片只读缩略图、路径安全、缓存/降级 | v0.3+ 候选 |
 
 详细依赖、发布切片和状态见 [roadmap.md](roadmap.md)；具体实施顺序与每步任务见 [implementation-steps.md](implementation-steps.md)。

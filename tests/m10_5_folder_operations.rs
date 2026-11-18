@@ -181,6 +181,7 @@ fn folder_context_menu_ui_hooks_stay_wired() {
         "folder-empty-context-menu-requested",
         "folder-menu-on-file",
         "folder-menu-on-dir",
+        "folder-menu-on-node",
         "folder-menu-on-root",
         "folder-context-open-external",
         "打开",
@@ -189,8 +190,10 @@ fn folder_context_menu_ui_hooks_stay_wired() {
         "folder-context-copy-relative-path",
         "folder-context-new-file",
         "folder-context-new-child",
+        "folder-context-new-sibling",
         "folder-menu-can-create-child",
         "新建子节点…",
+        "新建同级节点…",
         "folder-context-new-folder",
         "folder-context-rename",
         "folder-context-delete",
@@ -222,4 +225,63 @@ fn folder_context_menu_ui_hooks_stay_wired() {
             "app-window.slint is missing {needle}"
         );
     }
+}
+
+#[test]
+fn file_and_folder_rows_share_one_node_menu() {
+    let start = WINDOW
+        .find("folder-menu-content := VerticalLayout")
+        .expect("folder menu content");
+    let end = start
+        + WINDOW[start..]
+            .find("if root.folder-menu-on-root")
+            .expect("root menu after node menu");
+    let node_menu = &WINDOW[start..end];
+    assert!(node_menu.contains("root.folder-menu-on-node"));
+    assert!(!node_menu.contains("root.folder-menu-on-file"));
+    assert!(!node_menu.contains("root.folder-menu-on-dir"));
+    for needle in [
+        "folder-context-open",
+        "folder-context-new-child",
+        "folder-context-new-sibling",
+        "folder-context-open-external",
+        "folder-context-reveal",
+        "folder-context-copy-path",
+        "folder-context-copy-relative-path",
+        "folder-context-refresh",
+        "folder-context-rename",
+        "folder-context-delete",
+        "folder-context-close-tab",
+    ] {
+        assert!(node_menu.contains(needle), "node menu is missing {needle}");
+    }
+}
+
+#[test]
+fn blank_area_menu_matches_the_node_menu_actions() {
+    let start = WINDOW
+        .find("if root.folder-menu-on-root")
+        .expect("root menu");
+    let node_menu = &WINDOW[start..];
+    for needle in [
+        "folder-context-open",
+        "folder-context-new-child",
+        "folder-context-open-external",
+        "folder-context-reveal",
+        "folder-context-copy-path",
+        "folder-context-copy-relative-path",
+        "folder-context-refresh",
+        "folder-context-close-tab",
+    ] {
+        assert!(
+            node_menu.contains(needle),
+            "blank-area menu is missing {needle}"
+        );
+    }
+    assert!(!node_menu.contains("folder-context-new-file"));
+    assert!(!node_menu.contains("folder-context-new-folder"));
+    assert!(!node_menu.contains("folder-context-new-sibling"));
+    assert!(!node_menu.contains("folder-context-close-folder"));
+    assert!(!node_menu.contains("folder-context-rename"));
+    assert!(!node_menu.contains("folder-context-delete"));
 }

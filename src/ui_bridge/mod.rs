@@ -62,6 +62,7 @@ enum FolderNameAction {
     CreateFile,
     CreateFolder,
     CreateChild,
+    CreateSibling,
     Rename,
 }
 
@@ -700,16 +701,6 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
-    ui.on_folder_close_requested({
-        let weak = ui.as_weak();
-        let shared = shared.clone();
-        move || {
-            if let Some(ui) = weak.upgrade() {
-                close_workspace_folder(&ui, &shared);
-            }
-        }
-    });
-
     ui.on_folder_row_context_menu_requested({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -820,6 +811,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         }
     });
 
+    ui.on_folder_context_new_sibling({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                folder_context_new(&ui, &shared, FolderNameAction::CreateSibling);
+            }
+        }
+    });
+
     ui.on_folder_context_rename({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -856,16 +857,6 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 refresh_workspace_folder(&ui, &shared);
-            }
-        }
-    });
-
-    ui.on_folder_context_close_folder({
-        let weak = ui.as_weak();
-        let shared = shared.clone();
-        move || {
-            if let Some(ui) = weak.upgrade() {
-                close_workspace_folder(&ui, &shared);
             }
         }
     });
@@ -4027,18 +4018,6 @@ fn refresh_workspace_folder(ui: &AppWindow, shared: &Shared) {
     ui.invoke_focus_editor();
 }
 
-fn close_workspace_folder(ui: &AppWindow, shared: &Shared) {
-    shared.folder_menu_target.borrow_mut().take();
-    shared.folder_context_key.borrow_mut().take();
-    ui.set_folder_menu_visible(false);
-    // Keep the root for the Reopen action and the next session.
-    *shared.last_folder.borrow_mut() = shared.folder.borrow().root().map(Path::to_path_buf);
-    shared.folder.borrow_mut().close();
-    ui.set_folder_sidebar_visible(false);
-    refresh_folder(ui, shared);
-    ui.invoke_focus_editor();
-}
-
 fn reopen_workspace_folder(ui: &AppWindow, shared: &Shared) {
     let path = shared.last_folder.borrow().clone();
     let Some(path) = path else {
@@ -4209,11 +4188,12 @@ fn show_folder_row_menu(ui: &AppWindow, shared: &Shared, index: i32, x: f32, y: 
         return;
     };
     let has_open_tab = if row.is_dir {
-        shared.tabs.borrow().has_tab_under(&row.path)
+        folder_note_path(&row.path)
+            .is_some_and(|note| shared.tabs.borrow().find_tab_by_path(&note).is_some())
     } else {
         shared.tabs.borrow().find_tab_by_path(&row.path).is_some()
     };
-    let can_create_child = !row.is_dir && node_title::note_suffix(&row.name).is_some();
+    let can_create_child = row.is_dir || node_title::note_suffix(&row.name).is_some();
     *shared.folder_menu_target.borrow_mut() = Some(FolderMenuTarget {
         path: row.path.clone(),
         is_dir: row.is_dir,
@@ -4222,6 +4202,7 @@ fn show_folder_row_menu(ui: &AppWindow, shared: &Shared, index: i32, x: f32, y: 
     *shared.folder_context_key.borrow_mut() = Some(row.path);
     ui.set_folder_menu_on_file(!row.is_dir);
     ui.set_folder_menu_on_dir(row.is_dir);
+    ui.set_folder_menu_on_node(true);
     ui.set_folder_menu_on_root(false);
     ui.set_folder_menu_has_open_tab(has_open_tab);
     ui.set_folder_menu_can_create_child(can_create_child);
@@ -4240,6 +4221,8 @@ fn show_folder_empty_menu(ui: &AppWindow, shared: &Shared, x: f32, y: f32) {
     let Some(root) = shared.folder.borrow().root().map(Path::to_path_buf) else {
         return;
     };
+    let has_open_tab = folder_note_path(&root)
+        .is_some_and(|note| shared.tabs.borrow().find_tab_by_path(&note).is_some());
     *shared.folder_menu_target.borrow_mut() = Some(FolderMenuTarget {
         path: root,
         is_dir: true,
@@ -4248,9 +4231,10 @@ fn show_folder_empty_menu(ui: &AppWindow, shared: &Shared, x: f32, y: f32) {
     shared.folder_context_key.borrow_mut().take();
     ui.set_folder_menu_on_file(false);
     ui.set_folder_menu_on_dir(false);
+    ui.set_folder_menu_on_node(false);
     ui.set_folder_menu_on_root(true);
-    ui.set_folder_menu_has_open_tab(false);
-    ui.set_folder_menu_can_create_child(false);
+    ui.set_folder_menu_has_open_tab(has_open_tab);
+    ui.set_folder_menu_can_create_child(true);
     ui.set_folder_menu_x(x.max(0.0));
     ui.set_folder_menu_y(y.max(0.0));
     ui.set_folder_menu_visible(true);
@@ -4350,15 +4334,19 @@ fn folder_context_copy_path(ui: &AppWindow, shared: &Shared, relative: bool) {
         return;
     };
     let text = if relative {
-        let root = shared.folder.borrow().root().map(Path::to_path_buf);
-        match root
-            .as_deref()
-            .and_then(|root| relative_path_text(root, &target.path))
-        {
-            Some(text) => text,
-            None => {
-                set_folder_error(ui, shared, "无法计算相对路径。".to_owned());
-                return;
+        if target.is_root {
+            ".".to_owned()
+        } else {
+            let root = shared.folder.borrow().root().map(Path::to_path_buf);
+            match root
+                .as_deref()
+                .and_then(|root| relative_path_text(root, &target.path))
+            {
+                Some(text) => text,
+                None => {
+                    set_folder_error(ui, shared, "无法计算相对路径。".to_owned());
+                    return;
+                }
             }
         }
     } else {
@@ -4385,13 +4373,27 @@ fn show_folder_new_dialog(
     target: FolderMenuTarget,
 ) {
     if action == FolderNameAction::CreateChild {
-        if target.is_dir || file_ops::note_folder_path(&target.path).is_none() {
+        if !target.is_dir && file_ops::note_folder_path(&target.path).is_none() {
+            return;
+        }
+    } else if action == FolderNameAction::CreateSibling {
+        if target.is_root || target.path.parent().is_none() {
             return;
         }
     } else if !target.is_dir {
         return;
     }
     let location = if action == FolderNameAction::CreateChild {
+        if target.is_dir {
+            folder_location_text(shared, &target.path)
+        } else {
+            target
+                .path
+                .parent()
+                .map(|parent| folder_location_text(shared, parent))
+                .unwrap_or_default()
+        }
+    } else if action == FolderNameAction::CreateSibling {
         target
             .path
             .parent()
@@ -4421,6 +4423,16 @@ fn show_folder_new_dialog(
             node_title::DEFAULT_NOTE_SUFFIX,
             "创建",
         ),
+        FolderNameAction::CreateSibling => (
+            0,
+            "新建同级节点",
+            "在当前节点所在层级创建一个 Markdown 节点".to_owned(),
+            "节点标题",
+            "只输入标题；将创建 .md 同级节点，不会覆盖已有文件。",
+            "未命名",
+            node_title::DEFAULT_NOTE_SUFFIX,
+            "创建",
+        ),
         FolderNameAction::CreateFolder => (
             1,
             "新建文件夹",
@@ -4433,13 +4445,27 @@ fn show_folder_new_dialog(
         ),
         FolderNameAction::Rename => return,
     };
+    let parent = if action == FolderNameAction::CreateSibling {
+        target
+            .path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| target.path.clone())
+    } else {
+        target.path
+    };
     *shared.pending_folder_name.borrow_mut() = Some(PendingFolderName {
         action,
-        parent: target.path,
+        parent,
         old_path: None,
         is_dir: action == FolderNameAction::CreateFolder,
-        suffix: (action == FolderNameAction::CreateFile || action == FolderNameAction::CreateChild)
-            .then(|| node_title::DEFAULT_NOTE_SUFFIX.to_owned()),
+        suffix: matches!(
+            action,
+            FolderNameAction::CreateFile
+                | FolderNameAction::CreateChild
+                | FolderNameAction::CreateSibling
+        )
+        .then(|| node_title::DEFAULT_NOTE_SUFFIX.to_owned()),
     });
     show_folder_name_dialog(
         ui,
@@ -4491,11 +4517,7 @@ fn create_child_from_panel(ui: &AppWindow, shared: &Shared) {
             is_root: false,
         }
     };
-    let action = if target.is_dir {
-        FolderNameAction::CreateFile
-    } else {
-        FolderNameAction::CreateChild
-    };
+    let action = FolderNameAction::CreateChild;
     show_folder_new_dialog(ui, shared, action, target);
 }
 
@@ -4587,19 +4609,21 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
         |suffix| node_title::file_name_for_title(&value, suffix),
     );
     if pending.action == FolderNameAction::CreateChild {
-        confirm_create_child(ui, shared, &pending, &physical_value);
+        confirm_node_child(ui, shared, &pending, &physical_value);
         return;
     }
     let result = match pending.action {
         FolderNameAction::CreateChild => return,
-        FolderNameAction::CreateFile => file_ops::create_file(&pending.parent, &physical_value),
+        FolderNameAction::CreateFile | FolderNameAction::CreateSibling => {
+            file_ops::create_file(&pending.parent, &physical_value)
+        }
         FolderNameAction::CreateFolder => file_ops::create_folder(&pending.parent, &physical_value),
         FolderNameAction::Rename => pending
             .old_path
             .as_deref()
             .ok_or_else(|| file_ops::FileOpError::NotDirectory(pending.parent.clone()))
             .and_then(|path| {
-                if pending.is_dir && folder_document_mode(shared) {
+                if pending.is_dir {
                     file_ops::rename_folder_with_note(path, &physical_value)
                 } else {
                     file_ops::rename(path, &physical_value)
@@ -4618,10 +4642,15 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
     ui.set_folder_name_visible(false);
     match pending.action {
         FolderNameAction::CreateChild => (),
-        FolderNameAction::CreateFile | FolderNameAction::CreateFolder => {
+        FolderNameAction::CreateFile
+        | FolderNameAction::CreateSibling
+        | FolderNameAction::CreateFolder => {
             shared.folder.borrow_mut().reveal(&new_path);
             refresh_workspace_folder(ui, shared);
-            if pending.action == FolderNameAction::CreateFile {
+            if matches!(
+                pending.action,
+                FolderNameAction::CreateFile | FolderNameAction::CreateSibling
+            ) {
                 open_folder_file(ui, shared, &new_path);
             } else {
                 ui.invoke_focus_editor();
@@ -4638,7 +4667,6 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
             // The first rebase moved `<old>/.<old>.md` to `<new>/.<old>.md`;
             // move the tab/recent entry to the convention-correct note path.
             if pending.is_dir
-                && folder_document_mode(shared)
                 && let (Some(old_note), Some(new_note)) =
                     (folder_note_path(&old_path), folder_note_path(&new_path))
             {
@@ -4683,13 +4711,31 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
     }
 }
 
-fn confirm_create_child(
+fn confirm_node_child(
     ui: &AppWindow,
     shared: &Shared,
     pending: &PendingFolderName,
     physical_value: &str,
 ) {
     let source = pending.parent.clone();
+    if source.is_dir() {
+        let new_path = match file_ops::create_file(&source, physical_value) {
+            Ok(path) => path,
+            Err(error) => {
+                ui.set_folder_name_error(error.to_string().into());
+                ui.invoke_focus_folder_name();
+                return;
+            }
+        };
+        shared.pending_folder_name.borrow_mut().take();
+        ui.set_folder_name_visible(false);
+        shared.folder.borrow_mut().reveal(&new_path);
+        refresh_workspace_folder(ui, shared);
+        open_folder_file(ui, shared, &new_path);
+        save_session(ui, shared);
+        return;
+    }
+
     if let Some(target_note) =
         file_ops::note_folder_path(&source).and_then(|folder| folder_note_path(&folder))
         && paths::path_key(&target_note) != paths::path_key(&source)
@@ -5023,7 +5069,7 @@ fn folder_context_close_tab(ui: &AppWindow, shared: &Shared) {
     let Some(target) = take_folder_target(ui, shared) else {
         return;
     };
-    let path = if target.is_dir && folder_document_mode(shared) {
+    let path = if target.is_dir {
         folder_note_path(&target.path).unwrap_or(target.path)
     } else {
         target.path

@@ -10,6 +10,9 @@
 
 ## 1. 交付摘要
 
+- 文件与文件夹行共用一套节点右键菜单（打开、新建子节点、新建同级节点、默认应用、
+  文件管理器、复制、刷新、重命名、删除、关闭标签页）；
+- 文件结构空白区同步节点菜单动作，根节点不显示重命名/删除/新建同级节点；
 - 普通 Markdown 文件首次创建子节点时提升：
 
 ```text
@@ -29,10 +32,10 @@ foo.md  ->  foo/.foo.md + foo/bar.md
 | 文件 | 改动 |
 | --- | --- |
 | `src/app/file_ops.rs` | `create_child_note`、`note_folder_path`、提升/回滚、名称预校验、子节点创建 |
-| `src/ui_bridge/mod.rs` | 文件菜单与子节点面板入口、创建确认、标签/最近文件/树刷新、目标标签冲突检查 |
-| `ui/app-window.slint` | “新建子节点…”菜单项、子节点面板 `+`、可创建状态属性 |
+| `src/ui_bridge/mod.rs` | 统一节点菜单与空白区菜单、子节点/同级节点入口、创建确认、标签/最近文件/树刷新、目标标签冲突检查 |
+| `ui/app-window.slint` | 统一节点菜单、新建子节点、子节点面板 `+`、可创建状态属性 |
 | `tests/m10_9_file_node_children.rs` | 文件提升与已有文件夹采用 |
-| `tests/m10_5_folder_operations.rs` | 文件树菜单 UI 接线 |
+| `tests/m10_5_folder_operations.rs` | 统一节点菜单、同级节点与空白区菜单 UI 接线 |
 | `tests/m10_7_folder_notes.rs` | 子节点面板 UI 接线 |
 
 ## 3. 自动化门禁

@@ -173,14 +173,6 @@ impl FolderTree {
         Ok(())
     }
 
-    /// Close the workspace and release all cached directory entries.
-    /// The presentation mode is a user preference and survives closing.
-    pub fn close(&mut self) {
-        let document_mode = self.document_mode;
-        *self = Self::default();
-        self.document_mode = document_mode;
-    }
-
     pub fn is_open(&self) -> bool {
         self.root.is_some()
     }
@@ -830,19 +822,6 @@ mod tests {
             Err(FolderError::NotDirectory(_))
         ));
         assert!(!tree.is_open());
-    }
-
-    #[test]
-    fn close_releases_the_tree() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut tree = FolderTree::default();
-        tree.open(directory.path()).unwrap();
-        tree.set_document_mode(true);
-        assert!(tree.is_open());
-        tree.close();
-        assert!(!tree.is_open());
-        assert!(tree.is_document_mode(), "display mode survives close");
-        assert!(tree.rows().is_empty());
     }
 
     #[test]
