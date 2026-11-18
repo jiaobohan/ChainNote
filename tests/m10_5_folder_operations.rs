@@ -210,7 +210,7 @@ fn folder_context_menu_ui_hooks_stay_wired() {
         "Icons.alert-circle",
         "folder-delete-visible",
         "folder-delete-error",
-        "\"移到回收站\"",
+        "text: \"删除\";",
         "focus-folder-menu",
         "focus-folder-name",
         "focus-folder-delete",

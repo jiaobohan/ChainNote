@@ -4887,7 +4887,7 @@ fn folder_context_delete(ui: &AppWindow, shared: &Shared) {
         format!("将“{name}”移到回收站？")
     };
     let message = if has_open_tab {
-        format!("{message} 相关的已打开标签页将被关闭。")
+        format!("{message}")
     } else {
         format!("{message} 可以从系统回收站恢复。")
     };
