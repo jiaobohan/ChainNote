@@ -40,6 +40,7 @@ cargo build --release
 | UI token 静态检查 | `tests/m8_5_ui_theme.rs`、`tests/m9_theme.rs` | 颜色/字号集中、光标矩阵、浅/深色 token 与 WCAG 对比度 | 是（M8.5/M9 起） |
 | Wysiwyg 软换行 | `core::wysiwyg` 单元测试、`tests/m9_reliability.rs`、`tests/wysiwyg_editing.rs` | 可视行覆盖/断点、光标/选区/拖选映射、可见标记动态换行、rewrap 可逆、拖选延迟换行/释放接线 | 是（W2 起） |
 | 只读预览 | `core::wysiwyg`、`app::editor_controller`、`ui_bridge::wysiwyg` 单元测试 | 只读清除 active 标记、编辑/撤销守卫、表格/图片渲染不回退源码 | 是（W4 起） |
+| front matter 元数据 | `core::markdown::front_matter`、`core::analysis`、`core::wysiwyg`、`ui_bridge::wysiwyg` 单元测试、`tests/wysiwyg_editing.rs` | 列 0 围栏、`...` 闭合、块标量缩进、缩进/未闭合降级、元数据行无列表/引用/表格几何、大纲与字数排除、默认全折叠、折叠高度/整行命中/光标跳过/搜索展开、折叠面板 UI 接线（无编辑按钮）、夹具 `fixtures/markdown/front-matter.md` | 是（2026-11-18 起） |
 | 设置/可靠性属性测试 | `tests/m9_settings.rs`、`tests/m9_reliability.rs` | 设置降级、编辑/撤销/搜索不变量 | 是（M9 起） |
 | 文件夹树 | `app::folder_tree` 单元测试、`tests/m10_folder_sidebar.rs` | 排序/所有文件展示、展开/折叠、刷新、打开失败保留旧树、Reopen/会话往返 | 是（M10 起） |
 | 节点标题 | `app::node_title` 单元测试、`tests/editor_controller.rs` | 大小写敏感的后缀隐藏、同级冲突消歧、固定后缀新建/重命名、标签/子节点标题 | 是（ADR-0011 起） |

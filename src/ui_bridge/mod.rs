@@ -3246,6 +3246,9 @@ fn reveal_search_selection(ui: &AppWindow, shared: &Shared) {
         load_window_with_focus(ui, shared, ScrollTarget::Caret, false);
         return;
     }
+    // A match inside collapsed front matter would be painted on a zero-height
+    // row. Expand the card first; the rebuild keeps the viewport anchored.
+    wysiwyg::expand_metadata_for_selection(ui, shared);
     wysiwyg::update_selection(shared);
     wysiwyg::sync_caret(ui, shared);
     ui.invoke_scroll_to_caret();

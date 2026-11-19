@@ -841,6 +841,145 @@ fn front_matter_and_reference_definitions_are_visible_readonly_placeholders() {
 }
 
 #[test]
+fn front_matter_detection_requires_column_zero_fences() {
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::{RowKind, WysiwygLayout};
+
+    // A YAML block scalar may contain an indented `---`; it must not close the
+    // metadata early or turn the following lines into Setext headings.
+    let block_scalar = "---\ndesc: |\n  line1\n  ---\n  line2\n---\n\nbody\n";
+    let layout = WysiwygLayout::build(block_scalar, &markdown::parse(block_scalar));
+    let readonly: Vec<&str> = layout
+        .rows
+        .iter()
+        .take_while(|row| row.readonly)
+        .map(|row| row.text.as_str())
+        .collect();
+    assert_eq!(
+        readonly,
+        vec!["---", "desc: |", "  line1", "  ---", "  line2", "---"]
+    );
+    assert!(
+        !layout
+            .rows
+            .iter()
+            .any(|row| matches!(row.kind, RowKind::Heading(_))),
+        "metadata must not render as headings"
+    );
+    let body = layout
+        .rows
+        .iter()
+        .find(|row| row.text == "body")
+        .expect("body row");
+    assert!(!body.readonly);
+    assert!(layout.is_editable_range(&(body.source_start..body.source_end)));
+
+    // An indented `---` is a Markdown rule, not a front-matter opener.
+    let indented = "  ---\ntitle: Demo\n---\n\nbody\n";
+    let layout = WysiwygLayout::build(indented, &markdown::parse(indented));
+    assert!(layout.rows.iter().all(|row| !row.readonly));
+    assert!(layout.readonly_ranges().is_empty());
+
+    // An unterminated block falls back to ordinary Markdown instead of making
+    // the rest of the document read-only.
+    let unterminated = "---\ntitle: Demo\n\nbody\n";
+    let layout = WysiwygLayout::build(unterminated, &markdown::parse(unterminated));
+    assert_eq!(layout.rows[0].kind, RowKind::Rule);
+    assert!(layout.rows.iter().all(|row| !row.readonly));
+}
+
+#[test]
+fn front_matter_rows_keep_column_zero_indent_and_no_table_grid() {
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::{RowKind, WysiwygLayout};
+
+    let source = "---\ntags:\n  - a\nnote: |\n  | x | y |\n  | - | - |\n---\n\nbody\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let front: Vec<_> = layout.rows.iter().take_while(|row| row.readonly).collect();
+    assert_eq!(front.len(), 7);
+    let base_x = front[0].content_x;
+    for row in front {
+        assert_eq!(row.kind, RowKind::FrontMatter, "{:?}", row.text);
+        assert_eq!(row.content_x, base_x, "{:?}", row.text);
+        assert_eq!(row.list_depth, 0, "{:?}", row.text);
+        assert!(row.table.is_none(), "{:?}", row.text);
+    }
+}
+
+#[test]
+fn front_matter_is_excluded_from_outline_and_word_count() {
+    use chainnote::core::analysis::analyze_source;
+
+    let source = "---\ntitle: Demo\ntags: [alpha, beta]\n# not a heading\n---\n\n# Real\nbody\n";
+    let analysis = analyze_source(source);
+    assert_eq!(analysis.outline.len(), 1, "YAML must not reach the outline");
+    assert_eq!(analysis.outline[0].text, "Real");
+    assert_eq!(analysis.stats.words, 2, "only body prose is counted");
+}
+
+#[test]
+fn front_matter_fixture_stays_metadata() {
+    use chainnote::core::analysis::{analyze, preview_text};
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::WysiwygLayout;
+
+    let source =
+        std::fs::read_to_string("fixtures/markdown/front-matter.md").expect("front matter fixture");
+    let doc = markdown::parse(&source);
+    let range = doc
+        .front_matter()
+        .expect("fixture starts with front matter");
+    assert!(source[..range.end].ends_with("---"));
+    assert!(source[range.clone()].contains("仍在 front matter 内"));
+
+    let analysis = analyze(&doc);
+    let outline: Vec<&str> = analysis
+        .outline
+        .iter()
+        .map(|item| item.text.as_str())
+        .collect();
+    assert_eq!(outline, vec!["正文标题"]);
+    let preview = preview_text(&doc);
+    assert!(!preview.contains("title:"), "{preview:?}");
+    assert!(!preview.contains("not a table"), "{preview:?}");
+
+    let layout = WysiwygLayout::build(&source, &doc);
+    let front: Vec<_> = layout.rows.iter().take_while(|row| row.readonly).collect();
+    assert!(front.len() >= 10, "whole block stays read-only");
+    assert!(front.iter().all(|row| row.table.is_none()));
+}
+
+#[test]
+fn metadata_card_is_wired_in_the_ui() {
+    let ui = include_str!("../ui/app-window.slint");
+    for needle in [
+        "row.metadata-label",
+        "row.metadata-first",
+        "Icons.chevron-right",
+        "Icons.chevron-down",
+        "row.metadata-collapsed ?",
+    ] {
+        assert!(ui.contains(needle), "app-window.slint is missing {needle}");
+    }
+    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    for needle in [
+        "metadata_toggle_at",
+        "toggle_metadata_card",
+        "expand_metadata_for_selection",
+    ] {
+        assert!(bridge.contains(needle), "bridge is missing {needle}");
+    }
+    let core = include_str!("../src/core/wysiwyg.rs");
+    for needle in [
+        "METADATA_COLLAPSED_LINES",
+        "fn set_metadata_collapsed",
+        "RowKind::FrontMatter",
+    ] {
+        assert!(core.contains(needle), "core is missing {needle}");
+    }
+}
+
+#[test]
 fn inline_footnote_reference_stays_visible() {
     use chainnote::core::markdown;
     use chainnote::core::wysiwyg::WysiwygLayout;

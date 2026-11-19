@@ -36,8 +36,12 @@ ADR-0002 接受“块级布局 + 内联 `StyledText`”。M3 已完成，证据�
 W1 WYSIWYG MVP 已完成并验收通过：每页 `Wysiwyg`/`Source` 切换、光标附近标记显示、
 格式化/链接事务、图片/HTML 只读占位、隐藏 IME 输入桥、查找/撤销/剪贴板
 （Markdown 源文本 / 右键编辑菜单）与 1 MB
-性能路径；自动化、Windows GUI 冒烟与项目所有者真实微软拼音复核均通过。证据见
-[`evidence/W1/`](evidence/W1/README.md)。
+性能路径；自动化、Windows GUI 冒烟与项目所有者真实微软拼音复核均通过。
+2026-11-18 修复 front matter 边界（列 0 围栏、YAML 块标量、元数据行缩进/表格、
+大纲与字数排除；夹具 `fixtures/markdown/front-matter.md`），并把元数据渲染为默认
+折叠的折叠面板（左侧标题、右侧 chevron、整行点击，不提供编辑按钮；隐藏行零高度、
+光标/查找安全）。
+证据见 [`evidence/W1/`](evidence/W1/README.md) 第 30–31 节。
 W3 Wysiwyg 表格渲染实现完成、待验收：GFM 表格按表头/分隔行/表体渲染为浅灰网格，
 透明表头、30 px 行高；悬停右侧 16 px 条带中的 `+` 增列、悬停下方 16 px 条带中的 `+` 增行，一次撤销事务
 并保留引用/列表前缀；单元格可在 Wysiwyg 内直接编辑（光标/选区/IME/Tab/Enter/

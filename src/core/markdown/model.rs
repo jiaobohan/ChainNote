@@ -15,6 +15,12 @@ use std::sync::Arc;
 pub struct MarkdownDoc {
     pub blocks: Vec<Block>,
     pub source_len: usize,
+    /// Leading YAML front-matter byte range, computed once by [`super::parse`].
+    ///
+    /// The parser keeps metadata blocks disabled, so this range is only a
+    /// scan result that lets the outline, word statistics and Wysiwyg layout
+    /// agree on which bytes are document metadata. It is never a block.
+    pub(crate) front_matter: Option<Range<usize>>,
 }
 
 /// Block-level rendering model. Nested containers keep their children.
@@ -173,6 +179,23 @@ impl Block {
 }
 
 impl MarkdownDoc {
+    /// Leading YAML front-matter byte range.
+    ///
+    /// `Some` only when the source starts with a complete, column-zero
+    /// `---` … `---`/`...` block. See [`super::front_matter_range`].
+    pub fn front_matter(&self) -> Option<Range<usize>> {
+        self.front_matter.clone()
+    }
+
+    /// First byte that is not part of leading front matter.
+    ///
+    /// Blocks that start before this offset are metadata; the outline and word
+    /// statistics skip them even though the Markdown parser sees ordinary
+    /// paragraphs and headings inside the block.
+    pub fn body_start(&self) -> usize {
+        self.front_matter.as_ref().map_or(0, |range| range.end)
+    }
+
     /// Number of blocks including nested blocks.
     pub fn block_count(&self) -> usize {
         fn count(blocks: &[Block]) -> usize {

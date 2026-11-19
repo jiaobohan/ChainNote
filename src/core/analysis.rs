@@ -54,15 +54,20 @@ pub fn analyze_source(source: &str) -> DocumentAnalysis {
 ///
 /// Block-quote headings are intentionally excluded in v0.2 (M7 scope).
 /// Headings nested in list items are kept because they are ordinary
-/// document-order headings in the Markdown model.
+/// document-order headings in the Markdown model. Leading YAML front matter is
+/// not prose: the parser turns its `#` comments and Setext-looking closing
+/// fence into headings, so everything inside the metadata block is skipped.
 pub fn outline(doc: &MarkdownDoc) -> Vec<OutlineItem> {
     let mut items = Vec::new();
-    collect_outline(&doc.blocks, &mut items);
+    collect_outline(&doc.blocks, doc.body_start(), &mut items);
     items
 }
 
-fn collect_outline(blocks: &[Block], out: &mut Vec<OutlineItem>) {
+fn collect_outline(blocks: &[Block], body_start: usize, out: &mut Vec<OutlineItem>) {
     for block in blocks {
+        if block.range().start < body_start {
+            continue;
+        }
         match block {
             Block::Heading { level, runs, range } => {
                 let text = plain_text(runs);
@@ -80,7 +85,7 @@ fn collect_outline(blocks: &[Block], out: &mut Vec<OutlineItem>) {
             Block::BlockQuote { .. } => {}
             Block::List { items, .. } => {
                 for item in items {
-                    collect_outline(&item.blocks, out);
+                    collect_outline(&item.blocks, body_start, out);
                 }
             }
             _ => {}
@@ -133,15 +138,19 @@ pub fn visible_outline_indices(items: &[OutlineItem], collapsed: &[bool]) -> Vec
 
 /// Preview plain text: Markdown markers are excluded, code block content and
 /// image alt text are included. Raw HTML blocks are excluded because Wysiwyg
-/// renders them as read-only placeholders, not prose.
+/// renders them as read-only placeholders, not prose. Leading YAML front matter
+/// is metadata and contributes no words to the preview or statistics.
 pub fn preview_text(doc: &MarkdownDoc) -> String {
     let mut text = String::new();
-    push_blocks(&doc.blocks, &mut text);
+    push_blocks(&doc.blocks, doc.body_start(), &mut text);
     text
 }
 
-fn push_blocks(blocks: &[Block], out: &mut String) {
+fn push_blocks(blocks: &[Block], body_start: usize, out: &mut String) {
     for block in blocks {
+        if block.range().start < body_start {
+            continue;
+        }
         match block {
             Block::Heading { runs, .. } | Block::Paragraph { runs, .. } => {
                 push_runs(runs, out);
@@ -151,10 +160,10 @@ fn push_blocks(blocks: &[Block], out: &mut String) {
                 out.push_str(text);
                 out.push('\n');
             }
-            Block::BlockQuote { blocks, .. } => push_blocks(blocks, out),
+            Block::BlockQuote { blocks, .. } => push_blocks(blocks, body_start, out),
             Block::List { items, .. } => {
                 for item in items {
-                    push_blocks(&item.blocks, out);
+                    push_blocks(&item.blocks, body_start, out);
                 }
             }
             Block::Table { header, rows, .. } => {
@@ -306,6 +315,38 @@ List item
         assert!(!text.contains('#'));
         assert!(!text.contains("```"));
         assert!(!text.contains("**"));
+    }
+
+    #[test]
+    fn front_matter_is_not_prose_or_outline() {
+        let source =
+            "---\ntitle: Demo\ntags: [alpha, beta]\n# not a heading\n---\n\n# Real\nbody\n";
+        let doc = super::super::markdown::parse(source);
+        let items = outline(&doc);
+        assert_eq!(items.len(), 1, "front matter must not reach the outline");
+        assert_eq!(items[0].text, "Real");
+        assert_eq!(items[0].level, 1);
+        assert_eq!(source[items[0].source_range.clone()].trim_end(), "# Real");
+
+        let preview = preview_text(&doc);
+        assert!(
+            !preview.contains("Demo"),
+            "metadata stays out of the preview"
+        );
+        assert!(!preview.contains("alpha"));
+        assert!(preview.contains("Real"));
+        assert!(preview.contains("body"));
+        assert_eq!(stats(&doc).words, 2);
+    }
+
+    #[test]
+    fn closing_fence_setext_candidate_stays_metadata() {
+        // `title: Demo` followed by the closing `---` is a Setext H2 for the
+        // parser; it must not become an outline entry.
+        let source = "---\ntitle: Demo\n---\n\nbody\n";
+        let doc = super::super::markdown::parse(source);
+        assert!(outline(&doc).is_empty());
+        assert_eq!(stats(&doc).words, 1);
     }
 
     #[test]

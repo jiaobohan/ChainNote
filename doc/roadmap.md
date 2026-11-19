@@ -601,6 +601,26 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   引用、深层嵌套、查找替换编号、列表编号/首项重置/退出、元数据占位、斜体/
   删除线 UI 接线），W1 支持矩阵与已知限制、README/CHANGELOG 已同步；证据见
   `doc/evidence/W1/` 第 12–18 节。
+- 2026-11-18：**front matter 边界修复（W1 follow-up）**。front matter 识别统一到
+  `core::markdown::front_matter_range`，由 `MarkdownDoc::front_matter()` 在解析时
+  记录一次；首尾围栏必须位于列 0，YAML 块标量里的缩进 `---` 不再提前闭合，
+  缩进开头的 `---` 按普通 Markdown 规则/Setext 处理，未闭合块降级为普通 Markdown。
+  Wysiwyg 元数据行不再继承列表/引用缩进，也不再把 YAML 里的管道行渲染成表格；
+  大纲与字数统计跳过元数据，YAML 注释 `# ...` 与闭合围栏形成的 Setext 标题不再
+  进入大纲。只读占位错误文案统一为 `app::editor_controller::READONLY_BLOCK_ERROR`，
+  并补充 front matter/引用定义。新增 `fixtures/markdown/front-matter.md`；
+  fmt/clippy/test/release 门禁通过；证据见 `doc/evidence/W1/` 第 30 节。
+- 2026-11-18：**front matter 折叠面板（W1 follow-up）**。`RowKind::FrontMatter`
+  与 `RawHtml` 分离；所有 front matter 默认折叠为**一行**折叠面板头（左右
+  `Theme.color.border` 分割线、左侧 `Front Matter · N 行`、右侧 chevron，整行点击
+  展开/折叠，头部悬停 `surface-muted`），标题/闭合围栏不绘制但保留字节；不提供
+  编辑按钮（编辑走现有 Source 切换）；隐藏行保留原文、span、source range 与
+  visual line，仅绘制高度为 0，`Row.hidden` 参与命中测试与光标移动（水平越界
+  回退、上下跳过折叠块、折叠前把隐藏区的光标移出、恢复光标/选区在隐藏区时移到
+  面板头并保持折叠、查找命中隐藏区自动展开），折叠后重算内容宽度避免隐藏长行产生
+  横向滚动；
+  展开状态按文档 serial 记忆，不同标签/文档重置为折叠。fmt/clippy/test/release
+  通过；证据见 `doc/evidence/W1/` 第 31 节。
 - 2026-11-08：**W2 Wysiwyg 普通输入改增量更新**。单行普通文本插入/删除不再每次
   全文 `markdown::parse`、全量重建 `WysiwygLayout` 或 `notify.reset()` 整个
   `ListView`；只更新受影响行、后续行偏移和对应 Slint 行通知。结构编辑

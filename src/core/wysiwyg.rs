@@ -234,6 +234,8 @@ pub enum RowKind {
     BlockQuote,
     Table,
     Image,
+    /// Leading YAML front matter shown as a literal metadata card.
+    FrontMatter,
     RawHtml,
     Rule,
     Blank,
@@ -250,6 +252,7 @@ impl RowKind {
             Self::BlockQuote => "quote",
             Self::Table => "table",
             Self::Image => "image",
+            Self::FrontMatter => "front-matter",
             Self::RawHtml => "raw-html",
             Self::Rule => "rule",
             Self::Blank => "blank",
@@ -258,7 +261,10 @@ impl RowKind {
 
     /// Whether W1 renders this block as a read-only placeholder.
     pub fn is_readonly(self) -> bool {
-        matches!(self, Self::Table | Self::Image | Self::RawHtml)
+        matches!(
+            self,
+            Self::Table | Self::Image | Self::FrontMatter | Self::RawHtml
+        )
     }
 }
 
@@ -462,6 +468,12 @@ pub struct Row {
     pub quote_depth: usize,
     pub list_depth: usize,
     pub readonly: bool,
+    /// Hidden by a collapsed block (leading front matter today).
+    ///
+    /// Hidden rows keep their source range, text, spans and visual lines so
+    /// caret/selection mapping stays byte-exact, but they contribute no visual
+    /// height and are never hit-tested.
+    pub hidden: bool,
     /// True for the plain Source-mode layout. Such rows are always editable
     /// prose; marker/blank-line heuristics from Markdown layout must not force
     /// a full-document rebuild after every keystroke.
@@ -1299,7 +1311,16 @@ impl Row {
                     .collect(),
             );
         }
-        self.height = self.line_height * self.line_count() as f32;
+        self.refresh_height();
+    }
+
+    /// Recompute the painted height from the current wrap and hidden state.
+    fn refresh_height(&mut self) {
+        self.height = if self.hidden {
+            0.0
+        } else {
+            self.line_height * self.line_count() as f32
+        };
     }
 
     /// Byte offset in the full document for a row-local byte offset.
@@ -1718,6 +1739,45 @@ struct ActiveCaret {
     local: usize,
 }
 
+/// Height of the front-matter card header row in design pixels.
+///
+/// The header is the panel title row; metadata body lines keep the compact
+/// 20 px literal line height.
+const METADATA_HEADER_HEIGHT: f32 = 30.0;
+
+/// Number of source lines the front-matter card keeps visible when collapsed.
+///
+/// Only the opening fence row stays visible: it carries the card label and the
+/// expand control, while every other YAML line keeps its height at zero.
+pub const METADATA_COLLAPSED_LINES: usize = 1;
+
+/// Display state of the leading YAML front-matter card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetadataInfo {
+    /// Whole block range: byte 0 through the closing fence.
+    pub range: Range<usize>,
+    /// Number of source lines inside the block.
+    pub lines: usize,
+    /// Whether trailing lines are hidden behind the card's "展开" action.
+    pub collapsed: bool,
+}
+
+impl MetadataInfo {
+    /// Whether the block is long enough to collapse.
+    pub fn collapsible(&self) -> bool {
+        self.lines > METADATA_COLLAPSED_LINES
+    }
+
+    /// Number of visible source lines for the current state.
+    pub fn visible_lines(&self) -> usize {
+        if self.collapsed {
+            METADATA_COLLAPSED_LINES.min(self.lines)
+        } else {
+            self.lines
+        }
+    }
+}
+
 /// A parsed row/layout snapshot for one document revision.
 #[derive(Debug, Clone)]
 pub struct WysiwygLayout {
@@ -1746,6 +1806,8 @@ pub struct WysiwygLayout {
     /// Read-only snapshots suppress every active-row marker reveal so clicking
     /// Markdown syntax never switches the rendered text back to source.
     read_only: bool,
+    /// Leading YAML front-matter card state, when the document has one.
+    metadata: Option<MetadataInfo>,
 }
 
 impl WysiwygLayout {
@@ -1788,7 +1850,14 @@ impl WysiwygLayout {
         wrap_width: Option<f32>,
     ) -> Self {
         let block_spans = layout_parts(source, doc);
-        Self::from_parts(source, block_spans, font_scale, metrics, wrap_width)
+        Self::from_parts(
+            source,
+            doc.front_matter(),
+            block_spans,
+            font_scale,
+            metrics,
+            wrap_width,
+        )
     }
 
     /// Build from an owned Markdown document, consuming it one top-level block
@@ -1816,8 +1885,16 @@ impl WysiwygLayout {
         metrics: FontMetrics,
         wrap_width: Option<f32>,
     ) -> Self {
+        let front_matter = doc.front_matter();
         let block_spans = layout_parts_owned(source, doc);
-        Self::from_parts(source, block_spans, font_scale, metrics, wrap_width)
+        Self::from_parts(
+            source,
+            front_matter,
+            block_spans,
+            font_scale,
+            metrics,
+            wrap_width,
+        )
     }
 
     /// Build a plain source layout without parsing Markdown.
@@ -1890,6 +1967,7 @@ impl WysiwygLayout {
                 quote_depth: 0,
                 list_depth: 0,
                 readonly: false,
+                hidden: false,
                 plain: true,
                 font_size,
                 font_scale,
@@ -1927,11 +2005,13 @@ impl WysiwygLayout {
             source_len: source.len(),
             active: None,
             read_only: false,
+            metadata: None,
         }
     }
 
     fn from_parts(
         source: &str,
+        front_matter: Option<Range<usize>>,
         mut block_spans: Vec<BlockSpan>,
         font_scale: f32,
         metrics: FontMetrics,
@@ -1971,7 +2051,11 @@ impl WysiwygLayout {
         let mut previous: Option<BlockSpan> = None;
         let wrap_width = wrap_width.filter(|width| width.is_finite() && *width > 1.0);
         let right_padding = PADDING_X * font_scale;
-        let front_matter = front_matter_range(source);
+        let metadata = front_matter.as_ref().map(|range| MetadataInfo {
+            range: range.clone(),
+            lines: source[..range.end].matches('\n').count() + 1,
+            collapsed: false,
+        });
 
         for line in 1..=line_starts.len() {
             let start = line_starts[line - 1];
@@ -1982,6 +2066,11 @@ impl WysiwygLayout {
             };
 
             let text = source.get(start..end).unwrap_or_default().to_owned();
+            // Lines inside the leading YAML block are literal metadata. They
+            // keep their raw text but must not inherit list/quote indentation,
+            // table grids or image rows from the Markdown parser's reading of
+            // the block.
+            let in_front_matter = front_matter.as_ref().is_some_and(|range| start < range.end);
             // Child blocks inside a list item (nested lists, quotes, code) and
             // loose-list continuation paragraphs start after the line's quote/
             // indentation prefix, so their parser range begins after the line
@@ -2055,14 +2144,16 @@ impl WysiwygLayout {
                 .max()
                 .unwrap_or(context.list);
 
-            let literal_placeholder = front_matter.as_ref().is_some_and(|range| start < range.end)
-                || is_reference_definition_line(&text);
+            let literal_placeholder = in_front_matter || is_reference_definition_line(&text);
             let line_prefix = content_block_prefix(&text);
-            let mut kind = if literal_placeholder {
-                // Front matter and reference/footnote definitions are metadata,
-                // not the paragraph/heading the Markdown parser may see. Keep
-                // them visible and read-only instead of hiding unmatched marker
-                // characters or rewriting the block.
+            let mut kind = if in_front_matter {
+                // Front matter is metadata, not the paragraph/heading the
+                // Markdown parser may see. Keep it visible and read-only
+                // instead of hiding unmatched marker characters or rewriting
+                // the block; the bridge paints it as a metadata card.
+                RowKind::FrontMatter
+            } else if is_reference_definition_line(&text) {
+                // Reference/footnote definitions are line-level metadata.
                 RowKind::RawHtml
             } else if text.trim().is_empty()
                 && !(matches!(
@@ -2085,6 +2176,7 @@ impl WysiwygLayout {
                     | RowKind::CodeBlock
                     | RowKind::Rule
                     | RowKind::Table
+                    | RowKind::FrontMatter
                     | RowKind::RawHtml
                     | RowKind::List => line_prefix,
                     RowKind::BlockQuote if context.kind == RowKind::BlockQuote => line_prefix,
@@ -2100,6 +2192,7 @@ impl WysiwygLayout {
                     | RowKind::CodeBlock
                     | RowKind::Rule
                     | RowKind::Table
+                    | RowKind::FrontMatter
                     | RowKind::RawHtml
                     | RowKind::Image
                     | RowKind::List => line_prefix,
@@ -2111,10 +2204,14 @@ impl WysiwygLayout {
             while table_cursor < tables.len() && tables[table_cursor].0.end <= start {
                 table_cursor += 1;
             }
-            let table = tables
-                .get(table_cursor)
-                .filter(|(range, _)| range.start <= end && range.end > start)
-                .map(|(_, grid)| grid.clone());
+            let table = if in_front_matter {
+                None
+            } else {
+                tables
+                    .get(table_cursor)
+                    .filter(|(range, _)| range.start <= end && range.end > start)
+                    .map(|(_, grid)| grid.clone())
+            };
             let table_info = table.as_ref().and_then(|grid| {
                 let row = grid.row_for_line_start(start)?;
                 let (widths, total_width) = table_widths
@@ -2226,10 +2323,20 @@ impl WysiwygLayout {
             {
                 line_height = TABLE_DELIMITER_HEIGHT * font_scale;
             }
+            if in_front_matter && start == 0 {
+                // The opening fence row is the collapsible panel header: a
+                // taller title row above the compact YAML body.
+                line_height = METADATA_HEADER_HEIGHT * font_scale;
+            }
             // A blank separator line is not rendered with list/quote
             // indentation. This lets Backspace remove an empty list marker and
             // leave a true left-margin blank line instead of an indented ghost.
             let (quote_depth, list_depth) = if kind == RowKind::Blank {
+                (0, 0)
+            } else if in_front_matter {
+                // YAML is shown verbatim: markers such as `- item` or `> x`
+                // inside the metadata are ordinary text, so they add neither
+                // visual indent nor quote bars.
                 (0, 0)
             } else {
                 // Only source lines that carry a list marker or that are
@@ -2306,6 +2413,7 @@ impl WysiwygLayout {
                 quote_depth,
                 list_depth,
                 readonly,
+                hidden: false,
                 plain: false,
                 font_size,
                 font_scale,
@@ -2369,7 +2477,74 @@ impl WysiwygLayout {
             source_len: source.len(),
             active: None,
             read_only: false,
+            metadata,
         }
+    }
+
+    /// Leading front-matter card state, if the document starts with one.
+    pub fn metadata(&self) -> Option<MetadataInfo> {
+        self.metadata.clone()
+    }
+
+    /// Source end of the last front-matter line that stays visible when the
+    /// card is collapsed, independent of the current state.
+    ///
+    /// Callers use this to decide whether a restored caret or selection would
+    /// land behind the card, so a long metadata block does not open with an
+    /// invisible caret.
+    pub fn metadata_collapse_end(&self) -> Option<usize> {
+        let metadata = self.metadata.as_ref()?;
+        let visible = METADATA_COLLAPSED_LINES.min(metadata.lines);
+        self.rows
+            .get(visible.saturating_sub(1))
+            .map(|row| row.source_end)
+    }
+
+    /// Source end of the last currently visible front-matter line.
+    ///
+    /// Search and toggle code use this to keep new selections out of the rows
+    /// that are hidden right now.
+    pub fn metadata_visible_end(&self) -> Option<usize> {
+        let metadata = self.metadata.as_ref()?;
+        let visible = metadata.visible_lines();
+        self.rows
+            .get(visible.saturating_sub(1))
+            .map(|row| row.source_end)
+    }
+
+    /// Collapse or expand the leading front-matter card.
+    ///
+    /// Collapsed trailing rows keep their text, spans, source ranges and
+    /// visual lines, so mapping and clipboard stays byte-exact, but their
+    /// painted height becomes zero. Returns `false` when the document has no
+    /// (or no collapsible) front matter, or the state did not change.
+    pub fn set_metadata_collapsed(&mut self, collapsed: bool) -> bool {
+        let Some(lines) = self.metadata.as_ref().map(|metadata| metadata.lines) else {
+            return false;
+        };
+        let collapsed = collapsed && lines > METADATA_COLLAPSED_LINES;
+        let Some(metadata) = self.metadata.as_mut() else {
+            return false;
+        };
+        if metadata.collapsed == collapsed {
+            return false;
+        }
+        metadata.collapsed = collapsed;
+        let visible = metadata.visible_lines();
+        for (index, row) in self.rows.iter_mut().enumerate().take(lines) {
+            row.hidden = index >= visible;
+            row.refresh_height();
+        }
+        self.reflow_from(0);
+        // Hidden lines must not widen the horizontal scroll range.
+        let mut width = self.block_left * 2.0;
+        for row in &self.rows {
+            if !row.hidden {
+                width = width.max(row_right_edge(row, self.right_padding));
+            }
+        }
+        self.content_width = width;
+        true
     }
 
     /// Active wrap width, if soft wrapping is enabled.
@@ -2649,7 +2824,10 @@ impl WysiwygLayout {
         }
         if row.readonly
             || row.setext_underline
-            || matches!(row.kind, RowKind::Rule | RowKind::Image | RowKind::RawHtml)
+            || matches!(
+                row.kind,
+                RowKind::Rule | RowKind::Image | RowKind::FrontMatter | RowKind::RawHtml
+            )
         {
             return None;
         }
@@ -3885,10 +4063,18 @@ impl WysiwygLayout {
             return next;
         }
         match motion {
-            CaretMotion::Left => previous_grapheme(source, offset),
-            CaretMotion::Right => next_grapheme(source, offset),
-            CaretMotion::WordLeft => word_left(source, offset),
-            CaretMotion::WordRight => word_right(source, offset),
+            CaretMotion::Left => {
+                self.keep_out_of_hidden_rows(offset, previous_grapheme(source, offset))
+            }
+            CaretMotion::Right => {
+                self.keep_out_of_hidden_rows(offset, next_grapheme(source, offset))
+            }
+            CaretMotion::WordLeft => {
+                self.keep_out_of_hidden_rows(offset, word_left(source, offset))
+            }
+            CaretMotion::WordRight => {
+                self.keep_out_of_hidden_rows(offset, word_right(source, offset))
+            }
             CaretMotion::Up => {
                 let Some(position) = self.caret_position(offset) else {
                     return offset;
@@ -3989,25 +4175,47 @@ impl WysiwygLayout {
         table_cell.content.start + local
     }
 
+    /// Keep the caret out of rows hidden behind a collapsed card.
+    ///
+    /// Horizontal motion can reach the first hidden byte from the body side
+    /// (or the last visible byte from the card), so a hidden target leaves the
+    /// caret where it was instead of painting it inside a zero-height row.
+    fn keep_out_of_hidden_rows(&self, current: usize, target: usize) -> usize {
+        if self
+            .rows
+            .get(self.row_for_offset(target))
+            .is_some_and(|row| row.hidden)
+        {
+            current
+        } else {
+            target
+        }
+    }
+
+    /// Previous row that paints content (skips table delimiter and hidden rows).
     fn previous_non_delimiter_row(&self, row: usize) -> Option<usize> {
         let mut previous = row.checked_sub(1)?;
         while self.rows.get(previous).is_some_and(|row| {
-            row.table
-                .as_ref()
-                .is_some_and(|info| info.kind() == TableRowKind::Delimiter)
+            row.hidden
+                || row
+                    .table
+                    .as_ref()
+                    .is_some_and(|info| info.kind() == TableRowKind::Delimiter)
         }) {
             previous = previous.checked_sub(1)?;
         }
         Some(previous)
     }
 
+    /// Next row that paints content (skips table delimiter and hidden rows).
     fn next_non_delimiter_row(&self, row: usize) -> Option<usize> {
         let mut next = row + 1;
         while next < self.rows.len()
-            && self.rows[next]
-                .table
-                .as_ref()
-                .is_some_and(|info| info.kind() == TableRowKind::Delimiter)
+            && (self.rows[next].hidden
+                || self.rows[next]
+                    .table
+                    .as_ref()
+                    .is_some_and(|info| info.kind() == TableRowKind::Delimiter))
         {
             next += 1;
         }
@@ -7020,33 +7228,6 @@ fn block_inline_runs(block: &Block) -> Option<Arc<[LayoutInline]>> {
     (!runs.is_empty()).then(|| Arc::from(runs))
 }
 
-/// Byte range of a leading YAML front-matter block (`---` ... `---`/`...`).
-///
-/// The Markdown parser intentionally has metadata blocks disabled, so without
-/// this guard the opening fence becomes a rule and following lines can become
-/// Setext headings. Wysiwyg shows the whole block as read-only literal text.
-fn front_matter_range(source: &str) -> Option<Range<usize>> {
-    let first_end = source.find('\n').unwrap_or(source.len());
-    if source.get(..first_end)?.trim() != "---" || first_end == source.len() {
-        return None;
-    }
-    let mut position = first_end + 1;
-    while position <= source.len() {
-        let end = source[position..]
-            .find('\n')
-            .map_or(source.len(), |index| position + index);
-        let line = source.get(position..end)?;
-        if matches!(line.trim(), "---" | "...") {
-            return Some(0..end);
-        }
-        if end == source.len() {
-            break;
-        }
-        position = end + 1;
-    }
-    None
-}
-
 /// Reference-style link or footnote definition (`[label]: ...`).
 ///
 /// These lines are metadata rather than editable prose. Keeping them visible
@@ -7652,7 +7833,7 @@ fn row_metrics(kind: RowKind) -> (f32, f32) {
         RowKind::Heading(_) => (14.0, 22.0),
         RowKind::CodeBlock => (13.0, 19.0),
         RowKind::Table => (14.0, 30.0),
-        RowKind::Image | RowKind::RawHtml => (13.0, 20.0),
+        RowKind::Image | RowKind::FrontMatter | RowKind::RawHtml => (13.0, 20.0),
         RowKind::Rule => (12.0, 18.0),
         RowKind::Paragraph
         | RowKind::List
@@ -9009,6 +9190,266 @@ mod tests {
         assert!(!layout.is_editable_range(&(table_start..table_end)));
         let text_start = source.find("text").unwrap();
         assert!(layout.is_editable_range(&(text_start..text_start)));
+    }
+
+    #[test]
+    fn front_matter_rows_stay_literal_without_indent_or_tables() {
+        let source =
+            "---\ntags:\n  - a\n  > quoted\nnote: |\n  | x | y |\n  | - | - |\n---\n\nbody\n";
+        let layout = layout(source);
+        let front: Vec<&Row> = layout.rows.iter().take_while(|row| row.readonly).collect();
+        assert_eq!(
+            front.len(),
+            8,
+            "every line up to the closing fence is literal"
+        );
+        let base_x = front[0].content_x;
+        for row in front {
+            assert_eq!(row.kind, RowKind::FrontMatter, "{:?}", row.text);
+            assert_eq!(
+                row.content_x, base_x,
+                "{:?} must stay in column 0",
+                row.text
+            );
+            assert_eq!(row.quote_depth, 0, "{:?}", row.text);
+            assert_eq!(row.list_depth, 0, "{:?}", row.text);
+            assert!(
+                row.table.is_none(),
+                "{:?} must not become a table",
+                row.text
+            );
+            assert!(
+                row.spans.iter().all(|span| !span.marker),
+                "{:?} must keep its raw text",
+                row.text
+            );
+        }
+        let body = layout
+            .rows
+            .iter()
+            .find(|row| row.text == "body")
+            .expect("body row");
+        assert_eq!(body.kind, RowKind::Paragraph);
+        assert!(!body.readonly);
+        assert!(layout.is_editable_range(&(body.source_start..body.source_end)));
+    }
+
+    #[test]
+    fn block_scalar_dashes_keep_the_whole_front_matter_readonly() {
+        let source = "---\ndesc: |\n  line1\n  ---\n  line2\n---\n\nbody\n";
+        let layout = layout(source);
+        let front: Vec<&Row> = layout.rows.iter().take_while(|row| row.readonly).collect();
+        assert_eq!(front.len(), 6);
+        assert!(
+            front.iter().all(|row| row.kind == RowKind::FrontMatter),
+            "an indented block-scalar fence must not create headings"
+        );
+        assert!(
+            !layout
+                .rows
+                .iter()
+                .any(|row| matches!(row.kind, RowKind::Heading(_)))
+        );
+        let body = layout
+            .rows
+            .iter()
+            .find(|row| row.text == "body")
+            .expect("body row");
+        assert!(!body.readonly);
+        assert!(layout.is_editable_range(&(body.source_start..body.source_end)));
+    }
+
+    #[test]
+    fn unterminated_or_indented_fences_are_not_front_matter() {
+        for source in [
+            "---\ntitle: Demo\n\nbody\n",
+            "  ---\ntitle: Demo\n---\nbody\n",
+        ] {
+            let layout = layout(source);
+            assert!(
+                layout.rows.iter().all(|row| !row.readonly),
+                "{source:?} must stay normal Markdown"
+            );
+            assert!(layout.readonly_ranges().is_empty());
+        }
+        let unterminated = layout("---\ntitle: Demo\n\nbody\n");
+        assert_eq!(unterminated.rows[0].kind, RowKind::Rule);
+    }
+
+    #[test]
+    fn metadata_card_collapse_hides_only_painted_height() {
+        let source = "---
+a: 1
+b: 2
+c: 3
+d: 4
+e: 5
+f: 6
+g: 7
+---
+body
+";
+        let mut layout = layout(source);
+        let metadata = layout.metadata().expect("front matter");
+        assert_eq!(metadata.lines, 9);
+        assert!(metadata.collapsible());
+        assert!(!metadata.collapsed);
+        assert_eq!(metadata.visible_lines(), 9);
+        assert_eq!(layout.rows.len(), 11, "trailing blank line row");
+        assert_eq!(layout.rows[9].text, "body");
+        let expanded_body_top = layout.rows[9].top;
+        assert_eq!(
+            layout.metadata_visible_end(),
+            Some(layout.rows[8].source_end),
+            "expanded metadata shows the closing fence"
+        );
+        assert_eq!(
+            layout.metadata_collapse_end(),
+            Some(layout.rows[0].source_end),
+            "collapsing keeps only the opening fence row"
+        );
+
+        assert!(layout.set_metadata_collapsed(true));
+        let metadata = layout.metadata().expect("front matter");
+        assert!(metadata.collapsed);
+        assert_eq!(metadata.visible_lines(), 1);
+        assert!(!layout.rows[0].hidden);
+        assert!(layout.rows[0].height > 0.0);
+        for row in &layout.rows[1..9] {
+            assert!(row.hidden, "{:?}", row.text);
+            assert_eq!(row.height, 0.0, "{:?}", row.text);
+        }
+        assert_eq!(
+            layout.metadata_visible_end(),
+            Some(layout.rows[0].source_end),
+            "the collapsed card is one header row"
+        );
+        // Hidden rows keep their source range and text so mapping/copy stays
+        // byte-exact; only the painted height disappears.
+        assert_eq!(layout.rows[8].text, "---");
+        assert_eq!(
+            layout.rows[9].top,
+            layout.rows[0].top + layout.rows[0].height
+        );
+        assert!(layout.rows[9].top < expanded_body_top);
+        assert!(
+            layout
+                .readonly_ranges()
+                .iter()
+                .any(|range| range.contains(&source.find("g: 7").unwrap())),
+            "hidden metadata stays read-only"
+        );
+
+        // Width changes re-wrap every row; hidden rows must stay hidden.
+        layout.rewrap(Some(240.0));
+        assert!(layout.rows[1..9].iter().all(|row| row.hidden));
+        assert_eq!(
+            layout.rows[9].top,
+            layout.rows[0].top + layout.rows[0].height
+        );
+
+        assert!(layout.set_metadata_collapsed(false));
+        assert!(
+            layout
+                .rows
+                .iter()
+                .all(|row| !row.hidden && row.height > 0.0)
+        );
+        assert_eq!(layout.rows[9].top, expanded_body_top);
+    }
+
+    #[test]
+    fn collapsing_metadata_drops_hidden_lines_from_the_content_width() {
+        let long = "x".repeat(200);
+        let source = format!(
+            "---
+a: 1
+b: 2
+c: 3
+d: 4
+e: 5
+f: 6
+g: {long}
+---
+body
+"
+        );
+        let mut layout = layout(&source);
+        let expanded_width = layout.content_width;
+        assert!(!layout.rows[7].hidden);
+        assert!(layout.set_metadata_collapsed(true));
+        assert!(layout.rows[7].hidden, "the long YAML line is hidden");
+        assert!(
+            layout.content_width < expanded_width,
+            "hidden lines must not create horizontal scroll"
+        );
+    }
+
+    #[test]
+    fn metadata_cards_collapse_by_default_even_when_short() {
+        let source = "---
+a: 1
+---
+body
+";
+        let mut layout = layout(source);
+        let metadata = layout.metadata().expect("front matter");
+        assert_eq!(metadata.lines, 3);
+        assert!(metadata.collapsible());
+        assert!(!metadata.collapsed);
+        assert!(layout.set_metadata_collapsed(true));
+        assert_eq!(layout.metadata().expect("front matter").visible_lines(), 1);
+        assert!(!layout.rows[0].hidden);
+        assert!(layout.rows[1].hidden && layout.rows[2].hidden);
+        assert_eq!(
+            layout.metadata_visible_end(),
+            Some(layout.rows[0].source_end)
+        );
+        assert!(layout.set_metadata_collapsed(false));
+        assert!(layout.rows.iter().all(|row| !row.hidden));
+    }
+
+    #[test]
+    fn caret_motion_skips_collapsed_metadata_rows() {
+        let source = "---
+a: 1
+b: 2
+c: 3
+d: 4
+e: 5
+f: 6
+g: 7
+---
+body
+";
+        let mut layout = layout(source);
+        layout.set_metadata_collapsed(true);
+        let header_end = layout.rows[0].source_end;
+        let body = source.find("body").unwrap();
+
+        // Leaving the card horizontally must not land in a zero-height row.
+        assert_eq!(layout.move_caret(source, body, CaretMotion::Left), body);
+        assert_eq!(
+            layout.move_caret(source, header_end, CaretMotion::Right),
+            header_end
+        );
+        assert_eq!(layout.move_caret(source, body, CaretMotion::WordLeft), body);
+
+        // Vertical motion treats the collapsed block as one visual stop.
+        assert_eq!(
+            layout.row_for_offset(layout.move_caret(source, body, CaretMotion::Up)),
+            0
+        );
+        assert_eq!(
+            layout.row_for_offset(layout.move_caret(source, header_end, CaretMotion::Down)),
+            9
+        );
+        assert_eq!(
+            layout.row_for_offset(layout.move_caret(source, 0, CaretMotion::Down)),
+            9,
+            "the collapsed card is a single visual stop"
+        );
+        assert!(layout.rows[8].hidden);
     }
 
     #[test]

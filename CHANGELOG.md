@@ -9,6 +9,55 @@ portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
 
+## [Unreleased] — front matter 折叠面板（2026-11-18）
+
+### Added
+
+- Every YAML front-matter block now starts collapsed as a disclosure panel row:
+  `Front Matter · N 行` on the left, a chevron on the right, and a hairline divider
+  above and below. Clicking anywhere on the header expands or collapses it;
+  expanded rows show the YAML body in compact literal lines. The opening and
+  closing fences are panel chrome and are not painted (their bytes stay in the
+  layout).
+- Search matches inside collapsed metadata expand the panel before revealing;
+  a restored caret that points into the hidden rows moves to the visible header
+  row, so opening/reloading a document never expands the panel by default.
+
+### Changed
+
+- The panel has no edit action: editing still happens through the existing
+  Wysiwyg/Source switch. The read-only preview keeps the display-only toggle.
+- `RowKind::FrontMatter` is separate from `RowKind::RawHtml`; `Row.hidden` drops
+  the painted height of collapsed lines while keeping their text, spans, source
+  ranges, visual lines and read-only ranges byte-exact. Horizontal caret motion
+  stops at the hidden boundary and vertical motion treats the collapsed panel as
+  one visual stop.
+- The header row is 30 design px tall and uses the standard `text`/`border`/
+  `surface-muted` tokens; no new theme tokens were added (42 tokens in both
+  palettes).
+- Collapsing recomputes the content width so hidden long YAML lines no longer
+  create horizontal scroll; `rewrap` preserves the collapsed state.
+- Panel expansion is remembered per document/tab serial and resets to collapsed
+  on switch.
+
+## [Unreleased] — front matter 边界修复（2026-11-18）
+
+### Fixed
+
+- Leading YAML front matter is detected by one shared, column-zero rule in
+  `core::markdown` (`front_matter_range`, cached on `MarkdownDoc`). Indented
+  `---` lines (YAML block-scalar content) no longer close the block, an
+  indented opener stays ordinary Markdown, and an unterminated block degrades
+  to normal Markdown instead of turning the rest of the file read-only.
+- Wysiwyg metadata lines no longer inherit Markdown list/quote indentation and
+  are never rendered as table grids. The outline and word statistics skip the
+  block, so YAML comments (`# ...`) and the closing fence's Setext candidate can
+  no longer appear as headings or inflate the reading time.
+- Wysiwyg read-only rejections now mention front matter and reference
+  definitions; the controller and bridge share `READONLY_BLOCK_ERROR`.
+- New fixture `fixtures/markdown/front-matter.md`; unit and integration tests
+  cover fences, block scalars, layout geometry, outline and stats.
+
 ## [Unreleased] — 文件结构逐级折叠当前标签目录（2026-11-18）
 
 ### Added

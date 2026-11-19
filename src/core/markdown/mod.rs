@@ -4,10 +4,12 @@
 //! never performs I/O. Raw HTML is kept as literal text, images never load
 //! remote resources, and only `http`/`https`/`mailto` links survive parsing.
 
+mod front_matter;
 mod model;
 mod parse;
 mod table;
 
+pub use front_matter::front_matter_range;
 pub use model::{
     Block, ImageInfo, ListItem, MarkdownDoc, StyledRun, TableAlignment, TableCell, is_allowed_link,
     plain_text, styled_markdown,

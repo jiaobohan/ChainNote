@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use slint::{ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker, Timer, VecModel};
 use unicode_segmentation::UnicodeSegmentation;
 
-use chainnote::app::editor_controller::ViewMode;
+use chainnote::app::editor_controller::{READONLY_BLOCK_ERROR, ViewMode};
 use chainnote::app::image_service;
 use chainnote::app::settings as app_settings;
 use chainnote::core::markdown;
@@ -553,6 +553,13 @@ pub(crate) struct WysiwygState {
     /// release a deferred marker wrap and caret scroll. Cleared by the release
     /// (or by a press that never starts a text gesture, such as a task toggle).
     pointer_selection_active: bool,
+    /// User's expand/collapse choice for the leading front-matter card.
+    ///
+    /// `false` means "collapse long metadata", the default for every document;
+    /// short blocks ignore it. Reset when the document/tab identity changes.
+    metadata_expanded: bool,
+    /// Document serial that owns `metadata_expanded`.
+    metadata_serial: Option<u64>,
 }
 
 struct ImeReplacement {
@@ -622,6 +629,8 @@ impl WysiwygState {
             preedit_preview: None,
             context: None,
             pointer_selection_active: false,
+            metadata_expanded: false,
+            metadata_serial: None,
         }
     }
 }
@@ -695,6 +704,103 @@ fn rebuild_keeping_viewport(ui: &AppWindow, shared: &Shared) {
     rebuild_inner(ui, shared, true, false);
 }
 
+/// Decide whether the front-matter panel starts collapsed for this snapshot.
+///
+/// The default is always collapsed; only the user's explicit `展开` keeps it
+/// open. Search has its own explicit expansion path before this runs.
+fn metadata_should_collapse(layout: &WysiwygLayout, expanded: bool) -> bool {
+    !expanded && layout.metadata().is_some_and(|info| info.collapsible())
+}
+
+/// Caret target when collapsing would hide the current caret.
+///
+/// A restored cursor, undo or a Source round-trip can point into the rows the
+/// collapsed panel hides. Instead of silently expanding, the build moves the
+/// caret to the end of the visible header row so the default stays collapsed.
+/// A caret in the document body is never touched: it is outside `hidden_end`.
+fn metadata_collapsed_caret_target(
+    collapsed: bool,
+    cursor: usize,
+    boundary: usize,
+    hidden_end: usize,
+) -> Option<usize> {
+    (collapsed && cursor > boundary && cursor <= hidden_end).then_some(boundary)
+}
+
+/// Expand or collapse the leading front-matter card.
+///
+/// Collapsing moves the caret out of the rows that become zero-height so a
+/// keyboard user can never end up with an invisible caret. The card state is
+/// display-only: the document bytes, history and save point never change.
+pub(crate) fn toggle_metadata_card(ui: &AppWindow, shared: &Shared) {
+    let (collapse_end, metadata_end, collapsible, collapsed) = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        let Some(metadata) = layout.metadata() else {
+            return;
+        };
+        (
+            // The boundary after collapsing, not the expanded block end:
+            // collapsing while the caret sits deep in the YAML must move it
+            // into the remaining visible lines.
+            layout.metadata_collapse_end().unwrap_or(0),
+            metadata.range.end,
+            metadata.collapsible(),
+            metadata.collapsed,
+        )
+    };
+    if !collapsible {
+        return;
+    }
+    // Toggle the painted state, not the stored preference: a caret in the
+    // hidden tail can force the card open while the preference still says
+    // "collapsed", and clicking must then collapse it.
+    let expanded = collapsed;
+    shared.wysiwyg.borrow_mut().metadata_expanded = expanded;
+    if !expanded {
+        let (cursor, len) = {
+            let controller = shared.tabs.borrow();
+            (controller.cursor(), controller.document().text().len())
+        };
+        // Only a caret hidden inside the metadata block moves; a caret in the
+        // body must stay where the user left it.
+        if cursor > collapse_end && cursor <= metadata_end {
+            let target = collapse_end.min(len);
+            shared.tabs.borrow_mut().update_cursor(target, target);
+        }
+    }
+    rebuild_preserving_scroll(ui, shared);
+    ui.invoke_focus_hidden();
+}
+
+/// Expand a collapsed card when a search match lands in its hidden rows.
+///
+/// `reveal_search_selection` repaints the existing layout instead of
+/// rebuilding, so the check lives here rather than in the layout builder.
+pub(crate) fn expand_metadata_for_selection(ui: &AppWindow, shared: &Shared) -> bool {
+    let hidden_end = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return false;
+        };
+        let Some(metadata) = layout.metadata() else {
+            return false;
+        };
+        if !metadata.collapsed {
+            return false;
+        }
+        layout.metadata_visible_end().unwrap_or(0)
+    };
+    if shared.tabs.borrow().selection().end <= hidden_end {
+        return false;
+    }
+    shared.wysiwyg.borrow_mut().metadata_expanded = true;
+    rebuild_keeping_viewport(ui, shared);
+    true
+}
+
 fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_caret: bool) {
     let started = Instant::now();
     // A rebuild can move rows, switch tabs or replace the context. The menu's
@@ -726,7 +832,7 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_
     };
     let scroll_generation = shared.wysiwyg_scroll_generation.get().wrapping_add(1);
     shared.wysiwyg_scroll_generation.set(scroll_generation);
-    let (source, selection, cursor, mode, read_only, document_path, document_key) = {
+    let (source, mut selection, mut cursor, mode, read_only, document_path, document_key) = {
         let controller = shared.tabs.borrow();
         (
             controller.document().text().to_owned(),
@@ -744,6 +850,16 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_
     ui.set_link_hover_row(-1);
     let (font_scale, metrics) = layout_metrics(shared);
     let wrap_width = current_wrap_width(ui, shared);
+    // A card expansion belongs to one document/tab. Switching tabs starts
+    // collapsed again instead of inheriting another document's choice.
+    let metadata_expanded = {
+        let mut state = shared.wysiwyg.borrow_mut();
+        if state.metadata_serial != Some(document_key.0) {
+            state.metadata_serial = Some(document_key.0);
+            state.metadata_expanded = false;
+        }
+        state.metadata_expanded
+    };
     let previous_layout = shared.wysiwyg.borrow().layout.clone();
     // Rich rebuilds already parse the document for the layout. Analyze that
     // same parsed revision here so the debounced outline/word-count pass does
@@ -760,6 +876,19 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_
             &source, document, font_scale, metrics, wrap_width,
         )
     };
+    // Front matter starts collapsed unless the user expanded it. A caret or
+    // selection restored inside the hidden tail moves to the visible header
+    // row instead of widening the default.
+    if metadata_should_collapse(&layout, metadata_expanded) {
+        layout.set_metadata_collapsed(true);
+        let boundary = layout.metadata_visible_end().unwrap_or(0);
+        let hidden_end = layout.metadata().map_or(0, |metadata| metadata.range.end);
+        if let Some(target) = metadata_collapsed_caret_target(true, cursor, boundary, hidden_end) {
+            shared.tabs.borrow_mut().update_cursor(target, target);
+            cursor = target;
+            selection = target..target;
+        }
+    }
     // The initial layout is inactive. Apply the caret row once before the row
     // model is installed so the first frame already uses revealed-marker wrap.
     // Read-only pages deliberately leave the active caret unset, so no marker
@@ -2799,6 +2928,30 @@ pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) 
     apply_range(ui, shared, range, &replacement, cursor_after, anchor_after);
 }
 
+/// Whether this visual row is the clickable header of the front-matter panel.
+///
+/// The whole header row toggles the panel, like the reference disclosure row;
+/// the chevron is only its visual affordance.
+fn metadata_toggle_at(shared: &Shared, visual: usize) -> bool {
+    let state = shared.wysiwyg.borrow();
+    let Some(layout) = state.layout.as_ref() else {
+        return false;
+    };
+    let Some((index, line)) = layout.row_for_visual(visual) else {
+        return false;
+    };
+    if line != 0 || index != 0 {
+        return false;
+    }
+    let Some(row) = layout.rows.get(index) else {
+        return false;
+    };
+    row.kind == RowKind::FrontMatter
+        && layout
+            .metadata()
+            .is_some_and(|metadata| metadata.collapsible())
+}
+
 /// Pointer down/click on a row.
 pub(crate) fn handle_row_pointer(
     ui: &AppWindow,
@@ -2813,6 +2966,10 @@ pub(crate) fn handle_row_pointer(
     // A press that only opens a link or starts a context gesture must not make
     // the release apply a stale selection scroll.
     shared.wysiwyg.borrow_mut().pointer_selection_active = false;
+    if metadata_toggle_at(shared, row) {
+        toggle_metadata_card(ui, shared);
+        return;
+    }
     let Some((offset, readonly)) = row_offset_at(shared, row, x) else {
         return;
     };
@@ -3423,6 +3580,10 @@ fn drag_content_x(ui: &AppWindow, shared: &Shared, visual: usize, x: f32) -> f32
 /// selection. The hit test uses the same visible-marker geometry as clicking.
 pub(crate) fn handle_row_hover(ui: &AppWindow, shared: &Shared, row: i32, x: f32) {
     let row = row.max(0) as usize;
+    if metadata_toggle_at(shared, row) {
+        ui.set_link_hover_row(row as i32);
+        return;
+    }
     let Some((offset, _)) = row_offset_at(shared, row, x) else {
         ui.set_link_hover_row(-1);
         return;
@@ -3679,10 +3840,7 @@ pub(crate) fn toggle_format(ui: &AppWindow, shared: &Shared, style: InlineStyle)
         return;
     }
     if !selection_editable(shared) {
-        shared
-            .tabs
-            .borrow_mut()
-            .set_error("该块为只读占位；请切换到 Source 模式编辑表格、图片或 HTML。");
+        shared.tabs.borrow_mut().set_error(READONLY_BLOCK_ERROR);
         super::refresh_ui_status(ui, shared);
         return;
     }
@@ -3761,10 +3919,7 @@ pub(crate) fn confirm_link_edit(ui: &AppWindow, shared: &Shared) {
     let url = ui.get_link_edit_url().to_string();
     if !selection_editable(shared) {
         ui.set_link_edit_visible(false);
-        shared
-            .tabs
-            .borrow_mut()
-            .set_error("该块为只读占位；请切换到 Source 模式编辑表格、图片或 HTML。");
+        shared.tabs.borrow_mut().set_error(READONLY_BLOCK_ERROR);
         super::refresh_ui_status(ui, shared);
         return;
     }
@@ -4408,10 +4563,7 @@ fn apply_range(
             .is_some_and(|layout| layout.is_editable_range(&range))
     };
     if !editable {
-        shared
-            .tabs
-            .borrow_mut()
-            .set_error("该块为只读占位；请切换到 Source 模式编辑表格、图片或 HTML。");
+        shared.tabs.borrow_mut().set_error(READONLY_BLOCK_ERROR);
         super::refresh_ui_status(ui, shared);
         sync_caret(ui, shared);
         return;
@@ -4952,6 +5104,34 @@ fn build_row_with_preedit(
         .find(|segment| segment.line == line_index);
     let quote_bars = quote_bars_for_row(row, &visible_markers);
     let first_line = line_index == 0;
+    let metadata = layout
+        .metadata()
+        .filter(|_| row.kind == RowKind::FrontMatter);
+    let metadata_first = metadata.is_some() && index == 0 && first_line;
+    let metadata_last = metadata.as_ref().is_some_and(|info| {
+        index + 1 == info.visible_lines() && line_index + 1 == row.line_count()
+    });
+    let metadata_collapsed = metadata.as_ref().is_some_and(|info| info.collapsed);
+    let metadata_collapsible = metadata.as_ref().is_some_and(|info| info.collapsible());
+    let metadata_lines = metadata.as_ref().map_or(0, |info| info.lines);
+    let metadata_label = if metadata_first {
+        format!("Front Matter · {metadata_lines} 行")
+    } else {
+        String::new()
+    };
+    // Both YAML fences are panel chrome: the header title replaces the
+    // opening fence, and the closing fence only leaves its bottom padding.
+    // Keeping their rows (and text) in the layout preserves byte mapping.
+    let metadata_fence = metadata_first
+        || metadata
+            .as_ref()
+            .is_some_and(|info| index + 1 == info.lines);
+    // Fence bytes stay in the layout for mapping/copy but are not painted.
+    let (spans, prefix_spans, suffix_spans) = if metadata_fence {
+        (Vec::new(), Vec::new(), Vec::new())
+    } else {
+        (spans, prefix_spans, suffix_spans)
+    };
     let image_info = row.image.as_ref().filter(|_| first_line);
     let image_active = image_info.is_some() && caret_on_line && !read_only;
     let (image_handle, image_error, image_alt) = match image_info {
@@ -4996,7 +5176,7 @@ fn build_row_with_preedit(
     let task_x = (row.content_x - row.list_indent() + 2.0).max(2.0);
     let table_scroll_limit = table.map_or(0.0, |_| layout.table_scroll_limit(row));
     let table_visible_width = table.map_or(0.0, |_| layout.table_visible_width(row));
-    let strike_segments = if table.is_some() || image_info.is_some() {
+    let strike_segments = if table.is_some() || image_info.is_some() || metadata_fence {
         Vec::new()
     } else {
         strike_segments_for_line(row, line_index, &visible_markers, ime_on_line.as_ref())
@@ -5047,7 +5227,7 @@ fn build_row_with_preedit(
         kind: row.kind.label().into(),
         level: row.level as i32,
         font_size: row.font_size,
-        height: row.line_height,
+        height: if row.hidden { 0.0 } else { row.line_height },
         text_top: if row.plain { 0.0 } else { row.font_size * 0.15 },
         indent: row.content_x,
         prefix_start,
@@ -5059,7 +5239,14 @@ fn build_row_with_preedit(
             && row.readonly
             && table.is_none()
             && row.kind != RowKind::Image
+            && metadata.is_none()
             && (index == 0 || !layout.rows[index - 1].readonly),
+        metadata: metadata.is_some(),
+        metadata_first,
+        metadata_last,
+        metadata_collapsed,
+        metadata_collapsible,
+        metadata_label: metadata_label.as_str().into(),
         code_block: row.kind == RowKind::CodeBlock,
         bullet: bullet.into(),
         task_x,
@@ -5515,6 +5702,135 @@ mod tests {
         // The default setting may change without rescaling layout constants.
         assert!((layout_scale(app_settings::DESIGN_FONT_SIZE) - 1.0).abs() < 1e-6);
         assert!((layout_scale(app_settings::DEFAULT_FONT_SIZE) - 16.0 / 14.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn metadata_panel_dto_is_one_header_row_plus_zero_height_body() {
+        let source = "---
+a: 1
+b: 2
+c: 3
+d: 4
+e: 5
+f: 6
+g: 7
+---
+
+body
+";
+        let mut layout = WysiwygLayout::build(source, &markdown::parse(source));
+        assert!(layout.set_metadata_collapsed(true));
+        let mut images = ImageCache::default();
+        let header = build_row_with_preedit(&layout, 0, 0, &(0..0), 0, 0, None, None, &mut images);
+        assert!(header.metadata);
+        assert!(header.metadata_first);
+        assert!(header.metadata_last, "collapsed panel is the header row");
+        assert!(header.metadata_collapsed);
+        assert!(header.metadata_collapsible);
+        assert!(header.metadata_label.starts_with("Front Matter"));
+        assert!(header.metadata_label.contains('9'));
+        assert!(
+            header.spans.iter().next().is_none(),
+            "the panel title replaces the raw opening fence"
+        );
+        assert_eq!(
+            header.height, layout.rows[0].line_height,
+            "the header keeps its taller panel height"
+        );
+        assert!(header.height > layout.rows[1].line_height);
+
+        for index in 1..9 {
+            let hidden =
+                build_row_with_preedit(&layout, index, 0, &(0..0), 0, 0, None, None, &mut images);
+            assert!(hidden.metadata);
+            assert_eq!(hidden.height, 0.0, "line {index} is collapsed");
+        }
+
+        let body_row = layout.rows.len() - 2;
+        let body =
+            build_row_with_preedit(&layout, body_row, 0, &(0..0), 0, 0, None, None, &mut images);
+        assert!(!body.metadata);
+        assert!(body.height > 0.0);
+
+        assert!(layout.set_metadata_collapsed(false));
+        let first_body =
+            build_row_with_preedit(&layout, 1, 0, &(0..0), 0, 0, None, None, &mut images);
+        assert!(first_body.metadata);
+        assert!(!first_body.metadata_first);
+        assert!(
+            first_body.spans.iter().next().is_some(),
+            "expanded YAML body is painted"
+        );
+        let closing = build_row_with_preedit(&layout, 8, 0, &(0..0), 0, 0, None, None, &mut images);
+        assert!(closing.metadata);
+        assert!(closing.metadata_last);
+        assert!(
+            closing.spans.iter().next().is_none(),
+            "the closing fence is panel chrome, not body text"
+        );
+    }
+
+    #[test]
+    fn metadata_panel_defaults_to_collapsed_and_keeps_the_caret_visible() {
+        let source = "---
+a: 1
+b: 2
+c: 3
+d: 4
+e: 5
+f: 6
+g: 7
+---
+
+body
+";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        assert!(metadata_should_collapse(&layout, false));
+        assert!(!metadata_should_collapse(&layout, true));
+
+        let boundary = layout.metadata_collapse_end().expect("collapse boundary");
+        let hidden_end = layout.metadata().expect("metadata").range.end;
+        assert_eq!(
+            metadata_collapsed_caret_target(true, 0, boundary, hidden_end),
+            None
+        );
+        assert_eq!(
+            metadata_collapsed_caret_target(true, boundary, boundary, hidden_end),
+            None
+        );
+        let hidden_tail = source.find("g: 7").unwrap();
+        assert!(hidden_tail > boundary && hidden_tail <= hidden_end);
+        assert_eq!(
+            metadata_collapsed_caret_target(true, hidden_tail, boundary, hidden_end),
+            Some(boundary),
+            "a restored caret inside the hidden tail moves to the header"
+        );
+        let body = source.find("body").unwrap();
+        assert_eq!(
+            metadata_collapsed_caret_target(true, body, boundary, hidden_end),
+            None,
+            "a caret in the document body is never moved"
+        );
+        assert_eq!(
+            metadata_collapsed_caret_target(true, hidden_end + 1, boundary, hidden_end),
+            None
+        );
+        assert_eq!(
+            metadata_collapsed_caret_target(false, hidden_tail, boundary, hidden_end),
+            None,
+            "an expanded panel keeps the caret where it is"
+        );
+
+        let short = "---
+a: 1
+---
+body
+";
+        let short_layout = WysiwygLayout::build(short, &markdown::parse(short));
+        assert!(
+            metadata_should_collapse(&short_layout, false),
+            "every front-matter block starts collapsed by default"
+        );
     }
 
     #[test]

@@ -99,6 +99,16 @@ export struct RichRow {
     quote-bars: [length],
     readonly: bool,
     show-badge: bool,
+    // Leading YAML front matter card. `metadata-first` paints the label and
+    // actions, `metadata-last` the bottom hairline; collapsed trailing rows
+    // have zero height. The x fields are the same content-space geometry the
+    // bridge hit-tests, so painted targets cannot drift.
+    metadata: bool,
+    metadata-first: bool,
+    metadata-last: bool,
+    metadata-collapsed: bool,
+    metadata-collapsible: bool,
+    metadata-label: string,
     code-block: bool,
     bullet: string,
     task: bool,
@@ -2332,7 +2342,6 @@ export component AppWindow inherits Window {
                             && row-touch.has-hover
                             && row-touch.mouse-x >= row.task-x
                             && row-touch.mouse-x <= row.task-x + root.task-box-size;
-
                         // The writing-column background starts on the body
                         // text edge so code/quote cards line up with headings;
                         // editing markers stay inline in the text flow.
@@ -2341,7 +2350,9 @@ export component AppWindow inherits Window {
                             y: 0px;
                             width: max(0px, parent.width - root.editor-block-left);
                             height: parent.height;
-                            background: (row.table || row.image-row) ? Theme.color.editor-background : (row.readonly ? Theme.color.readonly-background : (row.code-block ? Theme.color.code-background : (row.quote > 0 ? Theme.color.surface-alt : transparent)));
+                            background: row.metadata-first && row-touch.has-hover
+                                ? Theme.color.surface-muted
+                                : ((row.table || row.image-row) ? Theme.color.editor-background : ((row.readonly && !row.metadata) ? Theme.color.readonly-background : (row.code-block ? Theme.color.code-background : (row.quote > 0 ? Theme.color.surface-alt : transparent))));
                         }
 
                         if row.sel-visible
@@ -2362,12 +2373,29 @@ export component AppWindow inherits Window {
                             background: Theme.color.border;
                         }
 
-                        if row.readonly && !row.table && !row.image-row : Rectangle {
+                        if row.readonly && !row.table && !row.image-row && !row.metadata : Rectangle {
                             x: root.editor-block-left;
                             y: 0px;
                             width: 3px;
                             height: parent.height;
                             background: Theme.color.warning;
+                        }
+
+                        // Panel dividers, like the reference disclosure rows.
+                        if row.metadata-first : Rectangle {
+                            x: root.editor-block-left;
+                            y: 0px;
+                            width: max(0px, parent.width - root.editor-block-left);
+                            height: Theme.border.width;
+                            background: Theme.color.border;
+                        }
+
+                        if row.metadata-last : Rectangle {
+                            x: root.editor-block-left;
+                            y: parent.height - Theme.border.width;
+                            width: max(0px, parent.width - root.editor-block-left);
+                            height: Theme.border.width;
+                            background: Theme.color.border;
                         }
 
                         if row.show-image : Rectangle {
@@ -2777,6 +2805,38 @@ export component AppWindow inherits Window {
                                 horizontal-stretch: 0;
                                 vertical-stretch: 0;
                                 height: parent.height;
+                            }
+                        }
+
+                        // Panel header: title on the left, disclosure chevron
+                        // on the right. The whole row toggles in the bridge;
+                        // the chevron is only the visual affordance.
+                        if row.metadata-first : Rectangle {
+                            x: row.indent;
+                            y: 0px;
+                            width: max(0px, parent.width - row.indent);
+                            height: parent.height;
+
+                            Text {
+                                x: 0px;
+                                y: 0px;
+                                width: max(0px, parent.width - 28px);
+                                height: parent.height;
+                                text: row.metadata-label;
+                                color: Theme.color.text;
+                                font-size: Theme.font.body-size;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                wrap: TextWrap.no-wrap;
+                            }
+
+                            if row.metadata-collapsible : AppIcon {
+                                x: parent.width - 22px;
+                                y: (parent.height - self.height) / 2;
+                                icon-size: 14px;
+                                commands: row.metadata-collapsed ? Icons.chevron-right : Icons.chevron-down;
+                                color: row-touch.has-hover ? Theme.color.text-muted : Theme.color.text-subtle;
                             }
                         }
 

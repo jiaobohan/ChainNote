@@ -757,6 +757,7 @@ impl<'a> Builder<'a> {
         MarkdownDoc {
             blocks,
             source_len: self.source.len(),
+            front_matter: super::front_matter_range(self.source),
         }
     }
 }

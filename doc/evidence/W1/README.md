@@ -949,3 +949,193 @@ Windows GUI 手工复核，等待项目所有者按“选中 `title` 复制 → 
 相邻粗体/代码复制、转义标点复制与剪切）。
 
 本节不改变 W1 已完成状态。
+
+## 30. 2026-11-18 front matter 边界修复（列 0 围栏 / 块标量 / 大纲统计）
+
+复现（W1 follow-up 审计，release 版 `cargo run --release --` 临时样例）：
+
+1. YAML 注释 `# comment` 被 Markdown 解析为 H1，出现在大纲；
+2. 闭合围栏 `---` 紧跟 YAML 最后一行时形成 Setext H2，大纲出现
+   `title: Demo` 一类元数据标题；
+3. 字数/阅读时间包含 YAML（8 词 vs 正文 2 词），`preview_text` 也带元数据；
+4. YAML 块标量（`desc: |`）中的缩进 `  ---` 被当成闭合围栏，之后的
+   `  line2` 与真正的闭合 `---` 组成可编辑的 Setext 标题，元数据中段变成正文；
+5. 首行缩进的 `  ---` 也被当成 front matter，整块变只读；
+6. YAML 的 `- item` 继承 Markdown 列表缩进（`content_x` 48 而非 18），
+   YAML 块标量里的 `| x | y |` + `| - | - |` 被渲染成表格网格；
+7. 只读占位的错误文案只提“表格、图片或 HTML”，未覆盖 front matter/引用定义。
+
+根因：
+
+- `core::wysiwyg` 自带一份 `front_matter_range`，用 `trim()` 判断首尾围栏，
+  因此接受缩进围栏、拒绝 `...` 的真实列位语义；该识别只作用于布局层；
+- `core::analysis` 只吃 `MarkdownDoc`，没有元数据概念，大纲/字数按解析器
+  的普通段落/标题统计；
+- 布局层虽然把行 kind 强制成 `RawHtml`，但仍沿用解析器的列表/引用/表格
+  上下文，出现缩进和网格。
+
+修复：
+
+- 新增 `core::markdown::front_matter_range`（`src/core/markdown/front_matter.rs`）
+  作为唯一实现：首行与闭合围栏都必须在列 0（允许行尾空格/Tab），接受
+  `---`/`...` 闭合；未闭合块返回 `None`，按普通 Markdown 渲染；
+- `MarkdownDoc` 在 `parse()` 时记录该范围，暴露 `front_matter()` 与
+  `body_start()`，避免 Wysiwyg/分析两处重复扫描；
+- `WysiwygLayout::from_parts` 使用文档记录的 range：元数据行保持
+  `RawHtml` 只读原文，`quote_depth`/`list_depth` 归零（不继承缩进、不画竖线），
+  不挂载表格网格；
+- `analysis::outline` 与 `analysis::preview_text`/`stats` 跳过
+  `block.range().start < body_start` 的块；
+- 只读占位文案统一为 `app::editor_controller::READONLY_BLOCK_ERROR`
+  （controller 两处、`ui_bridge` 三处），内容补充 front matter/引用定义；
+- 新增 `fixtures/markdown/front-matter.md` 与夹具索引说明。
+
+行为表格（修复后实测）：
+
+| 输入 | front matter | 行 kind | 大纲 | 字数 |
+| --- | --- | --- | --- | --- |
+| `--- title/tags/- 项 ---` + `# Heading` | `Some(0..37)` | 元数据全部 `raw-html`，`content_x=18`、`list/quote=0` | 仅 `Heading` | 2（只算正文） |
+| YAML 内 `# not a heading` + 正文 `# Real` | 有 | 元数据 `raw-html` | 仅 `Real` | 2 |
+| 块标量内缩进 `---` | 有，闭合到列 0 围栏 | 全部 `raw-html` | 空 | 1（仅 body） |
+| YAML 内表格样内容 | 有 | 无 `table`、无缩进 | 空 | 1 |
+| 未闭合 `---` | 无 | 首行 `rule`、其余 `paragraph`，可编辑 | 按普通 Markdown | 3 |
+| 缩进开头 `  ---` | 无 | 普通 Markdown（rule/Setext） | 按普通 Markdown | 3 |
+
+自动化覆盖：
+
+- `core::markdown::front_matter::tests`（4 项：列 0/行尾空格/`...`、未闭合与
+  缩进围栏、块标量、`parse()` 记录）；
+- `core::analysis::tests::front_matter_is_not_prose_or_outline`、
+  `closing_fence_setext_candidate_stays_metadata`；
+- `core::wysiwyg::tests::front_matter_rows_stay_literal_without_indent_or_tables`、
+  `block_scalar_dashes_keep_the_whole_front_matter_readonly`、
+  `unterminated_or_indented_fences_are_not_front_matter`；
+- `tests/wysiwyg_editing.rs::front_matter_and_reference_definitions_are_visible_readonly_placeholders`
+  （原有）、`front_matter_detection_requires_column_zero_fences`、
+  `front_matter_rows_keep_column_zero_indent_and_no_table_grid`、
+  `front_matter_is_excluded_from_outline_and_word_count`、
+  `front_matter_fixture_stays_metadata`（读取提交的夹具）。
+
+质量门禁（Windows 11 x64，debug 测试 + release 构建）：
+
+- `cargo fmt --all -- --check` 通过；
+- `cargo clippy --all-targets --all-features -- -D warnings` 通过；
+- `cargo test --all-targets` 通过（40 个测试二进制/全部用例 0 失败）；
+- `cargo build --release` 通过。
+
+手工复核（待项目所有者）：
+
+```bash
+cargo run --release -- fixtures/markdown/front-matter.md
+```
+
+预期：整块 YAML 为琥珀色只读占位、首行右侧“只读占位 · 切到 Source 编辑”；
+`  - markdown` 等行不再额外缩进；块标量里的 `  ---` 与表格样内容保持原文；
+大纲只有“正文标题”，字数不含 YAML；切到 Source 可编辑全部字节；
+`[ref]:` 定义行仍为只读占位。
+
+本节不改变 W1 已完成状态；未闭合块按普通 Markdown 渲染是本轮明确的降级行为。
+
+## 31. 2026-11-18 front matter 折叠面板（标题 + chevron / 默认折叠）
+
+背景：第 30 节修正了元数据识别，但长 YAML 仍以琥珀色“只读占位 + 警告竖条”
+占据页面。按项目所有者 2026-11-18 的参考图（`close.png`/`open.png`）与方向，
+本轮把元数据改成类似折叠面板的样式：**默认全部折叠，标题在左、chevron 在右，
+整行点击展开/折叠，不提供编辑按钮**。
+
+面板结构：
+
+- 头部行（30 px，设计基线）：
+  - 左侧标题 `Front Matter · N 行`，UI 字体 14 px、600 字重、`Theme.color.text`；
+  - 右侧 chevron：折叠时 `Icons.chevron-right`，展开时 `Icons.chevron-down`，
+    14 px、`text-subtle`，悬停升为 `text-muted`；
+  - 整行可点击（整行悬停使用 `surface-muted` 底色），没有独立按钮命中区；
+- 分割线：头部行顶部、最后可见行底部各 1 px `Theme.color.border`，左右不画边框、
+  不画左侧强调条、不使用面板底色；不再是琥珀色“警告”观感；
+- 正文：展开后显示 YAML 行（20 px 紧凑行高、透明背景），保留原有缩进/超长行换行；
+- YAML 围栏不绘制：开头 `---` 行由标题行代表，闭合 `---` 行只保留 20 px 底部留白
+  与底部分割线；围栏字节仍在布局中，复制/选区/映射不受影响；
+- 默认折叠：所有 front matter（≥2 行）只显示头部行；点标题行或 chevron 展开，
+  再点折叠；
+- **不提供编辑按钮**：编辑统一走现有 Wysiwyg/Source 切换；W4 只读预览下仍可
+  展开/折叠（纯展示）；
+- 主题不新增 token（面板使用 `text`/`text-subtle`/`text-muted`/`border`/
+  `surface-muted`），浅/深色 token 数量仍为 42。
+
+折叠的字节安全约束保持不变：
+
+- 隐藏行保留 `text`、`spans`、`source_start/end`、`visual_lines` 与只读区间，
+  仅绘制高度为 0；
+- `move_caret` 的水平移动在隐藏边界回退，上下移动把折叠块当作单个视觉停靠点；
+- 折叠时若光标在隐藏区，先移到面板头末尾（选区随之收起）；会话恢复/撤销落在
+  隐藏区时构建期把光标移到面板头并保持折叠（默认不展开）；查找命中隐藏区时先
+  展开再定位；
+- 折叠后重算 `content_width`，隐藏的长 YAML 行不产生横向滚动；`rewrap` 保留
+  `hidden`；
+- 展开状态按文档 serial 记忆，切换标签/重新打开回到默认折叠。
+
+行为矩阵（实测）：
+
+| 场景 | 行为 |
+| --- | --- |
+| 任意长度（≥2 行） | 只显示一行面板头：`Front Matter · N 行` + `>` |
+| 点击头部任意位置 | 展开全部 YAML 正文与底部留白，chevron 变 `v` |
+| 展开后再点头部 | 回到单行面板；若光标在隐藏区则移到面板头末尾 |
+| 头部悬停 | 整行 `surface-muted`，chevron 颜色加深 |
+| 光标在隐藏区（恢复/撤销） | 构建时折叠，并把光标移到面板头可见行 |
+| 查找命中隐藏区 | 自动展开后选中并滚动 |
+| 左右移到隐藏边界 | 光标保持原位，不进入零高度行 |
+| 上下越过面板 | 折叠块作为单个视觉停靠点 |
+| W4 只读预览 | 头部仍可展开/折叠；没有编辑入口 |
+| 折叠 + 窗口变宽/换行 | `rewrap` 保留 `hidden`，仍为 0 高度 |
+| Source 模式 | 无面板，原始 YAML 与围栏全部可编辑 |
+
+自动化覆盖：
+
+- `core::wysiwyg::tests::metadata_card_collapse_hides_only_painted_height`
+  （核心布局构造后为展开态；折叠为单行、隐藏行 0 高度、visible/visible_end/
+  collapse_end、只读区间、rewrap 保留 hidden、展开恢复）；
+- `core::wysiwyg::tests::metadata_cards_collapse_by_default_even_when_short`
+  （3 行块也默认折叠为单行）；
+- `core::wysiwyg::tests::caret_motion_skips_collapsed_metadata_rows`
+  （左右/按词越界回退、上下跳过、折叠面板按单个视觉停靠点处理）；
+- `core::wysiwyg::tests::collapsing_metadata_drops_hidden_lines_from_the_content_width`
+  （隐藏的长 YAML 行不再撑出横向滚动）；
+- `ui_bridge::wysiwyg::tests::metadata_panel_dto_is_one_header_row_plus_zero_height_body`
+  （折叠为单行、头部 30 px 高于正文、头部/闭合围栏不绘制 span、展开后正文绘制、
+  隐藏行 DTO 高度 0）；
+- `ui_bridge::wysiwyg::tests::metadata_panel_defaults_to_collapsed_and_keeps_the_caret_visible`
+  （默认折叠、展开标记、隐藏尾光标/选区移到面板头、短块也折叠）；
+- `tests/wysiwyg_editing.rs::metadata_card_is_wired_in_the_ui`
+  （Slint 标题/`metadata-first`/chevron 图标/主题 token、bridge 整行点击入口与 core
+  折叠 API）；
+- 第 30 节的 front matter 边界测试；theme 测试仍为 42 个 token（本轮不新增）。
+
+质量门禁（Windows 11 x64）：
+
+- `cargo fmt --all -- --check` 通过；
+- `cargo clippy --all-targets --all-features -- -D warnings` 通过；
+- `cargo test --all-targets` 通过（lib/bin/集成测试 0 失败）；
+- `cargo build --release` 通过。
+
+手工复核（待项目所有者，重点是 0 高度行与 30 px 头部在真实 ListView 中的
+滚动/点击）：
+
+```bash
+cargo run --release -- fixtures/markdown/front-matter.md
+```
+
+预期：14 行 YAML 默认显示为一行面板头：左侧 `Front Matter · 14 行`，右侧 `>`，
+上下各一条浅灰分割线，无琥珀底色、无左侧色条；点击头部任意位置展开，显示 YAML
+正文（`title`/`tags`/`description` 等），右侧变 `v`，底部保留一条分割线；再点
+折叠。头部悬停整行浅灰、chevron 加深；面板没有编辑按钮，编辑通过 Wysiwyg/Source
+切换。再检查 150%/200% 缩放、深色主题、开启自动换行、搜索
+`仍在 front matter 内`（自动展开并命中）、W4 只读预览（仍可展开/折叠）。
+
+已知限制（本轮范围）：
+
+- 聚焦编辑（P1，光标进入即原文编辑）未实现；面板按方向不提供编辑入口；
+- 折叠阈值固定为“只保留头部行”，不做每文档记忆或手工调整；
+- 面板展开状态按文档 serial 保存，切换标签后回到折叠；未写入会话/恢复快照；
+- 恢复/撤销的光标若落在隐藏区会移到面板头，不保留原光标位置；
+- 支持按 key 过滤/类型化属性仍不在范围；YAML 语义、注释与未知键原样显示。

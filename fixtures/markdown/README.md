@@ -16,5 +16,6 @@
 | `html-raw.md` | 块级/行内 HTML、script、img onerror、注释、自定义标签 |
 | `cjk-emoji.md` | 中文断行、emoji、ZWJ、组合字符、全角标点、中英混排 |
 | `malformed.md` | 未闭合强调/代码/链接/围栏、坏表格，确认不 panic |
+| `front-matter.md` | 列 0 的 YAML front matter：YAML 注释/缩进 `---`/表格样内容/引用定义；只读占位、大纲与字数忽略元数据 |
 
 1 MB / 256 KB 性能样本由临时脚本生成，不提交大文件。

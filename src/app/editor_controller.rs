@@ -26,6 +26,14 @@ pub const DEFAULT_WINDOW_LINES: usize = 500;
 /// Lines shared by adjacent windows so scroll/caret swaps keep context.
 pub const DEFAULT_WINDOW_OVERLAP_LINES: usize = 20;
 
+/// Error shown when a Wysiwyg edit touches a read-only placeholder block.
+///
+/// Tables, images, raw HTML, YAML front matter and reference/footnote
+/// definitions are all edited in Source mode. Keeping one string here stops the
+/// controller and the UI bridge from describing the same rejection differently.
+pub const READONLY_BLOCK_ERROR: &str =
+    "该块为只读占位；请切换到 Source 模式编辑 front matter、引用定义、表格、图片或 HTML。";
+
 /// UI-facing status values derived from the document and cursor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditorStatus {
@@ -903,8 +911,7 @@ impl EditorController {
                 self.error = None;
                 return true;
             }
-            self.error =
-                Some("该块为只读占位；请切换到 Source 模式编辑表格、图片或 HTML。".to_owned());
+            self.error = Some(READONLY_BLOCK_ERROR.to_owned());
             return false;
         }
 
@@ -918,8 +925,7 @@ impl EditorController {
             self.error = None;
             true
         } else {
-            self.error =
-                Some("该块为只读占位；请切换到 Source 模式编辑表格、图片或 HTML。".to_owned());
+            self.error = Some(READONLY_BLOCK_ERROR.to_owned());
             false
         }
     }
