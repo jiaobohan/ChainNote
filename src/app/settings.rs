@@ -86,8 +86,9 @@ impl ThemeChoice {
 ///
 /// `Tree` preserves the M10 file/folder browser. `Document` treats a folder as
 /// a document whose content is `<folder>/.<folder>.md`; the tree keeps its
-/// hierarchy/disclosure controls, but a main-row click opens that note. The
-/// folder note is always hidden from the tree by its dot prefix.
+/// hierarchy/disclosure controls, but a main-row click opens that note. Only
+/// the folder's own reserved note is hidden from the tree; other dot-prefixed
+/// entries remain visible.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FolderDisplayMode {
     #[default]

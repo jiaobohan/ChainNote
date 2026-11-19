@@ -1,6 +1,8 @@
 //! Safe create/rename/trash operations for the workspace folder tree.
 //!
-//! All names are validated here before touching the filesystem. The tree keeps
+//! All names are validated here before touching the filesystem. Dot-prefixed
+//! names are allowed except the target folder's own reserved note name
+//! (`<folder>/.<folder-name>.md`). The tree keeps
 //! its existing lazy-scanning responsibility; this module only performs one
 //! operation and returns the new path. Callers refresh the affected tree and
 //! update open-tab paths through `TabManager`.
@@ -12,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
-use crate::app::folder_tree::folder_note_path;
+use crate::app::folder_tree::{folder_note_path, is_folder_note_name};
 use crate::app::platform::{paths, trash};
 
 /// Longest accepted single path component (characters).
@@ -27,8 +29,8 @@ pub enum FileOpError {
     EmptyName,
     #[error("名称不能是 “.” 或 “..”")]
     RelativeName,
-    #[error("名称不能以 “.” 开头（隐藏项不会显示在文件结构中）")]
-    HiddenName,
+    #[error("“{0}”是文件夹笔记的保留名称，不能用于其他文件或文件夹")]
+    ReservedNote(PathBuf),
     #[error("名称“{0}”包含非法字符")]
     InvalidCharacter(String),
     #[error("名称“{0}”不能以点结尾")]
@@ -90,7 +92,7 @@ pub enum FileOpError {
 /// A name without an extension gets `.md`; an explicit extension is preserved.
 pub fn create_file(parent: &Path, input: &str) -> Result<PathBuf, FileOpError> {
     ensure_directory(parent)?;
-    let name = new_note_file_name(input)?;
+    let name = new_note_file_name(input, parent)?;
     let path = parent.join(&name);
     ensure_available(parent, &path, None)?;
     create_empty_file(&path).map(|()| path)
@@ -102,7 +104,6 @@ pub fn create_file(parent: &Path, input: &str) -> Result<PathBuf, FileOpError> {
 /// to the hidden note `<stem>/.<stem>.md`. Existing folder contents are kept.
 /// The source is restored if creating the child fails.
 pub fn create_child_note(source: &Path, input: &str) -> Result<CreatedChild, FileOpError> {
-    let child_name = new_note_file_name(input)?;
     let metadata = fs::symlink_metadata(source).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
             FileOpError::Missing(source.to_path_buf())
@@ -119,6 +120,7 @@ pub fn create_child_note(source: &Path, input: &str) -> Result<CreatedChild, Fil
 
     let folder =
         note_folder_path(source).ok_or_else(|| FileOpError::NotNote(source.to_path_buf()))?;
+    let child_name = new_note_file_name(input, &folder)?;
     let note =
         folder_note_path(&folder).ok_or_else(|| FileOpError::NotNote(source.to_path_buf()))?;
     if fs::symlink_metadata(&note).is_ok() {
@@ -155,7 +157,7 @@ pub struct CreatedChild {
 }
 
 /// Folder that backs a Markdown file node, for `<stem>.md` and
-/// `<stem>.markdown`. Attachments and hidden notes have no folder target.
+/// `<stem>.markdown`. Attachments and dot-prefixed notes have no folder target.
 pub fn note_folder_path(note: &Path) -> Option<PathBuf> {
     let extension = note.extension()?;
     if extension != OsStr::new("md") && extension != OsStr::new("markdown") {
@@ -213,14 +215,27 @@ struct Promotion {
     created_folder: bool,
 }
 
-fn new_note_file_name(input: &str) -> Result<String, FileOpError> {
+fn new_note_file_name(input: &str, parent: &Path) -> Result<String, FileOpError> {
     let mut name = normalize_name(input)?;
     if Path::new(&name).extension().is_none() {
         name.push('.');
         name.push_str(DEFAULT_NOTE_EXTENSION);
     }
     validate_length(&name)?;
+    ensure_not_reserved_note(parent, OsStr::new(&name))?;
     Ok(name)
+}
+
+/// Reject the parent folder's own note name (`.<folder-name>.md`).
+///
+/// Every other dot-prefixed name is allowed. The check applies to files and
+/// folders alike so the reserved note path cannot be occupied by a directory
+/// that would later block opening or saving the folder document.
+fn ensure_not_reserved_note(parent: &Path, name: &OsStr) -> Result<(), FileOpError> {
+    if is_folder_note_name(parent, name) {
+        return Err(FileOpError::ReservedNote(parent.join(name)));
+    }
+    Ok(())
 }
 
 fn create_empty_file(path: &Path) -> Result<(), FileOpError> {
@@ -240,6 +255,7 @@ fn create_empty_file(path: &Path) -> Result<(), FileOpError> {
 pub fn create_folder(parent: &Path, input: &str) -> Result<PathBuf, FileOpError> {
     ensure_directory(parent)?;
     let name = normalize_name(input)?;
+    ensure_not_reserved_note(parent, OsStr::new(&name))?;
     let path = parent.join(&name);
     ensure_available(parent, &path, None)?;
     match fs::create_dir(&path) {
@@ -264,6 +280,7 @@ pub fn rename(path: &Path, input: &str) -> Result<PathBuf, FileOpError> {
     {
         return Err(FileOpError::Unchanged);
     }
+    ensure_not_reserved_note(parent, OsStr::new(&name))?;
     let new_path = parent.join(&name);
     ensure_available(parent, &new_path, Some(path))?;
     match fs::rename(path, &new_path) {
@@ -294,6 +311,7 @@ pub fn rename_folder_with_note(path: &Path, input: &str) -> Result<PathBuf, File
     {
         return Err(FileOpError::Unchanged);
     }
+    ensure_not_reserved_note(parent, OsStr::new(&name))?;
     let new_path = parent.join(&name);
     ensure_available(parent, &new_path, Some(path))?;
 
@@ -364,6 +382,7 @@ pub fn check_move(source: &Path, target_dir: &Path) -> Result<PathBuf, FileOpErr
     if paths::path_key(parent) == paths::path_key(target_dir) {
         return Err(FileOpError::SameParent);
     }
+    ensure_not_reserved_note(target_dir, name)?;
     let new_path = target_dir.join(name);
     ensure_available(target_dir, &new_path, None)?;
     Ok(new_path)
@@ -417,9 +436,6 @@ fn normalize_name(input: &str) -> Result<String, FileOpError> {
     }
     if name == "." || name == ".." {
         return Err(FileOpError::RelativeName);
-    }
-    if name.starts_with('.') {
-        return Err(FileOpError::HiddenName);
     }
     if name.ends_with('.') {
         return Err(FileOpError::TrailingDot(name.to_owned()));
@@ -557,19 +573,105 @@ mod tests {
     }
 
     #[test]
+    fn dot_prefixed_names_are_allowed_except_the_folder_note() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = create_folder(directory.path(), "notes").unwrap();
+
+        let file = create_file(&folder, ".draft").unwrap();
+        assert_eq!(file, folder.join(".draft.md"));
+        assert!(file.is_file());
+
+        let explicit = create_file(&folder, ".draft.markdown").unwrap();
+        assert_eq!(explicit, folder.join(".draft.markdown"));
+
+        let dot_folder = create_folder(&folder, ".cache").unwrap();
+        assert_eq!(dot_folder, folder.join(".cache"));
+        assert!(dot_folder.is_dir());
+
+        // `.notes` gets the default `.md` suffix before the reserved check.
+        for reserved in [".notes.md", ".notes"] {
+            assert!(
+                matches!(
+                    create_file(&folder, reserved),
+                    Err(FileOpError::ReservedNote(_))
+                ),
+                "{reserved} must be reserved"
+            );
+        }
+        assert!(matches!(
+            create_folder(&folder, ".notes.md"),
+            Err(FileOpError::ReservedNote(_))
+        ));
+
+        // The note name is only reserved inside the folder it belongs to.
+        let other = create_folder(directory.path(), "other").unwrap();
+        assert!(create_file(&other, ".notes.md").is_ok());
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    #[test]
+    fn case_variant_folder_note_names_are_reserved_on_case_insensitive_platforms() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = create_folder(directory.path(), "notes").unwrap();
+        assert!(matches!(
+            create_file(&folder, ".NOTES.MD"),
+            Err(FileOpError::ReservedNote(_))
+        ));
+        assert!(matches!(
+            create_folder(&folder, ".Notes.Md"),
+            Err(FileOpError::ReservedNote(_))
+        ));
+    }
+
+    #[test]
+    fn rename_allows_dot_names_but_not_the_folder_note() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = create_folder(directory.path(), "notes").unwrap();
+        let file = create_file(&folder, "draft").unwrap();
+        fs::write(&file, b"# Draft\n").unwrap();
+
+        let renamed = rename(&file, ".draft.md").unwrap();
+        assert_eq!(renamed, folder.join(".draft.md"));
+        assert_eq!(fs::read_to_string(&renamed).unwrap(), "# Draft\n");
+        assert!(matches!(
+            rename(&renamed, ".notes.md"),
+            Err(FileOpError::ReservedNote(_))
+        ));
+        assert_eq!(fs::read_to_string(&renamed).unwrap(), "# Draft\n");
+
+        let sub = create_folder(&folder, "sub").unwrap();
+        let renamed_sub = rename_folder_with_note(&sub, ".archive").unwrap();
+        assert_eq!(renamed_sub, folder.join(".archive"));
+        assert!(renamed_sub.is_dir());
+        assert!(matches!(
+            rename_folder_with_note(&renamed_sub, ".notes.md"),
+            Err(FileOpError::ReservedNote(_))
+        ));
+        assert!(renamed_sub.is_dir());
+
+        // Moving into a folder must not create its reserved note either.
+        let moving = create_file(directory.path(), ".notes.md").unwrap();
+        assert!(matches!(
+            check_move(&moving, &folder),
+            Err(FileOpError::ReservedNote(_))
+        ));
+        assert!(moving.is_file());
+        assert!(!folder.join(".notes.md").exists());
+    }
+
+    #[test]
     fn rejects_invalid_names() {
         let directory = tempfile::tempdir().unwrap();
         for (input, expected) in [
             ("", "empty"),
             (".", "relative"),
             ("..", "relative"),
-            (".hidden", "hidden"),
             ("a/b", "character"),
             ("a\\b", "character"),
             ("a:b", "character"),
             ("CON", "reserved"),
             ("con.txt", "reserved"),
-            ("note.", "dot"),
+            ("note.", "trailing-dot"),
         ] {
             let error = create_file(directory.path(), input).unwrap_err();
             let message = error.to_string();
@@ -577,10 +679,9 @@ mod tests {
                 match expected {
                     "empty" => message.contains("不能为空"),
                     "relative" => message.contains("不能是"),
-                    "hidden" => message.contains("不能以"),
                     "character" => message.contains("非法字符"),
                     "reserved" => message.contains("保留名称"),
-                    "dot" => message.contains("不能以点结尾"),
+                    "trailing-dot" => message.contains("不能以点结尾"),
                     _ => false,
                 },
                 "{input:?} produced unexpected error: {message}"
@@ -820,6 +921,24 @@ mod tests {
     }
 
     #[test]
+    fn creating_a_child_rejects_the_new_folder_note_name() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = create_file(directory.path(), "topic").unwrap();
+        fs::write(&source, b"topic").unwrap();
+
+        assert!(matches!(
+            create_child_note(&source, ".topic.md"),
+            Err(FileOpError::ReservedNote(_))
+        ));
+        assert!(source.is_file());
+        assert!(!directory.path().join("topic").exists());
+
+        let created = create_child_note(&source, ".draft").unwrap();
+        assert_eq!(created.child, created.folder.join(".draft.md"));
+        assert!(created.child.is_file());
+    }
+
+    #[test]
     fn creating_a_child_validates_the_name_before_promoting() {
         let directory = tempfile::tempdir().unwrap();
         let source = create_file(directory.path(), "topic").unwrap();
@@ -834,7 +953,7 @@ mod tests {
     }
 
     #[test]
-    fn creating_a_child_rejects_attachments_and_hidden_notes() {
+    fn creating_a_child_rejects_attachments_and_dot_prefixed_notes() {
         let directory = tempfile::tempdir().unwrap();
         let attachment = create_file(directory.path(), "photo.png").unwrap();
         assert!(matches!(
@@ -843,13 +962,13 @@ mod tests {
         ));
 
         let folder = create_folder(directory.path(), "private").unwrap();
-        let hidden = folder.join(".private.md");
-        fs::write(&hidden, b"hidden").unwrap();
+        let dot_note = folder.join(".private.md");
+        fs::write(&dot_note, b"note").unwrap();
         assert!(matches!(
-            create_child_note(&hidden, "child"),
+            create_child_note(&dot_note, "child"),
             Err(FileOpError::NotNote(_))
         ));
-        assert!(hidden.is_file());
+        assert!(dot_note.is_file());
     }
 
     #[test]

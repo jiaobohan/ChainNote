@@ -79,6 +79,7 @@ fn hidden_folder_note_is_skipped_in_tree_and_document_modes() {
     let directory = tempfile::tempdir().unwrap();
     let folder = directory.path().join("notes");
     write(&folder.join(".notes.md"), "# Notes\n");
+    write(&folder.join(".draft.md"), "# Draft\n");
     write(&folder.join("one.md"), "# One\n");
 
     let mut tree = FolderTree::default();
@@ -90,13 +91,15 @@ fn hidden_folder_note_is_skipped_in_tree_and_document_modes() {
             .collect::<Vec<_>>(),
         ["notes"]
     );
+    // Only the folder's own reserved note is hidden; other dot-prefixed notes
+    // are ordinary children.
     assert_eq!(
         tree.children_of(&folder)
             .unwrap()
             .iter()
             .map(|row| row.name.as_str())
             .collect::<Vec<_>>(),
-        ["one.md"]
+        [".draft.md", "one.md"]
     );
 
     tree.set_document_mode(true);

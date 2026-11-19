@@ -4264,7 +4264,9 @@ fn show_folder_row_menu(ui: &AppWindow, shared: &Shared, index: i32, x: f32, y: 
     } else {
         shared.tabs.borrow().find_tab_by_path(&row.path).is_some()
     };
-    let can_create_child = row.is_dir || node_title::note_suffix(&row.name).is_some();
+    // Use the same rule as `create_child_note`: attachments and dot-prefixed
+    // notes (reserved folder-note namespace) have no folder target.
+    let can_create_child = row.is_dir || file_ops::note_folder_path(&row.path).is_some();
     *shared.folder_menu_target.borrow_mut() = Some(FolderMenuTarget {
         path: row.path.clone(),
         is_dir: row.is_dir,
@@ -5406,9 +5408,9 @@ fn folder_entry(
     context_path: Option<&Path>,
     document_mode: bool,
 ) -> FolderEntry {
-    // A folder document highlights the folder row in document mode; in tree
-    // mode its note file remains a normal child row. Files always compare by
-    // their own path.
+    // A folder document highlights the folder row in document mode. In tree
+    // mode the folder's own reserved note is hidden from the tree, so it has no
+    // row to highlight; files always compare by their own path.
     let active_target = if row.is_dir {
         document_mode
             .then_some(row.content_path.as_deref())
@@ -6611,9 +6613,11 @@ mod folder_active_refresh_tests {
     }
 
     #[test]
-    fn locate_reports_a_hidden_node_without_a_visible_row() {
+    fn locate_reports_a_hidden_folder_note_without_a_visible_row() {
         let directory = tempfile::tempdir().unwrap();
-        let hidden = directory.path().join(".hidden.md");
+        let folder = directory.path().join("notes");
+        let hidden = folder.join(".notes.md");
+        std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(&hidden, "hidden").unwrap();
         let mut manager = TabManager::new();
         manager.open_in_new_tab(&hidden).unwrap();

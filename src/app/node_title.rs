@@ -55,6 +55,12 @@ pub fn node_title(name: &str, is_dir: bool) -> String {
 /// stays case-sensitive: `README.MD` is treated as part of the title.
 pub fn file_name_for_title(title: &str, suffix: &str) -> String {
     let title = title.trim();
+    // `.` and `..` are relative directories, not titles. Keep them unchanged so
+    // the file-operation validator rejects them instead of turning them into
+    // different (but valid) dot-prefixed names by appending a suffix.
+    if title == "." || title == ".." {
+        return title.to_owned();
+    }
     let stem = strip_note_suffix(title).unwrap_or(title);
     let mut name = String::with_capacity(stem.len() + suffix.len());
     name.push_str(stem);
@@ -169,5 +175,7 @@ mod tests {
         assert_eq!(file_name_for_title("README.MD", ".md"), "README.MD.md");
         assert_eq!(file_name_for_title("todo.md", ".markdown"), "todo.markdown");
         assert_eq!(file_name_for_title(" todo ", ".md"), "todo.md");
+        assert_eq!(file_name_for_title(".", ".md"), ".");
+        assert_eq!(file_name_for_title(" .. ", ".md"), "..");
     }
 }

@@ -2,9 +2,10 @@
 //!
 //! The tree owns folder metadata only, never document text. Directories are
 //! read one level at a time; UI-facing rows are flattened on demand and the
-//! Slint bridge maps them to a small DTO. All visible regular files are listed;
-//! hidden entries and symlinks are skipped so the tree cannot follow link cycles
-//! or show `.git` and similar metadata folders.
+//! Slint bridge maps them to a small DTO. All regular files and directories are
+//! listed, including dot-prefixed names; only the folder's own reserved note
+//! (`.<folder-name>.md`) is hidden. Symlinks are skipped so the tree cannot
+//! follow link cycles.
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
@@ -204,8 +205,8 @@ impl FolderTree {
     }
 
     /// Change the presentation mode. The tree does not rescan here: only the
-    /// document-mode sort changes while flattening; hidden folder notes are
-    /// already skipped by the directory scanner.
+    /// document-mode sort changes while flattening; each folder's own reserved
+    /// note is already skipped by the directory scanner.
     pub fn set_document_mode(&mut self, document_mode: bool) -> bool {
         if self.document_mode == document_mode {
             return false;
@@ -236,8 +237,8 @@ impl FolderTree {
     /// Direct visible children of one folder, without recursing.
     ///
     /// This is the single query used by the bottom child panel. It lazily
-    /// scans the folder once, applies the same hidden/symlink/limit rules as
-    /// the tree, and never changes the folder's expanded state.
+    /// scans the folder once, applies the same reserved-note/symlink/limit
+    /// rules as the tree, and never changes the folder's expanded state.
     pub fn children_of(&mut self, folder: &Path) -> Result<Vec<FolderRow>, FolderError> {
         let Some(index) = self.node_index_for_key(folder) else {
             return Err(FolderError::NotDirectory(folder.to_path_buf()));
@@ -549,10 +550,15 @@ impl FolderTree {
             if file_type.is_symlink() {
                 continue;
             }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
+            // Only the folder's own reserved note (`.<folder-name>.md`) is
+            // hidden. Other dot-prefixed files and directories are ordinary
+            // nodes, so notes such as `.draft.md` stay reachable from the tree.
+            let file_name = entry.file_name();
+            let is_folder_note = file_type.is_file() && is_folder_note_name(path, &file_name);
+            if is_folder_note {
                 continue;
             }
+            let name = file_name.to_string_lossy().into_owned();
             let file_path = entry.path();
             if file_type.is_dir() {
                 entries.push(ScannedEntry {
@@ -625,8 +631,8 @@ pub fn folder_note_path(folder: &Path) -> Option<PathBuf> {
 /// Hidden same-name note used by the workspace root node.
 ///
 /// The root follows the same convention as every other folder. The normal scan
-/// skips dot files, which keeps the root note out of the child list in both
-/// display modes.
+/// skips the folder's own reserved note, which keeps the root note out of the
+/// child list in both display modes.
 pub fn root_note_path(root: &Path) -> Option<PathBuf> {
     folder_note_path(root)
 }
@@ -651,6 +657,18 @@ fn folder_note_file_name(name: &OsStr) -> OsString {
     note.push(name);
     note.push(".md");
     note
+}
+
+/// Whether `name` is the reserved note name of `folder`
+/// (`.<folder-name>.md`).
+///
+/// This is the single name-level rule shared by the directory scanner and the
+/// create/rename/move validation in `file_ops`. Matching follows the platform
+/// file-name rules used by [`folder_note_path`] and [`folder_node_for_document`].
+pub fn is_folder_note_name(folder: &Path, name: &OsStr) -> bool {
+    folder
+        .file_name()
+        .is_some_and(|folder_name| same_file_name(name, &folder_note_file_name(folder_name)))
 }
 
 fn same_file_name(left: &OsStr, right: &OsStr) -> bool {
@@ -746,6 +764,7 @@ mod tests {
             [
                 "a-folder",
                 "z-folder",
+                ".hidden.md",
                 "README.MD",
                 "archive.zip",
                 "image.png",
@@ -757,6 +776,69 @@ mod tests {
         assert!(rows[0].is_dir);
         assert!(rows[2..].iter().all(|row| !row.is_dir));
         assert!(tree.take_warnings().is_empty());
+    }
+
+    #[test]
+    fn only_the_reserved_folder_note_is_hidden_from_the_tree() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("notes");
+        write(&root_note_path(directory.path()).unwrap());
+        write(&directory.path().join(".other.md"));
+        write(&folder.join(".notes.md"));
+        write(&folder.join(".draft.md"));
+        write(&folder.join(".gitignore"));
+        write(&folder.join("plain.md"));
+        write(&folder.join(".trash/old.md"));
+
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        assert_eq!(
+            names(&tree),
+            ["notes", ".other.md"],
+            "the root note stays hidden while other dot files are visible"
+        );
+
+        assert_eq!(tree.toggle(0).unwrap(), Some(FolderActivation::Expanded));
+        assert_eq!(
+            names(&tree),
+            [
+                "notes",
+                ".trash",
+                ".draft.md",
+                ".gitignore",
+                "plain.md",
+                ".other.md"
+            ]
+        );
+        assert_eq!(
+            titles(&tree),
+            ["notes", ".trash", ".draft", ".gitignore", "plain", ".other"]
+        );
+        assert!(
+            names(&tree).iter().all(|name| name != ".notes.md"),
+            "the folder's own reserved note must not be a child"
+        );
+        assert_eq!(
+            tree.children_of(&folder)
+                .unwrap()
+                .iter()
+                .map(|row| row.name.as_str())
+                .collect::<Vec<_>>(),
+            [".trash", ".draft.md", ".gitignore", "plain.md"]
+        );
+
+        let trash = names(&tree)
+            .iter()
+            .position(|name| name == ".trash")
+            .expect("dot directory row");
+        assert_eq!(
+            tree.toggle(trash).unwrap(),
+            Some(FolderActivation::Expanded)
+        );
+        assert!(
+            names(&tree).iter().any(|name| name == "old.md"),
+            "dot-prefixed directories expand like any other folder"
+        );
     }
 
     #[test]
@@ -1075,6 +1157,12 @@ mod tests {
         assert!(
             folder_node_for_document(&folder.join("notes.md")).is_none(),
             "the old visible note name is no longer a folder note"
+        );
+        assert!(is_folder_note_name(&folder, OsStr::new(".notes.md")));
+        assert!(!is_folder_note_name(&folder, OsStr::new(".other.md")));
+        assert!(
+            !is_folder_note_name(&folder, OsStr::new("notes.md")),
+            "only the dot-prefixed name is reserved"
         );
     }
 
