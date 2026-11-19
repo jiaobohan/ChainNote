@@ -141,18 +141,23 @@ fn consecutive_typing_merges_into_one_undo() {
 }
 
 #[test]
-fn find_replace_edits_table_cells_and_skips_readonly_placeholders() {
-    let source = "| a | b |\n| - | - |\n| 1 | 2 |\n\nparagraph a\n\n![x](y.png)\n";
+fn find_replace_edits_table_cells_and_images_but_skips_readonly_placeholders() {
+    let source =
+        "| a | b |\n| - | - |\n| 1 | 2 |\n\nparagraph a\n\n![x](y.png)\n\n<div>raw y</div>\n";
     let mut controller = controller_with(source);
     controller.set_search_query("a".to_owned(), false, true);
     assert_eq!(controller.replace_current("x"), 1);
     assert_eq!(controller.replace_all("x"), 1);
     assert_eq!(
         controller.document().text(),
-        "| x | b |\n| - | - |\n| 1 | 2 |\n\nparagraph x\n\n![x](y.png)\n"
+        "| x | b |\n| - | - |\n| 1 | 2 |\n\nparagraph x\n\n![x](y.png)\n\n<div>raw y</div>\n"
     );
 
+    // Image source is editable now, so replace hits the destination before
+    // the raw-HTML placeholder that remains readonly.
     controller.set_search_query("y".to_owned(), false, false);
+    assert_eq!(controller.replace_current("z"), 1);
+    assert!(controller.document().text().contains("![x](z.png)"));
     assert_eq!(controller.replace_current("z"), 0);
     assert!(
         controller
@@ -163,7 +168,7 @@ fn find_replace_edits_table_cells_and_skips_readonly_placeholders() {
     assert!(controller.set_view_mode(ViewMode::Source));
     controller.set_search_query("y".to_owned(), false, true);
     assert!(controller.replace_all("z") > 0);
-    assert!(controller.document().text().contains("![x](z.png)"));
+    assert!(controller.document().text().contains("<div>raw z</div>"));
 }
 
 #[test]
@@ -411,18 +416,22 @@ fn caret_inside_link_text_reveals_the_whole_link_source() {
 }
 
 #[test]
-fn image_only_line_renders_as_placeholder_without_a_blank_line() {
+fn image_only_line_renders_as_an_editable_image_row_without_a_blank_line() {
     use chainnote::core::markdown;
     use chainnote::core::wysiwyg::{self, RowKind, WysiwygLayout};
 
     // CommonMark joins these two lines into one paragraph; the image line must
-    // still use the same read-only placeholder as a standalone image block.
+    // still use the same image-row rendering as a standalone image block, but
+    // its source stays editable in Wysiwyg.
     let source = "[link](./a.jpg)\n![alt](./a.jpg)\n";
     let layout = WysiwygLayout::build(source, &markdown::parse(source));
     assert_eq!(layout.rows[0].kind, RowKind::Paragraph);
     assert!(!layout.rows[0].readonly);
     assert_eq!(layout.rows[1].kind, RowKind::Image);
-    assert!(layout.rows[1].readonly);
+    assert!(!layout.rows[1].readonly);
+    assert!(
+        layout.is_editable_range(&(layout.rows[1].source_start..layout.rows[1].source_start + 1))
+    );
     assert_eq!(layout.rows[1].text, "![alt](./a.jpg)");
     assert!(layout.rows[1].spans.iter().all(|span| !span.marker));
     assert_eq!(
@@ -438,18 +447,18 @@ fn image_only_line_renders_as_placeholder_without_a_blank_line() {
     let source = "[link](./a.jpg)\n\n![alt](./a.jpg)\n";
     let layout = WysiwygLayout::build(source, &markdown::parse(source));
     assert_eq!(layout.rows[2].kind, RowKind::Image);
-    assert!(layout.rows[2].readonly);
+    assert!(!layout.rows[2].readonly);
     let image = layout.rows[2].image.as_ref().expect("image metadata");
     assert_eq!(image.alt, "alt");
     assert_eq!(image.destination, "./a.jpg");
     assert_eq!(layout.rows[2].line_height, wysiwyg::IMAGE_ROW_HEIGHT);
     assert!(layout.rows[0].image.is_none());
 
-    // A list item whose only content is an image keeps the placeholder too.
+    // A list item whose only content is an image keeps the image row too.
     let source = "- ![alt](./a.jpg)\n";
     let layout = WysiwygLayout::build(source, &markdown::parse(source));
     assert_eq!(layout.rows[0].kind, RowKind::Image);
-    assert!(layout.rows[0].readonly);
+    assert!(!layout.rows[0].readonly);
     assert_eq!(
         layout.rows[0]
             .image
@@ -479,8 +488,8 @@ fn nested_image_runs_stay_editable_prose() {
     use chainnote::core::wysiwyg::{RowKind, WysiwygLayout};
 
     // A link-wrapped image has two overlapping runs; only a line whose sole
-    // run is the image may become a read-only image placeholder. This guards
-    // the overlap requirement preserved by the fast image-line probe.
+    // run is the image may become an image row. This guards the overlap
+    // requirement preserved by the fast image-line probe.
     let source = "[![alt](./a.jpg)](https://example.com)\n";
     let layout = WysiwygLayout::build(source, &markdown::parse(source));
     assert_eq!(layout.rows[0].kind, RowKind::Paragraph);

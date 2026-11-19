@@ -28,11 +28,12 @@ pub const DEFAULT_WINDOW_OVERLAP_LINES: usize = 20;
 
 /// Error shown when a Wysiwyg edit touches a read-only placeholder block.
 ///
-/// Tables, images, raw HTML, YAML front matter and reference/footnote
-/// definitions are all edited in Source mode. Keeping one string here stops the
-/// controller and the UI bridge from describing the same rejection differently.
+/// Tables, raw HTML, YAML front matter and reference/footnote definitions are
+/// all edited in Source mode. Keeping one string here stops the controller and
+/// the UI bridge from describing the same rejection differently. Image rows are
+/// editable Wysiwyg lines, so they are not part of this guard.
 pub const READONLY_BLOCK_ERROR: &str =
-    "该块为只读占位；请切换到 Source 模式编辑 front matter、引用定义、表格、图片或 HTML。";
+    "该块为只读占位；请切换到 Source 模式编辑 front matter、引用定义、表格或 HTML。";
 
 /// UI-facing status values derived from the document and cursor.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1929,7 +1930,7 @@ mod tests {
 
     #[test]
     fn readonly_cache_includes_line_end_and_excludes_next_line_start() {
-        let source = "text\n\n![x](y.png)\n\nnext\n";
+        let source = "text\n\n<div>raw</div>\n\nnext\n";
         let layout = wysiwyg::WysiwygLayout::build(source, &markdown::parse(source));
         let readonly = layout.readonly_ranges();
         assert_eq!(readonly.len(), 1);
@@ -1953,10 +1954,38 @@ mod tests {
     }
 
     #[test]
+    fn image_rows_and_the_newline_after_them_stay_editable() {
+        let source = "before\n![x](y.png)\nafter\n";
+        let layout = wysiwyg::WysiwygLayout::build(source, &markdown::parse(source));
+        let image = source.find("![").unwrap();
+        let row = &layout.rows[layout.row_for_offset(image)];
+        let newline = row.source_end..row.source_end + 1;
+        let mut controller =
+            EditorController::from_document(Document::from_text(source.to_owned()));
+        controller.set_wysiwyg_readonly_ranges(layout.readonly_ranges());
+
+        assert!(!row.readonly);
+        assert!(
+            controller.wysiwyg_range_editable(&(image..image + 1)),
+            "image source is editable in Wysiwyg"
+        );
+        assert!(
+            controller.wysiwyg_range_editable(&newline),
+            "Backspace from the next line may cross the image line end"
+        );
+        assert!(
+            controller
+                .replace_source_range_applied(newline.clone(), "", newline.start, newline.start,)
+                .is_some()
+        );
+        assert_eq!(controller.document().text(), "before\n![x](y.png)after\n");
+    }
+
+    #[test]
     fn readonly_cache_shifts_after_a_local_edit() {
         let source = "text
 
-![x](y.png)
+<div>raw</div>
 
 next
 ";

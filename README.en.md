@@ -32,12 +32,12 @@ Current implementation status:
   remains pending. See `doc/evidence/S1-virtual-source/`.
 - **P7 local image display (first stage implemented, pending acceptance)**: a
   standalone `![alt](local.png)` block and image-only lines folded into an
-  adjacent paragraph render a read-only thumbnail at a fixed 180 px row height,
-  resolved against the Markdown file's directory or an
-  absolute local path (Windows backslash paths keep their raw source spelling
-  when CommonMark decoding would eat a separator). Image rows use the editor
-  background without a readonly warning bar; clicking one reveals its raw
-  Markdown source until the caret leaves. Remote,
+  adjacent paragraph render a thumbnail at a fixed 180 px row height, resolved
+  against the Markdown file's directory or an absolute local path (Windows
+  backslash paths keep their raw source spelling when CommonMark decoding would
+  eat a separator). Image rows use the editor background without a readonly
+  warning bar; clicking one reveals its raw Markdown source until the caret
+  leaves, and that line is directly editable in Wysiwyg. Remote,
   `data:`, `file:`, UNC and device paths are rejected; missing/undecodable images
   fall back to an alt placeholder. Inline images, natural sizing, refresh and
   insertion remain future work. See `doc/evidence/P7-local-images/`.
@@ -216,8 +216,9 @@ Source mode remains usable, while arbitrary ZWJ variants, non-monospace fonts an
 bold/italic runs remain approximate in Wysiwyg. CJK text without an italic face
 uses a muted tint rather than a true oblique; true CJK oblique is tracked as
 roadmap P6 (unscheduled). Inline images stay as raw Markdown; standalone local
-image blocks render read-only thumbnails (P7 first stage, pending acceptance)
-with missing/remote images falling back to placeholders. GFM tables render as a grid with quick row/column
+image blocks render thumbnails (P7 first stage, pending acceptance) whose source
+is editable after the caret enters the row; missing/remote images fall back to
+placeholders. GFM tables render as a grid with quick row/column
 insertion, and cells are editable in Wysiwyg; Source still edits raw Markdown.
 HTML entities are not decoded. Wysiwyg copy/cut returns the selected Markdown
 source as plain text, completing marker runs around whole visible runs;

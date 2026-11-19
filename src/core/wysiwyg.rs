@@ -259,12 +259,12 @@ impl RowKind {
         }
     }
 
-    /// Whether W1 renders this block as a read-only placeholder.
+    /// Whether this block keeps Wysiwyg rendering but rejects source edits.
+    ///
+    /// Image rows are not read-only: their thumbnail is the inactive render,
+    /// and the caret reveals an editable raw Markdown line.
     pub fn is_readonly(self) -> bool {
-        matches!(
-            self,
-            Self::Table | Self::Image | Self::FrontMatter | Self::RawHtml
-        )
+        matches!(self, Self::Table | Self::FrontMatter | Self::RawHtml)
     }
 }
 
@@ -2268,7 +2268,7 @@ impl WysiwygLayout {
             // paragraph (for example a link line directly followed by
             // `![alt](url)` without a blank line). Standalone image paragraphs
             // already parse as `Block::Image`; the recovered line keeps the
-            // same read-only image metadata and fixed row height.
+            // same image metadata, fixed row height and editable source line.
             let mut inline_image = None;
             if matches!(
                 kind,
@@ -3398,8 +3398,8 @@ impl WysiwygLayout {
     /// Read-only source ranges, merged across adjacent rows.
     ///
     /// The controller caches this per revision so formatting/link commands do
-    /// not need to rebuild the whole layout just to reject table/image/HTML
-    /// placeholder rows.
+    /// not need to rebuild the whole layout just to reject table/HTML/front
+    /// matter placeholder rows.
     pub fn readonly_ranges(&self) -> Vec<Range<usize>> {
         let mut ranges: Vec<Range<usize>> = Vec::new();
         for row in &self.rows {
@@ -5345,9 +5345,9 @@ fn block_prefix_end(line: &str) -> usize {
 /// CommonMark keeps adjacent lines in one paragraph, so a link line followed
 /// directly by `![alt](url)` produces an inline image run instead of a
 /// `Block::Image`. The Wysiwyg renderer still shows such a line as the same
-/// read-only local image row as a standalone image paragraph; this check keeps
-/// that recovery limited to lines whose complete content is the image (a line
-/// like `see ![alt](url)` keeps its inline raw-Markdown rendering).
+/// local image row as a standalone image paragraph; this check keeps that
+/// recovery limited to lines whose complete content is the image (a line like
+/// `see ![alt](url)` keeps its inline raw-Markdown rendering).
 fn is_single_image_line(text: &str, start: usize, runs: &[LayoutInline]) -> Option<Arc<ImageInfo>> {
     let content_start = start + block_prefix_end(text);
     let content_end = start + text.trim_end().len();
@@ -7170,7 +7170,9 @@ fn collect_block_spans(
             kind: RowKind::Image,
             quote,
             list,
-            readonly: true,
+            // The thumbnail is the inactive render; entering the row reveals
+            // the source as an ordinary editable line.
+            readonly: false,
             table: None,
             image: Some(Arc::new(ImageInfo {
                 alt: alt.clone(),
@@ -11862,6 +11864,31 @@ plain";
     }
 
     #[test]
+    fn image_rows_are_editable_wysiwyg_lines() {
+        let source = "before\n![alt](pic.png)\nafter\n";
+        let layout = layout(source);
+        let row = &layout.rows[1];
+        assert_eq!(row.kind, RowKind::Image);
+        assert!(row.image.is_some());
+        assert!(!row.readonly);
+        assert_eq!(row.line_height, IMAGE_ROW_HEIGHT);
+        assert!(layout.is_editable_range(&(row.source_start..row.source_end)));
+        assert!(layout.is_editable_range(&(row.source_end..row.source_end)));
+
+        // Backspace from the next line deletes the newline that touches the
+        // image row; it must stay editable now that image source is a normal
+        // Wysiwyg line.
+        assert!(layout.is_editable_range(&(row.source_end..row.source_end + 1)));
+        assert!(
+            layout
+                .readonly_ranges()
+                .iter()
+                .all(|range| !range.contains(&row.source_start)),
+            "image source must not be in the readonly ranges"
+        );
+    }
+
+    #[test]
     fn readonly_ranges_exclude_table_cell_content() {
         let source = "| a | b |\n| - | - |\n| 1 | 2 |\n\ntext\n\n![x](y.png)\n";
         let layout = layout(source);
@@ -11876,7 +11903,10 @@ plain";
         assert!(!covered(source.find('b').unwrap()));
         assert!(covered(source.find("| - |").unwrap()));
         assert!(!covered(source.find("text").unwrap()));
-        assert!(covered(source.find("![x]").unwrap()));
+        assert!(
+            !covered(source.find("![x]").unwrap()),
+            "image rows are editable Wysiwyg lines now"
+        );
     }
 
     #[test]

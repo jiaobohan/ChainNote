@@ -9,6 +9,31 @@ portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
 
+## [Unreleased] — 图片行可直接编辑（2026-11-19）
+
+### Changed
+
+- Wysiwyg image rows are no longer read-only placeholders. The inactive row keeps
+  its thumbnail or missing/remote fallback card; moving the caret onto the row
+  reveals the raw Markdown source, and typing, deletion, Enter, Backspace,
+  formatting, links and find/replace operate on that source like a normal line.
+  Leaving the row restores the thumbnail when the syntax still parses as a
+  standalone image.
+- The image fallback card now says “点击此行编辑 Markdown” instead of directing the
+  user to Source mode.
+
+### Fixed
+
+- Backspace from the line after an image can now delete across the image-line
+  boundary, and Enter on an image row creates the expected paragraph break. Both
+  used to show the read-only-placeholder error.
+- `RowKind::Image` is no longer in the read-only block set, and image rows are no
+  longer published in `WysiwygLayout::readonly_ranges`. Tables, raw HTML, front
+  matter and reference/footnote definitions remain read-only; W4 per-tab
+  read-only mode still blocks every edit.
+- Image-source edits fall back to a full Markdown parse/layout update (P8
+  incremental editing is still pending).
+
 ## [Unreleased] — front matter 折叠面板（2026-11-18）
 
 ### Added

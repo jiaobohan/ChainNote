@@ -1,11 +1,11 @@
 # P7 本地图片显示证据（第一阶段）
 
-- 日期：2026-11-10
+- 日期：2026-11-10（2026-11-19 图片行编辑 follow-up）
 - 平台：Windows 11 x64（当前开发机）
 - 构建：debug（GUI 截图）、release（门禁/构建）
 - 范围：独立图片块 `![alt](local.png)` 的本地缩略图、固定 180 px 行高、
-  文档目录解析、只读占位/错误降级、文档作用域图片缓存；不含行内图片、
-  自然尺寸、刷新、插入/拖放、远程/`data:`/HTML 图片
+  文档目录解析、错误降级、图片行 Wysiwyg 编辑、文档作用域图片缓存；不含
+  行内图片、自然尺寸、刷新、插入/拖放、远程/`data:`/HTML 图片
 
 ## 1. 自动化门禁
 
@@ -16,7 +16,7 @@
 | `cargo test --all-targets` | 通过 |
 | `cargo build --release` | 通过 |
 
-完整输出见 [`quality-gate.txt`](quality-gate.txt)。
+完整输出见 [`quality-gate.txt`](quality-gate.txt)；2026-11-19 图片行编辑 follow-up 的门禁输出见 [`image-editing-quality-gate.txt`](image-editing-quality-gate.txt)。
 
 新增/相关测试：
 
@@ -35,9 +35,11 @@
     （`C:\tmp\.hidden\a.png` 的 CommonMark 解码结果保留原始反斜杠，
     供绝对路径回退）
 - `tests/wysiwyg_editing.rs`
-  - `image_only_line_renders_as_placeholder_without_a_blank_line`
+  - `image_only_line_renders_as_an_editable_image_row_without_a_blank_line`
     （独立图片块、列表内图片行，以及被 CommonMark 折叠进段落的 image-only
-    行携带 destination 和 180 px 行高；相邻正文不继承图片元数据）
+    行携带 destination 和 180 px 行高；图片行仍可编辑，相邻正文不继承图片元数据）
+  - `find_replace_edits_table_cells_and_images_but_skips_readonly_placeholders`
+    （图片目标可查找替换，raw HTML 仍只读）
 - `src/ui_bridge/wysiwyg.rs`
   - `image_cache_loads_relative_png_and_clears_on_document_switch`
     （真实 1×1 PNG 解码、文档切换清空缓存；未激活时 `show_image`，
@@ -49,7 +51,8 @@
   - `raw_windows_drive_destination_recovers_an_escaped_separator`
     （CommonMark 吃掉 `\.` 的反斜杠后，按原始 source 路径回退成功）
 - `tests/wysiwyg_roundtrip.rs`
-  - `readonly_layout_blocks_table_chrome_html_and_image_edits`（图片行仍只读）
+  - `readonly_layout_blocks_table_chrome_and_html_edits_but_not_images`
+    （表格/HTML 仍只读，图片行可编辑）
 - 现有 Markdown 快照已更新 `Block::Image` 的 destination/title 输出。
 
 ## 2. Windows GUI 冒烟
@@ -98,7 +101,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File spikes/capture-window.ps1 \
 结果：
 
 - [`local-image-and-fallback.png`](local-image-and-fallback.png)：本地相对路径
-  `image.png` 显示为缩略图；缺失图片显示 alt、错误原因和只读提示；
+  `image.png` 显示为缩略图；缺失图片显示 alt、错误原因和“点击此行编辑 Markdown”提示；
 - [`remote-image-fallback.png`](remote-image-fallback.png)：远程 URL 不加载，
   显示“不支持远程地址、data: 或 file: 图片”；
 - [`absolute-path-matrix.png`](absolute-path-matrix.png)：`C:/...`、`C:\...`
@@ -113,10 +116,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File spikes/capture-window.ps1 \
 - [`image-row-background.png`](image-row-background.png)：图片行背景与编辑器
   一致，左侧不再绘制橙色只读警告条；
 - [`image-row-active-source.png`](image-row-active-source.png)：点击图片行后，
-  缩略图替换为居中的原始 Markdown 文本；图片行仍不可编辑；
+  缩略图替换为居中的原始 Markdown 文本；该行可直接编辑；
 - [`image-row-placeholder-background.png`](image-row-placeholder-background.png)：
   缺失/远程图片的占位卡片也使用编辑器背景，只保留边框和错误说明；
-- 图片行保留只读行为；输入/格式化仍由控制器拒绝，Source 可编辑原始 Markdown。
+- 图片行未激活时保留缩略图/占位；激活后是可编辑的 Markdown 源行，输入/删除/
+  格式化/Enter/Backspace/查找替换均生效，离开后恢复缩略图。
 
 ## 3. 缓存与性能
 
@@ -168,3 +172,34 @@ CommonMark 会把相邻行合并为一个段落，因此下面这种写法不会
 - 800×600、150%/200% 缩放下的图片行/占位截图；
 - 1 MB 文档含图片的滚动/首次加载耗时记录；
 - Windows/macOS/Linux 路径与大小写行为复跑（开发期仅 Windows）。
+
+## 7. 图片行直接编辑与 Backspace 修复（2026-11-19）
+
+问题：图片行被整体视为只读占位，光标进入后只能查看源码；按 Enter 或从下一行
+按 Backspace 跨过图片行结尾会触发 `READONLY_BLOCK_ERROR`，顶部错误条改变编辑区
+高度，无法在图片附近继续写作。
+
+修复：`RowKind::Image` 不再属于只读块，`Block::Image` 的布局 span 也改为可编辑。
+未激活图片行仍渲染缩略图/占位卡片；光标进入后显示原始 Markdown 并可输入、删除、
+Enter、Backspace、格式化、链接和查找替换。图片源编辑回退完整 Markdown 重解析，
+离开后若仍解析为独立图片则恢复缩略图。Table/raw HTML/front matter/reference
+定义仍只读，W4 每标签只读模式仍优先阻止所有编辑。
+
+验证：
+
+- `core::wysiwyg::tests::image_rows_are_editable_wysiwyg_lines`：图片源、行尾和
+  图片后的换行均可编辑，图片不在 `readonly_ranges`；
+- `app::editor_controller::tests::image_rows_and_the_newline_after_them_stay_editable`：
+  从下一行 Backspace 删除图片行结尾的换行可提交到控制器；
+- `tests/wysiwyg_editing.rs` 的图片行测试与 `tests/wysiwyg_roundtrip.rs` 的
+  表格/HTML 只读、图片可编辑断言；
+- Windows GUI：点击图片行后输入文字、Enter/Backspace 正常，无错误条；离开图片行
+  后缩略图恢复；缺失图片占位卡片提示“点击此行编辑 Markdown”；
+  [`image-row-editing.png`](image-row-editing.png)、
+  [`image-row-leaves-thumbnail.png`](image-row-leaves-thumbnail.png)、
+  [`image-row-placeholder-editable.png`](image-row-placeholder-editable.png)；
+- 同一轮 `cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、
+  `cargo test --all-targets`、`cargo build --release` 通过。
+
+图片行编辑使用完整重解析（尚未进入 P8 的毫秒级增量路径）；图片文件缓存/安全规则
+不变，行内图片、自然尺寸、刷新与插入仍不在本阶段范围。

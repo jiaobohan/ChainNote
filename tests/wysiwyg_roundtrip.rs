@@ -127,11 +127,11 @@ fn invalid_source_ranges_are_noops() {
 }
 
 #[test]
-fn readonly_layout_blocks_table_chrome_html_and_image_edits() {
+fn readonly_layout_blocks_table_chrome_and_html_edits_but_not_images() {
     let (_directory, target, controller) = open_fixture("kitchen-sink.md");
     let source = controller.document().text().to_owned();
     let layout = layout(&controller);
-    for needle in ["| 左对齐", "<div class", "![架构示意图]"] {
+    for needle in ["| 左对齐", "<div class"] {
         let offset = source.find(needle).unwrap();
         let row = layout.row_for_offset(offset);
         assert!(
@@ -140,6 +140,16 @@ fn readonly_layout_blocks_table_chrome_html_and_image_edits() {
         );
         assert!(!layout.is_editable_range(&(offset..offset + 1)));
     }
+    let image = source.find("![架构示意图]").unwrap();
+    let image_row = layout.row_for_offset(image);
+    assert_eq!(
+        layout.rows[image_row].kind,
+        chainnote::core::wysiwyg::RowKind::Image
+    );
+    assert!(!layout.rows[image_row].readonly);
+    assert!(layout.is_editable_range(&(image..image + 1)));
+    assert!(!layout.is_readonly_at(image));
+
     let cell = source.find("左对齐").unwrap();
     assert!(layout.is_editable_range(&(cell..cell + "左对齐".len())));
     assert!(!layout.is_readonly_at(cell));

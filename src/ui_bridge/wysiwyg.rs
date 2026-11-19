@@ -2437,7 +2437,9 @@ fn start_preedit_preview(ui: &AppWindow, shared: &Shared, preedit: &str) -> bool
 fn capture_preedit_preview(layout: &WysiwygLayout, cursor: usize) -> Option<PreeditPreview> {
     let position = layout.caret_position(cursor)?;
     let row = layout.rows.get(position.row)?;
-    if row.table.is_some() || row.readonly {
+    // Table and image rows have their own renderers (cell grid / fixed-height
+    // image source), so composition text uses the overlay fallback there.
+    if row.table.is_some() || row.readonly || row.image.is_some() {
         return None;
     }
     let visual = row.visual_line(position.line);
@@ -7260,16 +7262,18 @@ plain
         assert!(row.show_image);
         assert!(!row.show_image_placeholder);
         assert!(row.image_row);
+        assert!(!row.readonly);
         assert!(!row.image_source);
         assert_eq!(row.image_alt.as_str(), "架构图");
         assert!(cache.entries.contains_key("tiny.png"));
 
         // Clicking the image row moves the caret there; the image is replaced
-        // by its raw Markdown source, like other active Wysiwyg rows.
+        // by its raw editable Markdown source, like other active Wysiwyg rows.
         let active = build_row(&layout, 2, 0, &(0..0), 2, 0, None, &mut cache);
         assert!(!active.show_image);
         assert!(!active.show_image_placeholder);
         assert!(active.image_row);
+        assert!(!active.readonly);
         assert!(active.image_source);
         assert!(active.text.contains("![架构图](tiny.png)"));
 
