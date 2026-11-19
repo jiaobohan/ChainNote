@@ -1,8 +1,6 @@
 # ChainNote 路标文档
 
-> 状态：M0–M5 已完成；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过（2026-11-09 按参考图统一块级左缘：正文/标题文本、代码卡背景、引用竖线共用左缘；活动行在纯文本列 inline 显示 `#`/`>`/`- ` 前缀，后续文本与 Source 缩进一致；非活动行使用富文本缩进）；W2 Wysiwyg 软换行实现完成、2026-11-07 修复 IME 行抖动、2026-11-10 点击光标按字形中点就近吸附、2026-11-13 局部 CJK 避头尾（UAX #14 暂缓）与按可见标记动态换行、2026-11-19 修复鼠标跨行拖选卡死、待真实 IME 复核；W3 Wysiwyg 表格渲染、单元格内联编辑、快速增行/增列与自动换行下每表独立横向滚动条实现完成、待验收；W4 只读预览实现完成、待 Windows GUI 验收；S1 Source 模式复用 Wysiwyg 虚拟化行模型实现完成、待验收（移除 500 行窗口提示；真实微软拼音待复核）；P7 Wysiwyg 本地图片显示（第一阶段）实现完成、待验收（独立图片块及无空行 image-only 行按文档目录或绝对路径显示缩略图、固定 180 px；图片行未激活显示缩略图，激活后可直接编辑源码，输入/删除/Enter/Backspace/格式化和查找替换生效；行内图片/自然尺寸/刷新仍不在范围）；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；M8.6 标签页关闭右键菜单实现完成、待 Windows GUI 验收；M9 非发布部分完成（M9 整体进行中；打包与 CI 暂缓）；M10 文件夹侧边栏实现完成、待 Windows GUI 验收；M10.5 文件夹右键菜单与文件操作实现完成、待 Windows GUI 验收；M10.6 文件夹拖拽移动实现完成、待 Windows GUI 验收；M10.7 文件夹文档与底部子节点面板实现完成、待 Windows GUI 验收（ADR-0010、ADR-0012；节点标题见 ADR-0011）；M10.8 外部修改检测与保存保护实现完成、待 Windows GUI 验收；M10.9 文件节点与子节点创建实现完成、待 Windows GUI 验收（ADR-0013）；M10 follow-up 最近文件夹已完成并验收通过（2026-11-20，项目所有者 Windows GUI 手工验收）；M10.7 follow-up 点前缀文件展示实现完成、待 Windows GUI 验收（2026-11-20：仅隐藏文件夹自身保留笔记，其他点前缀文件/目录正常显示；新建/重命名允许点前缀，仅禁止占用保留笔记名）；M6 已取消；CI 门禁暂缓
->
-> 更新日期：2026-11-20（2026-11-20 更多操作改为最近文件夹、点前缀文件改为仅隐藏文件夹笔记；2026-11-19 W2 修复鼠标跨行拖选卡死；2026-11-17 文件夹笔记统一为隐藏名、文件节点支持创建子节点；2026-11-16 新增 M10.7 文件夹文档；2026-11-15 新增 W4 只读预览与 M8.6 标签页关闭右键菜单；2026-11-13 记录 W2 CJK hinting 可见字高差异，未修复；W2 增加局部 CJK 避头尾与按可见标记动态换行，UAX #14 暂缓；S1 Source 虚拟化实现完成、待验收）
+> 状态与更新日期以 [roadmap.md](roadmap.md) 的状态表和变更记录为准。
 >
 > 目标平台：Windows 10/11 x64、macOS 13+（Intel/Apple Silicon）、Linux x86_64（Tier 1，见 3.5）
 >
@@ -22,127 +20,8 @@
 4. 有证据要求，避免“代码写完但无法证明可用”；
 5. 明确不做什么，防止范围悄悄膨胀。
 
-M0 与 M1 已完成：M0 提供静态 Slint 外壳与质量门禁脚本，M1 提供无 UI 的文档模型、行索引、UTF-8/换行/BOM 处理和原子保存。本地 Windows 证据见
-[`evidence/M0/`](evidence/M0/README.md) 与 [`evidence/M1/`](evidence/M1/README.md)。
-M2 已完成：两个渲染原型与 `TextInput` 偏移探针，证据见
-[`evidence/M2/`](evidence/M2/README.md)；ADR-0001 接受“窗口化原生编辑器”，
-ADR-0002 接受“块级布局 + 内联 `StyledText`”。M3 已完成，证据见
-[`evidence/M3/`](evidence/M3/README.md)。M4 编辑命令层已完成（2026-11-02），证据见
-[`evidence/M4/`](evidence/M4/README.md)；M5 Markdown 解析与实时预览已完成（分栏预览面板于 2026-11-07 移除，解析模型保留），
-证据见 [`evidence/M5/`](evidence/M5/README.md)。产品所有者已将 WYSIWYG 提升为
-主要目标（ADR-0005）；架构选定自定义富文本、禁止 WebView、目标 v0.2、每页
-`Wysiwyg`/`Source` 切换（ADR-0006）；M6 源码高亮取消。M5.5 原型已完成并通过项目所有者
-真实微软拼音手工复核，证据见 [`evidence/M5.5/`](evidence/M5.5/README.md)。
-W1 WYSIWYG MVP 已完成并验收通过：每页 `Wysiwyg`/`Source` 切换、光标附近标记显示、
-格式化/链接事务、图片行可编辑、HTML 只读占位、隐藏 IME 输入桥、查找/撤销/剪贴板
-（Markdown 源文本 / 右键编辑菜单）与 1 MB
-性能路径；自动化、Windows GUI 冒烟与项目所有者真实微软拼音复核均通过。
-2026-11-18 修复 front matter 边界（列 0 围栏、YAML 块标量、元数据行缩进/表格、
-大纲与字数排除；夹具 `fixtures/markdown/front-matter.md`），并把元数据渲染为默认
-折叠的折叠面板（左侧标题、右侧 chevron、整行点击，不提供编辑按钮；隐藏行零高度、
-光标/查找安全）。
-证据见 [`evidence/W1/`](evidence/W1/README.md) 第 30–31 节。
-W3 Wysiwyg 表格渲染实现完成、待验收：GFM 表格按表头/分隔行/表体渲染为浅灰网格，
-透明表头、30 px 行高；悬停右侧 16 px 条带中的 `+` 增列、悬停下方 16 px 条带中的 `+` 增行，一次撤销事务
-并保留引用/列表前缀；单元格可在 Wysiwyg 内直接编辑（光标/选区/IME/Tab/Enter/
-箭头、`|` 转义、行内格式/链接/撤销/保存），Source 仍可编辑原始 Markdown。
-2026-11-11 新增自动换行开启时每张表格独立的底部横向滚动条与偏移（拖动/横向
-滚轮只平移当前表、光标自动滚入、切换标签重置）。证据见
-[`evidence/W3-table-rendering/`](evidence/W3-table-rendering/README.md)。
-W4 只读预览实现完成、待 Windows GUI 验收：每标签独立只读按钮，开启后 Wysiwyg
-不再在点击/选择 Markdown 符号时显示原始文本；图片保持缩略图/占位、表格单元格
-保持渲染样式、增行/增列 `+` 条带隐藏；输入、格式化、链接、任务、表格结构和
-撤销/重做均被拒绝；关闭只读后恢复编辑、标记显隐和原撤销历史。证据见
-[`evidence/W4-read-only-preview/`](evidence/W4-read-only-preview/README.md)。
-S1 Source 模式虚拟化实现完成、待验收：Source 从 500 行原生 `TextInput` 改为
-复用 Wysiwyg 的 `ListView`/lazy 行模型/隐藏 IME 输入；移除窗口化提示；全文选择/
-复制、跨行拖选、软换行、查找、撤销/重做和模式切换通过 Windows GUI 冒烟；真实
-微软拼音复核待项目所有者。非表格行光标 x 已改为可见行前缀的 Slint 实测宽度；
-完整统一布局源（方案 C）记录于 ADR-0008 第 6 节。证据见
-[`evidence/S1-virtual-source/`](evidence/S1-virtual-source/README.md)。
-M7 导航与写作辅助已完成并验收通过：大纲提取/面板/跳转/当前章节高亮、行内与块级
-格式化、Tab 缩进、字数与阅读时间；自动化、Windows GUI 冒烟、1 MB 分析性能与
-项目所有者真实微软拼音复核均通过，证据见
-[`evidence/M7/`](evidence/M7/README.md)。
-M8 多标签/最近文件/会话与崩溃恢复已完成，证据见
-[`evidence/M8/`](evidence/M8/README.md)。
-M8.5 UI 打磨与鼠标光标已完成并验收通过：设计 token、统一组件状态、光标矩阵、
-标签拖拽重排、标签栏溢出时鼠标滚轮横向滚动与 800×600/150%/200% 视觉基线；
-证据见 [`evidence/M8.5/`](evidence/M8.5/README.md)。
-M8.6 标签页关闭右键菜单实现完成、待 Windows GUI 验收：标签页/关闭按钮右键提供
-“关闭、关闭其他标签页、关闭左侧标签页、关闭右侧标签页、关闭所有标签页”；
-五个关闭命令始终显示；右键不切换活动标签，
-批量关闭复用 Save/Discard/Cancel，关闭全部保留窗口并留下空白 Untitled；
-自动化门禁通过，证据见
-[`evidence/M8.6-tab-close-menu/`](evidence/M8.6-tab-close-menu/README.md)。
-M10 文件夹侧边栏实现完成、待 Windows GUI 验收：`app::folder_tree` 懒加载目录树、
-左侧可调宽侧边栏（沿用大纲行高/缩进/展开标记）、打开/刷新文件夹、展示所有
-可见文件、点击文件按 UTF-8 文本打开、活动文件高亮、切换标签默认保持树展开状态
-（设置可开启自动展开祖先并定位活动节点）、标题栏定位按钮可手动定位当前标签节点
-（不在文件结构时错误条提示）、标题栏折叠按钮可从当前标签目录开始连续点击逐级
-折叠上级目录、显式打开时展开祖先目录、关闭后
-**Reopen** 恢复上次文件夹、会话恢复根路径/可见性；不提供关闭文件夹；自动化门禁通过，证据见
-[`evidence/M10/`](evidence/M10/README.md)，手工脚本见
-[`milestones/M10-folder-sidebar.md`](milestones/M10-folder-sidebar.md)。
-M10.5 文件夹右键菜单与文件操作实现完成、待 Windows GUI 验收：文件/目录/空白区
-共用节点右键菜单、默认应用打开、文件管理器定位、复制绝对/相对路径、新建子节点/同级节点/重命名、
-系统回收站删除；重命名同步标签/最近文件，删除阻止脏标签并关闭干净标签；
-自动化门禁通过，证据见
-[`evidence/M10.5-folder-context-menu/`](evidence/M10.5-folder-context-menu/README.md)。
-M10.6 文件夹拖拽移动实现完成、待 Windows GUI 验收：文件树拖动文件/文件夹到目录行，
-松开后先确认再移动；合法目标高亮，源行变暗并显示浮动卡片；移动同步标签、最近文件、
-会话与目录展开状态，保留内容/脏状态/历史；自动化门禁通过，证据见
-[`evidence/M10.6-folder-drag-move/`](evidence/M10.6-folder-drag-move/README.md)。
-M10.7 文件夹文档与底部子节点面板实现完成、待 Windows GUI 验收：设置新增
-“树形 / 文档节点”模式；文档节点模式下保留层级和 chevron，主行打开
-隐藏文件夹笔记 `<folder>/.<folder-name>.md`；缺失笔记打开
-路径绑定的 clean 空文档、首次保存才创建；隐藏笔记不会出现在子节点列表（2026-11-20
-起只隐藏文件夹自身保留笔记，其他点前缀文件/目录正常显示；新建/重命名/移动允许点前缀，仅禁止占用该保留名）；页面底部提供当前文件夹文档的直接子节点只读面板
-（左侧活动栏“子节点”按钮开关，图标与大纲区分，普通文件/无子节点显示空状态，每行左侧为子节点名称、右侧为内容前 50 个可见字符，
-中间分割线默认居中可拖动、双击恢复）；文件夹重命名同步隐藏笔记与标签路径；
-树行/标签/窗口标题使用节点标题（小写 `.md`/`.markdown` 隐藏，冲突时文件显示完整名，
-新建/重命名笔记固定后缀；ADR-0011、ADR-0012）。
-证据见 [`evidence/M10.7-folder-notes/`](evidence/M10.7-folder-notes/README.md) 与
-[`evidence/UI-node-titles/`](evidence/UI-node-titles/README.md)，
-手工脚本见 [`milestones/M10.7-folder-documents.md`](milestones/M10.7-folder-documents.md)。
-M10.8 外部修改检测与保存保护实现完成、待 Windows GUI 验收：切换/点击标签、再次打开
-已打开路径时比较磁盘 `mtime + len`；干净文档自动重载并保留光标/滚动/模式/只读，
-脏文档提供“重新加载 / 保留本地修改 / 取消”；普通保存与关闭流程保存统一在写入前检查，
-冲突时提供“覆盖保存 / 另存为… / 取消”；文件删除或 metadata 不可读时保留缓冲区并提示；
-不引入文件监视或后台轮询。证据见
-[`evidence/M10.8-external-change-detection/`](evidence/M10.8-external-change-detection/README.md)。
-M10.9 文件节点与子节点创建实现完成、待 Windows GUI 验收：普通 Markdown 文件首次
-创建子节点时提升为文件夹节点（`foo.md` → `foo/.foo.md` + `foo/bar.md`）；文件与
-文件夹行共用一套节点右键菜单（新建子节点、新建同级节点、默认应用、文件管理器、复制、
-刷新、重命名、删除、关闭标签页）；文件结构空白区同步节点菜单；文件右键
-“新建子节点…”和子节点面板 `+` 均可触发；
-已有文件夹无隐藏笔记时采用，冲突时拒绝；
-首次创建不额外显示转换说明；附件保持叶子节点。ADR 见
-[`ADR-0013`](decisions/ADR-0013-file-node-children.md)，证据见
-[`evidence/M10.9-file-node-children/`](evidence/M10.9-file-node-children/README.md)。
-M10 follow-up 最近文件夹已完成并验收通过（2026-11-20，项目所有者 Windows GUI 手工验收）：`更多操作`
-溢出菜单的“最近文件”改为“最近文件夹”，打开文件夹成功后记录根目录（平台感知
-去重、受 `recent.max` 限制），点击条目重新打开工作区并显示/展开文件结构；
-支持清除列表和启动时清理缺失目录；目录重命名/移动/删除同步路径；会话新增
-向后兼容的 `recent_folders` 字段。证据见
-[`evidence/UI-recent-folders/`](evidence/UI-recent-folders/README.md)。
-W2 Wysiwyg 软换行实现完成（待真实微软拼音续行复核）：按编辑区宽度换行、
-光标/选区/IME/大纲字节精确、关闭自动换行恢复单行横向滚动；2026-11-07 修复编辑后
-视口/行基线抖动与字体度量近似（CJK/emoji/space 改为隐藏 Text 实测），2026-11-13
-记录 CJK hinting 可见字高差异（布局 advance/行盒一致，未修复，见 W2 7.5），
-增加局部 CJK 避头尾（闭标点不开始可视行、开标点不结束可视行；完整 UAX #14
-暂缓，见 ADR-0007）与按可见标记动态换行（非活动行忽略隐藏标记宽度，活动行
-按显示源码重排，链接标签整体、可见 URL 在视口边缘断行），待真实 IME 复核；
-证据见
-[`evidence/W2/`](evidence/W2/README.md)。
-M9 设置/主题/性能/可靠性/文档已完成：版本化 `config.json`、浅色/深色/跟随系统、
-字体/字号/自动换行、WYSIWYG 延迟行模型与 10 MB 内存优化、proptest 与设置故障演练；
-证据见 [`evidence/M9/`](evidence/M9/README.md)。2026-11-15 打包范围收敛为
-**GPL-3.0-only + 便携版**（ADR-0009）：Windows x64 ZIP 已构建、校验并解压冒烟，
-Linux x64 tar.gz/AppImage 脚本已提供但未在 Linux 验证；安装包、签名/公证、macOS 包、
-CI 与三平台安装验收仍暂缓，证据见
-[`evidence/M9-portable-packages/`](evidence/M9-portable-packages/README.md)。
-三平台 CI 门禁已按 2026-11-02 的范围变更暂缓，详见 [roadmap.md](roadmap.md) 第 6 节。
+各里程碑的完成状态、待验收项、证据与更新规则统一见 [roadmap.md](roadmap.md) 第 1、7 节和 `doc/evidence/`；
+本目录不再重复逐项状态。
 
 ## 2. 产品定义
 
@@ -454,17 +333,13 @@ M1 与 M2 可以在 M0 完成后并行。M2 是决策门：M3/M5 的具体实现
 
 ## 9. 下一步
 
-1. M5.5 已完成（含真实微软拼音手工复核）；
-2. [W1](milestones/W1-wysiwyg-mvp.md) 与 [M7](milestones/M7-navigation-formatting.md) 均已完成并验收通过；
-   下一步进入 [M8](milestones/M8-tabs-session.md)；
-3. 确认 3.5 的 Tier 1 平台组合与发布产物（Windows/macOS/Linux）；
-4. M9 前重新评估三平台验证方式（恢复 CI 或手工/VM），并补齐 M0/M1 未跑的三平台证据；
-5. WYSIWYG 架构确定后重新基线化 v1.0，并评估 P1/P2 链接需求；
-6. 每完成一个路标，更新本目录中的状态与证据链接。
+当前顺序、待验收项与下一步以 [roadmap.md](roadmap.md) 第 7 节为准。
 
 ## 10. 文档维护
 
 - 路标文档是活文档；范围变化必须同时更新验收标准与依赖关系；
 - 状态图例：`未开始` / `进行中` / `待验收` / `已完成` / `阻塞` / `已取消`；
 - 已完成路标保留原文，并在文首记录完成日期和证据位置；
-- 架构决策写入 `doc/decisions/ADR-XXXX-*.md`（由 M2 创建），不要只留在聊天记录里。
+- 架构决策写入 `doc/decisions/ADR-XXXX-*.md`（由 M2 创建），不要只留在聊天记录里；
+- 用户操作与快捷键维护在 `user-guide.md`，已知限制维护在 `known-limitations.md`；
+- 状态只维护在 `roadmap.md` 的状态表与第 7 节，README/AGENTS 只保留摘要和链接。
