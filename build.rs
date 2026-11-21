@@ -1,5 +1,10 @@
-//! Build script: compile the Slint UI and, on Windows/MSVC, embed the icon and
-//! version metadata into the executable.
+//! Build script: compile the Slint UI, check the committed icon set, and on
+//! Windows/MSVC embed the icon and version metadata into the executable.
+//!
+//! The icon checks keep every platform on the same renders: the Windows `.ico`
+//! and `packaging/icons/*.png` must contain exactly 16/24/32/48/64/128/256, and
+//! `ui/icon.png` (Slint's window icon) must stay byte-identical to the 256
+//! entry. Missing files only warn; wrong sizes and drift fail the build.
 //!
 //! Resource embedding is best effort: if `rc.exe` (Windows SDK) is missing or
 //! fails, the build continues with a warning instead of breaking. Portable
@@ -14,10 +19,102 @@ use std::process::Command;
 
 const RESOURCE_SCRIPT: &str = "packaging/windows/chainnote.rc";
 const ICON_FILE: &str = "packaging/windows/chainnote.ico";
+const ICON_DIR: &str = "packaging/icons";
+const WINDOW_ICON: &str = "ui/icon.png";
+/// Rendered once per size by `scripts/gen-icon.ps1`/`scripts/gen-icon.sh` and
+/// reused by the Windows `.ico`, the Slint window icon and the Linux theme.
+const ICON_SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
 
 fn main() {
+    verify_icon_assets();
     slint_build::compile("ui/app-window.slint").expect("failed to compile Slint UI");
     embed_windows_resources();
+}
+
+/// Check that the committed icon set has not drifted from `ui/icon.svg`.
+///
+/// Missing files only warn so a source checkout without binary assets still
+/// compiles; `tests/m9_icons.rs` makes them a hard test failure.
+fn verify_icon_assets() {
+    println!("cargo:rerun-if-changed={ICON_DIR}");
+    println!("cargo:rerun-if-changed={WINDOW_ICON}");
+
+    for size in ICON_SIZES {
+        let path = format!("{ICON_DIR}/{size}.png");
+        let Ok(bytes) = std::fs::read(&path) else {
+            println!(
+                "cargo:warning={path} missing: the {size}px icon is unavailable to Linux packages"
+            );
+            continue;
+        };
+        match png_size(&bytes) {
+            Some((width, height)) if width == size && height == size => {}
+            Some((width, height)) => {
+                panic!("{path}: expected {size}x{size}, found {width}x{height}")
+            }
+            None => panic!("{path}: not a PNG file"),
+        }
+    }
+
+    if let (Ok(window_icon), Ok(packaged)) = (
+        std::fs::read(WINDOW_ICON),
+        std::fs::read(format!("{ICON_DIR}/256.png")),
+    ) && window_icon != packaged
+    {
+        panic!(
+            "{WINDOW_ICON} differs from {ICON_DIR}/256.png: rerun scripts/gen-icon.ps1 or scripts/gen-icon.sh"
+        );
+    }
+
+    let Ok(icon) = std::fs::read(ICON_FILE) else {
+        println!("cargo:warning={ICON_FILE} missing: Windows builds lose the executable icon");
+        return;
+    };
+    match ico_sizes(&icon) {
+        Some(sizes) if sizes == ICON_SIZES => {}
+        Some(sizes) => panic!(
+            "{ICON_FILE}: expected sizes {ICON_SIZES:?}, found {sizes:?}; rerun scripts/gen-icon.ps1"
+        ),
+        None => panic!("{ICON_FILE}: not a valid icon file"),
+    }
+}
+
+/// Dimensions from the PNG IHDR chunk (the first 24 bytes are fixed).
+fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+    let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+    Some((width, height))
+}
+
+/// Sizes in an `.ico` directory; a zero width byte means 256.
+fn ico_sizes(bytes: &[u8]) -> Option<Vec<u32>> {
+    let header = bytes.get(..6)?;
+    if u16::from_le_bytes([header[2], header[3]]) != 1 {
+        return None;
+    }
+    let count = usize::from(u16::from_le_bytes([header[4], header[5]]));
+    let directory = bytes.get(6..6 + 16 * count)?;
+    for entry in directory.as_chunks::<16>().0 {
+        let size = usize::try_from(u32::from_le_bytes(entry[8..12].try_into().ok()?)).ok()?;
+        let offset = usize::try_from(u32::from_le_bytes(entry[12..16].try_into().ok()?)).ok()?;
+        if offset.checked_add(size)? > bytes.len() {
+            return None;
+        }
+    }
+    Some(
+        directory
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .map(|entry| match entry[0] {
+                0 => 256,
+                dimension => u32::from(dimension),
+            })
+            .collect(),
+    )
 }
 
 fn embed_windows_resources() {

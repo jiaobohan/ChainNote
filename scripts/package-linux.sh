@@ -6,6 +6,10 @@
 #   dist/ChainNote-<version>-x86_64.AppImage          when appimagetool is available
 #   dist/SHA256SUMS.txt                              checksums
 #
+# The package ships the desktop entry and every icon size in `share/`. Copy
+# `share/*` into `~/.local/share` so the panel/dock can resolve `Icon=chainnote`;
+# see README.md. The AppImage already carries the same tree plus `.DirIcon`.
+#
 #   scripts/package-linux.sh [--skip-checks]
 #
 # Build on the oldest supported distribution (Ubuntu 22.04 baseline) so the
@@ -37,6 +41,8 @@ target=x86_64-unknown-linux-gnu
 package="ChainNote-$version-linux-x86_64"
 out=dist
 stage="$out/$package"
+# Must match build.rs `ICON_SIZES` and packaging/icons/*.png.
+icon_sizes=(16 24 32 48 64 128 256)
 
 if [ "$skip_checks" -eq 0 ]; then
     scripts/check.sh
@@ -65,6 +71,18 @@ for document in README.md LICENSE CHANGELOG.md THIRD_PARTY_NOTICES.md; do
     sed -i 's/$//' "$stage/$document"
 done
 
+# Desktop integration: without this tree a Wayland/X11 panel cannot resolve
+# `Icon=chainnote` and falls back to a generic icon.
+echo "==> Staging desktop entry and icon theme"
+install -d "$stage/share/applications" "$stage/share/icons/hicolor/scalable/apps"
+install -m 0644 packaging/linux/chainnote.desktop "$stage/share/applications/chainnote.desktop"
+install -m 0644 ui/icon.svg "$stage/share/icons/hicolor/scalable/apps/chainnote.svg"
+for size in "${icon_sizes[@]}"; do
+    icon_dir="$stage/share/icons/hicolor/${size}x${size}/apps"
+    install -d "$icon_dir"
+    install -m 0644 "packaging/icons/$size.png" "$icon_dir/chainnote.png"
+done
+
 archive="$out/$package.tar.gz"
 echo "==> Creating $archive"
 rm -f "$archive"
@@ -83,14 +101,20 @@ if [ -n "$appimagetool_path" ] && [ "${SKIP_APPIMAGE:-0}" != "1" ]; then
     workdir=$(mktemp -d)
     trap 'rm -rf "$workdir"' EXIT
     appdir="$workdir/ChainNote.AppDir"
-    mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications"         "$appdir/usr/share/icons/hicolor/256x256/apps" "$appdir/usr/share/icons/hicolor/scalable/apps"
+    install -d "$appdir/usr/bin" "$appdir/usr/share/applications" \
+        "$appdir/usr/share/icons/hicolor"
     install -m 0755 "$binary" "$appdir/usr/bin/chainnote"
     install -m 0644 packaging/linux/chainnote.desktop "$appdir/chainnote.desktop"
     install -m 0644 packaging/linux/chainnote.desktop "$appdir/usr/share/applications/chainnote.desktop"
-    install -m 0644 ui/icon.png "$appdir/chainnote.png"
-    install -m 0644 ui/icon.png "$appdir/usr/share/icons/hicolor/256x256/apps/chainnote.png"
-    install -m 0644 ui/icon.svg "$appdir/usr/share/icons/hicolor/scalable/apps/chainnote.svg"
+    install -m 0644 packaging/icons/256.png "$appdir/chainnote.png"
     ln -sf chainnote.png "$appdir/.DirIcon"
+    for size in "${icon_sizes[@]}"; do
+        icon_dir="$appdir/usr/share/icons/hicolor/${size}x${size}/apps"
+        install -d "$icon_dir"
+        install -m 0644 "packaging/icons/$size.png" "$icon_dir/chainnote.png"
+    done
+    install -d "$appdir/usr/share/icons/hicolor/scalable/apps"
+    install -m 0644 ui/icon.svg "$appdir/usr/share/icons/hicolor/scalable/apps/chainnote.svg"
     cat > "$appdir/AppRun" <<'APPRUN'
 #!/bin/sh
 HERE=$(dirname "$(readlink -f "$0")")

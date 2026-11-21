@@ -171,6 +171,10 @@ fn freedesktop_trash_dir() -> Option<PathBuf> {
 
 /// Return `dir/name`, adding a numeric suffix when `occupied` says the name is
 /// already taken.
+///
+/// Used by the macOS and freedesktop trash implementations; Windows uses the
+/// shell API, so the helper is only compiled on Unix and in unit tests.
+#[cfg(any(unix, test))]
 fn unique_target_with(
     dir: &Path,
     name: &std::ffi::OsStr,
@@ -206,7 +210,10 @@ fn unique_target_with(
 }
 
 /// Return `dir/name`, adding a numeric suffix when that name already exists.
-#[cfg_attr(windows, allow(dead_code))]
+///
+/// Only the macOS trash path uses this directly; the freedesktop path needs the
+/// `.trashinfo` check and calls `unique_target_with` itself.
+#[cfg(any(target_os = "macos", test))]
 fn unique_target(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
     unique_target_with(dir, name, |candidate| candidate.exists())
 }

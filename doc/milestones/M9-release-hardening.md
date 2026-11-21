@@ -275,8 +275,9 @@
 
 ### 8.3 Linux
 
-> 状态（2026-11-15）：`scripts/package-linux.sh` 已提供（tar.gz + 可选 AppImage），
-> 仅通过 `bash -n` 语法检查，未在 Linux 环境构建或运行；`.deb` 未做。
+> 状态（2026-11-20）：`scripts/package-linux.sh` 已提供（tar.gz + 可选 AppImage），
+> 携带 `.desktop` 与 16–256 px hicolor 图标，启动时设置 `chainnote` app id；
+> 已在 Debian 上完成 tar.gz 构建与暂存验证，AppImage 与运行冒烟未做；`.deb` 未做。
 
 - 发布 AppImage（便携）与 `.deb`（Ubuntu 22.04/24.04 LTS）；
 - 提供 `.desktop` 文件、图标、可选 `.md` MIME 关联；

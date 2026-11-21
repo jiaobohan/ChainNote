@@ -80,3 +80,8 @@
 - Windows 使用 `MoveFileExW` 原子替换；Unix 使用同目录 `rename` 并同步父目录。
 - Linux 文件对话框走 xdg-desktop-portal；缺少 portal 的桌面环境下打开/另存对话框
   会失败。
+- Linux 面板/Dock 图标由桌面环境按 `chainnote.desktop` 与图标主题解析；直接运行
+  二进制、未把包的 `share/` 复制到 `~/.local/share`（开发时可跑
+  `scripts/install-linux-dev.sh`）时可能显示通用图标。Wayland 没有窗口图标协议，
+  `Window.icon` 只影响 X11。
+- macOS 不显示窗口图标；Dock 图标由 `.app` 包提供，当前不产出 macOS 包。

@@ -353,6 +353,13 @@ fn schedule_window_icon(ui: &AppWindow, attempt: u32) {
 
 pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
+    // Wayland has no window-icon protocol and X11 panels group windows by app id:
+    // the id must match `packaging/linux/chainnote.desktop` so the desktop entry's
+    // `Icon=chainnote` is found. Without it the dock falls back to a generic icon.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = slint::set_xdg_app_id("chainnote");
+    }
     let (profile, settings_warnings) = match settings::load() {
         Ok(Some(loaded)) => (loaded.settings, loaded.warnings),
         Ok(None) => (Settings::default(), Vec::new()),

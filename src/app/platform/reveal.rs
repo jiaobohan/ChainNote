@@ -105,11 +105,10 @@ fn open_folder_impl(_path: &Path) -> Result<(), RevealError> {
     Err(RevealError::Failed("当前平台不支持文件管理器".to_owned()))
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 
-    #[cfg(windows)]
     #[test]
     fn explorer_select_argument_contains_the_path() {
         let mut argument = std::ffi::OsString::from("/select,");

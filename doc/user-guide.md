@@ -242,3 +242,22 @@ cargo run --release --example spike_wysiwyg_editor -- fixtures/markdown/kitchen-
 # 主应用打开 Markdown 夹具（性能/手工验收请使用 release）
 cargo run --release -- fixtures/markdown/kitchen-sink.md
 ```
+
+## 12. Linux 桌面集成
+
+Wayland 没有窗口图标协议，Dock/任务栏图标来自 `chainnote.desktop` 和图标主题。
+便携包在 `share/` 下提供两者，复制到用户数据目录后刷新缓存：
+
+```bash
+cp -r share/* ~/.local/share/
+update-desktop-database ~/.local/share/applications 2>/dev/null || true
+gtk-update-icon-cache -f -t ~/.local/share/icons/hicolor 2>/dev/null || true
+```
+
+AppImage 已内置同一套 `.desktop` 与 16–256 px 图标；直接运行未安装的二进制时，
+面板可能显示通用图标。
+
+从源码开发时可先运行 `scripts/install-linux-dev.sh`（`--release` 指向 release
+二进制，`--uninstall` 移除），之后 `cargo run` 也会使用这套图标。
+
+macOS 的 Dock 图标由 `.app` 包提供，当前不产出 macOS 包。

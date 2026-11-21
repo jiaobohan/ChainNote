@@ -237,6 +237,15 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-20：**多平台图标素材与 Linux 桌面集成**。`ui/icon.svg` 逐尺寸渲染到
+  `packaging/icons/`（16–256），Windows `.ico`、Slint 窗口图标与 Linux hicolor
+  主题共用同一批位图；`build.rs` 校验各档 PNG 尺寸、`.ico` 条目与
+  `ui/icon.png`/256 档一致性，漂移直接编译失败。启动时设置 XDG app id，
+  `.desktop` 增加 `StartupWMClass`；Linux tar.gz 与 AppImage 都安装完整
+  `share/applications` 与 `share/icons/hicolor`，另提供 `scripts/install-linux-dev.sh`
+  把用户级 `.desktop` 与图标装到 `~/.local/share`，使 `cargo run` 也能显示图标。
+  新增 `tests/m9_icons.rs` 与 `scripts/gen-icon.sh`；Linux 上 fmt/clippy/test/release
+  通过，Windows 打包与 Wayland/X11 桌面手工验收待补。
 - 2026-11-20：**点前缀文件展示仅隐藏文件夹笔记**。文件结构树与底部子节点面板
   不再跳过所有 `.` 开头条目，只隐藏当前文件夹自己的保留笔记
   `<folder>/.<folder>.md`；`.gitignore`、`.draft.md`、`.config/` 等其他点前缀

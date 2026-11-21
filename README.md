@@ -75,6 +75,18 @@ cargo run
 cargo run --release -- fixtures/markdown/kitchen-sink.md
 ```
 
+Linux 开发时，Dock/任务栏图标由桌面环境按 `.desktop` 与图标主题解析，`cargo run`
+本身不安装它们（Wayland 没有窗口图标协议）。一次性安装到用户目录后，之后的
+`cargo run` 就会显示正确图标：
+
+```bash
+scripts/install-linux-dev.sh              # 桌面条目指向 target/debug/chainnote
+scripts/install-linux-dev.sh --release    # 指向 target/release/chainnote
+scripts/install-linux-dev.sh --uninstall  # 移除用户级条目和图标
+```
+
+脚本只写入 `${XDG_DATA_HOME:-~/.local/share}`，不会覆盖系统安装；移动仓库后需重跑。
+
 开发者示例与原型入口：
 
 ```bash
@@ -105,9 +117,13 @@ SKIP_APPIMAGE=1 scripts/package-linux.sh
 `CHANGELOG.md`、`THIRD_PARTY_NOTICES.md` 放进按版本命名的目录，压缩后输出
 SHA-256。Windows 包使用静态 MSVC CRT，不需要安装 Visual C++ 运行库；图标与版本
 资源由 `build.rs` 通过 `packaging/windows/chainnote.rc` 嵌入。图标源是
-`ui/icon.svg`，由 `scripts/gen-icon.ps1` 生成 `packaging/windows/chainnote.ico` 与
-`ui/icon.png`（同时作为 Slint 窗口图标和 Linux 包图标）；缺少 Windows SDK 的
-`rc.exe` 时构建会降级为无图标并警告，打包脚本则把它当作错误。
+`ui/icon.svg`：`scripts/gen-icon.ps1`（Windows）或 `scripts/gen-icon.sh`
+（Linux/macOS）按 16/24/32/48/64/128/256 逐尺寸渲染到 `packaging/icons/`，PS1
+再把同一批位图打包成 `chainnote.ico`；`ui/icon.png` 与 256 档必须字节一致。
+`build.rs` 会校验各档尺寸、`.ico` 条目和这两个 256 文件，缺少 Windows SDK 的
+`rc.exe` 时构建降级为无图标并警告，打包脚本则把它当作错误。Linux 包在
+`share/applications` 与 `share/icons/hicolor` 下携带完整尺寸，复制到
+`~/.local/share` 后 Dock/任务栏即可解析 `Icon=chainnote`。
 
 `dist/` 是构建产物，不进入版本库；发布时把压缩包、`SHA256SUMS.txt` 与发布说明
 一起上传，并写清版本号与对应提交。便携包只附带本 README、`LICENSE`、`CHANGELOG.md`
@@ -119,6 +135,8 @@ SHA-256。Windows 包使用静态 MSVC CRT，不需要安装 Visual C++ 运行�
   从网络下载的未签名程序首次运行会出现 SmartScreen 提示（“更多信息 → 仍要运行”）。
 - Linux：解压后运行 `./chainnote`，或给 AppImage `chmod +x` 后直接执行；
   文件对话框走 xdg-desktop-portal，缺少 portal 的桌面环境下打开/另存对话框会失败。
+  便携包里的 `share/` 是桌面集成目录：`cp -r share/* ~/.local/share/` 后，
+  Wayland/X11 的 Dock 与任务栏才能通过 `chainnote.desktop` 显示应用图标。
 - 配置、会话、恢复草稿与 `panic.log` 写在本机用户目录（见下文），卸载只需删除
   程序目录，不会自动删除这些数据。
 

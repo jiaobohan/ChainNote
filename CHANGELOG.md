@@ -9,6 +9,33 @@ portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
 
+## [Unreleased] — 多平台图标构建与 Linux 桌面集成（2026-11-20）
+
+### Added
+
+- `packaging/icons/` holds native renders for 16/24/32/48/64/128/256 px, shared
+  by the Windows `.ico`, Slint's window icon and the Linux hicolor theme;
+  `scripts/gen-icon.sh` regenerates the PNGs on Linux/macOS (the `.ico` still
+  needs `scripts/gen-icon.ps1` on Windows).
+- `tests/m9_icons.rs` asserts PNG sizes, `.ico` entries, the 256 px byte match and
+  the Linux packaging layout.
+- `scripts/install-linux-dev.sh` installs a per-user `.desktop` entry and the
+  hicolor icon set so `cargo run` shows the icon in the dock/panel; `--release`
+  points at the release binary and `--uninstall` removes the user-level copy.
+
+### Changed
+
+- `build.rs` now validates the committed icon set: wrong PNG dimensions, missing
+  `.ico` sizes or a drifted `ui/icon.png` fail the build instead of shipping a
+  mismatched icon.
+- Linux packages ship `share/applications/chainnote.desktop` and the full
+  hicolor icon tree (tar.gz and AppImage), and the app sets the `chainnote` XDG
+  app id so Wayland/X11 panels resolve the icon; the desktop entry gained
+  `StartupWMClass=chainnote`.
+- Platform-gated helpers (`trash::unique_target`, the Windows-only reveal test)
+  are now `cfg`-gated on the platforms that use them, so the documented clippy
+  `-D warnings` gate also passes on Linux. No behavior change.
+
 ## [Unreleased] — 图片行可直接编辑（2026-11-19）
 
 ### Changed

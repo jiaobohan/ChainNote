@@ -1,8 +1,10 @@
 # Regenerates the packaged icon assets from ui/icon.svg:
 #
-#   packaging/windows/chainnote.ico   multi-size (16-256) Windows icon
-#   ui/icon.png                       256x256 icon embedded by ui/app-window.slint
-#                                     (window/taskbar icon) and shipped on Linux
+#   packaging/icons/<size>.png       native render per size (16-256); consumed by
+#                                    the Linux hicolor theme and build.rs checks
+#   ui/icon.png                      byte copy of packaging/icons/256.png, the
+#                                    window/taskbar icon used by Slint
+#   packaging/windows/chainnote.ico  multi-size (16-256) Windows icon
 #
 #   powershell -ExecutionPolicy Bypass -File scripts/gen-icon.ps1
 #
@@ -10,16 +12,16 @@
 # SVG renderer is required. The script drives a locally installed Chrome or
 # Edge in headless mode and renders each icon size natively (rather than
 # downscaling one large bitmap), then packs the Windows icon with .NET.
-# Assets are committed, so builds never run this script; rerun it only when
-# ui/icon.svg changes. Other platforms can rasterise the same SVG with any
-# renderer as long as the same sizes are produced.
+# Assets are committed, so builds never run this script; rerun it when
+# ui/icon.svg changes. On Linux/macOS run scripts/gen-icon.sh for the PNGs and
+# regenerate the .ico on Windows with this script afterwards.
 
 [CmdletBinding()]
 param(
     [string]$SvgPath = "ui/icon.svg",
     [string]$IcoPath = "packaging/windows/chainnote.ico",
-    [string]$PngPath = "ui/icon.png",
-    [int]$PngSize = 256
+    [string]$IconDir = "packaging/icons",
+    [string]$PngPath = "ui/icon.png"
 )
 
 $ErrorActionPreference = "Stop"
@@ -88,18 +90,6 @@ function Render-Icon([string]$Browser, [string]$HostPage, [int]$Size, [string]$O
     return $bitmap
 }
 
-function ConvertTo-PngBytes([System.Drawing.Bitmap]$bitmap) {
-    $stream = New-Object System.IO.MemoryStream
-    try {
-        $bitmap.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
-        # The comma stops PowerShell from unrolling the byte array into the
-        # function's output stream.
-        return ,$stream.ToArray()
-    } finally {
-        $stream.Dispose()
-    }
-}
-
 # 32bpp BMP entry: BITMAPINFOHEADER + bottom-up BGRA rows + empty AND mask.
 function ConvertTo-IcoBitmapBytes([System.Drawing.Bitmap]$bitmap) {
     $width = $bitmap.Width
@@ -145,6 +135,8 @@ $svg = (Resolve-Path $SvgPath).Path
 $browser = Find-Browser
 $workDir = Join-Path ([System.IO.Path]::GetTempPath()) ("chainnote-icon-" + [System.Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $workDir | Out-Null
+$iconDirPath = Join-Path (Get-Location) $IconDir
+New-Item -ItemType Directory -Force -Path $iconDirPath | Out-Null
 
 try {
     Copy-Item $svg (Join-Path $workDir "icon.svg")
@@ -156,8 +148,13 @@ try {
         $hostPage = New-HostPage -Directory $workDir -Size $size
         $bitmap = Render-Icon -Browser $browser -HostPage $hostPage -Size $size -OutputPath $renderPath
         try {
+            # Native render for the Linux theme and the build.rs size checks.
+            $iconPath = Join-Path $iconDirPath "$size.png"
+            $bitmap.Save($iconPath, [System.Drawing.Imaging.ImageFormat]::Png)
             $payload = if ($size -ge 256) {
-                ConvertTo-PngBytes $bitmap
+                # Reuse the saved file so the .ico, Linux theme and Slint icon
+                # are byte-identical.
+                [System.IO.File]::ReadAllBytes($iconPath)
             } else {
                 ConvertTo-IcoBitmapBytes $bitmap
             }
@@ -206,15 +203,10 @@ try {
     if ($pngDirectory) {
         New-Item -ItemType Directory -Force -Path $pngDirectory | Out-Null
     }
-    $pngHost = New-HostPage -Directory $workDir -Size $PngSize
-    $pngBitmap = Render-Icon -Browser $browser -HostPage $pngHost -Size $PngSize -OutputPath (Join-Path $workDir "linux.png")
-    try {
-        $pngBitmap.Save((Join-Path (Get-Location) $PngPath), [System.Drawing.Imaging.ImageFormat]::Png)
-    } finally {
-        $pngBitmap.Dispose()
-    }
+    # Same bytes as the 256 entry so build.rs can compare them directly.
+    Copy-Item (Join-Path $iconDirPath "256.png") (Join-Path (Get-Location) $PngPath) -Force
 
-    Write-Host "Wrote $IcoPath ($($iconSizes.Count) sizes) and $PngPath (${PngSize}px)"
+    Write-Host "Wrote $IcoPath ($($iconSizes.Count) sizes), $IconDir/*.png and $PngPath"
 } finally {
     Remove-Item -Recurse -Force $workDir -ErrorAction SilentlyContinue
 }
