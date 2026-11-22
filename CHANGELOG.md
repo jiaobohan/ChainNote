@@ -11,6 +11,18 @@ packages and three-platform release acceptance are still deferred
 covers pasting image files copied from the OS file manager into `assets/`
 (2026-11-22).
 
+## [Unreleased] — 模式切换保持滚动位置（2026-11-22）
+
+### Fixed
+
+- Switching between `Wysiwyg` and `Source` no longer resets a scrolled
+  document to the top. The bridge captures the source line at the viewport top
+  from the outgoing layout and restores it after the new row model is
+  installed. The scroll anchor now stores an absolute source offset, so the
+  exchange of row heights and row indices between the two layouts cannot move
+  the viewport; an off-screen caret also no longer pulls the view back when the
+  mode changes.
+
 ## [Unreleased] — 正文末尾留白与光标底部余量（2026-11-22）
 
 ### Added

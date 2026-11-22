@@ -689,16 +689,29 @@ impl Model for WysiwygRowsModel {
     }
 }
 
-/// Top-of-viewport anchor captured before a rewrap.
+/// Top-of-viewport anchor captured before a rebuild.
 ///
-/// Rewrap resets the Slint row model and `sync_caret` may scroll the caret
-/// back into view; restoring the source line at the old viewport top keeps a
-/// mouse-wheel/session scroll position stable across width changes.
+/// A rebuild resets the Slint row model and `sync_caret` may scroll the caret
+/// back into view; restoring the source position at the old viewport top keeps
+/// a mouse-wheel/session scroll position stable across width changes and mode
+/// switches. The anchor stores an absolute source offset rather than a row
+/// index because Source and Wysiwyg give the same line different heights (and
+/// an edit above the viewport can shift row indices).
 #[derive(Clone, Copy)]
 struct ScrollAnchor {
-    row: usize,
-    local: usize,
+    source: usize,
     within: f32,
+}
+
+/// How a rebuild should treat the current viewport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RebuildScroll {
+    /// New document/tab: start at the top.
+    Reset,
+    /// Same layout kind: keep the current top pixel while rows move slightly.
+    KeepPixel,
+    /// Different layout kind: keep the source position at the viewport top.
+    KeepSource,
 }
 
 /// Slint-side state for the rich editor.
@@ -811,7 +824,7 @@ impl WysiwygState {
 
 /// Rebuild the layout and all row DTOs from the controller document.
 pub(crate) fn rebuild(ui: &AppWindow, shared: &Shared) {
-    rebuild_inner(ui, shared, false, true);
+    rebuild_inner(ui, shared, RebuildScroll::Reset, true);
 }
 
 /// Apply the per-tab read-only mode and refresh the rendered surface.
@@ -866,7 +879,7 @@ pub(crate) fn dismiss_context_menu(ui: &AppWindow, shared: &Shared) {
 /// pixel before the reset and restoring it after the next layout pass keeps
 /// typing (including CJK/IME commits) visually anchored.
 fn rebuild_preserving_scroll(ui: &AppWindow, shared: &Shared) {
-    rebuild_inner(ui, shared, true, true);
+    rebuild_inner(ui, shared, RebuildScroll::KeepPixel, true);
 }
 
 /// Rebuild while keeping the viewport and the (possibly off-screen) caret in
@@ -877,7 +890,19 @@ fn rebuild_preserving_scroll(ui: &AppWindow, shared: &Shared) {
 /// clicking a task far from the caret would otherwise jump the page away from
 /// the row the user just clicked.
 fn rebuild_keeping_viewport(ui: &AppWindow, shared: &Shared) {
-    rebuild_inner(ui, shared, true, false);
+    rebuild_inner(ui, shared, RebuildScroll::KeepPixel, false);
+}
+
+/// Rebuild after switching between Wysiwyg and Source while keeping the source
+/// line at the viewport top.
+///
+/// Both layouts describe the same document but assign different heights to it
+/// (rich headings, code cards, images and tables vs. one plain row per source
+/// line). Reusing the old pixel offset would land on another line, and letting
+/// `sync_caret` reveal an off-screen caret would jump to the caret. The source
+/// anchor captured from the outgoing layout keeps the reading position stable.
+pub(crate) fn rebuild_preserving_source_anchor(ui: &AppWindow, shared: &Shared) {
+    rebuild_inner(ui, shared, RebuildScroll::KeepSource, false);
 }
 
 /// Decide whether the front-matter panel starts collapsed for this snapshot.
@@ -977,7 +1002,7 @@ pub(crate) fn expand_metadata_for_selection(ui: &AppWindow, shared: &Shared) -> 
     true
 }
 
-fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_caret: bool) {
+fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_caret: bool) {
     let started = Instant::now();
     // A rebuild can move rows, switch tabs or replace the context. The menu's
     // hit-tested target is no longer valid after any of those operations.
@@ -1001,10 +1026,29 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_
         shared.tabs.borrow_mut().update_cursor(cursor, anchor);
     }
     ui.set_preedit_inline(false);
-    let scroll_before = if preserve_scroll {
+    let scroll_before = if scroll == RebuildScroll::KeepPixel {
         ui.get_editor_scroll_y()
     } else {
         0.0
+    };
+    // Capture the outgoing layout's source position before building the new
+    // rows. A viewport at the very top has no anchor to restore, but the
+    // fallback still suppresses the caret pass so a caret below the fold
+    // cannot pull the view away from the top during a mode switch.
+    let source_anchor = if scroll == RebuildScroll::KeepSource {
+        let state = shared.wysiwyg.borrow();
+        Some(
+            state
+                .layout
+                .as_ref()
+                .and_then(|layout| capture_scroll_anchor(ui, layout))
+                .unwrap_or(ScrollAnchor {
+                    source: 0,
+                    within: 0.0,
+                }),
+        )
+    } else {
+        None
     };
     let scroll_generation = shared.wysiwyg_scroll_generation.get().wrapping_add(1);
     shared.wysiwyg_scroll_generation.set(scroll_generation);
@@ -1091,10 +1135,16 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_
     let (caret_row, caret_local) = layout
         .caret_position(cursor)
         .map_or((0, 0), |position| (position.row, position.local));
-    let scroll_anchor = if scroll_before.is_finite() && scroll_before < -0.5 {
-        scroll_anchor_at_content_y(&layout, -scroll_before)
-    } else {
-        None
+    let scroll_anchor = match scroll {
+        RebuildScroll::Reset => None,
+        RebuildScroll::KeepPixel => {
+            if scroll_before.is_finite() && scroll_before < -0.5 {
+                scroll_anchor_at_content_y(&layout, -scroll_before)
+            } else {
+                None
+            }
+        }
+        RebuildScroll::KeepSource => source_anchor,
     };
     let tail_padding = tail_padding_for(ui, &layout);
     {
@@ -1222,10 +1272,24 @@ fn scroll_anchor_at_content_y(layout: &WysiwygLayout, top: f32) -> Option<Scroll
     let visual_line = info.visual_line(line);
     let line_top = layout.visual_top(row, line);
     Some(ScrollAnchor {
-        row,
-        local: visual_line.start,
+        source: info.source_start + visual_line.start,
         within: (top - line_top).clamp(0.0, info.line_height),
     })
+}
+
+/// Resolve an anchor against a layout to a `content-y` target.
+///
+/// The source offset makes the anchor independent of row indices, so the same
+/// anchor can be restored after a mode switch or a rewrap.
+fn scroll_target_for_anchor(layout: &WysiwygLayout, anchor: ScrollAnchor) -> Option<f32> {
+    let row = layout.row_for_offset(anchor.source);
+    let info = layout.rows.get(row)?;
+    let local = anchor
+        .source
+        .clamp(info.source_start, info.source_end)
+        .saturating_sub(info.source_start);
+    let line = info.line_for_local(local);
+    Some((layout.visual_top(row, line) + anchor.within).max(0.0))
 }
 
 fn restore_scroll_anchor(ui: &AppWindow, shared: &Shared, anchor: ScrollAnchor) {
@@ -1233,11 +1297,9 @@ fn restore_scroll_anchor(ui: &AppWindow, shared: &Shared, anchor: ScrollAnchor) 
     let Some(layout) = state.layout.as_ref() else {
         return;
     };
-    let Some(info) = layout.rows.get(anchor.row) else {
+    let Some(target) = scroll_target_for_anchor(layout, anchor) else {
         return;
     };
-    let line = info.line_for_local(anchor.local.min(info.text.len()));
-    let target = (layout.visual_top(anchor.row, line) + anchor.within).max(0.0);
     if target <= 0.5 {
         ui.invoke_reset_wysiwyg_scroll();
     } else {
@@ -7682,14 +7744,36 @@ plain
         let within = 3.5;
         let top = layout.visual_top(0, 1) + within;
         let anchor = scroll_anchor_at_content_y(&layout, top).expect("anchor");
-        assert_eq!(anchor.row, 0);
-        assert_eq!(anchor.local, layout.rows[0].visual_line(1).start);
+        assert_eq!(
+            anchor.source,
+            layout.rows[0].source_start + layout.rows[0].visual_line(1).start
+        );
         assert!((anchor.within - within).abs() < 0.01);
 
         // A viewport at the very top has nothing to restore; using an anchor
         // there would fight `reset-wysiwyg-scroll` on tab loads.
         assert!(scroll_anchor_at_content_y(&layout, 0.0).is_none());
         assert!(scroll_anchor_at_content_y(&layout, f32::NAN).is_none());
+    }
+
+    #[test]
+    fn source_anchor_maps_across_source_and_wysiwyg_layouts() {
+        let source = "# Heading\n\nfirst body line\n\nsecond body line\n";
+        let doc = markdown::parse(source);
+        let rich = WysiwygLayout::build(source, &doc);
+        let plain = WysiwygLayout::build_source(source, 1.0, FontMetrics::default(), None);
+        let row = 4;
+        let within = 2.5;
+        let top = rich.visual_top(row, 0) + within;
+        let anchor = scroll_anchor_at_content_y(&rich, top).expect("anchor");
+
+        assert_eq!(anchor.source, rich.rows[row].source_start);
+        let restored = scroll_target_for_anchor(&plain, anchor).expect("target");
+        assert!((restored - (plain.visual_top(row, 0) + within)).abs() < 0.01);
+        assert!(
+            (restored - top).abs() > 1.0,
+            "the rich heading row makes the same source line start at a different pixel"
+        );
     }
 
     #[test]

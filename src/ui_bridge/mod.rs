@@ -6699,9 +6699,10 @@ pub(crate) fn toggle_mode(ui: &AppWindow, shared: &Shared) {
     ui.set_source_mode(mode == ViewMode::Source);
     // Both modes share the virtualized row surface. Switching only swaps the
     // layout builder (plain source rows vs. rich Markdown rows), so the full
-    // document is never handed to a monolithic native text control.
-    wysiwyg::rebuild(ui, shared);
-    ui.invoke_scroll_to_caret();
+    // document is never handed to a monolithic native text control. Keep the
+    // source line at the viewport top: row heights differ between modes, and
+    // revealing the caret would move a reader who scrolled away from it.
+    wysiwyg::rebuild_preserving_source_anchor(ui, shared);
     ui.invoke_focus_hidden();
 }
 

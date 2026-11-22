@@ -33,7 +33,8 @@
 ## 3. Wysiwyg 与 Source
 
 每个标签独立保存编辑模式、光标、选区、滚动位置与只读状态。`Primary+Shift+E`
-切换 `Wysiwyg`/`Source`，默认 `Wysiwyg`。
+切换 `Wysiwyg`/`Source`，默认 `Wysiwyg`。切换模式保持视口顶部所在的源位置，
+滚轮或会话恢复的滚动位置不会回到顶部；光标在视口外时也不会被拉回视口。
 
 ### Wysiwyg
 
