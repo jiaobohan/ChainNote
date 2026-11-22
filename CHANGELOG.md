@@ -7,7 +7,51 @@ folder-context-menu, M10.6 folder drag-move, M10.7 folder-document and M10.8
 external-change detection scope. Packaging is limited to
 portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
-(2026-11-06 scope change, narrowed 2026-11-15).
+(2026-11-06 scope change, narrowed 2026-11-15). The P7 local-image work also
+covers pasting image files copied from the OS file manager into `assets/`
+(2026-11-22).
+
+## [Unreleased] — 开发期 UI 验收改为当前平台（2026-11-22）
+
+### Changed
+
+- Development-time UI/IME/screenshot acceptance now runs on the current
+  development platform (Debian 13 x86_64 / KDE Wayland as of this date) rather
+  than a fixed Windows machine. Historical Windows 11 evidence remains a
+  historical record; M9 still covers Windows, macOS and Linux.
+- Added `scripts/capture-window.sh` (KDE Spectacle, GNOME Screenshot, X11
+  ImageMagick fallback) as the Linux counterpart of
+  `spikes/capture-window.ps1`; P7 manual scripts choose the tool by platform.
+
+## [Unreleased] — 粘贴图片文件到 `assets/`（2026-11-22）
+
+### Added
+
+- Copying one or more image files in the OS file manager and pasting with
+  `Primary+V` now copies each image into `assets/` next to the Markdown file and
+  inserts one standalone `![name](assets/name.png)` block per image. Supported
+  extensions are png/jpg/jpeg/gif/webp/bmp/ico/svg (case-insensitive); each file
+  may be at most 16 MB, and duplicate names get `-2`, `-3`, … suffixes. Images
+  already inside `assets/` are reused instead of duplicated. Multiple images are
+  inserted in clipboard order, separated by blank lines, as one undo
+  transaction. Clipboard file lists are read through `arboard`; the existing
+  text paste path is used when no image files are present.
+- `app::image_paste` owns validation, unique naming, copying and Markdown
+  escaping; `file_service::copy_file_to_new` creates the target with
+  `create_new`, so an existing asset is never overwritten.
+- Non-image files in the clipboard are ignored with a status-bar notice; unsaved
+  documents, read-only blocks and table cells are rejected before any copy.
+
+### Changed
+
+- Raised the `arboard` dependency floor to 3.7 for `Get::file_list` (the lock
+  file already resolved 3.7.0). No new crate is added.
+
+### Fixed
+
+- Pasting image Markdown into an empty WYSIWYG row now takes the full rebuild
+  path, so the new row gets image metadata and renders as a thumbnail instead of
+  staying a plain paragraph.
 
 ## [Unreleased] — 默认字体缺失时的等宽回退（2026-11-22）
 

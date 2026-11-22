@@ -1,11 +1,13 @@
-# P7 本地图片显示证据（第一阶段）
+# P7 本地图片显示证据（第一/第二阶段）
 
-- 日期：2026-11-10（2026-11-19 图片行编辑 follow-up）
-- 平台：Windows 11 x64（当前开发机）
+- 日期：2026-11-10（2026-11-19 图片行编辑 follow-up；2026-11-22 第二阶段
+  粘贴图片文件到 `assets/`）
+- 平台：第一阶段 Windows 11 x64；第二阶段自动化门禁 Debian 13 x86_64
 - 构建：debug（GUI 截图）、release（门禁/构建）
-- 范围：独立图片块 `![alt](local.png)` 的本地缩略图、固定 180 px 行高、
-  文档目录解析、错误降级、图片行 Wysiwyg 编辑、文档作用域图片缓存；不含
-  行内图片、自然尺寸、刷新、插入/拖放、远程/`data:`/HTML 图片
+- 范围：第一阶段为独立图片块 `![alt](local.png)` 的本地缩略图、固定 180 px 行高、
+  文档目录解析、错误降级、图片行 Wysiwyg 编辑、文档作用域图片缓存；第二阶段为
+  从文件管理器复制图片文件后粘贴到 `assets/` 并插入相对路径；两阶段都不含
+  行内图片、自然尺寸、刷新、拖放、远程/`data:`/HTML 图片
 
 ## 1. 自动化门禁
 
@@ -203,3 +205,64 @@ Enter、Backspace、格式化、链接和查找替换。图片源编辑回退完
 
 图片行编辑使用完整重解析（尚未进入 P8 的毫秒级增量路径）；图片文件缓存/安全规则
 不变，行内图片、自然尺寸、刷新与插入仍不在本阶段范围。
+
+
+## 8. 第二阶段：粘贴图片文件到 `assets/`（2026-11-22）
+
+范围（方案 B）：从文件管理器复制图片文件后在 Wysiwyg/Source 粘贴，图片复制到
+文档同目录 `assets/`，插入独立图片行 `![文件名](assets/文件名.png)`；不支持
+剪贴板位图/截图、拖放和远程图片。
+
+### 8.1 自动化门禁（Debian 13 x86_64）
+
+| 命令 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | 通过 |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 通过 |
+| `cargo test --all-targets` | 通过 |
+| `cargo build --release` | 通过 |
+
+完整输出见 [`image-paste-quality-gate.txt`](image-paste-quality-gate.txt)
+（rustc/cargo 1.99.1）。
+
+新增/相关测试：
+
+- `src/app/image_paste.rs`（15 项）
+  - 复制到 `assets/` 并返回相对 destination；源文件保留；`image_service` 能解析回副本；
+  - 第二次粘贴生成 `photo-2.png`，不覆盖原文件；
+  - 空格/中文/括号等编码后解析回同一路径；
+  - alt 转义 `[]`/`\\`；
+  - 已在 `assets/` 内的图片直接复用；
+  - 多图按顺序、空行分隔；
+  - 未保存文档、非图片扩展名、缺失文件、超 16 MB、`assets` 是普通文件时类型化
+    拒绝且不留下目录/文件；
+  - 控制字符文件名（非 Windows）拒绝；
+  - 生成的 Markdown 解析为 `Block::Image`，`WysiwygLayout` 行为 `RowKind::Image`
+    且带图片元数据；
+  - 剪贴板文件列表的图片/忽略分组；
+  - `isolate_block` 在空行、行首、行尾、文字中间和选区替换时只在需要时补空行；
+  - 失败回滚只删除本次创建的文件，保留既有 `assets/` 文件，空的自建目录会移除。
+- `src/app/file_service.rs`
+  - `copy_file_to_new_copies_bytes_and_never_overwrites`：复制字节、既有目标不被
+    覆盖。
+- `src/ui_bridge/wysiwyg.rs`
+  - `clearing_the_image_cache_reloads_a_previously_missing_destination`：先缓存
+    缺失占位，文件出现后清空缓存能重新加载缩略图。
+- `src/core/wysiwyg.rs`
+  - `local_edit_rejects_structural_changes` 增加空白行/段落粘贴 `![...]` 必须回退
+    全量重建的断言（避免图片元数据丢失）。
+
+### 8.2 未覆盖与待验收
+
+- 在本机 XWayland 会话用一次性 probe（未入库，运行后删除）验证 `arboard` 的
+  `set().file_list()` → `get().file_list()` 对两个图片路径往返成功；应用内真实
+  Ctrl+V 仍未自动化。
+- 2026-11-22 在 Debian 13 / KDE Wayland 用 `scripts/capture-window.sh`
+  （Spectacle 后端）成功截取 release 版应用窗口，确认新验收平台可启动/渲染；
+  该次截图未覆盖图片粘贴交互。
+- 本环境只运行了 headless 门禁；`arboard` 的 `CF_HDROP`/`text/uri-list` 真实
+  剪贴板读取与当前平台 GUI 粘贴、缩略图显示、状态栏提示尚未手工复核；
+  待项目所有者在当前平台按
+  [`milestones/P7-local-images.md`](../../milestones/P7-local-images.md) 5.3 节脚本验收。
+- 粘贴使用同步文件复制（单文件 ≤16 MB，通常数毫秒）；多张大图会短暂占用 UI
+  线程，未做后台进度提示。

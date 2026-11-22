@@ -81,7 +81,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1
 
 > m9 基准单独运行；与 `scripts/check.ps1` 并行会因 CPU 争用抬高全量/换行基准。
 > 10 MB 内存是测试进程工作集峰值；真实 GUI 进程的空载基线更高，需在
-> Windows GUI 验收时复核。
+> 当前平台 GUI 验收时复核。
 
 ## 4. 已知问题
 
@@ -96,7 +96,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1
 - **图片解码仍在 UI 线程**：本阶段只修正缓存预算；滚动到超大图片时仍可能
   阻塞首帧，异步解码留给后续。
 - **文件夹扫描仍在 UI 线程**：大目录打开/刷新可能冻结，异步化留给后续。
-- **GUI 手工冒烟未执行**：内存/恢复/查找/图片路径需在 Windows GUI 与对应
+- **GUI 手工冒烟未执行**：内存/恢复/查找/图片路径需在当前平台 GUI 与对应
   路标验收时复核。
 - W2-AC7 的 50 ms 全量重建目标仍临界：无换行 p95 47.3 ms，换行 p95 66.7 ms；
   W2 保持“待验收”。

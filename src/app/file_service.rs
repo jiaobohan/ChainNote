@@ -263,6 +263,29 @@ where
     Ok(())
 }
 
+/// Copy `source` to a `target` that must not exist yet.
+///
+/// Pasted images always get a fresh name, so the target is created with
+/// `create_new` instead of the replace protocol used for document saves: an
+/// existing file is never overwritten and a failed copy removes the partial
+/// target. The opened clipboard format is platform-specific and lives in
+/// `ui_bridge`; this is the only file-copy implementation.
+pub fn copy_file_to_new(source: &Path, target: &Path) -> Result<(), FileError> {
+    let mut input = File::open(source).map_err(|error| FileError::from_io(source, error))?;
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)
+        .map_err(|error| FileError::from_io(target, error))?;
+    let result = io::copy(&mut input, &mut output).and_then(|_| output.sync_all());
+    drop(output);
+    if let Err(error) = result {
+        let _ = fs::remove_file(target);
+        return Err(FileError::from_io(target, error));
+    }
+    Ok(())
+}
+
 /// Write a small UTF-8 auxiliary file (session/recovery JSON) atomically.
 ///
 /// Parent directories are created first. The file always uses LF and no BOM.
@@ -597,6 +620,25 @@ mod tests {
         assert_eq!(
             directory_file_names(directory.path()),
             vec!["notes.md".to_owned()]
+        );
+    }
+
+    #[test]
+    fn copy_file_to_new_copies_bytes_and_never_overwrites() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source.png");
+        let target = directory.path().join("assets/photo.png");
+        fs::write(&source, b"image bytes").unwrap();
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+
+        copy_file_to_new(&source, &target).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"image bytes");
+
+        assert!(copy_file_to_new(&source, &target).is_err());
+        assert_eq!(
+            fs::read(&target).unwrap(),
+            b"image bytes",
+            "an existing target keeps its bytes"
         );
     }
 

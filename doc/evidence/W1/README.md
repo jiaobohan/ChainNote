@@ -265,7 +265,7 @@ W1 使用与 M5.5 相同的“隐藏当前行 `TextInput` + 自定义布局”�
 
 复制/剪切仍输出纯文本而非富文本；切到 Source 后仍复制精确源码字节。
 2026-11-12 起 Wysiwyg 剪贴板改为 Markdown 源文本，下列 2026-11-08 的
-`copy-visible-text.png` 仅记录当时行为；新行为的 Windows GUI 剪贴板复核
+`copy-visible-text.png` 仅记录当时行为；新行为的当前平台 GUI 剪贴板复核
 待项目所有者补充。
 
 自动化覆盖核心事务、可见文本布局与 UI 回调静态接线；Windows GUI 冒烟
@@ -879,7 +879,7 @@ Windows GUI 冒烟（release，1200×800，隔离 `APPDATA`/`LOCALAPPDATA`）：
 
 质量门禁：`cargo fmt --all -- --check`、`cargo clippy --all-targets
 --all-features -- -D warnings`、`cargo test --all-targets` 通过。本轮未启动
-Windows GUI 手工复核，等待项目所有者按“选中 `title` 复制 → 新行粘贴得到
+当前平台 GUI 手工复核，等待项目所有者按“选中 `title` 复制 → 新行粘贴得到
 `title`”复核。
 
 本节不改变 W1 已完成状态。
@@ -914,7 +914,7 @@ Windows GUI 手工复核，等待项目所有者按“选中 `title` 复制 → 
   分隔线/代码块路径不变。
 - 补全需要额外解析源文档，但只在选区边界带行内样式且未覆盖整行时触发；普通文本
   复制不会解析。本轮未把复制路径加入性能门禁，10 MB 文档的样式选区复制开销
-  待 Windows GUI 复核时记录。
+  待当前平台 GUI 复核时记录。
 
 审计结果：
 
@@ -945,7 +945,7 @@ Windows GUI 手工复核，等待项目所有者按“选中 `title` 复制 → 
 
 质量门禁：`cargo fmt --all -- --check`、`cargo clippy --all-targets
 --all-features -- -D warnings`、`cargo test --all-targets`、`cargo build --release`
-通过。Windows GUI 手工复核仍待项目所有者（重点：`# title` 选中 `title`、
+通过。当前平台 GUI 手工复核仍待项目所有者（重点：`# title` 选中 `title`、
 相邻粗体/代码复制、转义标点复制与剪切）。
 
 本节不改变 W1 已完成状态。

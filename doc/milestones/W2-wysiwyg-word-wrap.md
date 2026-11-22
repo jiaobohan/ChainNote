@@ -211,7 +211,7 @@ Windows GUI 证据：`font-metrics-emoji-end-14.png`、`font-metrics-consolas20-
 - `ui_bridge::wysiwyg::tests::row_model_marks_selection_on_non_first_rows`：
   Slint 行 DTO 在第二条源行设置 `sel-visible`。
 
-Windows GUI 复核（隔离 `APPDATA`）：
+当前平台 GUI 复核（隔离 `APPDATA`）：
 `selection-cross-lines-before/after.png`（同一拖选，修复前仅首行高亮）、
 `selection-later-line-before/after.png`（第二条源行内拖选，修复前 `Sel 24`
 但无高亮）。
@@ -233,7 +233,7 @@ Right → `selection.end`，再令 anchor 等于新 cursor；其他方向键和 
 
 回归测试：`ui_bridge::wysiwyg::tests::plain_arrows_collapse_a_selection_to_its_edges`。
 
-Windows GUI 复核（隔离 `APPDATA`）：
+当前平台 GUI 复核（隔离 `APPDATA`）：
 `arrow-collapse-mouse-left/right.png`、`arrow-collapse-shift-left/right.png`。
 
 > 真实微软拼音复核仍未完成；W2 继续保持“待验收”。
@@ -252,7 +252,7 @@ ShiftR 是 `U+0015`，CapsLock 是 `U+0014`，F1–F24 等是 `U+F700..=U+F748`�
 
 回归测试：`ui_bridge::wysiwyg::tests::named_keys_are_not_inserted_as_text`。
 
-Windows GUI 复核（隔离 `APPDATA`）：`shift-key-box-before.png`（Shift 后选区被
+当前平台 GUI 复核（隔离 `APPDATA`）：`shift-key-box-before.png`（Shift 后选区被
 `U+0010` 替换、文档变脏）、`shift-key-box-after.png`（Shift 后选区保持 `Sel 21`，
 文档不变脏）。
 
@@ -276,7 +276,7 @@ Windows GUI 复核（隔离 `APPDATA`）：`shift-key-box-before.png`（Shift �
 `table_cell_click_rounds_to_the_nearest_character_boundary`、
 `hidden_marker_click_rounds_to_the_nearest_visible_boundary`。
 
-> Windows GUI 手工复核（点击字符左/右半部分）待项目所有者确认；W2 仍保持“待验收”。
+> 当前平台 GUI 手工复核（点击字符左/右半部分）待项目所有者确认；W2 仍保持“待验收”。
 
 ## 4.8 2026-11-12 IME 候选窗跟随真实行高
 
@@ -337,7 +337,7 @@ roadmap P5/渲染器后续，未排期。W2 仍待真实微软拼音复核。
 
 未采用完整 UAX #14：它会在 URL、`C++` 等 ASCII 符号或 Markdown 标记附近新增
 断点，改变 W2 既有 URL/ASCII 断行规则；迁移条件和回归范围记录在 ADR-0007 第 3 节。
-Windows GUI 手工复核待项目所有者；W2 仍保持“待验收”。
+当前平台 GUI 手工复核待项目所有者；W2 仍保持“待验收”。
 
 ## 4.11 2026-11-13 按可见标记动态换行
 
@@ -581,7 +581,7 @@ fmt/clippy/test/release 通过，项目所有者于 2026-11-19 手工复核通�
 
 - [x] W2-AC1、W2-AC3–W2-AC11 通过（Windows；三平台随 M9 发布收尾）；
 - [ ] W2-AC2 的真实微软拼音续行复核通过（当前仅预编辑探针）；
-- [ ] W2-AC12 的 Windows GUI 手工复核通过（自动化已通过；UAX #14 暂缓）；
+- [ ] W2-AC12 的当前平台 GUI 手工复核通过（自动化已通过；UAX #14 暂缓）；
 - [x] W2-AC13 按可见标记动态换行与活动链接 URL 断行（自动化 + Windows GUI 冒烟；项目所有者复核待）；
 - [x] `scripts/check.ps1` 通过；
 - [x] 性能/内存数据记录到 `doc/evidence/W2/`；

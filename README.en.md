@@ -14,11 +14,12 @@ UTF-8 source files directly, with no cloud service, no document uploads and no t
 | --- | --- | --- |
 | v0.1 | M0–M5: single-document editing, document/file layer, Markdown parsing | Complete |
 | v0.2 | M5.5–M7: WYSIWYG MVP, navigation and writing aids | Complete |
-| v1.0 | M8–M10.9, W2/W3/W4/S1: tabs, folders, tables, read-only, release hardening | In progress; some items await Windows GUI/IME verification |
+| v1.0 | M8–M10.9, W2/W3/W4/S1: tabs, folders, tables, read-only, release hardening | In progress; some items await GUI/IME verification on the current platform |
 
 Per-milestone status and evidence are tracked in the Chinese
-[roadmap](doc/roadmap.md); P7 local images (stage 1) are implemented and pending
-acceptance under the v0.3+ candidate bucket. Recent changes are in
+[roadmap](doc/roadmap.md); P7 local images (stage 1 thumbnails/source editing and
+stage 2 pasting image files into `assets/`) are implemented and pending acceptance
+under the v0.3+ candidate bucket. Recent changes are in
 [CHANGELOG.md](CHANGELOG.md). Three-platform CI and M9 packaging/acceptance are
 currently deferred; see [known limitations](doc/known-limitations.md) (Chinese).
 
@@ -31,8 +32,10 @@ currently deferred; see [known limitations](doc/known-limitations.md) (Chinese).
   insertion and deletion, rectangular selection and whole-table operations; task
   checkboxes, strikethrough, folded front matter and read-only HTML placeholders.
 - **Local images**: standalone local images render as thumbnails from the document
-  directory or an absolute path; clicking the line edits the source. Remote/unsupported
-  protocols and missing images fall back to placeholders.
+  directory or an absolute path; clicking the line edits the source. Pasting image
+  files copied in the OS file manager copies them into `assets/` next to the
+  Markdown file and inserts a relative destination. Remote/unsupported protocols
+  and missing images fall back to placeholders.
 - **Workspace**: tabs with drag reordering and batch close, recent folders, session and
   crash recovery; lazy folder tree, node context menus, drag-to-move, hidden folder notes
   and a bottom child-node panel.
@@ -132,7 +135,8 @@ panic location and message, never document text.
   and a dismissible warning is shown. CJK punctuation uses a partial line-breaking table
   (full UAX #14 is deferred).
 - Only standalone local images render as thumbnails; inline images remain raw Markdown;
-  refresh, natural size and image insertion are not implemented.
+  refresh, natural size, clipboard-bitmap/screenshot and drag-and-drop insertion are not
+  implemented; pasted files are always copied into a fixed `assets/` folder.
 - No file watcher: external changes are checked on tab switch/reopen/save only; external
   additions/deletions need a manual refresh.
 - Symlinks are not listed; hidden folder notes are not shown; the tree has no keyboard
@@ -155,6 +159,16 @@ cargo build --release
 # All gates at once
 ./scripts/check.sh        # Windows: .\scripts\check.ps1
 ```
+
+For manual UI evidence screenshots on the current development platform
+(Debian 13 / KDE Wayland):
+
+```bash
+# capture the active window after a 2 s delay
+./scripts/capture-window.sh doc/evidence/<milestone>/window.png 2000
+```
+
+Windows can still use `spikes/capture-window.ps1`.
 
 CI is currently deferred; gates run locally. See [verification](doc/verification.md) and
 [AGENTS.md](AGENTS.md) (both Chinese) for evidence rules and contribution constraints.

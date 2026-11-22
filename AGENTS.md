@@ -34,8 +34,9 @@ WYSIWYG 为主、每个标签可切换 `Wysiwyg`/`Source`；不依赖云服务�
 
 - 禁止 WebView；WYSIWYG 使用自定义富文本，预览/编辑优先使用 Slint 原生元素
   （ADR-0006）。
-- 目标平台：Windows 10/11 x64、macOS 13+、Linux x86_64；开发期 UI 手工验收以
-  Windows 为准。
+- 目标平台：Windows 10/11 x64、macOS 13+、Linux x86_64；开发期 UI 手工验收在
+  当前开发平台进行（2026-11-22 起为 Debian 13 x86_64 / KDE Wayland），M9 做三平台
+  完整验收。
 
 技术栈（版本以清单文件为准）：
 

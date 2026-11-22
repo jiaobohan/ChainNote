@@ -1,6 +1,6 @@
 # 点前缀文件展示（M10.7 follow-up）
 
-> 状态：实现完成，Windows GUI 手工验收待项目所有者确认
+> 状态：实现完成，当前平台 GUI 手工验收待项目所有者确认
 >
 > 日期：2026-11-20
 >
@@ -79,7 +79,7 @@ cargo build --release
 - `src/ui_bridge/mod.rs`：定位按钮对隐藏文件夹笔记仍返回
   `NoVisibleRow`；文件夹菜单的子节点可用性使用统一路径规则。
 
-## 3. Windows GUI 手工验收脚本
+## 3. 当前平台 GUI 手工验收脚本
 
 1. 准备工作区：`notes/.notes.md`、`notes/.draft.md`、`notes/one.md`、
    `.gitignore`、`.config/a.md`、根目录 `.<根目录名>.md`；

@@ -2,7 +2,7 @@
 
 > 日期：2026-11-17
 >
-> 状态：实现完成，自动化门禁通过；Windows GUI 手工验收待项目所有者。
+> 状态：实现完成，自动化门禁通过；当前平台 GUI 手工验收待项目所有者。
 >
 > 规范：[`doc/milestones/M10.7-folder-documents.md`](../../milestones/M10.7-folder-documents.md)
 >
@@ -35,7 +35,7 @@ cargo test --all-targets
 cargo build --release
 ```
 
-上述命令均通过。Windows GUI 手工验收尚未执行，包括：
+上述命令均通过。当前平台 GUI 手工验收尚未执行，包括：
 
 1. `notes/.notes.md` 在树形和文档节点模式下均不出现在子节点；
 2. 文档节点模式点击 `notes` 打开 `notes/.notes.md`；

@@ -2,7 +2,7 @@
 
 > 日期：2026-11-20
 >
-> 状态：实现与自动化验证完成；Windows GUI 手工验收待项目所有者。
+> 状态：实现与自动化验证完成；当前平台 GUI 手工验收待项目所有者。
 >
 > 规范：[`doc/milestones/M10.8-external-change-detection.md`](../../milestones/M10.8-external-change-detection.md)
 
@@ -45,10 +45,10 @@ Clippy 日志：[`target/m10.8-clippy.log`](../../../target/m10.8-clippy.log)。
 
 ## 4. 手工验收状态
 
-Windows GUI 手工脚本见路标文档第 5 节，当前**尚未执行**项目所有者复核。
+当前平台 GUI 手工脚本见路标文档第 5 节，当前**尚未执行**项目所有者复核。
 `target/release/chainnote.exe fixtures/files/lf.md` 已启动并保持运行 8 秒，无启动 panic；
 涉及外部修改、对话框和 IME 的交互步骤仍需项目所有者手工复核。
-在完成复核前，本路标保持“实现完成、待 Windows GUI 手工验收”。
+在完成复核前，本路标保持“实现完成、待当前平台 GUI 手工验收”。
 
 ## 5. 已知限制
 

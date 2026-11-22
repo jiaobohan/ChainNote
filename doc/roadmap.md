@@ -20,7 +20,7 @@
 | W1 | [WYSIWYG MVP](milestones/W1-wysiwyg-mvp.md) | 自定义富文本编辑、每页 Wysiwyg/Source 切换、Markdown 往返 | M5.5 | v0.2 | 已完成 |
 | W2 | [Wysiwyg 软换行](milestones/W2-wysiwyg-word-wrap.md) | 按视口宽度软换行；光标/选区/IME/大纲仍字节精确；可关闭回单行横向滚动 | W1, M9 设置/宽度 | v1.0 | 待验收 |
 | W3 | [Wysiwyg 表格渲染](milestones/W3-table-rendering.md) | GFM 浅灰网格；单元格内联编辑/光标/选区/IME；表格右侧/下方各一条 16 px 操作条带与居中 `+`；删除通过菜单/快捷键/框选；框选清空/整行或整列结构删除/表头提升/整表删除/Ctrl+A 整表选择 | W1, W2 | v1.0 | 待验收 |
-| W4 | [只读预览](milestones/W4-read-only-preview.md) | 每标签只读按钮；Wysiwyg 隐藏全部普通行标记、点击不显示原文；图片/表格保持渲染；编辑与撤销/重做被拒绝 | W1, W3, S1 | v1.0 | 实现完成、待 Windows GUI 验收 |
+| W4 | [只读预览](milestones/W4-read-only-preview.md) | 每标签只读按钮；Wysiwyg 隐藏全部普通行标记、点击不显示原文；图片/表格保持渲染；编辑与撤销/重做被拒绝 | W1, W3, S1 | v1.0 | 实现完成、待当前平台 GUI 验收 |
 | S1 | [Source 模式虚拟化](milestones/S1-virtual-source.md) | Source 复用 Wysiwyg 的 `ListView`/lazy 行模型；移除 500 行窗口与提示；全文选择/复制、软换行、查找/撤销/模式切换 | W1, W2, W3 | v1.0 | 实现完成、待验收 |
 | M6 | [Markdown 源码语法高亮](milestones/M6-syntax-highlighting.md) | 增量高亮（已取消，保留 G5 记录） | M2, M3, M5 | 已取消 | 已取消 |
 | M7 | [导航与写作辅助](milestones/M7-navigation-formatting.md) | 大纲跳转、格式化快捷键、字数统计（按 WYSIWYG 模型） | W1 | v0.2 | 已完成 |
@@ -32,12 +32,12 @@
 | M10.5 | [文件夹右键菜单与文件操作](milestones/M10.5-folder-context-menu.md) | 文件树右键菜单；打开/定位/复制；新建/重命名/回收站删除；标签路径同步 | M10 | v1.0 | 待验收 |
 | M10.6 | [文件夹拖拽移动](milestones/M10.6-folder-drag-move.md) | 拖动文件/文件夹到目录；先确认后移动；标签/最近文件/展开状态同步 | M10.5 | v1.0 | 待验收 |
 | M10.7 | [文件夹文档与底部子节点面板](milestones/M10.7-folder-documents.md) | 文件夹作为隐藏同名笔记文档（`.<folder-name>.md`）；直接子节点底部只读面板及同行前 50 字预览、可拖动居中分割线、无子节点空状态；树形/文档节点设置；缺失笔记保存时创建；节点标题隐藏小写笔记后缀（ADR-0011、ADR-0012） | M10.6 | v1.0 | 待验收 |
-| M10.8 | [外部修改检测与保存保护](milestones/M10.8-external-change-detection.md) | 切换/点击标签和打开已打开路径时检测外部修改；干净文档自动重载；脏文档重载/保留；保存前检查并提供覆盖/另存为/取消；关闭保存复用同一保护 | M8, M10.7 | v1.0 | 实现完成、待 Windows GUI 验收 |
-| M10.9 | [文件节点与子节点创建](milestones/M10.9-file-node-children.md) | 文件首次创建子节点时提升为文件夹节点（`foo.md` → `foo/.foo.md` + `foo/bar.md`）；文件/文件夹及空白区共用节点右键菜单，支持新建同级节点；附件保持叶子（ADR-0013） | M10.7 | v1.0 | 实现完成、待 Windows GUI 验收 |
+| M10.8 | [外部修改检测与保存保护](milestones/M10.8-external-change-detection.md) | 切换/点击标签和打开已打开路径时检测外部修改；干净文档自动重载；脏文档重载/保留；保存前检查并提供覆盖/另存为/取消；关闭保存复用同一保护 | M8, M10.7 | v1.0 | 实现完成、待当前平台 GUI 验收 |
+| M10.9 | [文件节点与子节点创建](milestones/M10.9-file-node-children.md) | 文件首次创建子节点时提升为文件夹节点（`foo.md` → `foo/.foo.md` + `foo/bar.md`）；文件/文件夹及空白区共用节点右键菜单，支持新建同级节点；附件保持叶子（ADR-0013） | M10.7 | v1.0 | 实现完成、待当前平台 GUI 验收 |
 
 > M6 源码高亮已取消；W1 交付 WYSIWYG MVP，M7 的大纲/格式化在 W1 之后按富文本模型实现。
 >
-> 跨平台仍是 v0.1 起的持续要求，但三平台 CI 门禁已按 2026-11-02 的范围变更**暂缓**：开发期只在本机（Windows 11 x64）运行 fmt/clippy/test/release；三平台构建、headless 测试与发布验收在 M9 发布收尾阶段重新评估（恢复 CI 或改为手工/VM 流程）。平台矩阵见 `README.md` 3.5，变更记录见第 6 节。
+> 跨平台仍是 v0.1 起的持续要求，但三平台 CI 门禁已按 2026-11-02 的范围变更**暂缓**：开发期只在当前开发平台（2026-11-22 起为 Debian 13 x86_64）运行 fmt/clippy/test/release；三平台构建、headless 测试与发布验收在 M9 发布收尾阶段重新评估（恢复 CI 或改为手工/VM 流程）。平台矩阵见 `README.md` 3.5，变更记录见第 6 节。
 >
 > 内存目标是硬门禁：空载/≤256 KB 预览 ≤100 MB；1 MB/10k–20k 行 ≤200 MB；10 MB ≤300 MB；
 > 口径见 `verification.md` 7.1。M2 基线为空载 74 MB、1 MB 源码 206 MB、1 MB 预览 212 MB，
@@ -206,17 +206,17 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 5. M5.5、W1、M7 与 M8 均已完成（W1/M7 含真实微软拼音复核）；M6 源码高亮取消；
 6. M8.5 已完成；M9 设置/主题/性能/可靠性已完成；
 7. W2 Wysiwyg 软换行实现完成（2026-11-06），待项目所有者真实微软拼音续行复核；M9 发布收尾已按 ADR-0009 收敛：LICENSE 定为 GPL-3.0-only，Windows x64 便携 ZIP 已构建并冒烟，Linux 脚本待 Linux 验证；安装包/CI/三平台验收仍暂缓；
-8. M8.6 标签页关闭右键菜单实现完成（2026-11-15），待 Windows GUI 手工验收；
-   M10 文件夹侧边栏实现完成（2026-11-08），待 Windows GUI 手工验收；自动化门禁通过；
-   M10.5 右键菜单与文件操作实现完成（2026-11-15），待 Windows GUI 手工验收；
-   M10.6 文件夹拖拽移动实现完成（2026-11-15），待 Windows GUI 手工验收；
-   M10.7 文件夹文档与底部子节点面板实现完成（2026-11-16），待 Windows GUI 手工验收；
+8. M8.6 标签页关闭右键菜单实现完成（2026-11-15），待当前平台 GUI 手工验收；
+   M10 文件夹侧边栏实现完成（2026-11-08），待当前平台 GUI 手工验收；自动化门禁通过；
+   M10.5 右键菜单与文件操作实现完成（2026-11-15），待当前平台 GUI 手工验收；
+   M10.6 文件夹拖拽移动实现完成（2026-11-15），待当前平台 GUI 手工验收；
+   M10.7 文件夹文档与底部子节点面板实现完成（2026-11-16），待当前平台 GUI 手工验收；
    节点标题隐藏笔记扩展名、冲突消歧与固定后缀新建/重命名实现完成（2026-11-16），待验收；
-   M10.8 标签切换/保存前外部修改检测与保存保护实现完成（2026-11-20），待 Windows GUI 手工验收；
-   M10.9 文件节点与子节点创建实现完成（2026-11-17），待 Windows GUI 手工验收；
-   M10.7 follow-up 点前缀文件展示实现完成（2026-11-20），待 Windows GUI 手工验收；
+   M10.8 标签切换/保存前外部修改检测与保存保护实现完成（2026-11-20），待当前平台 GUI 手工验收；
+   M10.9 文件节点与子节点创建实现完成（2026-11-17），待当前平台 GUI 手工验收；
+   M10.7 follow-up 点前缀文件展示实现完成（2026-11-20），待当前平台 GUI 手工验收；
 9. W3 表格渲染、单元格内联编辑与快速增行/增列实现完成（2026-11-08），待项目所有者按脚本验收；
-   单元格富文本编辑仍不在范围；W4 只读预览实现完成（2026-11-16），待 Windows GUI 手工验收；
+   单元格富文本编辑仍不在范围；W4 只读预览实现完成（2026-11-16），待当前平台 GUI 手工验收；
 10. WYSIWYG 实现后按第 8 节评估 P1/P2/P4，不提前插入 M0–M10。
 
 ## 6. 状态图例与更新规则
@@ -237,6 +237,30 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-22：**开发期 UI 手工验收改为当前平台**。项目所有者确认不再固定以 Windows
+  为开发期手工验收平台；`AGENTS.md`、本文件与 `verification.md` 改为在当前开发平台
+  （2026-11-22 起 Debian 13 x86_64 / KDE Wayland）执行 UI/IME/截图验收，Windows 11
+  的既有证据保留为历史记录，M9 三平台发布验收不变。新增 `scripts/capture-window.sh`
+  （KDE Wayland 用 `spectacle`，兼容 `gnome-screenshot` 与 X11 `import`），P7 手工
+  脚本按平台选择截图工具；此前“待 Windows GUI 验收”的状态统一改为“待当前平台 GUI
+  验收”。
+- 2026-11-22：**P7 第二阶段：粘贴图片文件到 `assets/`（方案 B）**。项目所有者要求
+  支持从文件管理器复制图片后在应用内粘贴为 `![]()`，并固定使用 `assets/` 目录。
+  新增 `app::image_paste`：仅接受 png/jpg/jpeg/gif/webp/bmp/ico/svg（大小写不敏感），
+  校验文件存在、普通文件、单文件 ≤16 MB 后复制到文档同目录 `assets/`，返回
+  独立图片行 Markdown；重名追加 `-2`/`-3`，空格/括号/`#`/`%` 等百分号编码并可由
+  `image_service` 解析回同一路径，已在 `assets/` 内的图片直接复用；一次粘贴一个
+  撤销事务，复制失败回滚本次新建文件、不修改文档。`file_service::copy_file_to_new`
+  使用 `create_new` 保证绝不覆盖既有文件；`arboard` 下限提升到 3.7 以使用
+  `Get::file_list`（锁文件已是 3.7.0）。剪贴板读取仍只发生在
+  `ui_bridge::wysiwyg::paste`：优先文件列表，无图片时回退文本；未保存文档、
+  只读块、表格单元格给出类型化提示；非图片文件忽略并提示。粘贴成功后清空文档
+  作用域图片缓存，使已缓存为“缺失”的 destination 重新加载。修复空白行粘贴
+  图片 Markdown 走本地增量编辑、遗漏图片元数据的问题（强制全量重建）。
+  新增 `image_paste` 15 项、`file_service` 1 项、bridge 图片缓存 1 项测试，并扩展
+  core 本地编辑守卫测试；fmt/clippy/test/release 通过；当前平台 GUI 手工验收待
+  项目所有者。
+  证据见 [`evidence/P7-local-images/`](evidence/P7-local-images/README.md) 第 8 节。
 - 2026-11-22：**默认字体缺失时的等宽回退（W2/M9 follow-up）**。项目所有者反馈
   鼠标拖选时光标与高亮背景相差数个字符。根因是默认字体 `Maple Mono Normal NL NF
   CN` 未安装时 Slint 回退到平台 UI 字体（Linux 为比例字体），而选区/命中仍按
@@ -286,7 +310,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   同一规则，保留名为文件夹/附件时不可用。新建与重命名允许其他点前缀名称，
   但不能占用当前文件夹的保留笔记名（`ReservedNote`）；拖拽移动同样拒绝落入
   保留名。新增/更新树、桥接与 M10.7 集成测试，fmt/clippy/test/
-  release 通过；Windows GUI 手工验收待项目所有者。证据见
+  release 通过；当前平台 GUI 手工验收待项目所有者。证据见
   [`evidence/UI-dotfile-display/`](evidence/UI-dotfile-display/README.md)。
 - 2026-11-20：**更多操作改为最近文件夹**。`更多操作` 溢出菜单的“最近文件”分组
   改为“最近文件夹”：打开文件夹（含 Reopen）成功后记录工作区根目录，按平台路径
@@ -376,13 +400,13 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   文件与文件夹行及文件结构空白区共用节点右键菜单；支持新建同级节点；子节点面板 `+` 可触发；
   已有文件夹无隐藏笔记时采用，冲突时拒绝；首次创建不额外显示转换说明；附件保持叶子。见
   [ADR-0013](decisions/ADR-0013-file-node-children.md)；fmt/clippy/test/release
-  门禁通过，Windows GUI 手工验收待项目所有者。
+  门禁通过，当前平台 GUI 手工验收待项目所有者。
 - 2026-11-17：**文件夹笔记统一为点前缀隐藏名（M10.7 follow-up）**。普通子文件夹与
   工作区根目录统一使用 `<folder>/.<folder-name>.md`；扫描器按 `.` 前缀跳过，
   隐藏笔记不再作为子节点出现；树形模式右键文件夹新增“打开”。
   旧可见同名笔记 `<folder>/<folder-name>.md` 不再识别。见
   [ADR-0012](decisions/ADR-0012-hidden-folder-notes.md)；fmt/clippy/test/release
-  门禁通过，Windows GUI 手工验收待项目所有者。
+  门禁通过，当前平台 GUI 手工验收待项目所有者。
 - 2026-11-16：**M10.7 文件夹文档与底部子节点面板**。设置新增“树形 / 文档节点”；
   文档节点模式保留树层级和 chevron，主行打开隐藏文件夹笔记
   `<folder>/.<folder-name>.md`；缺失笔记打开路径绑定的 clean 空文档，首次保存才原子创建；
@@ -390,7 +414,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   无子节点时显示空状态，每行左侧名称、右侧前 50 个可见字符，中间分割线默认居中可拖动；文件夹重命名同步笔记与标签路径。fmt/clippy/test/release 通过；Windows
   GUI 手工验收待项目所有者。ADR 见 `doc/decisions/ADR-0010-folder-documents.md`，
   证据见 `doc/evidence/M10.7-folder-notes/`。
-- 2026-11-16：**W4 只读预览**。每标签新增锁形只读按钮；只读时 Wysiwyg 普通行不再显示 Markdown 标记，点击/选择不再切回原文，图片保持缩略图/占位、表格单元格保持渲染样式、增行/增列 `+` 隐藏；输入、格式化、链接、任务、表格结构、撤销/重做与替换被拒绝，Source 隐藏 IME 输入同样只读，保存/另存为/关闭保护/选择/复制/查找保留。`WysiwygLayout` 新增只读状态并在进入时清除 active caret、按隐藏标记重排；控制器在替换文档时重置只读。新增核心/控制器/桥接测试，fmt/clippy/test/release 通过；Windows GUI 手工验收待项目所有者。证据见 `doc/evidence/W4-read-only-preview/`。
+- 2026-11-16：**W4 只读预览**。每标签新增锁形只读按钮；只读时 Wysiwyg 普通行不再显示 Markdown 标记，点击/选择不再切回原文，图片保持缩略图/占位、表格单元格保持渲染样式、增行/增列 `+` 隐藏；输入、格式化、链接、任务、表格结构、撤销/重做与替换被拒绝，Source 隐藏 IME 输入同样只读，保存/另存为/关闭保护/选择/复制/查找保留。`WysiwygLayout` 新增只读状态并在进入时清除 active caret、按隐藏标记重排；控制器在替换文档时重置只读。新增核心/控制器/桥接测试，fmt/clippy/test/release 通过；当前平台 GUI 手工验收待项目所有者。证据见 `doc/evidence/W4-read-only-preview/`。
 - 2026-11-15：**Wysiwyg 复制不再带入块级前缀（W1 follow-up 修复）**。复制/剪切
   仍输出选区对应的 Markdown 源字节并补全行内标记（`**bold**`、`` `code` ``、
   `[link](url)`），但不再把标题/列表/引用/任务前缀补进剪贴板：在 `# title`
@@ -430,7 +454,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   校验按目标路径缓存。移动后同步标签/最近文件/会话，迁移目录展开状态并自动展开目标；
   Wysiwyg 活动路径变化后重建以重新解析相对图片。跨卷移动直接报错，不产生部分复制。
   新增 4 个 `file_ops` 单元测试与 `tests/m10_6_folder_drag_move.rs` 集成/UI 静态测试；
-  fmt/clippy/test/release 通过；Windows GUI 手工验收待项目所有者。证据见
+  fmt/clippy/test/release 通过；当前平台 GUI 手工验收待项目所有者。证据见
   `doc/evidence/M10.6-folder-drag-move/`。
 - 2026-11-15：**记录 P8 结构化编辑毫秒级增量方案（未排期，不改变验收状态）**。
   新增 [`wysiwyg-incremental-plan.md`](wysiwyg-incremental-plan.md)：把
@@ -474,7 +498,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   重命名同步更新标签/最近文件/会话，目录重命名迁移展开状态；删除前阻止脏标签，
   删除后关闭受影响的干净标签并清理恢复快照。名称校验、大小写冲突、回收站（Windows
   `SHFileOperationW`、macOS `~/.Trash`、Linux freedesktop Trash）集中在
-  `app::file_ops`/`app::platform`。自动化门禁通过；Windows GUI 手工验收待项目所有者。
+  `app::file_ops`/`app::platform`。自动化门禁通过；当前平台 GUI 手工验收待项目所有者。
   后续修复：任一右键菜单打开时，在编辑器行、文件树、标签页或菜单项上继续右键，
   会先关闭当前菜单并在同一窗口坐标重新派发右键，因此编辑器/文件树/标签页菜单
   可以直接互相切换，不再被全窗口遮罩吞掉。
@@ -512,7 +536,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   `core::wysiwyg::wrap_ranges` 增加 CJK 行首/行尾禁则：闭标点不开始可视行、
   开标点不结束可视行；断点候选先于溢出判断记录，闭标点放不下时悬挂在当前行；
   代码块、ASCII 标点和 Markdown 标记保持原换行规则。新增 4 个 core 测试；
-  `scripts/check.ps1` 通过，release `rewrap_1mb` p95 19.0 ms；Windows GUI
+  `scripts/check.ps1` 通过，release `rewrap_1mb` p95 19.0 ms；当前平台 GUI
   手工复核待项目所有者。完整 UAX #14 会新增 URL/ASCII/Markdown 标记断点，
   记录为暂缓方案（ADR-0007 第 3、5 节；证据 `doc/evidence/W2/README.md` 第 16 节）。
 - 2026-11-12：**S1 Source 虚拟化实现完成（Windows；待真实 IME 复核）**。
@@ -567,7 +591,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 - 2026-11-10：**W2 点击光标就近字形边界**。点击字符左半部分定位到该字符左侧，
   右半部分定位到右侧；命中按 grapheme 中点吸附，非 ASCII 文本不再拆开组合字符/
   emoji 序列，隐藏标记与表格单元格复用同一实现。自动化测试与 fmt/clippy/test 通过；
-  证据见 `doc/evidence/W2/README.md` 第 13 节；Windows GUI 复核待项目所有者。
+  证据见 `doc/evidence/W2/README.md` 第 13 节；当前平台 GUI 复核待项目所有者。
 - 2026-11-11：**W3 自动换行下的每表独立横向滚动条（UI follow-up）**。
   `WysiwygLayout` 为每张表分配稳定序号并给出可视宽度/滚动上限；
   `ui/controls.slint` 新增横向 `AppHScrollBar`，只在最后一条非分隔行绘制。
@@ -819,8 +843,9 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 - 规划文档：完成；
 - 代码：M0–M5、M5.5、W1、M7、M8、M8.5 与 M9 非发布部分已完成；W2/W3/W4/S1/P7、
   M8.6 与 M10/M10.5–M10.9、最近文件夹、M10.7 点前缀 follow-up 已实现，其中多项
-  待 Windows GUI/IME 验收；M9 整体仍为“进行中”；
-- 本地验收：Windows 11 x64 上 fmt/clippy/test/release/窗口冒烟通过；M0–M5、M7、W1、
+  待当前平台 GUI/IME 验收；M9 整体仍为“进行中”；
+- 本地验收：Windows 11 x64 上 fmt/clippy/test/release/窗口冒烟通过（历史）；2026-11-22
+  起开发机为 Debian 13 x86_64，门禁与后续 GUI 验收在当前平台执行；M0–M5、M7、W1、
   M8、M8.5 与最近文件夹已完成验收；
 - M2 证据：`doc/evidence/M2/` 已有截图、交互记录、debug/release 性能数据；M2 已完成；
   M3 窗口化后 1.1 MB 源码峰值约 94.9 MB；M2 的 1 MB 预览 211.8 MB 已由 M5 的
@@ -834,7 +859,8 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   1 MB 预览截图、1 MB 解析 23.2 ms 与预览内存约 77 MB（编辑后峰值 113.7 MB）；
   M5 已完成；
 - 跨平台矩阵：Tier 1 已定义（Windows/macOS/Linux）；CI 门禁按 2026-11-02 变更暂缓；
-- 验证节奏：开发期只在本机（Windows）运行门禁和手工验收；三平台验证在 M9 前重新评估/补齐；
+- 验证节奏：开发期只在当前开发平台（2026-11-22 起 Debian 13 x86_64）运行门禁和
+  手工验收；三平台验证在 M9 前重新评估/补齐；
 - M5.5 证据：`doc/evidence/M5.5/` 已有自定义行级富文本原型、kitchen-sink/代码/表格/
   只读占位/中文/emoji/800×600/150%/1 MB/选择/粘贴/撤销/查找/链接确认/未保存截图、
   Markdown 往返测试、1 MB GUI 重建 p95 33.9 ms 与工作集 103.8 MB；
@@ -852,12 +878,12 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   打包/CI/三平台验收暂缓，M9 仍为“进行中”；
 - UI 调色板：2026-11-15 起浅色/深色为黑红两套（Ember Light / Crimson Noir），
   语义 token 与主题切换机制不变，证据见 `doc/evidence/UI-crimson-palette/`；
-- 下一步：完成 W2/W3/W4/S1/P7、M8.6 与 M10 系列的 Windows GUI/IME 验收；随后
+- 下一步：完成 W2/W3/W4/S1/P7、M8.6 与 M10 系列的当前平台 GUI/IME 验收；随后
   M9 发布收尾（打包、CI、三平台验收）按范围变更暂缓；M6 源码高亮不排期；
 - v1.0 后：按第 8 节评估 P1（相对/本地文件链接）、P2（文档锚点）、P4（源码高亮实验）
   与 P5（非等宽/比例字体的完整 WYSIWYG 排版）、P6（CJK/无 italic 字形的真正倾斜）；
-  P7 本地图片显示第一阶段已实现、待验收，后续阶段（行内图片/自然尺寸/刷新/插入）
-  仍待评估；WYSIWYG 由 M5.5 主线决定。
+  P7 本地图片显示第一阶段与第二阶段（粘贴图片文件到 `assets/`）均已实现、待验收，
+  行内图片/自然尺寸/刷新仍待评估；WYSIWYG 由 M5.5 主线决定。
 
 ## 8. 后续候选需求（未排期）
 
@@ -872,7 +898,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 | P4 | 源码语法高亮（实验） | 待定 | 仅在 WYSIWYG 架构允许或 Slint 提供可编辑富文本后评估 | 未排期 |
 | P5 | 非等宽/比例字体与 fallback 基线的完整 WYSIWYG 排版 | v1.1 | 方案 C：统一渲染/布局源（Slint 前缀测量扩展到换行/选区/命中，或引入 shaping 引擎）；当前精确交互仍要求等宽/网格兼容字体，比例字体只保证显示/编辑；S1 已实现可见光标前缀实测，2026-11-21 光标/行盒改为实测 ascent+descent 与 ten-line line-box，换行/选区/命中与回退墨迹剩余项未排期 | 未排期 |
 | P6 | WYSIWYG CJK/无 italic 字形的真正倾斜 | 待定（依赖 P5） | 字形 shaping/合成斜切能力；保持 advance/基线/光标/选区/IME 不变；ADR 与验收基线 | 未排期 |
-| P7 | [WYSIWYG 本地图片显示](milestones/P7-local-images.md) | v0.3+（待定） | Markdown 图片目标保留；app 路径解析/加载与缓存；固定高度可编辑图片行；本地安全规则 | 第一阶段实现完成、待验收 |
+| P7 | [WYSIWYG 本地图片显示](milestones/P7-local-images.md) | v0.3+（待定） | Markdown 图片目标保留；app 路径解析/加载与缓存；固定高度可编辑图片行；本地安全规则；粘贴文件复制到 `assets/` | 第一阶段实现完成、待验收；第二阶段（粘贴文件到 `assets/`）实现完成、待验收 |
 | P8 | [WYSIWYG 结构化编辑毫秒级增量架构](wysiwyg-incremental-plan.md) | 待定 | 块相对坐标/索引、增量解析/布局/meta、差分测试；10 MB 结构化编辑目标 1–10 ms | 方案记录，未排期 |
 
 规则：
@@ -882,7 +908,9 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 - P5 在 v1.0 前只保留非等宽警告；完整比例字体不得用“近似宽度”冒充验收，
   需先补里程碑/ADR；
 - P7 第一阶段只支持独立本地图片块，不加载远程/`data:`/HTML；图片源码可在
-  Wysiwyg 直接编辑，行内图片保持普通可编辑源文本，HTML 仍为只读占位；
+  Wysiwyg 直接编辑，行内图片保持普通可编辑源文本，HTML 仍为只读占位；第二阶段
+  只处理文件管理器复制的图片文件（复制到 `assets/`），不支持剪贴板位图/截图、
+  拖放或远程图片；
 - M9 功能冻结不变；P1/P2/P4/P5/P6/P7 不阻塞 v1.0 发布。
 
 > 2026-11-13 记录：默认 `renderer-femtovg` 的 font hinting/整像素 y 取整会让同字号、
@@ -921,7 +949,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 不采用：WebView/CSS skew、旋转整行、改变字宽、仅为截图伪造倾斜。
 
 
-### P7：WYSIWYG 本地图片显示（第一阶段实现完成、待验收）
+### P7：WYSIWYG 本地图片显示（第一阶段、第二阶段实现完成、待验收）
 
 现状（2026-11-10）：第一阶段已实现：`Block::Image` 保留 `destination`/`title`，
 `app::image_service` 按文档目录解析本地路径并拒绝远程/`data:`/`file:`/UNC/设备
@@ -961,8 +989,20 @@ image-only 行固定 180 px 并由 `ImageFit.contain` 显示；bridge 使用文�
 7. Windows/macOS/Linux 路径与大小写行为测试。
 
 不包含（第一阶段）：行内图片、自然尺寸/缩放、拖放/粘贴插入、远程图片、
-HTML `<img>`、WebView。第二阶段再评估自然尺寸、行内图片、非 UTF-8 路径、
-图片刷新和插入命令。
+HTML `<img>`、WebView。第二阶段已实现“粘贴文件管理器复制的图片文件”；拖放、
+自然尺寸、行内图片、非 UTF-8 路径、图片刷新与图形化插入命令仍待评估。
+
+#### P7 第二阶段：粘贴图片文件到 `assets/`（2026-11-22 实现完成、待验收）
+
+现状：`app::image_paste` 负责校验、命名、复制与 Markdown 转义；`arboard` 的
+文件列表读取留在 `ui_bridge::wysiwyg::paste`，文本粘贴路径不变。从文件管理器
+复制一个或多个图片文件后在 Wysiwyg/Source 粘贴，每个受支持图片复制到文档同目录
+的 `assets/`，插入一张独立图片行 `![文件名](assets/文件名.png)`；重名自动追加
+`-2`/`-3`，空格/括号/`#` 等按需百分号编码，`image_service` 能解析回原文件；
+插入点在文字中时自动补空行使图片独立成段。
+一次粘贴是一个撤销事务；撤销只恢复 Markdown，不删除 `assets/` 中的文件。
+详细验收项与手工脚本见 [`milestones/P7-local-images.md`](milestones/P7-local-images.md)
+第 5 节。
 
 > 本任务不改变 W1/W2/M9 的已完成/待验收状态，也不进入 v1.0 发布门禁。
 

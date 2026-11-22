@@ -82,7 +82,7 @@ cargo test --release --test m9_performance -- --ignored --nocapture --test-threa
 > 逐块消费 `MarkdownDoc`、叶子 run 随 block 释放、`Row.table` 装箱和单可视行
 > 内联，把 10 MB 核心打开降到约 625 ms、工作集峰值降到 **250.3 MB**，
 > 在本机 headless m9 基准中满足 ≤300 MB 目标（此前 309.9–318.7 MB 未达标）。
-> 真实 GUI 进程的内存仍需在 Windows GUI 验收时复核。
+> 真实 GUI 进程的内存仍需在当前平台 GUI 验收时复核。
 >
 > 进程工作集通过 `GetProcessMemoryInfo` 采样；10 MB 峰值由后台线程在布局期间
 > 每 1 ms 采样 `WorkingSetSize`。2026-11-06 探针为解析后 live 191.6 MB、

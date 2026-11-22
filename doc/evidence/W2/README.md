@@ -34,7 +34,7 @@
 | W2-AC9 | 通过（Windows） | `scale-150.png`、`scale-200.png`、`wrap-on-800.png`：800×600 与 150%/200% 下换行可读 |
 | W2-AC10 | 通过 | README/README.en/CHANGELOG/M9/roadmap 与 ADR-0007 已更新 |
 | W2-AC11 | 通过 | `content_y_anchor_maps_to_visual_lines_and_survives_rewrap`；`scroll-anchor-before/after-outline.png`；代际 generation 取消过期恢复 |
-| W2-AC12 | 自动化通过；Windows GUI 待复核 | `soft_wrap_keeps_cjk_closing_punctuation_off_line_start`、`soft_wrap_keeps_cjk_opening_punctuation_off_line_end`、`soft_wrap_keeps_ascii_words_and_hangs_an_unplaceable_closing_mark`、`source_soft_wrap_applies_the_same_cjk_prohibitions`；完整 UAX #14 暂缓，见第 16 节 |
+| W2-AC12 | 自动化通过；当前平台 GUI 待复核 | `soft_wrap_keeps_cjk_closing_punctuation_off_line_start`、`soft_wrap_keeps_cjk_opening_punctuation_off_line_end`、`soft_wrap_keeps_ascii_words_and_hangs_an_unplaceable_closing_mark`、`source_soft_wrap_applies_the_same_cjk_prohibitions`；完整 UAX #14 暂缓，见第 16 节 |
 | W2-AC13 | 自动化 + Windows GUI 冒烟通过；项目所有者复核待 | `soft_wrap_uses_rendered_width_and_reveals_the_link_on_the_active_row`、`inactive_rows_ignore_hidden_inline_marker_widths`、`rewrap_preserves_the_active_rows_revealed_markers`；见第 17 节 |
 
 ## 3. 自动化命令
@@ -557,7 +557,7 @@ ShiftR `U+0015`、CapsLock `U+0014`，F1–F24 等为 `U+F700..=U+F748`。
 - `cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、
   `cargo test --all-targets` 通过；release 构建通过。
 
-> Windows GUI 手工复核待项目所有者确认；W2 仍保持“待验收”。
+> 当前平台 GUI 手工复核待项目所有者确认；W2 仍保持“待验收”。
 
 ## 14. 2026-11-10 活动列表项整体缩进
 

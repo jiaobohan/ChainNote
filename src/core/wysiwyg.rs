@@ -2900,6 +2900,12 @@ impl WysiwygLayout {
             && range.is_empty()
             && range.start == row.source_start
             && !replacement.is_empty();
+        // A blank row otherwise accepts its first plain character locally, but
+        // a pasted image block needs the parser's image metadata; let the full
+        // rebuild decide instead of leaving a plain paragraph behind.
+        if blank_first && replacement.contains("![") {
+            return None;
+        }
         if row.kind == RowKind::Blank && !blank_first {
             return None;
         }
@@ -11700,6 +11706,16 @@ plain";
         assert!(alpha.apply_local_edit(2..2, "`").is_none());
         assert!(alpha.apply_local_edit(0..0, " ").is_none());
         assert!(alpha.apply_local_edit(5..5, "x").is_some());
+
+        // Image paste on an empty row must rebuild so `Row::image` is set.
+        let mut blank = layout("\n");
+        assert!(blank.apply_local_edit(0..0, "![a](assets/a.png)").is_none());
+        let mut paragraph = layout("text\n");
+        assert!(
+            paragraph
+                .apply_local_edit(4..4, "![a](assets/a.png)")
+                .is_none()
+        );
 
         let mut ordered = layout("1\n");
         assert!(ordered.apply_local_edit(1..1, ".").is_none());

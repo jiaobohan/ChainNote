@@ -16,6 +16,7 @@ use slint::{ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker, Timer, V
 use unicode_segmentation::UnicodeSegmentation;
 
 use chainnote::app::editor_controller::{READONLY_BLOCK_ERROR, ViewMode};
+use chainnote::app::image_paste;
 use chainnote::app::image_service;
 use chainnote::app::settings as app_settings;
 use chainnote::core::markdown;
@@ -87,6 +88,15 @@ impl ImageCache {
             return;
         }
         self.document_path = path.map(Path::to_path_buf);
+        self.clear();
+    }
+
+    /// Forget decoded images and cached failures.
+    ///
+    /// A pasted file can fulfill a destination that is currently cached as
+    /// missing, so the paste path clears the cache instead of keeping the old
+    /// placeholder.
+    fn clear(&mut self) {
         self.entries.clear();
         self.order.clear();
         self.decoded_bytes = 0;
@@ -212,6 +222,11 @@ impl WysiwygRowsModel {
     /// cannot show a thumbnail from the previous document.
     fn set_document_path(&self, path: Option<&Path>) {
         self.data.borrow_mut().images.set_document_path(path);
+    }
+
+    /// Drop decoded images/failures after the paste copied new files.
+    fn clear_images(&self) {
+        self.data.borrow_mut().images.clear();
     }
 
     fn reset(&self, layout: Rc<WysiwygLayout>, selection: Range<usize>, caret: (usize, usize)) {
@@ -4987,13 +5002,121 @@ fn cut(ui: &AppWindow, shared: &Shared) {
     apply_range(ui, shared, delete_range, "", cursor, cursor);
 }
 
+/// Where a pasted image block may land.
+enum ImagePasteTarget {
+    Editable(Range<usize>),
+    Table,
+    ReadOnly,
+    NotReady,
+}
+
+/// Whether an image paste can insert a standalone block at the current caret.
+///
+/// Image blocks are line-based, so table cells are rejected instead of
+/// escaping the Markdown into cell text. Read-only placeholders keep the same
+/// guard as `insert_text`/`apply_range`.
+fn image_paste_target(shared: &Shared) -> ImagePasteTarget {
+    let controller = shared.tabs.borrow();
+    let selection = controller.selection();
+    let cursor = controller.cursor();
+    let range = if selection.is_empty() {
+        cursor..cursor
+    } else {
+        selection
+    };
+    let state = shared.wysiwyg.borrow();
+    let Some(layout) = state.layout.as_ref() else {
+        return ImagePasteTarget::NotReady;
+    };
+    // `insert_text` decides between block insertion and cell insertion from
+    // the caret, while the selection may start outside the table. Reject when
+    // either edge or the caret is in a table row so no escaped Markdown is
+    // written into a cell.
+    if [range.start, range.end.saturating_sub(1), cursor]
+        .into_iter()
+        .any(|offset| {
+            layout
+                .rows
+                .get(layout.row_for_offset(offset))
+                .is_some_and(|row| row.table.is_some())
+        })
+    {
+        return ImagePasteTarget::Table;
+    }
+    if layout.is_editable_range(&range) {
+        ImagePasteTarget::Editable(range)
+    } else {
+        ImagePasteTarget::ReadOnly
+    }
+}
+
+/// Paste file-manager image copies as standalone Markdown image rows.
+///
+/// Scheme B (P7 second stage): every image is copied into `<doc>/assets/`
+/// before the source is inserted, so a failed copy never changes the document.
+fn paste_image_files(ui: &AppWindow, shared: &Shared, files: &[PathBuf], ignored: usize) {
+    let range = match image_paste_target(shared) {
+        ImagePasteTarget::Editable(range) => range,
+        ImagePasteTarget::Table => {
+            super::set_transient_error(ui, shared, "表格单元格内不支持粘贴图片");
+            sync_caret(ui, shared);
+            return;
+        }
+        ImagePasteTarget::ReadOnly => {
+            shared.tabs.borrow_mut().set_error(READONLY_BLOCK_ERROR);
+            super::refresh_ui_status(ui, shared);
+            sync_caret(ui, shared);
+            return;
+        }
+        ImagePasteTarget::NotReady => {
+            sync_caret(ui, shared);
+            return;
+        }
+    };
+
+    let document_path = shared.tabs.borrow().path().map(Path::to_path_buf);
+    match image_paste::paste_images(document_path.as_deref(), files) {
+        Ok(pasted) => {
+            // A pasted copy can fulfill a destination that is cached as
+            // missing; drop old placeholders before the rebuild.
+            shared.wysiwyg.borrow().rows_model.clear_images();
+            let source = shared.tabs.borrow().document().text().to_owned();
+            let text = image_paste::isolate_block(&source, &range, &pasted.markdown);
+            insert_text(ui, shared, &text);
+            if ignored > 0 {
+                super::set_transient_error(
+                    ui,
+                    shared,
+                    format!(
+                        "已粘贴 {} 张图片，已忽略 {ignored} 个非图片文件",
+                        pasted.count()
+                    ),
+                );
+            }
+        }
+        Err(error) => {
+            super::set_transient_error(ui, shared, error.to_string());
+            sync_caret(ui, shared);
+        }
+    }
+}
+
 fn paste(ui: &AppWindow, shared: &Shared) {
     if shared.tabs.borrow().is_read_only() {
         sync_caret(ui, shared);
         return;
     }
-    let text = arboard::Clipboard::new()
-        .ok()
+    let mut clipboard = arboard::Clipboard::new().ok();
+    let files = clipboard
+        .as_mut()
+        .and_then(|clipboard| clipboard.get().file_list().ok())
+        .unwrap_or_default();
+    let (images, ignored) = image_paste::split_image_files(&files);
+    if !images.is_empty() {
+        paste_image_files(ui, shared, &images, ignored.len());
+        return;
+    }
+    let text = clipboard
         .and_then(|mut clipboard| clipboard.get_text().ok())
         .unwrap_or_default();
     if text.is_empty() {
@@ -7361,6 +7484,36 @@ plain
         cache.set_document_path(Some(&directory.path().join("other.md")));
         assert!(cache.entries.is_empty());
         assert_eq!(cache.decoded_bytes, 0);
+    }
+
+    #[test]
+    fn clearing_the_image_cache_reloads_a_previously_missing_destination() {
+        const TINY_PNG: &[u8] = &[
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x04, 0x00, 0x00,
+            0x00, 0xb5, 0x1c, 0x0c, 0x02, 0x00, 0x00, 0x00, 0x0b, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0xda, 0x63, 0x64, 0xf8, 0x0f, 0x00, 0x01, 0x05, 0x01, 0x01, 0x27, 0x18, 0xe3, 0x66,
+            0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+        ];
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("note.md");
+        std::fs::write(&document, b"").expect("write document");
+        let source = "# title\n\n![photo](assets/photo.png)\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let mut cache = ImageCache::default();
+        cache.set_document_path(Some(&document));
+
+        let missing = build_row(&layout, 2, 0, &(0..0), 0, 0, None, &mut cache);
+        assert!(missing.show_image_placeholder);
+
+        let assets = directory.path().join("assets");
+        std::fs::create_dir_all(&assets).expect("assets");
+        std::fs::write(assets.join("photo.png"), TINY_PNG).expect("write image");
+        cache.clear();
+
+        let loaded = build_row(&layout, 2, 0, &(0..0), 0, 0, None, &mut cache);
+        assert!(loaded.show_image);
+        assert!(!loaded.show_image_placeholder);
     }
 
     #[test]
