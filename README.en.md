@@ -127,8 +127,9 @@ panic location and message, never document text.
 
 - UTF-8 only; invalid UTF-8 returns a byte offset; mixed line endings are saved as LF;
   non-UTF-8 path display may be lossy.
-- Soft wrapping and caret hit-testing approximate monospace metrics; proportional fonts
-  show a dismissible warning; CJK punctuation uses a partial line-breaking table
+- Accurate caret/selection geometry requires a monospace (grid-compatible) font.
+  Proportional fonts still render and edit, but click/drag positions are not guaranteed
+  and a dismissible warning is shown. CJK punctuation uses a partial line-breaking table
   (full UAX #14 is deferred).
 - Only standalone local images render as thumbnails; inline images remain raw Markdown;
   refresh, natural size and image insertion are not implemented.

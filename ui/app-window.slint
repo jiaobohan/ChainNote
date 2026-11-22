@@ -5874,7 +5874,7 @@ export component AppWindow inherits Window {
                                     horizontal-stretch: 1;
                                     height: Theme.metrics.input-height;
                                     text <=> root.settings-editor-font;
-                                    placeholder-text: Theme.font.editor-family;
+                                    placeholder-text: Theme.configured-font-family;
                                     accessible-label: "编辑器字体";
                                     accepted => { root.settings-apply-requested(); }
                                 }

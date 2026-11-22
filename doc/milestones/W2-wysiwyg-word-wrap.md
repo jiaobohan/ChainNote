@@ -533,6 +533,42 @@ Windows GUI 手工复核待项目所有者；W2 仍保持“待验收”。
 fmt/clippy/test/release 通过，项目所有者于 2026-11-19 手工复核通过；
 拖选期间不再自动滚动，越过视口继续拖动会选中屏外行并在释放时滚到最终光标。
 
+## 4.16 2026-11-22 默认字体缺失时的等宽回退
+
+项目所有者反馈：鼠标长按框选文本时，光标位置与高亮背景不一致，长行可相差
+数个字符。
+
+根因：默认字体 `Maple Mono Normal NL NF CN` 在部分系统未安装，Slint 回退到
+平台 UI 字体（Linux 实测为 Noto Sans CJK，比例宽度）。选区端点和鼠标命中仍按
+`FontMetrics` 等宽网格估算，而实际绘制的光标使用可见行前缀的 Slint 实测宽度；
+两者沿长行累计漂移。默认字体缺失时顶部会出现非等宽警告，但回退本身仍使
+拖选错位。
+
+实现（`src/app/platform/fonts.rs`、`src/ui_bridge/mod.rs`、`ui/theme.slint`）：
+
+- 平台模块提供系统等宽回退族：Windows `Consolas`、macOS `Menlo`、Linux
+  `DejaVu Sans Mono`；
+- 桥接层复用既有字体度量探针：仅当配置仍为默认字体、实测 `looks_monospace()`
+  为假且尚未回退时，设置 `Theme.editor-font-fallback`；绘制、前缀测量和全部
+  隐藏探针都经 `Theme.font.editor-family`（`effective-editor-family`）取得同一
+  字体，下一次探针按新字体重新测量并重建布局；
+- 用户在设置中更换字体时清空回退并重新探测；显式选择的非默认比例字体仍保持
+  原行为（警告，不强制替换）；
+- 设置面板的占位文本使用 `Theme.configured-font-family`，不会显示回退后的族名。
+
+自动化与手工验证：
+
+- `app::platform::fonts::tests::the_default_fallback_is_a_concrete_family_name`；
+- `ui_bridge::font_fallback_tests::only_the_shipped_default_switches_to_the_platform_fallback`；
+- `tests/m9_theme.rs` 静态检查回退属性和 `effective-editor-family` 接线；
+- Linux GUI 默认配置下拖选长行：回退前光标在高亮末端左侧约 7 个字符，回退后
+  光标与高亮端点一致；显式选择 `Noto Sans CJK SC` 时仍显示非等宽警告并保留用户
+  选择。
+
+限制：当前版本仍要求字体等宽或网格兼容；显式选择的非等宽字体只保证显示与
+编辑，不保证点击、拖选和选区高亮位置。P5（完整比例字体排版，统一布局源）仍未
+排期；本项只保证默认配置不被比例回退破坏。
+
 ## 5. 完成定义
 
 - [x] W2-AC1、W2-AC3–W2-AC11 通过（Windows；三平台随 M9 发布收尾）；

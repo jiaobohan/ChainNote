@@ -92,11 +92,13 @@ fn runtime_theme_and_font_hooks_exist() {
         "in-out property <int> mode",
         "Palette.color-scheme == ColorScheme.dark",
         "in-out property <string> configured-font-family",
+        "in-out property <string> editor-font-fallback",
+        "out property <string> effective-editor-family",
         "in-out property <length> configured-font-size",
         "in-out property <bool> word-wrap",
         "in-out property <bool> center-layout",
         "editor-centered-width",
-        "editor-family: configured-font-family",
+        "editor-family: effective-editor-family",
         "editor-size: configured-font-size",
     ] {
         assert!(THEME.contains(needle), "theme.slint is missing {needle}");

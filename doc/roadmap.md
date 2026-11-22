@@ -2,7 +2,7 @@
 
 > 状态：以第 1 节状态表和第 7 节当前状态为准。
 >
-> 更新日期：2026-11-20
+> 更新日期：2026-11-22
 
 本文件只负责“顺序、依赖、发布切片和状态”。每个路标的目标、验收标准和证据要求见 `milestones/` 下对应文档。
 
@@ -237,6 +237,15 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-22：**默认字体缺失时的等宽回退（W2/M9 follow-up）**。项目所有者反馈
+  鼠标拖选时光标与高亮背景相差数个字符。根因是默认字体 `Maple Mono Normal NL NF
+  CN` 未安装时 Slint 回退到平台 UI 字体（Linux 为比例字体），而选区/命中仍按
+  `FontMetrics` 等宽网格估算、光标按实测前缀绘制，两者沿长行累计漂移。桥接层现在
+  用既有字体度量探针识别比例回退，仅在配置仍为默认字体时自动切换到平台等宽字体
+  （Windows Consolas / macOS Menlo / Linux DejaVu Sans Mono），并通过
+  `Theme.editor-font-fallback` 让绘制和全部探针共用同一字体；显式选择其它字体
+  的行为和警告不变。Linux GUI 手工复核拖选光标/高亮一致；P5 完整比例字体排版
+  仍未排期。
 - 2026-11-21：**Linux Wayland 内置 fcitx5 输入桥**。KDE Wayland 下 winit/Slint
   只走 `zwp_text_input_v3`，KWin 未配置虚拟键盘后端时不会把该协议转给 fcitx5；
   新增 `app::platform::linux_ime`，在检测到 KWin 缺少输入法后端且会话总线存在
@@ -859,7 +868,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 | P2 | 文档内锚点链接 `#标题` | v1.1 | 复用 M7 标题/源范围；定义标题 ID 与重复标题规则 | 未排期 |
 | P3 | ~~WYSIWYG 编辑器~~ | 已提升为主线 | 由 M5.5 决策；不再是候选需求 | 已提升 |
 | P4 | 源码语法高亮（实验） | 待定 | 仅在 WYSIWYG 架构允许或 Slint 提供可编辑富文本后评估 | 未排期 |
-| P5 | 非等宽/比例字体与 fallback 基线的完整 WYSIWYG 排版 | v1.1 | 方案 C：统一渲染/布局源（Slint 前缀测量扩展到换行/选区/命中，或引入 shaping 引擎）；S1 已实现可见光标前缀实测，2026-11-21 光标/行盒改为实测 ascent+descent 与 ten-line line-box，换行/选区/命中与回退墨迹剩余项未排期 | 未排期 |
+| P5 | 非等宽/比例字体与 fallback 基线的完整 WYSIWYG 排版 | v1.1 | 方案 C：统一渲染/布局源（Slint 前缀测量扩展到换行/选区/命中，或引入 shaping 引擎）；当前精确交互仍要求等宽/网格兼容字体，比例字体只保证显示/编辑；S1 已实现可见光标前缀实测，2026-11-21 光标/行盒改为实测 ascent+descent 与 ten-line line-box，换行/选区/命中与回退墨迹剩余项未排期 | 未排期 |
 | P6 | WYSIWYG CJK/无 italic 字形的真正倾斜 | 待定（依赖 P5） | 字形 shaping/合成斜切能力；保持 advance/基线/光标/选区/IME 不变；ADR 与验收基线 | 未排期 |
 | P7 | [WYSIWYG 本地图片显示](milestones/P7-local-images.md) | v0.3+（待定） | Markdown 图片目标保留；app 路径解析/加载与缓存；固定高度可编辑图片行；本地安全规则 | 第一阶段实现完成、待验收 |
 | P8 | [WYSIWYG 结构化编辑毫秒级增量架构](wysiwyg-incremental-plan.md) | 待定 | 块相对坐标/索引、增量解析/布局/meta、差分测试；10 MB 结构化编辑目标 1–10 ms | 方案记录，未排期 |

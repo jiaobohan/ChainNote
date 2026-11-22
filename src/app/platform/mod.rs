@@ -1,6 +1,7 @@
 //! Platform-specific adapters. UI code must not call platform APIs directly.
 
 pub mod file_dialog;
+pub mod fonts;
 pub mod fs;
 #[cfg(target_os = "linux")]
 pub mod linux_ime;

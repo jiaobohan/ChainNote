@@ -31,7 +31,7 @@ use chainnote::app::node_title;
 use chainnote::app::platform::linux_ime::{
     self as linux_ime, CursorRect, EventQueue as ImeEventQueue, Fcitx5Ime, ImeEvent,
 };
-use chainnote::app::platform::{file_dialog, opener, paths, reveal, shortcut, window_icon};
+use chainnote::app::platform::{file_dialog, fonts, opener, paths, reveal, shortcut, window_icon};
 use chainnote::app::preview;
 use chainnote::app::recovery;
 use chainnote::app::session::{self, WindowBounds};
@@ -270,6 +270,9 @@ pub(crate) struct Shared {
     settings: Rc<RefCell<Settings>>,
     /// Measured advances (em ratios) of the configured editor font.
     font_metrics: Rc<Cell<FontMetrics>>,
+    /// Whether the default family was replaced by the platform monospace
+    /// fallback after the configured font resolved to a proportional face.
+    font_fallback_applied: Rc<Cell<bool>>,
     /// Whether the user dismissed the non-monospace font warning.
     font_warning_dismissed: Rc<Cell<bool>>,
     /// Last reported Wysiwyg editor viewport width.
@@ -367,6 +370,7 @@ impl Shared {
             recovery_pending: Rc::new(RefCell::new(HashMap::new())),
             settings: Rc::new(RefCell::new(settings)),
             font_metrics: Rc::new(Cell::new(FontMetrics::default())),
+            font_fallback_applied: Rc::new(Cell::new(false)),
             font_warning_dismissed: Rc::new(Cell::new(false)),
             wysiwyg_viewport_width: Rc::new(Cell::new(0.0)),
             wysiwyg_resize_generation: Rc::new(Cell::new(0)),
@@ -2552,6 +2556,12 @@ fn apply_measured_metrics(ui: &AppWindow, shared: &Shared, measured: EditorFontM
         );
     }
     let previous = shared.font_metrics.replace(metrics);
+    if apply_default_font_fallback(ui, shared, &metrics) {
+        // The fallback changes the hidden probes; wait for their next
+        // measurement instead of rebuilding the layout with the proportional
+        // metrics that triggered the fallback.
+        return false;
+    }
     refresh_font_warning(ui, shared, &metrics);
     // Both modes use the measured advances for their row geometry. Rebuilding
     // only Wysiwyg left Source on the design fallback metrics, so the painted
@@ -2563,6 +2573,65 @@ fn apply_measured_metrics(ui: &AppWindow, shared: &Shared, measured: EditorFontM
     } else {
         false
     }
+}
+
+/// Swap the configured default family for the platform monospace face when the
+/// former resolves to a proportional font.
+///
+/// The default family is a stylistic choice that may not be installed. Slint
+/// then falls back to the platform UI font, and WYSIWYG hit-testing/selection
+/// geometry (which assumes a monospace grid) drifts several characters away
+/// from the measured caret. An explicitly chosen non-default family keeps its
+/// warning and is left alone; only the shipped default self-heals.
+fn apply_default_font_fallback(ui: &AppWindow, shared: &Shared, metrics: &FontMetrics) -> bool {
+    let font_family = shared.settings.borrow().editor.font_family.clone();
+    if !should_apply_default_font_fallback(
+        &font_family,
+        metrics,
+        shared.font_fallback_applied.get(),
+    ) {
+        return false;
+    }
+    let fallback = fonts::DEFAULT_MONOSPACE_FALLBACK;
+    shared.font_fallback_applied.set(true);
+    ui.global::<Theme>()
+        .set_editor_font_fallback(fallback.into());
+    if std::env::var_os("CHAINNOTE_FONT_TRACE").is_some() {
+        eprintln!(
+            "default font fallback: {} -> {} (measured metrics were proportional)",
+            settings::DEFAULT_FONT_FAMILY,
+            fallback
+        );
+    }
+    // The theme change invalidates every hidden probe. Re-read after the next
+    // layout pass; in most cases Slint also emits `measured-editor-metrics`,
+    // and applying the same values twice is a no-op.
+    let weak = ui.as_weak();
+    let shared = shared.clone();
+    Timer::single_shot(Duration::from_millis(50), move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let measured = ui.get_measured_editor_metrics();
+        apply_measured_metrics(&ui, &shared, measured);
+    });
+    true
+}
+
+/// Whether the shipped default family needs the platform monospace fallback.
+///
+/// Explicit non-default choices keep their current warning instead of being
+/// silently replaced, and a family whose measured advances already form a
+/// monospace grid needs no fallback.
+fn should_apply_default_font_fallback(
+    font_family: &str,
+    metrics: &FontMetrics,
+    already_applied: bool,
+) -> bool {
+    !already_applied
+        && !metrics.looks_monospace()
+        && font_family == settings::DEFAULT_FONT_FAMILY
+        && fonts::DEFAULT_MONOSPACE_FALLBACK != settings::DEFAULT_FONT_FAMILY
 }
 
 /// Show or hide the dismissible non-monospace font warning.
@@ -2739,6 +2808,8 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
     if font_changed {
         if family_changed {
             shared.font_warning_dismissed.set(false);
+            shared.font_fallback_applied.set(false);
+            ui.global::<Theme>().set_editor_font_fallback("".into());
             ui.set_font_warning_visible(false);
         }
         // Rebuild with the previous measured metrics so a size/theme change is
@@ -6555,6 +6626,41 @@ fn load_window_with_focus(
         ui.invoke_focus_editor();
     }
     refresh_document_meta(ui, shared);
+}
+
+#[cfg(test)]
+mod font_fallback_tests {
+    use super::{FontMetrics, settings, should_apply_default_font_fallback};
+
+    #[test]
+    fn only_the_shipped_default_switches_to_the_platform_fallback() {
+        let proportional = FontMetrics {
+            space: FontMetrics::default().cell * 0.25,
+            narrow: FontMetrics::default().cell * 0.3,
+            ..FontMetrics::default()
+        };
+        assert!(!proportional.looks_monospace());
+        assert!(should_apply_default_font_fallback(
+            settings::DEFAULT_FONT_FAMILY,
+            &proportional,
+            false
+        ));
+        assert!(!should_apply_default_font_fallback(
+            "Noto Sans CJK SC",
+            &proportional,
+            false
+        ));
+        assert!(!should_apply_default_font_fallback(
+            settings::DEFAULT_FONT_FAMILY,
+            &FontMetrics::default(),
+            false
+        ));
+        assert!(!should_apply_default_font_fallback(
+            settings::DEFAULT_FONT_FAMILY,
+            &proportional,
+            true
+        ));
+    }
 }
 
 #[cfg(test)]

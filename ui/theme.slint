@@ -248,6 +248,13 @@ export global Theme {
     // M9 runtime typography. The settings UI updates these values; the bridge
     // persists them and rebuilds Wysiwyg geometry with the measured advance.
     in-out property <string> configured-font-family: "Maple Mono Normal NL NF CN";
+    // Set by the bridge when the configured default family resolves to a
+    // proportional fallback. Geometry assumes a monospace grid, so the editor
+    // and all measurement probes must use this concrete platform face until
+    // the user picks another family.
+    in-out property <string> editor-font-fallback: "";
+    out property <string> effective-editor-family:
+        editor-font-fallback != "" ? editor-font-fallback : configured-font-family;
     in-out property <length> configured-font-size: 16px;
     in-out property <bool> word-wrap: true;
     // Center the editor text column at `editor-centered-width` (Source and
@@ -276,7 +283,7 @@ export global Theme {
 
     out property <ThemeFont> font: {
         ui-family: "",
-        editor-family: configured-font-family,
+        editor-family: effective-editor-family,
         mono-family: "Cascadia Mono",
         ui-size: 13px,
         body-size: 14px,

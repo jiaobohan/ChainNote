@@ -219,8 +219,11 @@
 点击工具栏“设置”或 `Primary+,` 打开设置界面。支持：
 
 - 主题：浅色 / 深色 / 跟随系统；无法检测系统主题时退化为浅色。
-- 编辑器字体与字号（10–32，默认 Maple Mono Normal NL NF CN 16）；非等宽字体
-  会显示可关闭警告（Source 仍可用，Wysiwyg 不保证比例字体对齐）。
+- 编辑器字体与字号（10–32，默认 Maple Mono Normal NL NF CN 16）。当前版本要求
+  字体基本等宽（Latin 字符共用 cell，CJK/emoji 按整格近似），否则鼠标点击、拖选
+  和选区高亮可能与光标相差数个字符。默认字体未安装或解析为比例字体时，编辑器
+  自动改用系统等宽字体（Windows Consolas / macOS Menlo / Linux DejaVu Sans Mono）；
+  手动选择非等宽字体时会显示可关闭警告，但只保证显示和使用，不保证交互位置。
 - 自动换行：影响 Source 与 Wysiwyg；关闭后长行与表格恢复编辑区横向滚动。
 - 按原边距居中：Source 与 Wysiwyg 共用，默认关闭；关闭时铺满编辑区并保持 28 px
   边距，开启且自动换行时居中显示 860 px 写作栏。

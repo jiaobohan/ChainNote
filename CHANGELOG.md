@@ -9,6 +9,19 @@ portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
 
+## [Unreleased] — 默认字体缺失时的等宽回退（2026-11-22）
+
+### Fixed
+
+- When the default editor family is not installed, Slint falls back to the
+  platform UI font. On Linux that face is proportional, while WYSIWYG
+  hit-testing and selection geometry assume a monospace grid, so dragging over
+  text left the painted highlight several characters away from the measured
+  caret. The bridge now detects the proportional fallback from the existing
+  font-metric probe and switches the editor and every hidden measurement probe
+  to a platform monospace face (Consolas on Windows, Menlo on macOS, DejaVu Sans
+  Mono on Linux). Explicit non-default font choices keep the existing warning.
+
 ## [Unreleased] — Linux Wayland fcitx5 输入桥（2026-11-21）
 
 ### Added
