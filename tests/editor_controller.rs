@@ -6,6 +6,7 @@ use chainnote::app::editor_controller::{
     UnsavedResolution, ViewMode,
 };
 use chainnote::app::file_service::SaveError;
+use chainnote::app::i18n;
 use chainnote::core::document::LineEnding;
 
 fn fixture(name: &str) -> PathBuf {
@@ -55,13 +56,16 @@ impl Drop for ReadOnlyGuard {
 #[test]
 fn new_controller_is_untitled_and_clean() {
     let controller = EditorController::new();
-    assert_eq!(controller.title(), "Untitled — ChainNote");
-    assert_eq!(controller.tab_title(), "Untitled");
+    assert_eq!(
+        controller.title(),
+        format!("{} — ChainNote", i18n::tr("Untitled"))
+    );
+    assert_eq!(controller.tab_title(), i18n::tr("Untitled"));
     assert_eq!(controller.window_text(), "");
     assert!(!controller.is_dirty());
 
     let status = controller.status();
-    assert_eq!(status.path_label, "Untitled");
+    assert_eq!(status.path_label, i18n::tr("Untitled"));
     assert_eq!((status.line, status.column), (1, 1));
     assert_eq!(status.selection_chars, 0);
     assert_eq!(status.char_count, 0);
@@ -76,9 +80,12 @@ fn editing_marks_dirty_and_same_text_does_not_bump_revision() {
     assert!(controller.on_text_edited("hello 世界".to_owned()));
     assert!(controller.is_dirty());
     assert_eq!(controller.status().char_count, 8);
-    assert_eq!(controller.title(), "* Untitled — ChainNote");
+    assert_eq!(
+        controller.title(),
+        format!("* {} — ChainNote", i18n::tr("Untitled"))
+    );
     // The tab strip renders dirty as a dot, so its label never carries `* `.
-    assert_eq!(controller.tab_title(), "Untitled");
+    assert_eq!(controller.tab_title(), i18n::tr("Untitled"));
 
     let revision = controller.document().revision();
     assert!(!controller.on_text_edited("hello 世界".to_owned()));
@@ -569,5 +576,8 @@ fn new_document_resets_view_and_clears_errors() {
     assert_eq!(controller.anchor(), 0);
     assert!(!controller.is_dirty());
     assert!(controller.error_message().is_none());
-    assert_eq!(controller.title(), "Untitled — ChainNote");
+    assert_eq!(
+        controller.title(),
+        format!("{} — ChainNote", i18n::tr("Untitled"))
+    );
 }

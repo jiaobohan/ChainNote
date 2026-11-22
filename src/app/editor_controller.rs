@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use crate::app::file_service::{self, FileError, SaveError};
 use crate::app::folder_tree::folder_node_for_document;
+use crate::app::i18n;
 use crate::app::node_title;
 use crate::app::platform::paths;
 use crate::core::analysis::{self as doc_analysis, DocumentAnalysis};
@@ -32,8 +33,11 @@ pub const DEFAULT_WINDOW_OVERLAP_LINES: usize = 20;
 /// all edited in Source mode. Keeping one string here stops the controller and
 /// the UI bridge from describing the same rejection differently. Image rows are
 /// editable Wysiwyg lines, so they are not part of this guard.
-pub const READONLY_BLOCK_ERROR: &str =
-    "该块为只读占位；请切换到 Source 模式编辑 front matter、引用定义、表格或 HTML。";
+pub fn readonly_block_error() -> &'static str {
+    i18n::tr(
+        "This block is read-only; switch to Source to edit front matter, reference definitions, tables, or HTML.",
+    )
+}
 
 /// UI-facing status values derived from the document and cursor.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -388,7 +392,7 @@ impl EditorController {
                 .document
                 .path()
                 .map(|path| path.display().to_string())
-                .unwrap_or_else(|| "Untitled".to_owned()),
+                .unwrap_or_else(|| i18n::tr("Untitled").to_owned()),
             line: position.line,
             column: position.column,
             selection_chars: self.selection_char_count(),
@@ -811,13 +815,18 @@ impl EditorController {
             return false;
         }
         if !markdown::is_allowed_link(url) {
-            self.error = Some("无法插入链接：仅支持 http、https 和 mailto 协议。".to_owned());
+            self.error = Some(
+                i18n::tr("Cannot insert link: only http, https, and mailto are supported.")
+                    .to_owned(),
+            );
             return false;
         }
         let source = self.document.text();
         let selection = self.selection();
         let Some(edit) = wysiwyg::link_edit(source, selection, text, url) else {
-            self.error = Some("无法插入链接：请先选择文字或输入链接文字。".to_owned());
+            self.error = Some(
+                i18n::tr("Cannot insert link: select text or enter link text first.").to_owned(),
+            );
             return false;
         };
         let changed = self.replace_source_range(
@@ -970,7 +979,7 @@ impl EditorController {
                 self.error = None;
                 return true;
             }
-            self.error = Some(READONLY_BLOCK_ERROR.to_owned());
+            self.error = Some(readonly_block_error().to_owned());
             return false;
         }
 
@@ -984,7 +993,7 @@ impl EditorController {
             self.error = None;
             true
         } else {
-            self.error = Some(READONLY_BLOCK_ERROR.to_owned());
+            self.error = Some(readonly_block_error().to_owned());
             false
         }
     }
@@ -1607,7 +1616,10 @@ impl EditorController {
             self.pending_link = Some(url.to_owned());
             LinkDecision::Confirm
         } else {
-            self.error = Some("无法打开链接：仅支持 http、https 和 mailto 协议。".to_owned());
+            self.error = Some(
+                i18n::tr("Cannot open link: only http, https, and mailto are supported.")
+                    .to_owned(),
+            );
             LinkDecision::Rejected
         }
     }
@@ -1657,7 +1669,7 @@ impl EditorController {
             .and_then(|path| path.file_name())
             .map(|name| node_title::node_title(&name.to_string_lossy(), false))
             .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "Untitled".to_owned())
+            .unwrap_or_else(|| i18n::tr("Untitled").to_owned())
     }
 
     fn reset_view(&mut self) {
@@ -1894,38 +1906,16 @@ fn classify_edit(edit: &Edit, selection_before: HistorySelection) -> EditKind {
 }
 
 fn file_error_message(error: &FileError) -> String {
-    match error {
-        FileError::NotFound(path) => format!("找不到文件：{}", path.display()),
-        FileError::IsDirectory(path) => {
-            format!("这是一个目录，无法作为文档打开：{}", path.display())
-        }
-        FileError::ReadOnly(path) => format!("文件只读，无法保存：{}", path.display()),
-        FileError::PermissionDenied { path, .. } => {
-            format!("没有访问权限：{}", path.display())
-        }
-        FileError::InvalidUtf8 {
-            path,
-            offset,
-            error_len,
-        } => format!(
-            "文件不是有效的 UTF-8：{}（字节偏移 {}，错误长度 {}）",
-            path.display(),
-            offset,
-            error_len.map_or_else(|| "未知".to_owned(), |len| len.to_string())
-        ),
-        FileError::InvalidPath(path) => format!("路径无效：{}", path.display()),
-        FileError::Io { path, source } => {
-            format!("文件读写失败：{}（{source}）", path.display())
-        }
-    }
+    error.user_message()
 }
 
 fn save_error_message(error: &SaveError) -> String {
     match error {
-        SaveError::NoPath => "当前文档还没有保存路径，请使用“另存为”。".to_owned(),
-        SaveError::ExternalChange { path } => {
-            format!("磁盘文件已被外部修改，保存已取消：{}", path.display())
-        }
+        SaveError::NoPath => i18n::tr("The document has no path yet; use Save As.").to_owned(),
+        SaveError::ExternalChange { path } => i18n::trf(
+            "The file changed on disk; save cancelled: {path}",
+            &[("path", path.display().to_string())],
+        ),
         SaveError::File(error) => file_error_message(error),
     }
 }

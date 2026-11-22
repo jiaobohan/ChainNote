@@ -534,13 +534,113 @@ export component ToggleSwitch {
     }
 }
 
+// A compact select control. The dialog owns the popup list so it can render
+// above the modal card instead of being clipped by the settings layout.
+export component SelectButton {
+    in property <string> text;
+    in property <string> tooltip: "";
+    in-out property <bool> open: false;
+
+    callback clicked();
+
+    height: Theme.metrics.control-height + 4px;
+    min-width: 120px;
+    horizontal-stretch: 0;
+    forward-focus: i-focus;
+
+    out property <bool> has-focus: i-focus.has-focus;
+
+    accessible-role: button;
+    accessible-label: self.text;
+    accessible-checkable: false;
+
+    public function focus-button() {
+        i-focus.focus();
+    }
+
+    i-background := Rectangle {
+        border-radius: Theme.radius.md;
+        background: Theme.color.surface;
+        border-width: Theme.border.width;
+        border-color: root.open
+            ? Theme.color.focus-ring
+            : i-touch.has-hover ? Theme.color.border-strong : Theme.color.border;
+
+        HorizontalLayout {
+            padding-left: Theme.space.sm;
+            padding-right: Theme.space.sm;
+            spacing: Theme.space.sm;
+            cross-axis-alignment: center;
+
+            Text {
+                text: root.text;
+                color: Theme.color.text;
+                font-size: Theme.font.ui-size;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+                wrap: TextWrap.no-wrap;
+            }
+
+            AppIcon {
+                icon-size: 14px;
+                commands: Icons.chevron-down;
+                color: Theme.color.text-muted;
+            }
+        }
+    }
+
+    if root.has-focus : Rectangle {
+        z: 2;
+        border-radius: Theme.radius.md;
+        border-width: Theme.border.focus-width;
+        border-color: Theme.color.focus-ring;
+    }
+
+    i-focus := FocusScope {
+        x: 0;
+        width: 0;
+        focus-on-tab-navigation: true;
+
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                root.clicked();
+                accept
+            } else if (event.text == Key.Escape && root.open) {
+                root.open = false;
+                accept
+            } else {
+                reject
+            }
+        }
+    }
+
+    i-touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: MouseCursor.default;
+        clicked => {
+            i-focus.focus();
+            root.clicked();
+        }
+    }
+
+    if root.tooltip != "" : TooltipSource {
+        width: 100%;
+        height: 100%;
+        text: root.tooltip;
+        hovered: i-touch.has-hover;
+        placement: TooltipPlacement.below;
+    }
+}
+
 // One labelled row in the settings dialog. The fixed label column keeps every
 // control aligned; `fill` lets an input take the remaining width instead of
 // pushing the control to the trailing edge.
 export component SettingRow inherits HorizontalLayout {
     in property <string> label;
     in property <string> hint: "";
-    in property <length> label-width: 112px;
+    in property <length> label-width: 150px;
     in property <bool> fill: false;
 
     padding-left: Theme.space.xs;

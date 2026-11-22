@@ -14,6 +14,7 @@ use thiserror::Error;
 use crate::app::editor_controller::{EditorController, ViewMode};
 use crate::app::file_service::{self, FileError};
 use crate::app::folder_tree::folder_node_for_document;
+use crate::app::i18n;
 use crate::app::platform::paths;
 use crate::app::recent_files::{MAX_RECENT_FOLDERS, RecentFiles};
 use crate::app::tab_manager::{Tab, TabManager, TabViewState};
@@ -143,6 +144,22 @@ pub enum SessionError {
     Json(#[from] serde_json::Error),
     #[error("unsupported session version {0}")]
     UnsupportedVersion(u32),
+}
+
+impl SessionError {
+    /// User-facing message in the current UI language.
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::File(error) => error.user_message(),
+            Self::Json(_) => {
+                i18n::tr("The session file is invalid; defaults are in use.").to_owned()
+            }
+            Self::UnsupportedVersion(version) => i18n::trf(
+                "Session version {version} is newer than this app; defaults are in use.",
+                &[("version", version.to_string())],
+            ),
+        }
+    }
 }
 
 /// Restored session state ready for the UI bridge.
@@ -288,7 +305,10 @@ pub fn restore_with_source_for_non_markdown(
         };
         let path = PathBuf::from(path_text);
         if !seen.insert(paths::path_key(&path)) {
-            warnings.push(format!("会话中的重复路径已跳过：{path_text}"));
+            warnings.push(i18n::trf(
+                "Duplicate path in session skipped: {path}",
+                &[("path", path_text.to_owned())],
+            ));
             continue;
         }
         let mut controller = EditorController::new();
@@ -316,14 +336,22 @@ pub fn restore_with_source_for_non_markdown(
             controller.update_cursor(tab_dto.cursor, tab_dto.anchor);
             tabs.push(Tab::with_controller(controller, view_from_dto(tab_dto)));
         } else {
-            warnings.push(format!(
-                "无法恢复会话标签（第 {} 个）：{path_text}",
-                index + 1
+            warnings.push(i18n::trf(
+                "Could not restore session tab {index}: {path}",
+                &[
+                    ("index", (index + 1).to_string()),
+                    ("path", path_text.to_owned()),
+                ],
             ));
         }
     }
     if tabs.is_empty() && !dto.tabs.is_empty() {
-        warnings.push("上次会话的标签都不可用，已从空文档启动。".to_owned());
+        warnings.push(
+            i18n::tr(
+                "No tabs from the previous session are available; started with an empty document.",
+            )
+            .to_owned(),
+        );
     }
     let recent_files = RecentFiles::new(
         dto.recent_files

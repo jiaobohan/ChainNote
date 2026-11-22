@@ -8,13 +8,37 @@ use std::process::Command;
 
 use thiserror::Error;
 
+use crate::app::i18n;
 use crate::app::platform::paths;
 
 /// Error returned when the file manager cannot be started.
 #[derive(Debug, Error)]
 pub enum RevealError {
-    #[error("无法打开文件管理器：{0}")]
+    #[error("Could not open the file manager: {0}")]
     Failed(String),
+    #[error("This platform does not support revealing files in the file manager")]
+    UnsupportedReveal,
+    #[error("This platform does not support the file manager")]
+    UnsupportedFolder,
+}
+
+impl RevealError {
+    /// User-facing message in the current UI language.
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::Failed(error) => i18n::trf(
+                "Could not open the file manager: {error}",
+                &[("error", error.clone())],
+            ),
+            Self::UnsupportedReveal => {
+                i18n::tr("This platform does not support revealing files in the file manager")
+                    .to_owned()
+            }
+            Self::UnsupportedFolder => {
+                i18n::tr("This platform does not support the file manager").to_owned()
+            }
+        }
+    }
 }
 
 /// Show a file in its containing folder and select it when supported.
@@ -30,7 +54,7 @@ pub fn open_folder(path: &Path) -> Result<(), RevealError> {
 }
 
 fn spawn_error(program: &str, error: std::io::Error) -> RevealError {
-    RevealError::Failed(format!("{program}：{error}"))
+    RevealError::Failed(format!("{program}: {error}"))
 }
 
 #[cfg(windows)]
@@ -95,14 +119,12 @@ fn open_folder_impl(path: &Path) -> Result<(), RevealError> {
 
 #[cfg(not(any(unix, windows)))]
 fn show_in_folder_impl(_path: &Path) -> Result<(), RevealError> {
-    Err(RevealError::Failed(
-        "当前平台不支持文件管理器定位".to_owned(),
-    ))
+    Err(RevealError::UnsupportedReveal)
 }
 
 #[cfg(not(any(unix, windows)))]
 fn open_folder_impl(_path: &Path) -> Result<(), RevealError> {
-    Err(RevealError::Failed("当前平台不支持文件管理器".to_owned()))
+    Err(RevealError::UnsupportedFolder)
 }
 
 #[cfg(all(test, windows))]

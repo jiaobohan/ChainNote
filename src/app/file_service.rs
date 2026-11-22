@@ -21,6 +21,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 
+use crate::app::i18n;
 use crate::app::platform::fs as platform_fs;
 use crate::core::document::{Document, LineEnding};
 
@@ -66,6 +67,57 @@ pub enum FileError {
 
     #[error("path has no usable file name: {0}")]
     InvalidPath(PathBuf),
+}
+
+impl FileError {
+    /// User-facing message in the current UI language.
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::NotFound(path) => i18n::trf(
+                "File not found: {path}",
+                &[("path", path.display().to_string())],
+            ),
+            Self::IsDirectory(path) => i18n::trf(
+                "This is a directory and cannot be opened as a document: {path}",
+                &[("path", path.display().to_string())],
+            ),
+            Self::ReadOnly(path) => i18n::trf(
+                "File is read-only and cannot be saved: {path}",
+                &[("path", path.display().to_string())],
+            ),
+            Self::PermissionDenied { path, .. } => i18n::trf(
+                "Permission denied: {path}",
+                &[("path", path.display().to_string())],
+            ),
+            Self::InvalidUtf8 {
+                path,
+                offset,
+                error_len,
+            } => i18n::trf(
+                "File is not valid UTF-8: {path} (byte offset {offset}, error length {length})",
+                &[
+                    ("path", path.display().to_string()),
+                    ("offset", offset.to_string()),
+                    (
+                        "length",
+                        error_len
+                            .map_or_else(|| i18n::tr("unknown").to_owned(), |len| len.to_string()),
+                    ),
+                ],
+            ),
+            Self::InvalidPath(path) => i18n::trf(
+                "Invalid path: {path}",
+                &[("path", path.display().to_string())],
+            ),
+            Self::Io { path, source } => i18n::trf(
+                "File read/write failed: {path} ({source})",
+                &[
+                    ("path", path.display().to_string()),
+                    ("source", source.to_string()),
+                ],
+            ),
+        }
+    }
 }
 
 impl FileError {

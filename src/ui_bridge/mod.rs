@@ -27,6 +27,7 @@ use chainnote::app::folder_tree::{
     ActiveDirectoryCollapse, FolderActivation, FolderRow, FolderTree, folder_node_for_document,
     folder_note_path,
 };
+use chainnote::app::i18n::{self, Language};
 use chainnote::app::node_title;
 #[cfg(target_os = "linux")]
 use chainnote::app::platform::linux_ime::{
@@ -86,18 +87,18 @@ struct PendingFolderName {
     suffix: Option<String>,
 }
 
-struct FolderNameDialog<'a> {
+struct FolderNameDialog {
     kind: i32,
-    title: &'a str,
-    subtitle: &'a str,
-    location: &'a str,
-    label: &'a str,
-    hint: &'a str,
-    value: &'a str,
+    title: String,
+    subtitle: String,
+    location: String,
+    label: String,
+    hint: String,
+    value: String,
     /// Displayed after the input as a fixed suffix; empty for folders and
     /// attachments.
-    suffix: &'a str,
-    confirm: &'a str,
+    suffix: String,
+    confirm: String,
 }
 
 /// A move confirmed by drag-and-drop and waiting for the user's decision.
@@ -409,7 +410,20 @@ fn schedule_window_icon(ui: &AppWindow, attempt: u32) {
 }
 
 pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
+    // Use the system language for startup errors raised before the settings
+    // file can be read; a valid settings file overrides this below.
+    i18n::set_language(Settings::default().language.resolve());
+    let (profile, settings_warnings) = match settings::load() {
+        Ok(Some(loaded)) => (loaded.settings, loaded.warnings),
+        Ok(None) => (Settings::default(), Vec::new()),
+        Err(error) => (Settings::default(), vec![error.user_message()]),
+    };
+    let language = profile.language.resolve();
+    i18n::set_language(language);
+
     let ui = AppWindow::new()?;
+    // Bundled translations are selected after the first component exists.
+    let _ = slint::select_bundled_translation(language.slint_tag());
     // Wayland has no window-icon protocol and X11 panels group windows by app id:
     // the id must match `packaging/linux/chainnote.desktop` so the desktop entry's
     // `Icon=chainnote` is found. Without it the dock falls back to a generic icon.
@@ -417,11 +431,6 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     {
         let _ = slint::set_xdg_app_id("chainnote");
     }
-    let (profile, settings_warnings) = match settings::load() {
-        Ok(Some(loaded)) => (loaded.settings, loaded.warnings),
-        Ok(None) => (Settings::default(), Vec::new()),
-        Err(error) => (Settings::default(), vec![error.user_message()]),
-    };
     apply_settings_to_ui(&ui, &profile);
 
     // Session restore is user-controlled. Disabling it never deletes the
@@ -473,7 +482,10 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
             Err(error) => (
                 TabManager::with_source_for_non_markdown(profile.editor.source_for_non_markdown),
                 None,
-                vec![format!("无法读取上次会话，已从空文档启动：{error}")],
+                vec![i18n::trf(
+                    "Could not read the previous session; started with an empty document: {error}",
+                    &[("error", error.user_message())],
+                )],
                 None,
                 false,
                 None,
@@ -492,10 +504,21 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
         let mut warnings = report
             .failures
             .iter()
-            .map(|(path, error)| format!("无法打开 {}：{error}", path.display()))
+            .map(|(path, error)| {
+                i18n::trf(
+                    "Could not open {path}: {error}",
+                    &[
+                        ("path", path.display().to_string()),
+                        ("error", error.user_message()),
+                    ],
+                )
+            })
             .collect::<Vec<_>>();
         if report.opened.is_empty() && !initial_paths.is_empty() {
-            warnings.push("命令行文件都不可用，已从空文档启动。".to_owned());
+            warnings.push(
+                i18n::tr("No command-line files are available; started with an empty document.")
+                    .to_owned(),
+            );
         }
         (manager, None, warnings, None, false, last_folder)
     };
@@ -508,9 +531,12 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     if let Some(path) = workspace_folder
         && let Err(error) = folder.open(&path)
     {
-        folder_restore_warning = Some(format!(
-            "无法恢复文件夹侧边栏（{}）：{error}",
-            path.display()
+        folder_restore_warning = Some(i18n::trf(
+            "Could not restore the folder sidebar ({path}): {error}",
+            &[
+                ("path", path.display().to_string()),
+                ("error", error.user_message()),
+            ],
         ));
     }
     if let Some(path) = manager.active().path() {
@@ -531,9 +557,9 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     manager.set_recent_limit(profile.recent.max);
     let missing_folders = manager.remove_missing_recent_folders();
     if !missing_folders.is_empty() {
-        warnings.push(format!(
-            "已从最近文件夹移除 {} 个不存在的路径。",
-            missing_folders.len()
+        warnings.push(i18n::trf(
+            "Removed {count} missing paths from recent folders.",
+            &[("count", missing_folders.len().to_string())],
         ));
     }
     let shared = Shared::new(manager, profile, folder, last_folder);
@@ -1294,6 +1320,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 ui.set_settings_visible(false);
+                ui.set_settings_language_menu_visible(false);
                 ui.set_settings_error("".into());
                 ui.invoke_focus_editor();
             }
@@ -1437,7 +1464,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
             if let Some(url) = url
                 && let Err(error) = opener::open_external(&url)
             {
-                shared.tabs.borrow_mut().set_error(error.to_string());
+                shared.tabs.borrow_mut().set_error(error.user_message());
             }
             ui.invoke_focus_editor();
             refresh_ui_status(&ui, &shared);
@@ -2684,8 +2711,10 @@ fn refresh_font_warning(ui: &AppWindow, shared: &Shared, metrics: &FontMetrics) 
         return;
     }
     ui.set_font_warning(
-        "当前字体不是等宽字体，Source/Wysiwyg 的光标/选区可能错位；建议改用 Cascadia Mono 或 Consolas。"
-            .into(),
+        i18n::tr(
+            "The current font is not monospaced; Source/Wysiwyg caret and selection geometry may drift. Use Cascadia Mono or Consolas.",
+        )
+        .into(),
     );
     ui.set_font_warning_visible(true);
 }
@@ -2764,6 +2793,7 @@ fn refresh_settings_effective_font(ui: &AppWindow, requested: &str) {
 /// Push the persisted profile into the Slint theme global.
 fn apply_settings_to_ui(ui: &AppWindow, settings: &Settings) {
     let theme = ui.global::<Theme>();
+    ui.set_settings_language_mode(settings.language.as_slint_mode());
     theme.set_mode(settings.theme.as_slint_mode());
     theme.set_configured_font_family(settings.editor.font_family.as_str().into());
     theme.set_configured_font_size(settings.editor.font_size);
@@ -2777,6 +2807,8 @@ pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
         return;
     }
     let settings = shared.settings.borrow().clone();
+    ui.set_settings_language_menu_visible(false);
+    ui.set_settings_language_mode(settings.language.as_slint_mode());
     ui.set_settings_theme_mode(settings.theme.as_slint_mode());
     ui.set_settings_editor_font(settings.editor.font_family.as_str().into());
     ui.set_settings_editor_size(format_font_size(settings.editor.font_size).into());
@@ -2795,6 +2827,8 @@ pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
 
 fn reset_settings_dialog(ui: &AppWindow) {
     let defaults = Settings::default();
+    ui.set_settings_language_menu_visible(false);
+    ui.set_settings_language_mode(defaults.language.as_slint_mode());
     ui.set_settings_theme_mode(defaults.theme.as_slint_mode());
     ui.set_settings_editor_font(defaults.editor.font_family.as_str().into());
     ui.set_settings_editor_size(format_font_size(defaults.editor.font_size).into());
@@ -2812,10 +2846,12 @@ fn apply_settings_from_ui(ui: &AppWindow, shared: &Shared) {
     let raw_size = ui.get_settings_editor_size();
     let Ok(font_size) = raw_size.as_str().trim().parse::<f32>() else {
         ui.set_settings_error(
-            format!(
-                "字号必须是 {:.0}–{:.0} 的数字",
-                settings::MIN_FONT_SIZE,
-                settings::MAX_FONT_SIZE
+            i18n::trf(
+                "Font size must be a number in {min}–{max}",
+                &[
+                    ("min", settings::MIN_FONT_SIZE.to_string()),
+                    ("max", settings::MAX_FONT_SIZE.to_string()),
+                ],
             )
             .into(),
         );
@@ -2825,10 +2861,12 @@ fn apply_settings_from_ui(ui: &AppWindow, shared: &Shared) {
         || !(settings::MIN_FONT_SIZE..=settings::MAX_FONT_SIZE).contains(&font_size)
     {
         ui.set_settings_error(
-            format!(
-                "字号必须在 {:.0}–{:.0} 之间",
-                settings::MIN_FONT_SIZE,
-                settings::MAX_FONT_SIZE
+            i18n::trf(
+                "Font size must be between {min} and {max}",
+                &[
+                    ("min", settings::MIN_FONT_SIZE.to_string()),
+                    ("max", settings::MAX_FONT_SIZE.to_string()),
+                ],
             )
             .into(),
         );
@@ -2837,6 +2875,11 @@ fn apply_settings_from_ui(ui: &AppWindow, shared: &Shared) {
 
     let current = shared.settings.borrow().clone();
     let settings = Settings {
+        language: match ui.get_settings_language_mode() {
+            1 => Language::ZhCn,
+            2 => Language::En,
+            _ => Language::System,
+        },
         theme: match ui.get_settings_theme_mode() {
             0 => ThemeChoice::Light,
             1 => ThemeChoice::Dark,
@@ -2867,6 +2910,7 @@ fn apply_settings_from_ui(ui: &AppWindow, shared: &Shared) {
     };
     apply_settings(ui, shared, settings, true);
     ui.set_settings_visible(false);
+    ui.set_settings_language_menu_visible(false);
     ui.set_settings_error("".into());
     ui.invoke_focus_editor();
 }
@@ -3168,7 +3212,14 @@ fn open_recent_folder(ui: &AppWindow, shared: &Shared, index: i32) {
     };
     if !path.is_dir() {
         shared.tabs.borrow_mut().remove_recent_folder(&path);
-        set_transient_error(ui, shared, format!("最近文件夹不存在：{}", path.display()));
+        set_transient_error(
+            ui,
+            shared,
+            i18n::trf(
+                "Recent folder does not exist: {path}",
+                &[("path", path.display().to_string())],
+            ),
+        );
         refresh_recent(shared);
         return;
     }
@@ -3195,7 +3246,7 @@ fn perform_action(ui: &AppWindow, shared: &Shared, action: PendingAction) {
                 Ok(Some(path)) => open_path(ui, shared, &path),
                 Ok(None) => ui.invoke_focus_editor(),
                 Err(error) => {
-                    shared.tabs.borrow_mut().set_error(error.to_string());
+                    shared.tabs.borrow_mut().set_error(error.user_message());
                     ui.invoke_focus_editor();
                     refresh_ui_status(ui, shared);
                 }
@@ -3230,7 +3281,17 @@ fn open_path(ui: &AppWindow, shared: &Shared, path: &Path) {
             // `open_in_active` records the error on the current controller;
             // set_transient_error moves it to the shell notice so switching
             // tabs cannot revive it.
-            set_transient_error(ui, shared, format!("无法打开 {}：{error}", path.display()));
+            set_transient_error(
+                ui,
+                shared,
+                i18n::trf(
+                    "Could not open {path}: {error}",
+                    &[
+                        ("path", path.display().to_string()),
+                        ("error", error.user_message()),
+                    ],
+                ),
+            );
             ui.invoke_focus_editor();
         }
     }
@@ -3269,10 +3330,14 @@ fn prepare_active_disk(shared: &Shared) -> Option<ExternalChange> {
                 }
                 Err(error) => {
                     let message = match error {
-                        FileError::NotFound(_) => {
-                            format!("磁盘文件已被删除：{}", path.display())
-                        }
-                        other => format!("无法重新加载磁盘文件：{other}"),
+                        FileError::NotFound(_) => i18n::trf(
+                            "The file was deleted from disk: {path}",
+                            &[("path", path.display().to_string())],
+                        ),
+                        other => i18n::trf(
+                            "Could not reload the file from disk: {error}",
+                            &[("error", other.to_string())],
+                        ),
                     };
                     let mut tabs = shared.tabs.borrow_mut();
                     tabs.active_mut().set_error(message);
@@ -3290,12 +3355,14 @@ fn prepare_active_disk(shared: &Shared) -> Option<ExternalChange> {
                 .map(|path| path.display().to_string())
                 .unwrap_or_default();
             let message = match change {
-                ExternalChange::Missing => format!(
-                    "磁盘文件已被删除：{path}。当前内容仍保留在标签中，保存将重新创建该文件。"
+                ExternalChange::Missing => i18n::trf(
+                    "The file was deleted from disk: {path}. The current content remains in the tab; saving will recreate the file.",
+                    &[("path", path.clone())],
                 ),
-                ExternalChange::Unavailable => {
-                    format!("无法检查磁盘文件是否被外部修改：{path}。")
-                }
+                ExternalChange::Unavailable => i18n::trf(
+                    "Could not check whether the file changed on disk: {path}.",
+                    &[("path", path.clone())],
+                ),
                 ExternalChange::Modified => unreachable!("handled above"),
             };
             let mut tabs = shared.tabs.borrow_mut();
@@ -3331,12 +3398,16 @@ fn show_reload_prompt(ui: &AppWindow, shared: &Shared, _change: ExternalChange) 
     *shared.external_prompt.borrow_mut() = Some(ExternalPrompt {
         mode: ExternalPromptMode::Reload,
     });
-    ui.set_external_title("文件已在磁盘上修改".into());
+    ui.set_external_title(i18n::tr("The file changed on disk").into());
     ui.set_external_message(
-        format!("“{title}” 已被其他程序修改。重新加载会丢弃当前未保存的修改。").into(),
+        i18n::trf(
+            "“{title}” was changed by another program. Reloading will discard unsaved changes.",
+            &[("title", title)],
+        )
+        .into(),
     );
-    ui.set_external_primary_label("重新加载".into());
-    ui.set_external_secondary_label("保留本地修改".into());
+    ui.set_external_primary_label(i18n::tr("Reload").into());
+    ui.set_external_secondary_label(i18n::tr("Keep local changes").into());
     ui.set_external_visible(true);
     focus_external_after_prompt(ui);
 }
@@ -3345,18 +3416,23 @@ fn show_save_prompt(ui: &AppWindow, shared: &Shared, mode: ExternalPromptMode) {
     let title = shared.tabs.borrow().active().tab_title();
     *shared.external_prompt.borrow_mut() = Some(ExternalPrompt { mode });
     let message = match mode {
-        ExternalPromptMode::CloseSave => {
-            format!("“{title}” 已在磁盘上被其他程序修改。关闭前保存会覆盖这些外部修改。")
-        }
-        ExternalPromptMode::Save | ExternalPromptMode::PendingSave => {
-            format!("“{title}” 已在磁盘上被其他程序修改。保存会覆盖这些外部修改。")
-        }
-        ExternalPromptMode::Reload => format!("“{title}” 已被其他程序修改。"),
+        ExternalPromptMode::CloseSave => i18n::trf(
+            "“{title}” was changed on disk by another program. Saving before closing will overwrite those changes.",
+            &[("title", title)],
+        ),
+        ExternalPromptMode::Save | ExternalPromptMode::PendingSave => i18n::trf(
+            "“{title}” was changed on disk by another program. Saving will overwrite those changes.",
+            &[("title", title)],
+        ),
+        ExternalPromptMode::Reload => i18n::trf(
+            "“{title}” was changed by another program.",
+            &[("title", title)],
+        ),
     };
-    ui.set_external_title("磁盘文件已变化".into());
+    ui.set_external_title(i18n::tr("Disk file changed").into());
     ui.set_external_message(message.into());
-    ui.set_external_primary_label("覆盖保存".into());
-    ui.set_external_secondary_label("另存为…".into());
+    ui.set_external_primary_label(i18n::tr("Overwrite").into());
+    ui.set_external_secondary_label(i18n::tr("Save As…").into());
     ui.set_external_visible(true);
     focus_external_after_prompt(ui);
 }
@@ -3381,8 +3457,14 @@ fn reload_active_from_disk(ui: &AppWindow, shared: &Shared) {
         }
         Err(error) => {
             let message = match error {
-                FileError::NotFound(_) => format!("磁盘文件已被删除：{path}"),
-                other => format!("无法重新加载磁盘文件：{other}"),
+                FileError::NotFound(_) => i18n::trf(
+                    "The file was deleted from disk: {path}",
+                    &[("path", path.clone())],
+                ),
+                other => i18n::trf(
+                    "Could not reload the file from disk: {error}",
+                    &[("error", other.to_string())],
+                ),
             };
             let mut tabs = shared.tabs.borrow_mut();
             tabs.active_mut().set_error(message);
@@ -3642,7 +3724,7 @@ fn choose_save_path(ui: &AppWindow, shared: &Shared) -> Option<PathBuf> {
     match file_dialog::save_file(&default_name, Some(&window_handle)) {
         Ok(path) => path,
         Err(error) => {
-            shared.tabs.borrow_mut().set_error(error.to_string());
+            shared.tabs.borrow_mut().set_error(error.user_message());
             refresh_ui_status(ui, shared);
             None
         }
@@ -3651,10 +3733,10 @@ fn choose_save_path(ui: &AppWindow, shared: &Shared) -> Option<PathBuf> {
 
 fn show_unsaved(ui: &AppWindow, shared: &Shared, action: PendingAction) {
     let label = match action {
-        PendingAction::New => "新建",
-        PendingAction::Open => "打开",
-        PendingAction::Close => "关闭",
-        PendingAction::Quit => "退出",
+        PendingAction::New => i18n::tr("New"),
+        PendingAction::Open => i18n::tr("Open"),
+        PendingAction::Close => i18n::tr("Close"),
+        PendingAction::Quit => i18n::tr("Quit"),
     };
     ui.set_unsaved_action(label.into());
     ui.set_unsaved_visible(true);
@@ -4036,9 +4118,15 @@ pub(crate) fn apply_document_meta(
     *shared.outline.borrow_mut() = document_analysis.outline;
     shared.meta_key.set(Some(key));
     ui.set_status_words(
-        format!(
-            "{} 词 · 约 {} 分钟",
-            document_analysis.stats.words, document_analysis.stats.reading_minutes
+        i18n::trf(
+            "{words} words · about {minutes} min",
+            &[
+                ("words", document_analysis.stats.words.to_string()),
+                (
+                    "minutes",
+                    document_analysis.stats.reading_minutes.to_string(),
+                ),
+            ],
         )
         .into(),
     );
@@ -4063,7 +4151,11 @@ fn refresh_outline_model(ui: &AppWindow, shared: &Shared) {
             let item = &outline[index];
             OutlineEntry {
                 level: i32::from(item.level),
-                text: item.text.as_str().into(),
+                text: if item.text.is_empty() {
+                    i18n::tr("(Untitled heading)").into()
+                } else {
+                    item.text.as_str().into()
+                },
                 source_index: index as i32,
                 has_children: analysis::heading_has_children(&outline, index),
                 collapsed: collapsed_flags[index],
@@ -4264,7 +4356,9 @@ pub(crate) fn apply_block_style(ui: &AppWindow, shared: &Shared, style: BlockSty
         shared
             .tabs
             .borrow_mut()
-            .set_error("表格单元格内不能应用块级格式；请用 Tab 在单元格间移动，或切换到 Source。");
+            .set_error(i18n::tr(
+                "Cannot apply block formatting in a table cell; use Tab to move between cells or switch to Source.",
+            ));
         refresh_ui_status(ui, shared);
         ui.invoke_focus_editor();
         return;
@@ -4275,7 +4369,9 @@ pub(crate) fn apply_block_style(ui: &AppWindow, shared: &Shared, style: BlockSty
         shared
             .tabs
             .borrow_mut()
-            .set_error("代码块内不能应用列表/引用等块级格式；请先退出代码块。");
+            .set_error(i18n::tr(
+                "Cannot apply list/quote block formatting inside a code block; leave the code block first.",
+            ));
         refresh_ui_status(ui, shared);
         ui.invoke_focus_editor();
         return;
@@ -4292,10 +4388,9 @@ pub(crate) fn apply_block_style(ui: &AppWindow, shared: &Shared, style: BlockSty
 pub(crate) fn apply_indent(ui: &AppWindow, shared: &Shared, outdent: bool) {
     if shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg && wysiwyg::selection_in_table(shared)
     {
-        shared
-            .tabs
-            .borrow_mut()
-            .set_error("表格单元格内不能缩进；请用 Tab 在单元格间移动。");
+        shared.tabs.borrow_mut().set_error(i18n::tr(
+            "Cannot indent inside a table cell; use Tab to move between cells.",
+        ));
         refresh_ui_status(ui, shared);
         ui.invoke_focus_editor();
         return;
@@ -4610,7 +4705,7 @@ fn choose_workspace_folder(ui: &AppWindow, shared: &Shared) {
                 .tabs
                 .borrow_mut()
                 .active_mut()
-                .set_error(error.to_string());
+                .set_error(error.user_message());
             refresh_ui_status(ui, shared);
             ui.invoke_focus_editor();
         }
@@ -4647,11 +4742,10 @@ fn open_workspace_folder(ui: &AppWindow, shared: &Shared, path: &Path) {
             show_folder_warnings(ui, shared);
         }
         Err(error) => {
-            shared
-                .tabs
-                .borrow_mut()
-                .active_mut()
-                .set_error(format!("无法打开文件夹：{error}"));
+            shared.tabs.borrow_mut().active_mut().set_error(i18n::trf(
+                "Could not open folder: {error}",
+                &[("error", error.user_message())],
+            ));
             refresh_ui_status(ui, shared);
         }
     }
@@ -4666,11 +4760,10 @@ fn refresh_workspace_folder(ui: &AppWindow, shared: &Shared) {
             show_folder_warnings(ui, shared);
         }
         Err(error) => {
-            shared
-                .tabs
-                .borrow_mut()
-                .active_mut()
-                .set_error(format!("无法刷新文件夹：{error}"));
+            shared.tabs.borrow_mut().active_mut().set_error(i18n::trf(
+                "Could not refresh folder: {error}",
+                &[("error", error.user_message())],
+            ));
             refresh_ui_status(ui, shared);
         }
     }
@@ -4722,11 +4815,10 @@ fn activate_folder_row(ui: &AppWindow, shared: &Shared, index: i32) {
         Ok(Some(FolderActivation::File(path))) => open_folder_file(ui, shared, &path),
         Ok(None) => {}
         Err(error) => {
-            shared
-                .tabs
-                .borrow_mut()
-                .active_mut()
-                .set_error(format!("无法展开文件夹：{error}"));
+            shared.tabs.borrow_mut().active_mut().set_error(i18n::trf(
+                "Could not expand folder: {error}",
+                &[("error", error.user_message())],
+            ));
             refresh_ui_status(ui, shared);
             ui.invoke_focus_editor();
         }
@@ -4746,11 +4838,10 @@ fn toggle_folder_row(ui: &AppWindow, shared: &Shared, index: i32) {
         }
         Ok(Some(FolderActivation::File(_)) | None) => {}
         Err(error) => {
-            shared
-                .tabs
-                .borrow_mut()
-                .active_mut()
-                .set_error(format!("无法展开文件夹：{error}"));
+            shared.tabs.borrow_mut().active_mut().set_error(i18n::trf(
+                "Could not expand folder: {error}",
+                &[("error", error.user_message())],
+            ));
             refresh_ui_status(ui, shared);
             ui.invoke_focus_editor();
         }
@@ -4813,7 +4904,17 @@ fn open_node_path(ui: &AppWindow, shared: &Shared, path: &Path, allow_missing: b
             ui.invoke_focus_editor();
         }
         Err(error) => {
-            set_transient_error(ui, shared, format!("无法打开 {}：{error}", path.display()));
+            set_transient_error(
+                ui,
+                shared,
+                i18n::trf(
+                    "Could not open {path}: {error}",
+                    &[
+                        ("path", path.display().to_string()),
+                        ("error", error.user_message()),
+                    ],
+                ),
+            );
             ui.invoke_focus_editor();
         }
     }
@@ -4959,7 +5060,7 @@ fn folder_context_open_external(ui: &AppWindow, shared: &Shared) {
         return;
     };
     if let Err(error) = opener::open_local_path(&target.path) {
-        set_folder_error(ui, shared, error.to_string());
+        set_folder_error(ui, shared, error.user_message());
     } else {
         ui.invoke_focus_editor();
     }
@@ -4978,7 +5079,7 @@ fn folder_context_reveal(ui: &AppWindow, shared: &Shared) {
         reveal::show_in_folder(&target.path)
     };
     if let Err(error) = result {
-        set_folder_error(ui, shared, error.to_string());
+        set_folder_error(ui, shared, error.user_message());
     } else {
         ui.invoke_focus_editor();
     }
@@ -5002,7 +5103,11 @@ fn folder_context_copy_path(ui: &AppWindow, shared: &Shared, relative: bool) {
             {
                 Some(text) => text,
                 None => {
-                    set_folder_error(ui, shared, "无法计算相对路径。".to_owned());
+                    set_folder_error(
+                        ui,
+                        shared,
+                        i18n::tr("Could not compute a relative path.").to_owned(),
+                    );
                     return;
                 }
             }
@@ -5063,43 +5168,55 @@ fn show_folder_new_dialog(
     let (kind, title, subtitle, label, hint, value, suffix, confirm) = match action {
         FolderNameAction::CreateFile => (
             0,
-            "新建文件",
-            "创建一个新的 Markdown 笔记".to_owned(),
-            "节点标题",
-            "只输入标题；将创建 .md 文件，不会覆盖已有文件。",
-            "未命名",
-            node_title::DEFAULT_NOTE_SUFFIX,
-            "创建",
+            i18n::tr("New file").to_owned(),
+            i18n::tr("Create a new Markdown note").to_owned(),
+            i18n::tr("Node title").to_owned(),
+            i18n::tr(
+                "Enter a title only; a .md file will be created and existing files will not be overwritten.",
+            )
+            .to_owned(),
+            i18n::tr("Untitled").to_owned(),
+            node_title::DEFAULT_NOTE_SUFFIX.to_owned(),
+            i18n::tr("Create").to_owned(),
         ),
         FolderNameAction::CreateChild => (
             0,
-            "新建子节点",
-            "为当前节点创建一个 Markdown 子节点".to_owned(),
-            "节点标题",
-            "只输入标题；将创建 .md 子节点，不会覆盖已有文件。",
-            "未命名",
-            node_title::DEFAULT_NOTE_SUFFIX,
-            "创建",
+            i18n::tr("New child node").to_owned(),
+            i18n::tr("Create a Markdown child node for the current node").to_owned(),
+            i18n::tr("Node title").to_owned(),
+            i18n::tr(
+                "Enter a title only; a .md child node will be created and existing files will not be overwritten.",
+            )
+            .to_owned(),
+            i18n::tr("Untitled").to_owned(),
+            node_title::DEFAULT_NOTE_SUFFIX.to_owned(),
+            i18n::tr("Create").to_owned(),
         ),
         FolderNameAction::CreateSibling => (
             0,
-            "新建同级节点",
-            "在当前节点所在层级创建一个 Markdown 节点".to_owned(),
-            "节点标题",
-            "只输入标题；将创建 .md 同级节点，不会覆盖已有文件。",
-            "未命名",
-            node_title::DEFAULT_NOTE_SUFFIX,
-            "创建",
+            i18n::tr("New sibling node").to_owned(),
+            i18n::tr("Create a Markdown node at the current node's level").to_owned(),
+            i18n::tr("Node title").to_owned(),
+            i18n::tr(
+                "Enter a title only; a .md sibling node will be created and existing files will not be overwritten.",
+            )
+            .to_owned(),
+            i18n::tr("Untitled").to_owned(),
+            node_title::DEFAULT_NOTE_SUFFIX.to_owned(),
+            i18n::tr("Create").to_owned(),
         ),
         FolderNameAction::CreateFolder => (
             1,
-            "新建文件夹",
-            "创建一个用于整理笔记的文件夹".to_owned(),
-            "文件夹名",
-            "不会覆盖已有文件夹；名称不能包含路径分隔符。",
-            "新建文件夹",
-            "",
-            "创建",
+            i18n::tr("New folder").to_owned(),
+            i18n::tr("Create a folder for organizing notes").to_owned(),
+            i18n::tr("Folder name").to_owned(),
+            i18n::tr(
+                "Existing folders will not be overwritten; the name cannot contain path separators.",
+            )
+            .to_owned(),
+            i18n::tr("New folder").to_owned(),
+            String::new(),
+            i18n::tr("Create").to_owned(),
         ),
         FolderNameAction::Rename => return,
     };
@@ -5130,8 +5247,8 @@ fn show_folder_new_dialog(
         FolderNameDialog {
             kind,
             title,
-            subtitle: &subtitle,
-            location: &location,
+            subtitle,
+            location,
             label,
             hint,
             value,
@@ -5205,15 +5322,23 @@ fn folder_context_rename(ui: &AppWindow, shared: &Shared) {
         .unwrap_or(&value)
         .to_owned();
     let location = folder_location_text(shared, &parent);
-    let subtitle = format!("给“{title}”起一个新名称");
+    let subtitle = i18n::trf("Rename “{title}”", &[("title", title.clone())]);
     let label = if suffix.is_some() {
-        "节点标题"
+        i18n::tr("Node title").to_owned()
     } else {
-        "新名称"
+        i18n::tr("New name").to_owned()
     };
     let hint = suffix.map_or_else(
-        || "只修改名称；内容、位置和已打开的标签保持不变。".to_owned(),
-        |suffix| format!("只修改节点标题；扩展名 {suffix} 保持不变。"),
+        || {
+            i18n::tr("Only the name changes; content, location, and open tabs stay the same.")
+                .to_owned()
+        },
+        |suffix| {
+            i18n::trf(
+                "Only the node title changes; the {suffix} extension stays the same.",
+                &[("suffix", suffix.to_owned())],
+            )
+        },
     );
     *shared.pending_folder_name.borrow_mut() = Some(PendingFolderName {
         action: FolderNameAction::Rename,
@@ -5226,19 +5351,19 @@ fn folder_context_rename(ui: &AppWindow, shared: &Shared) {
         ui,
         FolderNameDialog {
             kind: 2,
-            title: "重命名",
-            subtitle: &subtitle,
-            location: &location,
+            title: i18n::tr("Rename").to_owned(),
+            subtitle,
+            location,
             label,
-            hint: &hint,
-            value: &title,
-            suffix: suffix.unwrap_or(""),
-            confirm: "重命名",
+            hint,
+            value: title,
+            suffix: suffix.unwrap_or("").to_owned(),
+            confirm: i18n::tr("Rename").to_owned(),
         },
     );
 }
 
-fn show_folder_name_dialog(ui: &AppWindow, dialog: FolderNameDialog<'_>) {
+fn show_folder_name_dialog(ui: &AppWindow, dialog: FolderNameDialog) {
     ui.set_folder_name_kind(dialog.kind);
     ui.set_folder_name_title(dialog.title.into());
     ui.set_folder_name_subtitle(dialog.subtitle.into());
@@ -5291,7 +5416,7 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
     let new_path = match result {
         Ok(path) => path,
         Err(error) => {
-            ui.set_folder_name_error(error.to_string().into());
+            ui.set_folder_name_error(error.user_message().into());
             ui.invoke_focus_folder_name();
             return;
         }
@@ -5355,7 +5480,14 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
                     refresh_folder(ui, shared);
                     show_folder_warnings(ui, shared);
                 }
-                Err(error) => set_folder_error(ui, shared, format!("无法刷新文件夹：{error}")),
+                Err(error) => set_folder_error(
+                    ui,
+                    shared,
+                    i18n::trf(
+                        "Could not refresh folder: {error}",
+                        &[("error", error.user_message())],
+                    ),
+                ),
             }
             refresh_tabs(ui, shared);
             refresh_recent(shared);
@@ -5386,7 +5518,7 @@ fn confirm_node_child(
         let new_path = match file_ops::create_file(&source, physical_value) {
             Ok(path) => path,
             Err(error) => {
-                ui.set_folder_name_error(error.to_string().into());
+                ui.set_folder_name_error(error.user_message().into());
                 ui.invoke_focus_folder_name();
                 return;
             }
@@ -5409,7 +5541,12 @@ fn confirm_node_child(
             .find_tab_by_path(&target_note)
             .is_some()
     {
-        ui.set_folder_name_error("目标文件夹笔记已在标签中打开，请先关闭它再创建子节点。".into());
+        ui.set_folder_name_error(
+            i18n::tr(
+                "The target folder note is already open in a tab; close it before creating a child node.",
+            )
+            .into(),
+        );
         ui.invoke_focus_folder_name();
         return;
     }
@@ -5417,7 +5554,7 @@ fn confirm_node_child(
     let created = match file_ops::create_child_note(&source, physical_value) {
         Ok(created) => created,
         Err(error) => {
-            ui.set_folder_name_error(error.to_string().into());
+            ui.set_folder_name_error(error.user_message().into());
             ui.invoke_focus_folder_name();
             return;
         }
@@ -5465,9 +5602,9 @@ fn folder_context_delete(ui: &AppWindow, shared: &Shared) {
         set_folder_error(
             ui,
             shared,
-            format!(
-                "无法删除：{} 个已打开文件有未保存修改，请先保存或关闭。",
-                dirty.len()
+            i18n::trf(
+                "Cannot delete: {count} open files have unsaved changes; save or close them first.",
+                &[("count", dirty.len().to_string())],
             ),
         );
         return;
@@ -5479,17 +5616,23 @@ fn folder_context_delete(ui: &AppWindow, shared: &Shared) {
         .unwrap_or_else(|| target.path.display().to_string());
     let has_open_tab = shared.tabs.borrow().has_tab_under(&target.path);
     let message = if target.is_dir {
-        format!("将文件夹“{name}”及其中的内容移到回收站？")
+        i18n::trf(
+            "Move folder “{name}” and its contents to the trash?",
+            &[("name", name)],
+        )
     } else {
-        format!("将“{name}”移到回收站？")
+        i18n::trf("Move “{name}” to the trash?", &[("name", name)])
     };
     let message = if has_open_tab {
         message
     } else {
-        format!("{message} 可以从系统回收站恢复。")
+        i18n::trf(
+            "{message} It can be restored from the system trash.",
+            &[("message", message)],
+        )
     };
     *shared.pending_folder_delete.borrow_mut() = Some(target.path);
-    ui.set_folder_delete_title("删除到回收站".into());
+    ui.set_folder_delete_title(i18n::tr("Delete to Trash").into());
     ui.set_folder_delete_message(message.into());
     ui.set_folder_delete_error("".into());
     ui.set_folder_delete_visible(true);
@@ -5507,7 +5650,11 @@ fn confirm_folder_delete(ui: &AppWindow, shared: &Shared) {
     let dirty = shared.tabs.borrow().dirty_tabs_under(&path);
     if !dirty.is_empty() {
         ui.set_folder_delete_error(
-            format!("{} 个已打开文件有未保存修改，请先保存或关闭。", dirty.len()).into(),
+            i18n::trf(
+                "{count} open files have unsaved changes; save or close them first.",
+                &[("count", dirty.len().to_string())],
+            )
+            .into(),
         );
         ui.invoke_focus_folder_delete();
         return;
@@ -5518,9 +5665,9 @@ fn confirm_folder_delete(ui: &AppWindow, shared: &Shared) {
             let removed = match shared.tabs.borrow_mut().remove_clean_tabs_under(&path) {
                 Ok(ids) => ids,
                 Err(dirty) => {
-                    warning = Some(format!(
-                        "文件已移到回收站，但 {} 个标签仍有未保存修改。",
-                        dirty.len()
+                    warning = Some(i18n::trf(
+                        "The file was moved to the trash, but {count} tabs still have unsaved changes.",
+                        &[("count", dirty.len().to_string())],
                     ));
                     Vec::new()
                 }
@@ -5547,7 +5694,7 @@ fn confirm_folder_delete(ui: &AppWindow, shared: &Shared) {
             }
         }
         Err(error) => {
-            ui.set_folder_delete_error(error.to_string().into());
+            ui.set_folder_delete_error(error.user_message().into());
             ui.invoke_focus_folder_delete();
         }
     }
@@ -5628,7 +5775,14 @@ fn folder_drag_ended(ui: &AppWindow, shared: &Shared, slot: i32) {
         Ok(_) => show_folder_move_dialog(ui, shared, drag.source, target, drag.is_dir),
         // Dropping back where the item already lives is a harmless cancel.
         Err(file_ops::FileOpError::SameParent) => ui.invoke_focus_editor(),
-        Err(error) => set_folder_error(ui, shared, format!("无法移动：{error}")),
+        Err(error) => set_folder_error(
+            ui,
+            shared,
+            i18n::trf(
+                "Could not move: {error}",
+                &[("error", error.user_message())],
+            ),
+        ),
     }
 }
 
@@ -5651,13 +5805,19 @@ fn show_folder_move_dialog(
     });
     ui.set_folder_move_title(
         if is_dir {
-            "移动文件夹"
+            i18n::tr("Move folder")
         } else {
-            "移动文件"
+            i18n::tr("Move file")
         }
         .into(),
     );
-    ui.set_folder_move_message(format!("将“{source_name}”移动到“{target_label}”吗？").into());
+    ui.set_folder_move_message(
+        i18n::trf(
+            "Move “{source}” to “{target}”?",
+            &[("source", source_name), ("target", target_label)],
+        )
+        .into(),
+    );
     ui.set_folder_move_error("".into());
     ui.set_folder_move_visible(true);
     ui.invoke_focus_folder_move();
@@ -5674,7 +5834,7 @@ fn confirm_folder_move(ui: &AppWindow, shared: &Shared) {
     let new_path = match file_ops::move_entry(&pending.source, &pending.target_dir) {
         Ok(path) => path,
         Err(error) => {
-            ui.set_folder_move_error(error.to_string().into());
+            ui.set_folder_move_error(error.user_message().into());
             ui.invoke_focus_folder_move();
             return;
         }
@@ -5707,7 +5867,14 @@ fn confirm_folder_move(ui: &AppWindow, shared: &Shared) {
             refresh_folder(ui, shared);
             show_folder_warnings(ui, shared);
         }
-        Err(error) => set_folder_error(ui, shared, format!("无法刷新文件夹：{error}")),
+        Err(error) => set_folder_error(
+            ui,
+            shared,
+            i18n::trf(
+                "Could not refresh folder: {error}",
+                &[("error", error.user_message())],
+            ),
+        ),
     }
     refresh_tabs(ui, shared);
     refresh_recent(shared);
@@ -5754,13 +5921,13 @@ fn folder_context_close_tab(ui: &AppWindow, shared: &Shared) {
 fn folder_location_text(shared: &Shared, path: &Path) -> String {
     let root = shared.folder.borrow().root().map(Path::to_path_buf);
     let Some(root) = root else {
-        return "工作区根目录".to_owned();
+        return i18n::tr("Working folder root").to_owned();
     };
     if let Some(relative) = relative_path_text(&root, path) {
         return relative;
     }
     if paths::path_key(&root) == paths::path_key(path) {
-        "工作区根目录".to_owned()
+        i18n::tr("Working folder root").to_owned()
     } else {
         path.display().to_string()
     }
@@ -5883,19 +6050,21 @@ fn refresh_children_panel(ui: &AppWindow, shared: &Shared) {
     let can_create = visible && children_panel_can_create(shared);
     let mut title = context
         .as_ref()
-        .map(|(_, title)| format!("{title} · 子节点"))
+        .map(|(_, title)| i18n::trf("{title} · child nodes", &[("title", title.to_string())]))
         .unwrap_or_default();
     let mut rows = Vec::new();
     if visible && let Some(folder) = context.as_ref().and_then(|(folder, _)| folder.as_deref()) {
         match shared.folder.borrow_mut().children_of(folder) {
             Ok(children) => rows = children,
             Err(error) => {
-                title = format!("无法读取子节点：{error}");
-                shared
-                    .tabs
-                    .borrow_mut()
-                    .active_mut()
-                    .set_error(format!("无法读取子节点：{error}"));
+                title = i18n::trf(
+                    "Could not read child nodes: {error}",
+                    &[("error", error.user_message())],
+                );
+                shared.tabs.borrow_mut().active_mut().set_error(i18n::trf(
+                    "Could not read child nodes: {error}",
+                    &[("error", error.user_message())],
+                ));
                 refresh_ui_status(ui, shared);
             }
         }
@@ -6149,10 +6318,16 @@ enum FolderLocateError {
 impl FolderLocateError {
     fn message(self) -> &'static str {
         match self {
-            Self::NoWorkspace => "当前没有打开的文件结构。",
-            Self::Untitled => "当前标签尚未保存，文件结构中没有可定位的节点。",
-            Self::OutsideWorkspace => "当前标签不在已打开的文件结构中，无法定位。",
-            Self::NoVisibleRow => "当前标签在文件结构中没有可见节点，无法定位。",
+            Self::NoWorkspace => i18n::tr("No file tree is open."),
+            Self::Untitled => {
+                i18n::tr("The current tab is not saved, so there is no node to reveal.")
+            }
+            Self::OutsideWorkspace => {
+                i18n::tr("The current tab is outside the open file tree and cannot be revealed.")
+            }
+            Self::NoVisibleRow => i18n::tr(
+                "The current tab has no visible node in the file tree and cannot be revealed.",
+            ),
         }
     }
 }
@@ -6214,10 +6389,16 @@ enum FolderCollapseError {
 impl FolderCollapseError {
     fn message(self) -> &'static str {
         match self {
-            Self::NoWorkspace => "当前没有打开的文件结构。",
-            Self::Untitled => "当前标签尚未保存，文件结构中没有可折叠的目录。",
-            Self::OutsideWorkspace => "当前标签不在已打开的文件结构中，无法折叠目录。",
-            Self::NothingExpanded => "当前标签所在目录已全部折叠，没有可折叠的上级目录。",
+            Self::NoWorkspace => i18n::tr("No file tree is open."),
+            Self::Untitled => {
+                i18n::tr("The current tab is not saved, so there is no folder to collapse.")
+            }
+            Self::OutsideWorkspace => i18n::tr(
+                "The current tab is outside the open file tree and cannot collapse folders.",
+            ),
+            Self::NothingExpanded => i18n::tr(
+                "All folders for the current tab are already collapsed; there is no parent folder to collapse.",
+            ),
         }
     }
 }
@@ -6457,11 +6638,10 @@ fn show_recovery_if_needed(ui: &AppWindow, shared: &Shared) {
     let entries = match recovery::scan() {
         Ok(entries) => entries,
         Err(error) => {
-            shared
-                .tabs
-                .borrow_mut()
-                .active_mut()
-                .set_error(format!("无法扫描恢复草稿：{error}"));
+            shared.tabs.borrow_mut().active_mut().set_error(i18n::trf(
+                "Could not scan recovery drafts: {error}",
+                &[("error", error.user_message())],
+            ));
             return;
         }
     };
@@ -6480,7 +6660,11 @@ fn refresh_recovery(ui: &AppWindow, shared: &Shared) {
         .borrow()
         .iter()
         .map(|stored| {
-            let path = stored.snapshot.path.as_deref().unwrap_or("Untitled");
+            let path = stored
+                .snapshot
+                .path
+                .as_deref()
+                .unwrap_or(i18n::tr("Untitled"));
             let preview = stored
                 .snapshot
                 .text
@@ -6530,7 +6714,9 @@ fn restore_recovery(ui: &AppWindow, shared: &Shared, index: i32) {
         Ok(_) => {
             if conflict {
                 shared.tabs.borrow_mut().active_mut().set_error(
-                    "已恢复草稿，但磁盘上的原文件在崩溃后发生了变化；保存会覆盖该文件，请先确认。"
+                    i18n::tr(
+                        "Draft recovered, but the original file on disk changed after the crash; saving will overwrite it. Please confirm first.",
+                    )
                         .to_owned(),
                 );
             }
@@ -6543,11 +6729,10 @@ fn restore_recovery(ui: &AppWindow, shared: &Shared, index: i32) {
             ui.invoke_focus_editor();
         }
         Err(error) => {
-            shared
-                .tabs
-                .borrow_mut()
-                .active_mut()
-                .set_error(format!("恢复草稿失败：{error}"));
+            shared.tabs.borrow_mut().active_mut().set_error(i18n::trf(
+                "Could not recover draft: {error}",
+                &[("error", error.user_message())],
+            ));
             refresh_ui_status(ui, shared);
         }
     }
@@ -6563,11 +6748,10 @@ fn discard_recovery(ui: &AppWindow, shared: &Shared, index: i32) {
     };
     flush_recovery_queue();
     if let Err(error) = recovery::delete_snapshot(&stored) {
-        shared
-            .tabs
-            .borrow_mut()
-            .active_mut()
-            .set_error(format!("删除恢复快照失败：{error}"));
+        shared.tabs.borrow_mut().active_mut().set_error(i18n::trf(
+            "Could not delete recovery snapshot: {error}",
+            &[("error", error.user_message())],
+        ));
         refresh_ui_status(ui, shared);
         return;
     }
@@ -6708,9 +6892,26 @@ pub(crate) fn refresh_status(
     let status = controller.status();
     ui.set_window_title(controller.title().into());
     ui.set_status_path(status.path_label.into());
-    ui.set_status_position(format!("Ln {}, Col {}", status.line, status.column).into());
-    ui.set_status_selection(format!("Sel {}", status.selection_chars).into());
-    ui.set_status_chars(format!("{} chars", status.char_count).into());
+    ui.set_status_position(
+        i18n::trf(
+            "Ln {line}, Col {column}",
+            &[
+                ("line", status.line.to_string()),
+                ("column", status.column.to_string()),
+            ],
+        )
+        .into(),
+    );
+    ui.set_status_selection(
+        i18n::trf(
+            "Sel {count}",
+            &[("count", status.selection_chars.to_string())],
+        )
+        .into(),
+    );
+    ui.set_status_chars(
+        i18n::trf("{count} chars", &[("count", status.char_count.to_string())]).into(),
+    );
     ui.set_status_encoding(status.encoding.into());
     ui.set_status_line_ending(status.line_ending.into());
     ui.set_can_undo(controller.can_undo());
@@ -6719,9 +6920,9 @@ pub(crate) fn refresh_status(
     ui.set_search_count(controller.search_status().label().into());
     ui.set_status_dirty(
         if status.dirty {
-            "已修改"
+            i18n::tr("Modified")
         } else {
-            "已保存"
+            i18n::tr("Saved")
         }
         .into(),
     );

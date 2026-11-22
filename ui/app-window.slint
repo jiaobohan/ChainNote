@@ -6,7 +6,7 @@
 // controller and file dialogs.
 
 import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
-import { AppButton, AppHScrollBar, AppIcon, AppScrollBar, HoverAction, IconButton, Icons, MenuHost, MenuItem, SettingRow, ToggleSwitch, TooltipAnchor, TooltipOverlay, TooltipPlacement } from "controls.slint";
+import { AppButton, AppHScrollBar, AppIcon, AppScrollBar, HoverAction, IconButton, Icons, MenuHost, MenuItem, SelectButton, SettingRow, ToggleSwitch, TooltipAnchor, TooltipOverlay, TooltipPlacement } from "controls.slint";
 import { Theme } from "theme.slint";
 
 export { Theme } from "theme.slint";
@@ -231,15 +231,23 @@ export component AppWindow inherits Window {
     min-height: 600px;
     background: Theme.color.background;
 
-    in-out property <string> window-title: "Untitled — ChainNote";
-    in-out property <string> status-path: "Untitled";
-    in-out property <string> status-position: "Ln 1, Col 1";
-    in-out property <string> status-selection: "Sel 0";
-    in-out property <string> status-chars: "0 chars";
-    in-out property <string> status-words: "0 词 · 约 0 分钟";
+    in-out property <string> window-title: @tr("Untitled") + " — ChainNote";
+    // Styled tooltips are built through @markdown interpolation; the
+    // translated text lives in a property because @markdown only accepts a
+    // string literal at its call site.
+    property <string> unsaved-changes-tooltip: @tr("Unsaved changes");
+    property <string> folder-sidebar-resize-tooltip: @tr("Drag to resize the folder sidebar; double-click to reset");
+    property <string> outline-resize-tooltip: @tr("Drag to resize the outline; double-click to reset");
+    property <string> title-resize-tooltip: @tr("Drag to resize the title/summary; double-click to recenter");
+    property <string> children-resize-tooltip: @tr("Drag to resize the child nodes panel; double-click to reset");
+    in-out property <string> status-path: @tr("Untitled");
+    in-out property <string> status-position: @tr("Ln 1, Col 1");
+    in-out property <string> status-selection: @tr("Sel 0");
+    in-out property <string> status-chars: @tr("0 chars");
+    in-out property <string> status-words: @tr("0 words · about 0 min");
     in-out property <string> status-encoding: "UTF-8";
     in-out property <string> status-line-ending: "LF";
-    in-out property <string> status-dirty: "已保存";
+    in-out property <string> status-dirty: @tr("Saved");
     in-out property <string> error-message;
     in-out property <bool> error-visible: false;
     in-out property <string> font-warning: "";
@@ -472,7 +480,7 @@ export component AppWindow inherits Window {
     // Fixed suffix shown after the title (for example ".md"). Folders and
     // attachments leave it empty and edit the complete physical name.
     in-out property <string> folder-name-suffix: "";
-    in-out property <string> folder-name-confirm-label: "创建";
+    in-out property <string> folder-name-confirm-label: @tr("Create");
     in-out property <string> folder-name-value: "";
     in-out property <string> folder-name-error: "";
 
@@ -525,6 +533,12 @@ export component AppWindow inherits Window {
     // M9 settings dialog and runtime metrics.
     in-out property <bool> settings-visible: false;
     in-out property <int> settings-theme-mode: 2;
+    in-out property <int> settings-language-mode: 0;
+    in-out property <bool> settings-language-menu-visible: false;
+    property <string> settings-language-label:
+        root.settings-language-mode == 0
+            ? @tr("System")
+            : root.settings-language-mode == 1 ? @tr("Simplified Chinese") : "English";
     in-out property <string> settings-editor-font: "Maple Mono Normal NL NF CN";
     in-out property <string> settings-editor-size: "16";
     in-out property <bool> settings-word-wrap: true;
@@ -542,12 +556,11 @@ export component AppWindow inherits Window {
     in-out property <string> settings-effective-font: "";
     in-out property <bool> settings-font-substituted: false;
     property <string> settings-effective-font-label:
-        "当前生效：" + root.settings-effective-font
-            + (root.settings-font-substituted
-                ? (Theme.editor-font-fallback != ""
-                    ? "（默认字体不可用，已自动回退）"
-                    : "（字体不可用，已自动回退）")
-                : "");
+        root.settings-font-substituted
+            ? (Theme.editor-font-fallback != ""
+                ? @tr("In use: {} (default font unavailable, fell back)", root.settings-effective-font)
+                : @tr("In use: {} (font unavailable, fell back)", root.settings-effective-font))
+            : @tr("In use: {}", root.settings-effective-font);
     // Measured advances of the configured editor font. Each probe is a run of
     // one glyph class at the current editor font size; the bridge converts the
     // absolute advances to em ratios for CJK/emoji/space geometry. Emoji
@@ -884,6 +897,7 @@ export component AppWindow inherits Window {
         y: -10000px;
         width: 1000px;
         height: 100px;
+        // i18n: CJK line-box metric probe; not user-facing.
         text: "中\n中\n中\n中\n中\n中\n中\n中\n中\n中";
         font-family: Theme.font.editor-family;
         font-size: Theme.font.editor-size;
@@ -920,6 +934,7 @@ export component AppWindow inherits Window {
         y: -10000px;
         width: 1000px;
         height: 20px;
+        // i18n: CJK width metric probe; not user-facing.
         text: "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中";
         font-family: Theme.font.editor-family;
         font-size: Theme.font.editor-size;
@@ -1165,7 +1180,7 @@ export component AppWindow inherits Window {
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
                         icon: Icons.new-file;
-                        tooltip: "新建标签 (Ctrl+T)";
+                        tooltip: @tr("New tab (Ctrl+T)");
                         button-size: Theme.metrics.control-height;
                         clicked => { root.new-requested(); }
                     }
@@ -1205,32 +1220,32 @@ export component AppWindow inherits Window {
                     wrap: TextWrap.no-wrap;
                 }
 
-                if root.status-dirty == "已修改" : Rectangle {
+                if root.status-dirty == @tr("Modified") : Rectangle {
                     width: 6px;
                     height: 6px;
                     border-radius: 3px;
                     background: Theme.color.accent;
 
                     Tooltip {
-                        text: @markdown("有未保存的修改");
+                        text: @markdown("\{root.unsaved-changes-tooltip}");
                     }
                 }
 
                 IconButton {
                     icon: Icons.undo;
-                    tooltip: "撤销 (Ctrl+Z)";
+                    tooltip: @tr("Undo (Ctrl+Z)");
                     enabled: root.can-undo;
                     clicked => { root.undo-requested(); }
                 }
                 IconButton {
                     icon: Icons.redo;
-                    tooltip: "重做 (Ctrl+Y)";
+                    tooltip: @tr("Redo (Ctrl+Y)");
                     enabled: root.can-redo;
                     clicked => { root.redo-requested(); }
                 }
                 IconButton {
                     icon: Icons.save;
-                    tooltip: "保存文档 (Ctrl+S)";
+                    tooltip: @tr("Save document (Ctrl+S)");
                     clicked => { root.save-requested(); }
                 }
 
@@ -1242,7 +1257,7 @@ export component AppWindow inherits Window {
 
                 IconButton {
                     icon: Icons.format;
-                    tooltip: root.format-bar-visible ? "隐藏格式工具栏" : "显示格式工具栏";
+                    tooltip: root.format-bar-visible ? @tr("Hide formatting toolbar") : @tr("Show formatting toolbar");
                     enabled: !root.read-only;
                     checkable: true;
                     checked <=> root.format-bar-visible;
@@ -1251,8 +1266,8 @@ export component AppWindow inherits Window {
                 IconButton {
                     icon: root.read-only ? Icons.lock : Icons.unlock;
                     tooltip: root.read-only
-                        ? "关闭只读模式（恢复编辑并显示光标附近标记）"
-                        : "开启只读模式（点击 Markdown 符号不再显示原文）";
+                        ? @tr("Turn off read-only mode (restore editing and show markers near the cursor)")
+                        : @tr("Turn on read-only mode (Markdown markers stay hidden when clicked)");
                     checkable: true;
                     checked <=> root.read-only;
                     clicked => { root.read-only-toggled(); }
@@ -1260,18 +1275,18 @@ export component AppWindow inherits Window {
 
                 AppButton {
                     text: root.source-mode
-                        ? (root.compact-toolbar ? "Src" : "Source")
-                        : (root.compact-toolbar ? "Wys" : "Wysiwyg");
+                        ? (root.compact-toolbar ? @tr("Src") : @tr("Source"))
+                        : (root.compact-toolbar ? @tr("Wys") : @tr("Wysiwyg"));
                     ghost: true;
                     width: root.compact-toolbar ? 46px : 78px;
                     button-height: Theme.metrics.icon-button-size;
-                    tooltip: root.source-mode ? "切换到 Wysiwyg 编辑" : "切换到 Markdown 源码";
+                    tooltip: root.source-mode ? @tr("Switch to Wysiwyg editing") : @tr("Switch to Markdown source");
                     clicked => { root.mode-toggled(); }
                 }
 
                 more-button := IconButton {
                     icon: Icons.more;
-                    tooltip: "更多操作";
+                    tooltip: @tr("More actions");
                     checkable: true;
                     checked <=> root.more-visible;
                 }
@@ -1298,35 +1313,35 @@ export component AppWindow inherits Window {
                     button-size: Theme.metrics.control-height - 2px;
                     icon-size: 15px;
                     icon: Icons.bold;
-                    tooltip: "加粗 (Ctrl+B)";
+                    tooltip: @tr("Bold (Ctrl+B)");
                     clicked => { root.format-requested("bold"); }
                 }
                 if !root.source-mode : IconButton {
                     button-size: Theme.metrics.control-height - 2px;
                     icon-size: 15px;
                     icon: Icons.italic;
-                    tooltip: "斜体 (Ctrl+I)";
+                    tooltip: @tr("Italic (Ctrl+I)");
                     clicked => { root.format-requested("italic"); }
                 }
                 if !root.source-mode : IconButton {
                     button-size: Theme.metrics.control-height - 2px;
                     icon-size: 15px;
                     icon: Icons.strike;
-                    tooltip: "删除线 (Ctrl+Shift+X)";
+                    tooltip: @tr("Strikethrough (Ctrl+Shift+X)");
                     clicked => { root.format-requested("strike"); }
                 }
                 if !root.source-mode : IconButton {
                     button-size: Theme.metrics.control-height - 2px;
                     icon-size: 15px;
                     icon: Icons.code;
-                    tooltip: "行内代码 (Ctrl+E)";
+                    tooltip: @tr("Inline code (Ctrl+E)");
                     clicked => { root.format-requested("code"); }
                 }
                 if !root.source-mode : IconButton {
                     button-size: Theme.metrics.control-height - 2px;
                     icon-size: 15px;
                     icon: Icons.link;
-                    tooltip: "插入或编辑链接";
+                    tooltip: @tr("Insert or edit link");
                     clicked => { root.link-edit-requested(); }
                 }
 
@@ -1341,7 +1356,7 @@ export component AppWindow inherits Window {
                     ghost: true;
                     width: 28px;
                     button-height: Theme.metrics.control-height - 4px;
-                    tooltip: "一级标题";
+                    tooltip: @tr("Heading 1");
                     clicked => { root.block-format-requested("h1"); }
                 }
                 AppButton {
@@ -1349,7 +1364,7 @@ export component AppWindow inherits Window {
                     ghost: true;
                     width: 28px;
                     button-height: Theme.metrics.control-height - 4px;
-                    tooltip: "二级标题";
+                    tooltip: @tr("Heading 2");
                     clicked => { root.block-format-requested("h2"); }
                 }
                 AppButton {
@@ -1357,7 +1372,7 @@ export component AppWindow inherits Window {
                     ghost: true;
                     width: 28px;
                     button-height: Theme.metrics.control-height - 4px;
-                    tooltip: "三级标题";
+                    tooltip: @tr("Heading 3");
                     clicked => { root.block-format-requested("h3"); }
                 }
                 AppButton {
@@ -1365,7 +1380,7 @@ export component AppWindow inherits Window {
                     ghost: true;
                     width: 28px;
                     button-height: Theme.metrics.control-height - 4px;
-                    tooltip: "四级标题";
+                    tooltip: @tr("Heading 4");
                     clicked => { root.block-format-requested("h4"); }
                 }
                 AppButton {
@@ -1373,7 +1388,7 @@ export component AppWindow inherits Window {
                     ghost: true;
                     width: 28px;
                     button-height: Theme.metrics.control-height - 4px;
-                    tooltip: "五级标题";
+                    tooltip: @tr("Heading 5");
                     clicked => { root.block-format-requested("h5"); }
                 }
                 AppButton {
@@ -1381,7 +1396,7 @@ export component AppWindow inherits Window {
                     ghost: true;
                     width: 28px;
                     button-height: Theme.metrics.control-height - 4px;
-                    tooltip: "六级标题";
+                    tooltip: @tr("Heading 6");
                     clicked => { root.block-format-requested("h6"); }
                 }
 
@@ -1395,35 +1410,35 @@ export component AppWindow inherits Window {
                     button-size: Theme.metrics.control-height - 2px;
                     icon-size: 15px;
                     icon: Icons.list;
-                    tooltip: "无序列表";
+                    tooltip: @tr("Bullet list");
                     clicked => { root.block-format-requested("ul"); }
                 }
                 IconButton {
                     button-size: Theme.metrics.control-height - 2px;
                     icon-size: 15px;
                     icon: Icons.ordered-list;
-                    tooltip: "有序列表";
+                    tooltip: @tr("Numbered list");
                     clicked => { root.block-format-requested("ol"); }
                 }
                 IconButton {
                     button-size: Theme.metrics.control-height - 2px;
                     icon-size: 15px;
                     icon: Icons.task;
-                    tooltip: "任务列表";
+                    tooltip: @tr("Task list");
                     clicked => { root.block-format-requested("task"); }
                 }
                 IconButton {
                     button-size: Theme.metrics.control-height - 2px;
                     icon-size: 15px;
                     icon: Icons.quote;
-                    tooltip: "引用";
+                    tooltip: @tr("Blockquote");
                     clicked => { root.block-format-requested("quote"); }
                 }
                 IconButton {
                     button-size: Theme.metrics.control-height - 2px;
                     icon-size: 15px;
                     icon: Icons.fence;
-                    tooltip: "代码块";
+                    tooltip: @tr("Code block");
                     clicked => { root.block-format-requested("fence"); }
                 }
 
@@ -1436,7 +1451,7 @@ export component AppWindow inherits Window {
                     button-size: Theme.metrics.control-height - 2px;
                     icon-size: 14px;
                     icon: Icons.close;
-                    tooltip: "隐藏格式工具栏";
+                    tooltip: @tr("Hide formatting toolbar");
                     clicked => { root.format-bar-visible = false; }
                 }
             }
@@ -1476,8 +1491,8 @@ export component AppWindow inherits Window {
                         search-input := LineEdit {
                             width: root.compact-search ? max(80px, parent.width - 44px) : 260px;
                             height: Theme.metrics.input-height;
-                            placeholder-text: "查找";
-                            accessible-label: "查找";
+                            placeholder-text: @tr("Find");
+                            accessible-label: @tr("Find");
                             text <=> root.search-query;
                             edited(text) => { root.search-query-changed(text); }
                             key-pressed(event) => {
@@ -1499,7 +1514,7 @@ export component AppWindow inherits Window {
                             width: 42px;
                             checkable: true;
                             checked <=> root.search-case-sensitive;
-                            tooltip: "区分大小写";
+                            tooltip: @tr("Match case");
                             clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
                         }
                         if !root.compact-search : AppButton {
@@ -1507,7 +1522,7 @@ export component AppWindow inherits Window {
                             width: 38px;
                             checkable: true;
                             checked <=> root.search-whole-word;
-                            tooltip: "全词匹配";
+                            tooltip: @tr("Match whole word");
                             clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
                         }
                         if !root.compact-search : Text {
@@ -1518,15 +1533,15 @@ export component AppWindow inherits Window {
                             min-width: 56px;
                         }
                         if !root.compact-search : AppButton {
-                            text: "上一个";
+                            text: @tr("Previous");
                             width: 62px;
-                            tooltip: "上一个匹配 (Shift+Enter)";
+                            tooltip: @tr("Previous match (Shift+Enter)");
                             clicked => { root.search-next-requested(true); }
                         }
                         if !root.compact-search : AppButton {
-                            text: "下一个";
+                            text: @tr("Next");
                             width: 62px;
-                            tooltip: "下一个匹配 (Enter)";
+                            tooltip: @tr("Next match (Enter)");
                             clicked => { root.search-next-requested(false); }
                         }
 
@@ -1534,7 +1549,7 @@ export component AppWindow inherits Window {
                         AppButton {
                             text: "×";
                             width: 32px;
-                            tooltip: "关闭查找";
+                            tooltip: @tr("Close find");
                             clicked => { root.search-close-requested(); }
                         }
                     }
@@ -1552,7 +1567,7 @@ export component AppWindow inherits Window {
                             width: 42px;
                             checkable: true;
                             checked <=> root.search-case-sensitive;
-                            tooltip: "区分大小写";
+                            tooltip: @tr("Match case");
                             clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
                         }
                         AppButton {
@@ -1560,7 +1575,7 @@ export component AppWindow inherits Window {
                             width: 38px;
                             checkable: true;
                             checked <=> root.search-whole-word;
-                            tooltip: "全词匹配";
+                            tooltip: @tr("Match whole word");
                             clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
                         }
                         Text {
@@ -1573,13 +1588,13 @@ export component AppWindow inherits Window {
                         AppButton {
                             text: "↑";
                             width: 32px;
-                            tooltip: "上一个匹配 (Shift+Enter)";
+                            tooltip: @tr("Previous match (Shift+Enter)");
                             clicked => { root.search-next-requested(true); }
                         }
                         AppButton {
                             text: "↓";
                             width: 32px;
-                            tooltip: "下一个匹配 (Enter)";
+                            tooltip: @tr("Next match (Enter)");
                             clicked => { root.search-next-requested(false); }
                         }
                     }
@@ -1592,8 +1607,8 @@ export component AppWindow inherits Window {
                         replace-input := LineEdit {
                             width: root.compact-search ? max(80px, parent.width - 150px) : 260px;
                             height: Theme.metrics.input-height;
-                            placeholder-text: "替换为";
-                            accessible-label: "替换为";
+                            placeholder-text: @tr("Replace with");
+                            accessible-label: @tr("Replace with");
                             text <=> root.search-replacement;
                             key-pressed(event) => {
                                 if (event.text == Key.Insert && event.modifiers.control && !event.modifiers.shift) {
@@ -1610,15 +1625,15 @@ export component AppWindow inherits Window {
                             }
                         }
                         AppButton {
-                            text: "替换";
+                            text: @tr("Replace");
                             width: 58px;
-                            tooltip: "替换当前匹配";
+                            tooltip: @tr("Replace current match");
                             clicked => { root.replace-current-requested(); }
                         }
                         AppButton {
-                            text: "全部替换";
-                            width: 80px;
-                            tooltip: "替换全部匹配";
+                            text: @tr("Replace all");
+                            width: 90px;
+                            tooltip: @tr("Replace all matches");
                             clicked => { root.replace-all-requested(); }
                         }
                     }
@@ -1654,7 +1669,7 @@ export component AppWindow inherits Window {
                     AppButton {
                         text: "×";
                         width: 32px;
-                        tooltip: "关闭错误提示";
+                        tooltip: @tr("Dismiss error");
                         clicked => { root.error-dismissed(); }
                     }
                 }
@@ -1691,7 +1706,7 @@ export component AppWindow inherits Window {
                     AppButton {
                         text: "×";
                         width: 32px;
-                        tooltip: "关闭字体提示";
+                        tooltip: @tr("Dismiss font warning");
                         clicked => { root.font-warning-dismissed(); }
                     }
                 }
@@ -1712,7 +1727,7 @@ export component AppWindow inherits Window {
                     x: (parent.width - Theme.metrics.icon-button-size) / 2;
                     y: (Theme.metrics.panel-header-height - Theme.metrics.icon-button-size) / 2;
                     icon: Icons.new-file;
-                    tooltip: "新建文档 (Ctrl+N)";
+                    tooltip: @tr("New document (Ctrl+N)");
                     tooltip-placement: TooltipPlacement.right;
                     clicked => { root.new-requested(); }
                 }
@@ -1720,7 +1735,7 @@ export component AppWindow inherits Window {
                     x: (parent.width - Theme.metrics.icon-button-size) / 2;
                     y: 41px;
                     icon: Icons.open-file;
-                    tooltip: "打开文档 (Ctrl+O)";
+                    tooltip: @tr("Open document (Ctrl+O)");
                     tooltip-placement: TooltipPlacement.right;
                     clicked => { root.open-requested(); }
                 }
@@ -1728,7 +1743,7 @@ export component AppWindow inherits Window {
                     x: (parent.width - Theme.metrics.icon-button-size) / 2;
                     y: 77px;
                     icon: Icons.folder-open;
-                    tooltip: "打开文件夹 (Ctrl+Shift+K)";
+                    tooltip: @tr("Open folder (Ctrl+Shift+K)");
                     tooltip-placement: TooltipPlacement.right;
                     clicked => { root.open-folder-requested(); }
                 }
@@ -1739,8 +1754,8 @@ export component AppWindow inherits Window {
                     enabled: root.folder-visible;
                     checked: root.folder-visible && root.folder-sidebar-visible;
                     tooltip: !root.folder-visible
-                        ? "打开文件夹后可显示文件结构"
-                        : (root.folder-sidebar-visible ? "隐藏文件结构 (Ctrl+Shift+B)" : "显示文件结构 (Ctrl+Shift+B)");
+                        ? @tr("Open a folder to show the file tree")
+                        : (root.folder-sidebar-visible ? @tr("Hide file tree (Ctrl+Shift+B)") : @tr("Show file tree (Ctrl+Shift+B)"));
                     tooltip-placement: TooltipPlacement.right;
                     clicked => {
                         root.folder-sidebar-visible = !root.folder-sidebar-visible;
@@ -1752,7 +1767,7 @@ export component AppWindow inherits Window {
                     y: 153px;
                     icon: Icons.search;
                     checked: root.search-visible;
-                    tooltip: root.search-visible ? "关闭查找" : "查找 (Ctrl+F)";
+                    tooltip: root.search-visible ? @tr("Close find") : @tr("Find (Ctrl+F)");
                     tooltip-placement: TooltipPlacement.right;
                     clicked => {
                         if (root.search-visible) {
@@ -1767,7 +1782,7 @@ export component AppWindow inherits Window {
                     y: 189px;
                     icon: Icons.outline;
                     checked: root.outline-visible;
-                    tooltip: root.outline-visible ? "隐藏大纲" : "显示大纲";
+                    tooltip: root.outline-visible ? @tr("Hide outline") : @tr("Show outline");
                     tooltip-placement: TooltipPlacement.right;
                     clicked => { root.outline-visible = !root.outline-visible; }
                 }
@@ -1778,10 +1793,10 @@ export component AppWindow inherits Window {
                     enabled: root.folder-document-mode && root.children-panel-available;
                     checked: root.children-panel-visible;
                     tooltip: !root.folder-document-mode
-                        ? "切换到文档节点后可在页面底部查看子节点"
+                        ? @tr("Switch to document nodes to see child nodes at the bottom")
                         : (!root.children-panel-available
-                            ? "打开文件后可查看子节点"
-                            : (root.children-panel-visible ? "隐藏子节点面板" : "显示子节点面板"));
+                            ? @tr("Open a file to see its child nodes")
+                            : (root.children-panel-visible ? @tr("Hide child nodes panel") : @tr("Show child nodes panel")));
                     tooltip-placement: TooltipPlacement.right;
                     clicked => { root.children-panel-toggle-requested(); }
                 }
@@ -1790,7 +1805,7 @@ export component AppWindow inherits Window {
                     x: (parent.width - Theme.metrics.icon-button-size) / 2;
                     y: parent.height - 74px;
                     icon: Icons.refresh;
-                    tooltip: "重新打开上次文件夹：" + root.folder-last-path;
+                    tooltip: @tr("Reopen last folder: {}", root.folder-last-path);
                     tooltip-placement: TooltipPlacement.right;
                     clicked => { root.reopen-folder-requested(); }
                 }
@@ -1799,7 +1814,7 @@ export component AppWindow inherits Window {
                     x: (parent.width - Theme.metrics.icon-button-size) / 2;
                     y: parent.height - 38px;
                     icon: Icons.settings;
-                    tooltip: "设置 (Ctrl+,)";
+                    tooltip: @tr("Settings (Ctrl+,)");
                     tooltip-placement: TooltipPlacement.right;
                     clicked => { root.settings-open-requested(); }
                 }
@@ -1869,21 +1884,21 @@ export component AppWindow inherits Window {
                                 button-size: 24px;
                                 icon-size: 14px;
                                 icon: Icons.locate;
-                                tooltip: "定位到当前文件";
+                                tooltip: @tr("Reveal active file");
                                 clicked => { root.folder-locate-requested(); }
                             }
                             IconButton {
                                 button-size: 24px;
                                 icon-size: 14px;
                                 icon: Icons.chevrons-up;
-                                tooltip: "折叠当前标签所在目录（连续点击折叠上级目录）";
+                                tooltip: @tr("Collapse the active file's folder (click again to collapse parent folders)");
                                 clicked => { root.folder-collapse-requested(); }
                             }
                             IconButton {
                                 button-size: 24px;
                                 icon-size: 14px;
                                 icon: Icons.refresh;
-                                tooltip: "刷新文件夹";
+                                tooltip: @tr("Refresh folder");
                                 clicked => { root.folder-refresh-requested(); }
                             }
                         }
@@ -1897,7 +1912,7 @@ export component AppWindow inherits Window {
                             height: parent.height;
                             mouse-cursor: MouseCursor.pointer;
                             accessible-role: button;
-                            accessible-label: "打开根目录笔记";
+                            accessible-label: @tr("Open root note");
                             clicked => { root.folder-root-open-requested(); }
                             pointer-event(event) => {
                                 if (event.kind == PointerEventKind.down
@@ -1919,7 +1934,7 @@ export component AppWindow inherits Window {
                             x: 12px;
                             y: 12px;
                             width: max(20px, parent.width - 24px);
-                            text: "文件夹为空，或只包含隐藏项/符号链接";
+                            text: @tr("The folder is empty or contains only hidden items/symlinks");
                             color: Theme.color.text-subtle;
                             font-size: Theme.font.caption-size;
                             horizontal-alignment: left;
@@ -1980,7 +1995,7 @@ export component AppWindow inherits Window {
                                     height: parent.height;
                                     mouse-cursor: MouseCursor.pointer;
                                     accessible-role: button;
-                                    accessible-label: entry.name + " 展开/折叠";
+                                    accessible-label: @tr("{} expand/collapse", entry.name);
                                     accessible-checkable: true;
                                     accessible-checked: entry.expanded;
                                     clicked => { root.folder-row-toggle-requested(index); }
@@ -2014,8 +2029,9 @@ export component AppWindow inherits Window {
                                     width: max(0px, parent.width - self.x);
                                     height: parent.height;
                                     accessible-role: button;
-                                    accessible-label: entry.file-name
-                                        + (entry.is-dir ? "，文件夹" : "，文件");
+                                    accessible-label: entry.is-dir
+                                        ? @tr("{} folder", entry.file-name)
+                                        : @tr("{} file", entry.file-name);
                                     accessible-checkable: entry.is-dir && !root.folder-document-mode;
                                     accessible-checked: entry.expanded;
                                     mouse-cursor: root.folder-drag-active ? MouseCursor.grabbing : MouseCursor.pointer;
@@ -2126,7 +2142,7 @@ export component AppWindow inherits Window {
                     height: parent.height;
                     mouse-cursor: MouseCursor.col-resize;
                     Tooltip {
-                        text: @markdown("拖动调整文件夹侧边栏宽度，双击恢复默认");
+                        text: @markdown("\{root.folder-sidebar-resize-tooltip}");
                     }
                     moved => {
                         let pointer-x = self.absolute-position.x + self.mouse-x;
@@ -2174,7 +2190,7 @@ export component AppWindow inherits Window {
                             }
 
                             Text {
-                                text: "大纲";
+                                text: @tr("Outline");
                                 color: Theme.color.text;
                                 font-size: Theme.font.caption-size;
                                 font-weight: 600;
@@ -2186,7 +2202,7 @@ export component AppWindow inherits Window {
                                 button-size: 24px;
                                 icon-size: 14px;
                                 icon: Icons.close;
-                                tooltip: "隐藏大纲";
+                                tooltip: @tr("Hide outline");
                                 clicked => { root.outline-visible = false; }
                             }
                         }
@@ -2200,7 +2216,7 @@ export component AppWindow inherits Window {
                             x: 12px;
                             y: 12px;
                             width: max(20px, parent.width - 24px);
-                            text: "当前文档没有标题";
+                            text: @tr("This document has no headings");
                             color: Theme.color.text-subtle;
                             font-size: Theme.font.caption-size;
                             horizontal-alignment: left;
@@ -2277,7 +2293,7 @@ export component AppWindow inherits Window {
                     height: parent.height;
                     mouse-cursor: MouseCursor.col-resize;
                     Tooltip {
-                        text: @markdown("拖动调整大纲宽度，双击恢复默认");
+                        text: @markdown("\{root.outline-resize-tooltip}");
                     }
                     moved => {
                         root.outline-width = clamp(
@@ -2306,7 +2322,7 @@ export component AppWindow inherits Window {
                 clip: true;
 
                 hidden := TextInput {
-                    accessible-label: root.source-mode ? "Markdown 源码编辑区" : "富文本编辑区";
+                    accessible-label: root.source-mode ? @tr("Markdown source editor") : @tr("Rich text editor");
                     // Keep the hidden IME bridge inside the clipped pane. If it
                     // is fully clipped, Slint treats it as invisible and drops
                     // keyboard focus on the next key press; a few pixels of
@@ -2506,7 +2522,7 @@ export component AppWindow inherits Window {
                                 alignment: center;
 
                                 Text {
-                                    text: row.image-alt == "" ? "图片" : row.image-alt;
+                                    text: row.image-alt == "" ? @tr("Image") : row.image-alt;
                                     color: Theme.color.text;
                                     font-family: Theme.font.editor-family;
                                     font-size: Theme.font.body-size;
@@ -2525,7 +2541,7 @@ export component AppWindow inherits Window {
                                 }
 
                                 Text {
-                                    text: "点击此行编辑 Markdown";
+                                    text: @tr("Click this line to edit Markdown");
                                     color: Theme.color.text-subtle;
                                     font-size: Theme.font.small-size;
                                     horizontal-alignment: center;
@@ -2922,7 +2938,7 @@ export component AppWindow inherits Window {
                             y: 0px;
                             width: 182px;
                             height: parent.height;
-                            text: "只读占位 · 切到 Source 编辑";
+                            text: @tr("Read-only placeholder · switch to Source to edit");
                             color: Theme.color.text-subtle;
                             font-size: Theme.font.small-size;
                             horizontal-alignment: right;
@@ -3064,7 +3080,7 @@ export component AppWindow inherits Window {
                             width: 16px;
                             height: parent.height;
                             show-icon: false;
-                            tooltip: "在右侧新增列";
+                            tooltip: @tr("Add column to the right");
                             tooltip-placement: TooltipPlacement.left;
                             tooltip-anchor: TooltipAnchor.pointer;
                             changed has-hover => {
@@ -3097,7 +3113,7 @@ export component AppWindow inherits Window {
                             y: 0px;
                             width: max(1px, min(row.table-after-width, parent.width - row.table-after-indent));
                             height: 16px;
-                            tooltip: "在下方新增行";
+                            tooltip: @tr("Add row below");
                             tooltip-placement: TooltipPlacement.above;
                             tooltip-anchor: TooltipAnchor.pointer;
                             changed has-hover => { root.table-row-hover = self.has-hover; }
@@ -3112,7 +3128,7 @@ export component AppWindow inherits Window {
                             y: max(0px, parent.height - 16px);
                             width: max(1px, min(row.table-width, parent.width - row.indent));
                             height: 16px;
-                            tooltip: "在下方新增行";
+                            tooltip: @tr("Add row below");
                             tooltip-placement: TooltipPlacement.above;
                             tooltip-anchor: TooltipAnchor.pointer;
                             changed has-hover => { root.table-row-hover = self.has-hover; }
@@ -3249,7 +3265,7 @@ export component AppWindow inherits Window {
                             }
 
                             Text {
-                                text: "\{root.children-items.length} 项";
+                                text: @tr("{} items", root.children-items.length);
                                 color: Theme.color.text-subtle;
                                 font-size: Theme.font.status-size;
                                 vertical-alignment: center;
@@ -3260,21 +3276,21 @@ export component AppWindow inherits Window {
                                 icon-size: 14px;
                                 icon: Icons.plus;
                                 enabled: root.children-panel-can-create;
-                                tooltip: "新建子节点";
+                                tooltip: @tr("New child node");
                                 clicked => { root.children-panel-create-requested(); }
                             }
                             IconButton {
                                 button-size: 24px;
                                 icon-size: 14px;
                                 icon: Icons.refresh;
-                                tooltip: "刷新子节点";
+                                tooltip: @tr("Refresh child nodes");
                                 clicked => { root.children-panel-refresh-requested(); }
                             }
                             IconButton {
                                 button-size: 24px;
                                 icon-size: 14px;
                                 icon: Icons.close;
-                                tooltip: "隐藏子节点面板";
+                                tooltip: @tr("Hide child nodes panel");
                                 clicked => { root.children-panel-close-requested(); }
                             }
                         }
@@ -3288,7 +3304,7 @@ export component AppWindow inherits Window {
                             x: 12px;
                             y: 12px;
                             width: max(20px, parent.width - 24px);
-                            text: "当前文件没有子节点";
+                            text: @tr("This file has no child nodes");
                             color: Theme.color.text-subtle;
                             font-size: Theme.font.caption-size;
                             horizontal-alignment: left;
@@ -3392,7 +3408,7 @@ export component AppWindow inherits Window {
                                 height: parent.height;
                                 mouse-cursor: MouseCursor.col-resize;
                                 Tooltip {
-                                    text: @markdown("拖动调整标题/摘要宽度，双击恢复居中");
+                                    text: @markdown("\{root.title-resize-tooltip}");
                                 }
                                 moved => {
                                     let pointer-x = self.absolute-position.x + self.mouse-x
@@ -3425,7 +3441,7 @@ export component AppWindow inherits Window {
                     height: parent.height;
                     mouse-cursor: MouseCursor.row-resize;
                     Tooltip {
-                        text: @markdown("拖动调整子节点面板高度，双击恢复默认");
+                        text: @markdown("\{root.children-resize-tooltip}");
                     }
                     pointer-event(event) => {
                         if (event.kind == PointerEventKind.down) {
@@ -3472,12 +3488,12 @@ export component AppWindow inherits Window {
                             width: 6px;
                             height: 6px;
                             border-radius: 3px;
-                            background: root.status-dirty == "已修改" ? Theme.color.danger : Theme.color.accent-muted;
+                            background: root.status-dirty == @tr("Modified") ? Theme.color.danger : Theme.color.accent-muted;
                         }
 
                         Text {
                             text: root.status-dirty;
-                            color: root.status-dirty == "已修改" ? Theme.color.danger : Theme.color.status-text;
+                            color: root.status-dirty == @tr("Modified") ? Theme.color.danger : Theme.color.status-text;
                             font-size: Theme.font.status-size;
                             vertical-alignment: center;
                         }
@@ -3505,7 +3521,7 @@ export component AppWindow inherits Window {
                     vertical-alignment: center;
                 }
                 if root.read-only : Text {
-                    text: "只读";
+                    text: @tr("Read-only");
                     color: Theme.color.accent;
                     font-size: Theme.font.status-size;
                     vertical-alignment: center;
@@ -3597,7 +3613,7 @@ export component AppWindow inherits Window {
 
                 MenuItem {
                     icon: Icons.save;
-                    text: "另存为…";
+                    text: @tr("Save As…");
                     shortcut: "Ctrl+Shift+S";
                     clicked => {
                         root.more-visible = false;
@@ -3606,7 +3622,7 @@ export component AppWindow inherits Window {
                 }
                 MenuItem {
                     icon: Icons.search;
-                    text: "查找与替换";
+                    text: @tr("Find and replace");
                     shortcut: "Ctrl+H";
                     clicked => {
                         root.more-visible = false;
@@ -3615,7 +3631,7 @@ export component AppWindow inherits Window {
                 }
                 MenuItem {
                     icon: Icons.minus;
-                    text: "删除当前行";
+                    text: @tr("Delete current row");
                     shortcut: "Ctrl+Shift+Backspace";
                     enabled: root.table-delete-row-enabled;
                     clicked => {
@@ -3625,7 +3641,7 @@ export component AppWindow inherits Window {
                 }
                 MenuItem {
                     icon: Icons.minus;
-                    text: "删除当前列";
+                    text: @tr("Delete current column");
                     shortcut: "Ctrl+Shift+Delete";
                     enabled: root.table-delete-column-enabled;
                     clicked => {
@@ -3635,7 +3651,7 @@ export component AppWindow inherits Window {
                 }
                 MenuItem {
                     icon: Icons.folder;
-                    text: "打开文件夹…";
+                    text: @tr("Open folder…");
                     shortcut: "Ctrl+Shift+K";
                     clicked => {
                         root.more-visible = false;
@@ -3644,7 +3660,7 @@ export component AppWindow inherits Window {
                 }
                 if root.folder-can-reopen : MenuItem {
                     icon: Icons.refresh;
-                    text: "重新打开上次文件夹";
+                    text: @tr("Reopen last folder");
                     clicked => {
                         root.more-visible = false;
                         root.reopen-folder-requested();
@@ -3662,7 +3678,7 @@ export component AppWindow inherits Window {
                     padding-right: Theme.space.sm;
 
                     Text {
-                        text: "最近文件夹";
+                        text: @tr("Recent folders");
                         color: Theme.color.text-subtle;
                         font-size: Theme.font.status-size;
                         vertical-alignment: center;
@@ -3678,7 +3694,7 @@ export component AppWindow inherits Window {
                         x: Theme.space.sm;
                         width: parent.width - 2 * Theme.space.sm;
                         height: parent.height;
-                        text: "暂无最近文件夹";
+                        text: @tr("No recent folders");
                         color: Theme.color.text-subtle;
                         font-size: Theme.font.caption-size;
                         vertical-alignment: center;
@@ -3705,7 +3721,7 @@ export component AppWindow inherits Window {
 
                 if root.recent-folders.length > 0 : MenuItem {
                     icon: Icons.close;
-                    text: "清除最近文件夹";
+                    text: @tr("Clear recent folders");
                     clicked => {
                         root.more-visible = false;
                         root.recent-folders-clear-requested();
@@ -3719,7 +3735,7 @@ export component AppWindow inherits Window {
 
                 MenuItem {
                     icon: Icons.close;
-                    text: "关闭当前标签";
+                    text: @tr("Close current tab");
                     shortcut: "Ctrl+W";
                     clicked => {
                         root.more-visible = false;
@@ -3728,7 +3744,7 @@ export component AppWindow inherits Window {
                 }
                 MenuItem {
                     icon: Icons.settings;
-                    text: "设置";
+                    text: @tr("Settings");
                     shortcut: "Ctrl+,";
                     clicked => {
                         root.more-visible = false;
@@ -3791,7 +3807,7 @@ export component AppWindow inherits Window {
 
                 if root.context-menu-has-selection : MenuItem {
                     icon: Icons.cut;
-                    text: "剪切";
+                    text: @tr("Cut");
                     shortcut: "Ctrl+X";
                     enabled: root.context-menu-editable;
                     clicked => {
@@ -3801,7 +3817,7 @@ export component AppWindow inherits Window {
                 }
                 if root.context-menu-has-selection : MenuItem {
                     icon: Icons.copy;
-                    text: "复制";
+                    text: @tr("Copy");
                     shortcut: "Ctrl+C";
                     clicked => {
                         root.context-menu-visible = false;
@@ -3810,7 +3826,7 @@ export component AppWindow inherits Window {
                 }
                 if root.context-menu-has-selection : MenuItem {
                     icon: Icons.copy-text;
-                    text: "以纯文本复制";
+                    text: @tr("Copy as plain text");
                     clicked => {
                         root.context-menu-visible = false;
                         root.copy-plain-text-requested();
@@ -3818,7 +3834,7 @@ export component AppWindow inherits Window {
                 }
                 MenuItem {
                     icon: Icons.paste;
-                    text: "粘贴";
+                    text: @tr("Paste");
                     shortcut: "Ctrl+V";
                     enabled: root.context-menu-editable;
                     clicked => {
@@ -3834,7 +3850,7 @@ export component AppWindow inherits Window {
 
                 MenuItem {
                     icon: Icons.undo;
-                    text: "撤销";
+                    text: @tr("Undo");
                     shortcut: "Ctrl+Z";
                     enabled: root.can-undo;
                     clicked => {
@@ -3844,7 +3860,7 @@ export component AppWindow inherits Window {
                 }
                 MenuItem {
                     icon: Icons.redo;
-                    text: "重做";
+                    text: @tr("Redo");
                     shortcut: "Ctrl+Shift+Z";
                     enabled: root.can-redo;
                     clicked => {
@@ -3854,7 +3870,7 @@ export component AppWindow inherits Window {
                 }
                 MenuItem {
                     icon: Icons.select-all;
-                    text: "全选";
+                    text: @tr("Select all");
                     shortcut: "Ctrl+A";
                     clicked => {
                         root.context-menu-visible = false;
@@ -3863,7 +3879,7 @@ export component AppWindow inherits Window {
                 }
                 if root.context-menu-has-selection : MenuItem {
                     icon: Icons.search;
-                    text: "查找所选";
+                    text: @tr("Find selection");
                     shortcut: "Ctrl+F";
                     clicked => {
                         root.context-menu-visible = false;
@@ -3872,7 +3888,7 @@ export component AppWindow inherits Window {
                 }
                 if !root.source-mode : format-menu-anchor := MenuItem {
                     icon: Icons.format;
-                    text: "格式";
+                    text: @tr("Format");
                     shortcut: "›";
                     enabled: root.context-menu-editable;
                     clicked => {
@@ -3883,7 +3899,7 @@ export component AppWindow inherits Window {
                 }
                 insert-menu-anchor := MenuItem {
                     icon: Icons.plus;
-                    text: "插入";
+                    text: @tr("Insert");
                     shortcut: "›";
                     enabled: root.context-menu-editable;
                     clicked => {
@@ -3899,7 +3915,7 @@ export component AppWindow inherits Window {
                 }
                 if root.context-menu-on-link : MenuItem {
                     icon: Icons.link;
-                    text: "打开链接";
+                    text: @tr("Open link");
                     clicked => {
                         root.context-menu-visible = false;
                         root.context-open-link-requested();
@@ -3907,7 +3923,7 @@ export component AppWindow inherits Window {
                 }
                 if root.context-menu-on-link : MenuItem {
                     icon: Icons.link;
-                    text: "编辑链接…";
+                    text: @tr("Edit link…");
                     enabled: root.context-menu-editable;
                     clicked => {
                         root.context-menu-visible = false;
@@ -3916,7 +3932,7 @@ export component AppWindow inherits Window {
                 }
                 if root.context-menu-on-link : MenuItem {
                     icon: Icons.copy;
-                    text: "复制链接地址";
+                    text: @tr("Copy link address");
                     clicked => {
                         root.context-menu-visible = false;
                         root.context-copy-link-requested();
@@ -3924,7 +3940,7 @@ export component AppWindow inherits Window {
                 }
                 if root.context-menu-on-link : MenuItem {
                     icon: Icons.close;
-                    text: "移除链接";
+                    text: @tr("Remove link");
                     enabled: root.context-menu-editable;
                     clicked => {
                         root.context-menu-visible = false;
@@ -3938,7 +3954,7 @@ export component AppWindow inherits Window {
                 }
                 if root.context-menu-in-table : MenuItem {
                     icon: Icons.plus;
-                    text: "在下方插入行";
+                    text: @tr("Insert row below");
                     enabled: root.context-menu-editable;
                     clicked => {
                         root.context-menu-visible = false;
@@ -3947,7 +3963,7 @@ export component AppWindow inherits Window {
                 }
                 if root.context-menu-in-table : MenuItem {
                     icon: Icons.plus;
-                    text: "在右侧插入列";
+                    text: @tr("Insert column to the right");
                     enabled: root.context-menu-editable;
                     clicked => {
                         root.context-menu-visible = false;
@@ -3956,7 +3972,7 @@ export component AppWindow inherits Window {
                 }
                 if root.context-menu-in-table : MenuItem {
                     icon: Icons.minus;
-                    text: "删除当前行";
+                    text: @tr("Delete current row");
                     enabled: root.context-menu-table-delete-row;
                     clicked => {
                         root.context-menu-visible = false;
@@ -3965,7 +3981,7 @@ export component AppWindow inherits Window {
                 }
                 if root.context-menu-in-table : MenuItem {
                     icon: Icons.minus;
-                    text: "删除当前列";
+                    text: @tr("Delete current column");
                     enabled: root.context-menu-table-delete-column;
                     clicked => {
                         root.context-menu-visible = false;
@@ -3974,7 +3990,7 @@ export component AppWindow inherits Window {
                 }
                 if root.context-menu-in-table : MenuItem {
                     icon: Icons.select-all;
-                    text: "选中整表";
+                    text: @tr("Select table");
                     clicked => {
                         root.context-menu-visible = false;
                         root.context-table-select-requested();
@@ -3987,7 +4003,7 @@ export component AppWindow inherits Window {
                 }
                 if root.context-menu-on-task : MenuItem {
                     icon: Icons.task;
-                    text: root.context-menu-task-checked ? "标记为未完成" : "标记为已完成";
+                    text: root.context-menu-task-checked ? @tr("Mark as incomplete") : @tr("Mark as complete");
                     enabled: root.context-menu-editable;
                     clicked => {
                         root.context-menu-visible = false;
@@ -4044,7 +4060,7 @@ export component AppWindow inherits Window {
 
                     Text {
                         height: 24px;
-                        text: "行内格式";
+                        text: @tr("Inline formatting");
                         color: Theme.color.text-subtle;
                         font-size: Theme.font.status-size;
                         vertical-alignment: center;
@@ -4053,7 +4069,7 @@ export component AppWindow inherits Window {
                     }
                     MenuItem {
                         icon: Icons.bold;
-                        text: "加粗";
+                        text: @tr("Bold");
                         shortcut: "Ctrl+B";
                         clicked => {
                             root.context-menu-visible = false;
@@ -4063,7 +4079,7 @@ export component AppWindow inherits Window {
                     }
                     MenuItem {
                         icon: Icons.italic;
-                        text: "斜体";
+                        text: @tr("Italic");
                         shortcut: "Ctrl+I";
                         clicked => {
                             root.context-menu-visible = false;
@@ -4073,7 +4089,7 @@ export component AppWindow inherits Window {
                     }
                     MenuItem {
                         icon: Icons.strike;
-                        text: "删除线";
+                        text: @tr("Strikethrough");
                         shortcut: "Ctrl+Shift+X";
                         clicked => {
                             root.context-menu-visible = false;
@@ -4083,7 +4099,7 @@ export component AppWindow inherits Window {
                     }
                     MenuItem {
                         icon: Icons.code;
-                        text: "行内代码";
+                        text: @tr("Inline code");
                         shortcut: "Ctrl+E";
                         clicked => {
                             root.context-menu-visible = false;
@@ -4098,7 +4114,7 @@ export component AppWindow inherits Window {
 
                     Text {
                         height: 24px;
-                        text: "段落格式";
+                        text: @tr("Paragraph formatting");
                         color: Theme.color.text-subtle;
                         font-size: Theme.font.status-size;
                         vertical-alignment: center;
@@ -4107,7 +4123,7 @@ export component AppWindow inherits Window {
                     }
                     MenuItem {
                         icon: Icons.list;
-                        text: "无序列表";
+                        text: @tr("Bullet list");
                         shortcut: "Ctrl+Shift+8";
                         clicked => {
                             root.context-menu-visible = false;
@@ -4117,7 +4133,7 @@ export component AppWindow inherits Window {
                     }
                     MenuItem {
                         icon: Icons.ordered-list;
-                        text: "有序列表";
+                        text: @tr("Numbered list");
                         shortcut: "Ctrl+Shift+7";
                         clicked => {
                             root.context-menu-visible = false;
@@ -4127,7 +4143,7 @@ export component AppWindow inherits Window {
                     }
                     MenuItem {
                         icon: Icons.task;
-                        text: "任务列表";
+                        text: @tr("Task list");
                         shortcut: "Ctrl+Shift+T";
                         clicked => {
                             root.context-menu-visible = false;
@@ -4137,7 +4153,7 @@ export component AppWindow inherits Window {
                     }
                     MenuItem {
                         icon: Icons.quote;
-                        text: "引用";
+                        text: @tr("Blockquote");
                         shortcut: "Ctrl+Shift+9";
                         clicked => {
                             root.context-menu-visible = false;
@@ -4189,7 +4205,7 @@ export component AppWindow inherits Window {
 
                 MenuItem {
                     icon: Icons.link;
-                    text: "链接…";
+                    text: @tr("Link…");
                     shortcut: "Ctrl+K";
                     clicked => {
                         root.context-menu-visible = false;
@@ -4199,7 +4215,7 @@ export component AppWindow inherits Window {
                 }
                 MenuItem {
                     icon: Icons.table;
-                    text: "表格";
+                    text: @tr("Table");
                     clicked => {
                         root.context-menu-visible = false;
                         root.context-insert-menu-visible = false;
@@ -4208,7 +4224,7 @@ export component AppWindow inherits Window {
                 }
                 MenuItem {
                     icon: Icons.fence;
-                    text: "代码块";
+                    text: @tr("Code block");
                     shortcut: "Ctrl+Shift+`";
                     clicked => {
                         root.context-menu-visible = false;
@@ -4290,7 +4306,7 @@ export component AppWindow inherits Window {
 
                     if root.folder-menu-on-node : MenuItem {
                         icon: Icons.file;
-                        text: "打开";
+                        text: @tr("Open");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-open();
@@ -4298,7 +4314,7 @@ export component AppWindow inherits Window {
                     }
                     if root.folder-menu-on-node && root.folder-menu-can-create-child : MenuItem {
                         icon: Icons.plus;
-                        text: "新建子节点…";
+                        text: @tr("New child node…");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-new-child();
@@ -4306,7 +4322,7 @@ export component AppWindow inherits Window {
                     }
                     if root.folder-menu-on-node : MenuItem {
                         icon: Icons.new-file;
-                        text: "新建同级节点…";
+                        text: @tr("New sibling node…");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-new-sibling();
@@ -4318,7 +4334,7 @@ export component AppWindow inherits Window {
                     }
                     if root.folder-menu-on-node : MenuItem {
                         icon: Icons.external-link;
-                        text: "用默认应用打开";
+                        text: @tr("Open with default app");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-open-external();
@@ -4326,7 +4342,7 @@ export component AppWindow inherits Window {
                     }
                     if root.folder-menu-on-node : MenuItem {
                         icon: Icons.folder-open;
-                        text: "在文件管理器中显示";
+                        text: @tr("Show in file manager");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-reveal();
@@ -4334,7 +4350,7 @@ export component AppWindow inherits Window {
                     }
                     if root.folder-menu-on-node : MenuItem {
                         icon: Icons.copy;
-                        text: "复制路径";
+                        text: @tr("Copy path");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-copy-path();
@@ -4342,7 +4358,7 @@ export component AppWindow inherits Window {
                     }
                     if root.folder-menu-on-node : MenuItem {
                         icon: Icons.copy;
-                        text: "复制相对路径";
+                        text: @tr("Copy relative path");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-copy-relative-path();
@@ -4350,7 +4366,7 @@ export component AppWindow inherits Window {
                     }
                     if root.folder-menu-on-node : MenuItem {
                         icon: Icons.refresh;
-                        text: "刷新";
+                        text: @tr("Refresh");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-refresh();
@@ -4362,7 +4378,7 @@ export component AppWindow inherits Window {
                     }
                     if root.folder-menu-on-node : MenuItem {
                         icon: Icons.pencil;
-                        text: "重命名…";
+                        text: @tr("Rename…");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-rename();
@@ -4370,7 +4386,7 @@ export component AppWindow inherits Window {
                     }
                     if root.folder-menu-on-node : MenuItem {
                         icon: Icons.trash;
-                        text: "删除…";
+                        text: @tr("Delete…");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-delete();
@@ -4382,7 +4398,7 @@ export component AppWindow inherits Window {
                     }
                     if root.folder-menu-on-node && root.folder-menu-has-open-tab : MenuItem {
                         icon: Icons.close;
-                        text: "关闭标签页";
+                        text: @tr("Close tab");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-close-tab();
@@ -4391,7 +4407,7 @@ export component AppWindow inherits Window {
 
                     if root.folder-menu-on-root : MenuItem {
                         icon: Icons.file;
-                        text: "打开";
+                        text: @tr("Open");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-open();
@@ -4399,7 +4415,7 @@ export component AppWindow inherits Window {
                     }
                     if root.folder-menu-on-root : MenuItem {
                         icon: Icons.plus;
-                        text: "新建子节点…";
+                        text: @tr("New child node…");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-new-child();
@@ -4411,7 +4427,7 @@ export component AppWindow inherits Window {
                     }
                     if root.folder-menu-on-root : MenuItem {
                         icon: Icons.external-link;
-                        text: "用默认应用打开";
+                        text: @tr("Open with default app");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-open-external();
@@ -4419,7 +4435,7 @@ export component AppWindow inherits Window {
                     }
                     if root.folder-menu-on-root : MenuItem {
                         icon: Icons.folder-open;
-                        text: "在文件管理器中显示";
+                        text: @tr("Show in file manager");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-reveal();
@@ -4427,7 +4443,7 @@ export component AppWindow inherits Window {
                     }
                     if root.folder-menu-on-root : MenuItem {
                         icon: Icons.copy;
-                        text: "复制路径";
+                        text: @tr("Copy path");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-copy-path();
@@ -4435,7 +4451,7 @@ export component AppWindow inherits Window {
                     }
                     if root.folder-menu-on-root : MenuItem {
                         icon: Icons.copy;
-                        text: "复制相对路径";
+                        text: @tr("Copy relative path");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-copy-relative-path();
@@ -4443,7 +4459,7 @@ export component AppWindow inherits Window {
                     }
                     if root.folder-menu-on-root : MenuItem {
                         icon: Icons.refresh;
-                        text: "刷新";
+                        text: @tr("Refresh");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-refresh();
@@ -4455,7 +4471,7 @@ export component AppWindow inherits Window {
                     }
                     if root.folder-menu-on-root && root.folder-menu-has-open-tab : MenuItem {
                         icon: Icons.close;
-                        text: "关闭标签页";
+                        text: @tr("Close tab");
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-close-tab();
@@ -4535,7 +4551,7 @@ export component AppWindow inherits Window {
 
                     MenuItem {
                         icon: Icons.close;
-                        text: "关闭";
+                        text: @tr("Close");
                         clicked => {
                             root.tab-menu-visible = false;
                             root.tab-context-close();
@@ -4543,7 +4559,7 @@ export component AppWindow inherits Window {
                     }
                     MenuItem {
                         icon: Icons.close;
-                        text: "关闭其他标签页";
+                        text: @tr("Close other tabs");
                         clicked => {
                             root.tab-menu-visible = false;
                             root.tab-context-close-others();
@@ -4551,7 +4567,7 @@ export component AppWindow inherits Window {
                     }
                     MenuItem {
                         icon: Icons.close;
-                        text: "关闭左侧标签页";
+                        text: @tr("Close tabs to the left");
                         clicked => {
                             root.tab-menu-visible = false;
                             root.tab-context-close-to-left();
@@ -4559,7 +4575,7 @@ export component AppWindow inherits Window {
                     }
                     MenuItem {
                         icon: Icons.close;
-                        text: "关闭右侧标签页";
+                        text: @tr("Close tabs to the right");
                         clicked => {
                             root.tab-menu-visible = false;
                             root.tab-context-close-to-right();
@@ -4567,7 +4583,7 @@ export component AppWindow inherits Window {
                     }
                     MenuItem {
                         icon: Icons.close;
-                        text: "关闭所有标签页";
+                        text: @tr("Close all tabs");
                         clicked => {
                             root.tab-menu-visible = false;
                             root.tab-context-close-all();
@@ -4715,7 +4731,7 @@ export component AppWindow inherits Window {
                             button-size: 28px;
                             icon-size: 14px;
                             icon: Icons.close;
-                            tooltip: "取消 (Esc)";
+                            tooltip: @tr("Cancel (Esc)");
                             clicked => { root.folder-name-cancel(); }
                         }
                     }
@@ -4739,7 +4755,7 @@ export component AppWindow inherits Window {
                                 color: Theme.color.text-subtle;
                             }
                             Text {
-                                text: "位置";
+                                text: @tr("Location");
                                 font-size: Theme.font.status-size;
                                 color: Theme.color.text-subtle;
                                 vertical-alignment: center;
@@ -4779,7 +4795,7 @@ export component AppWindow inherits Window {
                                     horizontal-stretch: 1;
                                     height: parent.height;
                                     font-size: Theme.font.body-size;
-                                    placeholder-text: "输入名称";
+                                    placeholder-text: @tr("Enter name");
                                     text <=> root.folder-name-value;
                                     accessible-label: root.folder-name-label;
                                     accepted => { root.folder-name-confirm(); }
@@ -4856,14 +4872,14 @@ export component AppWindow inherits Window {
                         cross-axis-alignment: center;
 
                         Text {
-                            text: "Enter " + root.folder-name-confirm-label + " · Esc 取消";
+                            text: @tr("Enter {} · Esc to cancel", root.folder-name-confirm-label);
                             font-size: Theme.font.status-size;
                             color: Theme.color.text-subtle;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                         }
                         AppButton {
-                            text: "取消";
+                            text: @tr("Cancel");
                             width: 84px;
                             clicked => { root.folder-name-cancel(); }
                         }
@@ -4959,7 +4975,7 @@ export component AppWindow inherits Window {
                                 color: Theme.color.text;
                             }
                             Text {
-                                text: "仅移入系统回收站，不会永久删除。";
+                                text: @tr("Moves to the system trash only; it is not permanently deleted.");
                                 font-size: Theme.font.caption-size;
                                 color: Theme.color.text-muted;
                                 wrap: word-wrap;
@@ -4970,7 +4986,7 @@ export component AppWindow inherits Window {
                             button-size: 28px;
                             icon-size: 14px;
                             icon: Icons.close;
-                            tooltip: "取消 (Esc)";
+                            tooltip: @tr("Cancel (Esc)");
                             clicked => { root.folder-delete-cancel(); }
                         }
                     }
@@ -5040,20 +5056,20 @@ export component AppWindow inherits Window {
                         cross-axis-alignment: center;
 
                         Text {
-                            text: "Esc 取消";
+                            text: @tr("Esc to cancel");
                             font-size: Theme.font.status-size;
                             color: Theme.color.text-subtle;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                         }
                         folder-delete-cancel-button := AppButton {
-                            text: "取消";
+                            text: @tr("Cancel");
                             width: 84px;
                             button-height: 32px;
                             clicked => { root.folder-delete-cancel(); }
                         }
                         AppButton {
-                            text: "删除";
+                            text: @tr("Delete");
                             width: 96px;
                             button-height: 32px;
                             danger: true;
@@ -5142,7 +5158,7 @@ export component AppWindow inherits Window {
                                 color: Theme.color.text;
                             }
                             Text {
-                                text: "移动不会修改文件内容；已打开的标签、最近文件夹和历史记录会跟随新路径。";
+                                text: @tr("Moving does not change file contents; open tabs, recent folders, and history follow the new path.");
                                 font-size: Theme.font.caption-size;
                                 color: Theme.color.text-muted;
                                 wrap: word-wrap;
@@ -5188,19 +5204,19 @@ export component AppWindow inherits Window {
                         cross-axis-alignment: center;
 
                         Text {
-                            text: "Esc 取消";
+                            text: @tr("Esc to cancel");
                             font-size: Theme.font.status-size;
                             color: Theme.color.text-subtle;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                         }
                         folder-move-cancel-button := AppButton {
-                            text: "取消";
+                            text: @tr("Cancel");
                             width: 84px;
                             clicked => { root.folder-move-cancel(); }
                         }
                         AppButton {
-                            text: "移动";
+                            text: @tr("Move");
                             width: 96px;
                             primary: true;
                             clicked => { root.folder-move-confirm(); }
@@ -5255,13 +5271,13 @@ export component AppWindow inherits Window {
                     spacing: Theme.space.ml;
 
                     Text {
-                        text: "未保存的修改";
+                        text: @tr("Unsaved changes");
                         font-size: Theme.font.dialog-title-size;
                         font-weight: 600;
                         color: Theme.color.text;
                     }
                     Text {
-                        text: "执行“" + root.unsaved-action + "”前是否保存当前文档？";
+                        text: @tr("Save the current document before {}?", root.unsaved-action);
                         font-size: Theme.font.ui-size;
                         color: Theme.color.text-muted;
                         wrap: word-wrap;
@@ -5277,18 +5293,18 @@ export component AppWindow inherits Window {
                         alignment: end;
 
                         cancel-button := AppButton {
-                            text: "取消";
+                            text: @tr("Cancel");
                             width: 84px;
                             clicked => { root.unsaved-cancel(); }
                         }
                         AppButton {
-                            text: "放弃修改";
-                            width: 96px;
+                            text: @tr("Discard changes");
+                            width: 120px;
                             danger: true;
                             clicked => { root.unsaved-discard(); }
                         }
                         AppButton {
-                            text: "保存";
+                            text: @tr("Save");
                             width: 84px;
                             primary: true;
                             clicked => { root.unsaved-save(); }
@@ -5365,7 +5381,7 @@ export component AppWindow inherits Window {
                         alignment: end;
 
                         external-cancel-button := AppButton {
-                            text: "取消";
+                            text: @tr("Cancel");
                             width: 84px;
                             clicked => { root.external-cancel(); }
                         }
@@ -5429,7 +5445,7 @@ export component AppWindow inherits Window {
                     spacing: Theme.space.ml;
 
                     Text {
-                        text: "打开外部链接？";
+                        text: @tr("Open external link?");
                         font-size: Theme.font.dialog-title-size;
                         font-weight: 600;
                         color: Theme.color.text;
@@ -5441,7 +5457,7 @@ export component AppWindow inherits Window {
                         wrap: word-wrap;
                     }
                     Text {
-                        text: "仅支持 http、https 和 mailto 链接；确认后将使用系统默认程序打开。";
+                        text: @tr("Only http, https, and mailto links are supported. The system default app will open the link after confirmation.");
                         font-size: Theme.font.caption-size;
                         color: Theme.color.text-muted;
                         wrap: word-wrap;
@@ -5457,12 +5473,12 @@ export component AppWindow inherits Window {
                         alignment: end;
 
                         link-cancel-button := AppButton {
-                            text: "取消";
+                            text: @tr("Cancel");
                             width: 84px;
                             clicked => { root.link-cancel(); }
                         }
                         AppButton {
-                            text: "打开";
+                            text: @tr("Open");
                             width: 84px;
                             primary: true;
                             clicked => { root.link-open-confirmed(); }
@@ -5517,30 +5533,30 @@ export component AppWindow inherits Window {
                     spacing: Theme.space.lg;
 
                     Text {
-                        text: "插入 / 编辑链接";
+                        text: @tr("Insert / edit link");
                         font-size: Theme.font.dialog-title-size;
                         font-weight: 600;
                         color: Theme.color.text;
                     }
                     Text {
-                        text: "链接文字";
+                        text: @tr("Link text");
                         font-size: Theme.font.caption-size;
                         color: Theme.color.text-muted;
                     }
                     link-text-input := LineEdit {
                         height: Theme.metrics.input-height;
                         text <=> root.link-edit-text;
-                        accessible-label: "链接文字";
+                        accessible-label: @tr("Link text");
                     }
                     Text {
-                        text: "链接地址（仅 http/https/mailto）";
+                        text: @tr("Link address (http/https/mailto only)");
                         font-size: Theme.font.caption-size;
                         color: Theme.color.text-muted;
                     }
                     link-url-input := LineEdit {
                         height: Theme.metrics.input-height;
                         text <=> root.link-edit-url;
-                        accessible-label: "链接地址";
+                        accessible-label: @tr("Link address");
                         accepted => { root.link-edit-confirm(); }
                     }
 
@@ -5554,12 +5570,12 @@ export component AppWindow inherits Window {
                         alignment: end;
 
                         link-edit-cancel-button := AppButton {
-                            text: "取消";
+                            text: @tr("Cancel");
                             width: 84px;
                             clicked => { root.link-edit-cancel(); }
                         }
                         AppButton {
-                            text: "确定";
+                            text: @tr("OK");
                             width: 84px;
                             primary: true;
                             clicked => { root.link-edit-confirm(); }
@@ -5626,20 +5642,20 @@ export component AppWindow inherits Window {
                     spacing: Theme.space.ms;
 
                     Text {
-                        text: "恢复未保存的草稿";
+                        text: @tr("Recover unsaved drafts");
                         font-size: Theme.font.dialog-title-size;
                         font-weight: 600;
                         color: Theme.color.text;
                     }
                     Text {
-                        text: "检测到上次运行留下的草稿。恢复后只会打开为未保存标签，不会自动覆盖原文件。";
+                        text: @tr("Drafts from the previous run were found. Recovering opens them as unsaved tabs and never overwrites the original files.");
                         font-size: Theme.font.caption-size;
                         color: Theme.color.text-muted;
                         wrap: word-wrap;
                     }
 
                     Text {
-                        text: "↑/↓ 或 Tab 选择，Enter 恢复，Delete 丢弃";
+                        text: @tr("↑/↓ or Tab to select, Enter to recover, Delete to discard");
                         font-size: Theme.font.status-size;
                         color: Theme.color.text-subtle;
                     }
@@ -5676,7 +5692,9 @@ export component AppWindow inherits Window {
                                 y: 26px;
                                 width: parent.width - 190px;
                                 height: 18px;
-                                text: entry.saved-at + (entry.conflict ? " · 磁盘文件已变化" : "");
+                                text: entry.conflict
+                                    ? @tr("{} · changed on disk", entry.saved-at)
+                                    : entry.saved-at;
                                 color: entry.conflict ? Theme.color.danger : Theme.color.text-muted;
                                 font-size: Theme.font.status-size;
                                 vertical-alignment: center;
@@ -5698,7 +5716,7 @@ export component AppWindow inherits Window {
                                 x: parent.width - 170px;
                                 y: 8px;
                                 width: 74px;
-                                text: "恢复";
+                                text: @tr("Recover");
                                 primary: true;
                                 clicked => { root.recovery-restore(index); }
                             }
@@ -5706,7 +5724,7 @@ export component AppWindow inherits Window {
                                 x: parent.width - 170px;
                                 y: 44px;
                                 width: 74px;
-                                text: "丢弃";
+                                text: @tr("Discard");
                                 danger: true;
                                 clicked => { root.recovery-discard(index); }
                             }
@@ -5757,7 +5775,7 @@ export component AppWindow inherits Window {
             }
 
             settings-dialog := Rectangle {
-                width: 600px;
+                width: 680px;
                 height: settings-content.preferred-height + 2 * Theme.border.width;
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
@@ -5799,13 +5817,13 @@ export component AppWindow inherits Window {
                             spacing: 2px;
 
                             Text {
-                                text: "设置";
+                                text: @tr("Settings");
                                 font-size: Theme.font.dialog-title-size;
                                 font-weight: 600;
                                 color: Theme.color.text;
                             }
                             Text {
-                                text: "设置保存在本地配置文件中；不会上传文档或遥测数据。";
+                                text: @tr("Settings are stored in a local configuration file; documents and telemetry are never uploaded.");
                                 font-size: Theme.font.caption-size;
                                 color: Theme.color.text-muted;
                                 wrap: word-wrap;
@@ -5816,7 +5834,7 @@ export component AppWindow inherits Window {
                             button-size: 28px;
                             icon-size: 14px;
                             icon: Icons.close;
-                            tooltip: "取消 (Esc)";
+                            tooltip: @tr("Cancel (Esc)");
                             clicked => { root.settings-cancel-requested(); }
                         }
                     }
@@ -5827,7 +5845,7 @@ export component AppWindow inherits Window {
                     }
 
                     Text {
-                        text: "外观";
+                        text: @tr("Appearance");
                         font-size: Theme.font.status-size;
                         font-weight: 600;
                         color: Theme.color.text-subtle;
@@ -5845,7 +5863,22 @@ export component AppWindow inherits Window {
                             spacing: Theme.space.sm;
 
                             SettingRow {
-                                label: "主题";
+                                label: @tr("Language");
+                                hint: @tr("Restart to apply");
+
+                                language-select := SelectButton {
+                                    width: 304px;
+                                    text: root.settings-language-label;
+                                    tooltip: @tr("Language");
+                                    open <=> root.settings-language-menu-visible;
+                                    clicked => {
+                                        root.settings-language-menu-visible = !root.settings-language-menu-visible;
+                                    }
+                                }
+                            }
+
+                            SettingRow {
+                                label: @tr("Theme");
 
                                 Rectangle {
                                     width: 274px;
@@ -5860,7 +5893,7 @@ export component AppWindow inherits Window {
                                         spacing: 2px;
 
                                         AppButton {
-                                            text: "浅色";
+                                            text: @tr("Light");
                                             width: 82px;
                                             button-height: Theme.metrics.control-height;
                                             checkable: true;
@@ -5869,7 +5902,7 @@ export component AppWindow inherits Window {
                                             clicked => { root.settings-theme-mode = 0; }
                                         }
                                         AppButton {
-                                            text: "深色";
+                                            text: @tr("Dark");
                                             width: 82px;
                                             button-height: Theme.metrics.control-height;
                                             checkable: true;
@@ -5878,7 +5911,7 @@ export component AppWindow inherits Window {
                                             clicked => { root.settings-theme-mode = 1; }
                                         }
                                         AppButton {
-                                            text: "跟随系统";
+                                            text: @tr("System");
                                             width: 102px;
                                             button-height: Theme.metrics.control-height;
                                             checkable: true;
@@ -5891,7 +5924,7 @@ export component AppWindow inherits Window {
                             }
 
                             SettingRow {
-                                label: "编辑器字体";
+                                label: @tr("Editor font");
                                 fill: true;
 
                                 VerticalLayout {
@@ -5903,7 +5936,7 @@ export component AppWindow inherits Window {
                                         height: Theme.metrics.input-height;
                                         text <=> root.settings-editor-font;
                                         placeholder-text: Theme.configured-font-family;
-                                        accessible-label: "编辑器字体";
+                                        accessible-label: @tr("Editor font");
                                         accepted => { root.settings-apply-requested(); }
                                     }
 
@@ -5920,51 +5953,51 @@ export component AppWindow inherits Window {
                             }
 
                             SettingRow {
-                                label: "字号";
+                                label: @tr("Font size");
                                 hint: "10–32";
 
                                 font-size-input := LineEdit {
                                     width: 88px;
                                     height: Theme.metrics.input-height;
                                     text <=> root.settings-editor-size;
-                                    accessible-label: "编辑器字号";
+                                    accessible-label: @tr("Editor font size");
                                     accepted => { root.settings-apply-requested(); }
                                 }
                             }
 
                             SettingRow {
-                                label: "自动换行";
-                                hint: "关闭后长行横向滚动";
+                                label: @tr("Word wrap");
+                                hint: @tr("Off: horizontal scroll");
 
                                 ToggleSwitch {
-                                    label: "自动换行";
+                                    label: @tr("Word wrap");
                                     checked <=> root.settings-word-wrap;
                                 }
                             }
 
                             SettingRow {
-                                label: "居中布局";
-                                hint: "自动换行开启时 860 px";
+                                label: @tr("Center layout");
+                                hint: @tr("860 px with wrap");
 
                                 ToggleSwitch {
-                                    label: "按原边距居中";
+                                    label: @tr("Keep original margins");
                                     checked <=> root.settings-center-layout;
                                 }
                             }
 
                             SettingRow {
-                                label: "非 MD 默认源码";
-                                hint: "仅影响之后打开的文件";
+                                label: @tr("Non-MD default source");
+                                hint: @tr("Future opens only");
 
                                 ToggleSwitch {
-                                    label: "非 Markdown 文件默认使用 Source";
+                                    label: @tr("Open non-MD files in Source");
                                     checked <=> root.settings-source-for-non-markdown;
                                 }
                             }
 
                             SettingRow {
-                                label: "文件夹显示";
-                                hint: "树形 / 文件夹笔记";
+                                label: @tr("Folder display");
+                                hint: @tr("Tree / folder notes");
 
                                 Rectangle {
                                     width: 274px;
@@ -5979,7 +6012,7 @@ export component AppWindow inherits Window {
                                         spacing: 2px;
 
                                         AppButton {
-                                            text: "树形";
+                                            text: @tr("Tree");
                                             width: 132px;
                                             button-height: Theme.metrics.control-height;
                                             checkable: true;
@@ -5988,7 +6021,7 @@ export component AppWindow inherits Window {
                                             clicked => { root.settings-folder-display-mode = 0; }
                                         }
                                         AppButton {
-                                            text: "文档节点";
+                                            text: @tr("Document node");
                                             width: 132px;
                                             button-height: Theme.metrics.control-height;
                                             checkable: true;
@@ -6001,11 +6034,11 @@ export component AppWindow inherits Window {
                             }
 
                             SettingRow {
-                                label: "切换标签展开";
-                                hint: "展开并滚动到活动文件";
+                                label: @tr("Reveal on switch");
+                                hint: @tr("Scroll to active file");
 
                                 ToggleSwitch {
-                                    label: "切换标签时展开文件树";
+                                    label: @tr("Expand tree on tab switch");
                                     checked <=> root.settings-reveal-on-tab-switch;
                                 }
                             }
@@ -6013,7 +6046,7 @@ export component AppWindow inherits Window {
                     }
 
                     Text {
-                        text: "会话与恢复";
+                        text: @tr("Session and recovery");
                         font-size: Theme.font.status-size;
                         font-weight: 600;
                         color: Theme.color.text-subtle;
@@ -6031,21 +6064,21 @@ export component AppWindow inherits Window {
                             spacing: Theme.space.sm;
 
                             SettingRow {
-                                label: "恢复上次会话";
-                                hint: "启动时重新打开上次的标签";
+                                label: @tr("Restore last session");
+                                hint: @tr("Reopen tabs at startup");
 
                                 ToggleSwitch {
-                                    label: "恢复上次会话";
+                                    label: @tr("Restore last session");
                                     checked <=> root.settings-session-restore;
                                 }
                             }
 
                             SettingRow {
-                                label: "崩溃草稿恢复";
-                                hint: "定期写入未保存草稿快照";
+                                label: @tr("Crash draft recovery");
+                                hint: @tr("Save draft snapshots periodically");
 
                                 ToggleSwitch {
-                                    label: "崩溃草稿恢复";
+                                    label: @tr("Crash draft recovery");
                                     checked <=> root.settings-recovery-enabled;
                                 }
                             }
@@ -6083,8 +6116,8 @@ export component AppWindow inherits Window {
                         cross-axis-alignment: center;
 
                         AppButton {
-                            text: "恢复默认";
-                            width: 96px;
+                            text: @tr("Restore defaults");
+                            width: 120px;
                             clicked => { root.settings-reset-requested(); }
                         }
 
@@ -6094,12 +6127,12 @@ export component AppWindow inherits Window {
                         }
 
                         AppButton {
-                            text: "取消";
+                            text: @tr("Cancel");
                             width: 84px;
                             clicked => { root.settings-cancel-requested(); }
                         }
                         AppButton {
-                            text: "应用";
+                            text: @tr("Apply");
                             width: 84px;
                             primary: true;
                             clicked => { root.settings-apply-requested(); }
@@ -6120,6 +6153,103 @@ export component AppWindow inherits Window {
         }
     }
 
+    // Language dropdown for the settings dialog. The list is a window-level
+    // overlay so the settings card's layout cannot clip it.
+    if root.settings-language-menu-visible && root.settings-visible : Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+        z: 150;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            mouse-cursor: MouseCursor.default;
+            clicked => { root.settings-language-menu-visible = false; }
+        }
+
+        language-menu := Rectangle {
+            x: clamp(
+                language-select.absolute-position.x,
+                Theme.space.md,
+                max(Theme.space.md, root.width - self.width - Theme.space.sm)
+            );
+            y: language-select.absolute-position.y + language-select.height + Theme.space.xs;
+            width: language-select.width;
+            height: language-menu-content.preferred-height;
+            background: Theme.color.surface-raised;
+            border-radius: Theme.radius.md;
+            border-width: Theme.border.width;
+            border-color: Theme.color.border;
+            drop-shadow-color: Theme.color.overlay;
+            drop-shadow-blur: 20px;
+            drop-shadow-offset-y: 6px;
+
+            language-menu-content := VerticalLayout {
+                padding: Theme.space.sm;
+                spacing: 2px;
+
+                MenuItem {
+                    text: @tr("System");
+                    icon: root.settings-language-mode == 0 ? Icons.check : "";
+                    clicked => {
+                        root.settings-language-mode = 0;
+                        root.settings-language-menu-visible = false;
+                    }
+                }
+                MenuItem {
+                    text: @tr("Simplified Chinese");
+                    icon: root.settings-language-mode == 1 ? Icons.check : "";
+                    clicked => {
+                        root.settings-language-mode = 1;
+                        root.settings-language-menu-visible = false;
+                    }
+                }
+                MenuItem {
+                    text: "English";
+                    icon: root.settings-language-mode == 2 ? Icons.check : "";
+                    clicked => {
+                        root.settings-language-mode = 2;
+                        root.settings-language-menu-visible = false;
+                    }
+                }
+            }
+        }
+    }
+
+    // Keyboard handling for the open language dropdown. The FocusScope lives at
+    // window level so it stays addressable from the visibility change handler.
+    language-menu-focus := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        enabled: root.settings-language-menu-visible;
+
+        key-pressed(event) => {
+            if (event.text == Key.UpArrow) {
+                root.settings-language-mode = root.settings-language-mode == 0 ? 2 : root.settings-language-mode - 1;
+                accept
+            } else if (event.text == Key.DownArrow) {
+                root.settings-language-mode = root.settings-language-mode == 2 ? 0 : root.settings-language-mode + 1;
+                accept
+            } else if (event.text == Key.Return || event.text == Key.Space) {
+                root.settings-language-menu-visible = false;
+                accept
+            } else if (event.text == Key.Escape) {
+                root.settings-language-menu-visible = false;
+                accept
+            } else if (event.text == Key.Tab) {
+                root.settings-language-menu-visible = false;
+                reject
+            } else {
+                reject
+            }
+        }
+    }
+
     // One window-level tooltip surface. It stays above dialogs so buttons in
     // the settings/unsaved/link dialogs still get tooltips, and it is clamped
     // inside the window so long or edge-adjacent tooltips stay complete.
@@ -6129,6 +6259,16 @@ export component AppWindow inherits Window {
         width: 100%;
         height: 100%;
         z: 200;
+    }
+
+    // Keep keyboard focus on the dropdown while it is open; Up/Down changes
+    // the pending language and Enter/Escape closes the list.
+    changed settings-language-menu-visible => {
+        if (root.settings-language-menu-visible) {
+            language-menu-focus.focus();
+        } else if (root.settings-visible) {
+            language-select.focus-button();
+        }
     }
 
     // Bridge helpers.

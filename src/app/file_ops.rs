@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use crate::app::folder_tree::{folder_note_path, is_folder_note_name};
+use crate::app::i18n;
 use crate::app::platform::{paths, trash};
 
 /// Longest accepted single path component (characters).
@@ -25,59 +26,59 @@ const DEFAULT_NOTE_EXTENSION: &str = "md";
 /// File-operation failures. Every message is user-facing and path-safe.
 #[derive(Debug, Error)]
 pub enum FileOpError {
-    #[error("名称不能为空")]
+    #[error("Name cannot be empty")]
     EmptyName,
-    #[error("名称不能是 “.” 或 “..”")]
+    #[error("Name cannot be “.” or “..”")]
     RelativeName,
-    #[error("“{0}”是文件夹笔记的保留名称，不能用于其他文件或文件夹")]
+    #[error("“{0}” is reserved for a folder note and cannot be used for another file or folder")]
     ReservedNote(PathBuf),
-    #[error("名称“{0}”包含非法字符")]
+    #[error("Name “{0}” contains invalid characters")]
     InvalidCharacter(String),
-    #[error("名称“{0}”不能以点结尾")]
+    #[error("Name “{0}” cannot end with a dot")]
     TrailingDot(String),
-    #[error("名称“{0}”是系统保留名称")]
+    #[error("Name “{0}” is a reserved system name")]
     ReservedName(String),
-    #[error("名称过长（最多 {MAX_NAME_CHARS} 个字符）")]
+    #[error("Name is too long (maximum {MAX_NAME_CHARS} characters)")]
     NameTooLong,
-    #[error("名称未改变")]
+    #[error("Name is unchanged")]
     Unchanged,
-    #[error("只有 Markdown 笔记可以创建子节点：{0}")]
+    #[error("Only Markdown notes can have child nodes: {0}")]
     NotNote(PathBuf),
-    #[error("已经位于该文件夹中")]
+    #[error("Already in that folder")]
     SameParent,
-    #[error("不能将文件夹移动到自己或子文件夹中")]
+    #[error("Cannot move a folder into itself or its subfolder")]
     MoveIntoSelf,
-    #[error("文件或文件夹不存在：{0}")]
+    #[error("File or folder does not exist: {0}")]
     Missing(PathBuf),
-    #[error("目标已存在：{0}")]
+    #[error("Target already exists: {0}")]
     AlreadyExists(PathBuf),
-    #[error("父目录不存在或不是文件夹：{0}")]
+    #[error("Parent is missing or is not a directory: {0}")]
     NotDirectory(PathBuf),
-    #[error("无法读取目录 {path}：{source}")]
+    #[error("Could not read directory {path}: {source}")]
     ReadDirectory {
         path: PathBuf,
         #[source]
         source: io::Error,
     },
-    #[error("无法创建 {path}：{source}")]
+    #[error("Could not create {path}: {source}")]
     Create {
         path: PathBuf,
         #[source]
         source: io::Error,
     },
-    #[error("无法重命名 {path}：{source}")]
+    #[error("Could not rename {path}: {source}")]
     Rename {
         path: PathBuf,
         #[source]
         source: io::Error,
     },
-    #[error("无法移动 {path}：{source}")]
+    #[error("Could not move {path}: {source}")]
     Move {
         path: PathBuf,
         #[source]
         source: io::Error,
     },
-    #[error("无法删除 {path}：{source}")]
+    #[error("Could not delete {path}: {source}")]
     Remove {
         path: PathBuf,
         #[source]
@@ -85,6 +86,93 @@ pub enum FileOpError {
     },
     #[error(transparent)]
     Trash(#[from] trash::TrashError),
+}
+
+impl FileOpError {
+    /// User-facing message in the current UI language.
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::EmptyName => i18n::tr("Name cannot be empty").to_owned(),
+            Self::RelativeName => i18n::tr("Name cannot be “.” or “..”").to_owned(),
+            Self::ReservedNote(path) => i18n::trf(
+                "“{name}” is reserved for a folder note and cannot be used for another file or folder",
+                &[("name", path.display().to_string())],
+            ),
+            Self::InvalidCharacter(name) => i18n::trf(
+                "Name “{name}” contains invalid characters",
+                &[("name", name.clone())],
+            ),
+            Self::TrailingDot(name) => i18n::trf(
+                "Name “{name}” cannot end with a dot",
+                &[("name", name.clone())],
+            ),
+            Self::ReservedName(name) => i18n::trf(
+                "Name “{name}” is a reserved system name",
+                &[("name", name.clone())],
+            ),
+            Self::NameTooLong => i18n::trf(
+                "Name is too long (maximum {max} characters)",
+                &[("max", MAX_NAME_CHARS.to_string())],
+            ),
+            Self::Unchanged => i18n::tr("Name is unchanged").to_owned(),
+            Self::NotNote(path) => i18n::trf(
+                "Only Markdown notes can have child nodes: {path}",
+                &[("path", path.display().to_string())],
+            ),
+            Self::SameParent => i18n::tr("Already in that folder").to_owned(),
+            Self::MoveIntoSelf => {
+                i18n::tr("Cannot move a folder into itself or its subfolder").to_owned()
+            }
+            Self::Missing(path) => i18n::trf(
+                "File or folder does not exist: {path}",
+                &[("path", path.display().to_string())],
+            ),
+            Self::AlreadyExists(path) => i18n::trf(
+                "Target already exists: {path}",
+                &[("path", path.display().to_string())],
+            ),
+            Self::NotDirectory(path) => i18n::trf(
+                "Parent is missing or is not a directory: {path}",
+                &[("path", path.display().to_string())],
+            ),
+            Self::ReadDirectory { path, source } => i18n::trf(
+                "Could not read directory {path}: {source}",
+                &[
+                    ("path", path.display().to_string()),
+                    ("source", source.to_string()),
+                ],
+            ),
+            Self::Create { path, source } => i18n::trf(
+                "Could not create {path}: {source}",
+                &[
+                    ("path", path.display().to_string()),
+                    ("source", source.to_string()),
+                ],
+            ),
+            Self::Rename { path, source } => i18n::trf(
+                "Could not rename {path}: {source}",
+                &[
+                    ("path", path.display().to_string()),
+                    ("source", source.to_string()),
+                ],
+            ),
+            Self::Move { path, source } => i18n::trf(
+                "Could not move {path}: {source}",
+                &[
+                    ("path", path.display().to_string()),
+                    ("source", source.to_string()),
+                ],
+            ),
+            Self::Remove { path, source } => i18n::trf(
+                "Could not delete {path}: {source}",
+                &[
+                    ("path", path.display().to_string()),
+                    ("source", source.to_string()),
+                ],
+            ),
+            Self::Trash(error) => error.user_message(),
+        }
+    }
 }
 
 /// Create an empty file in `parent`.
@@ -674,7 +762,7 @@ mod tests {
             ("note.", "trailing-dot"),
         ] {
             let error = create_file(directory.path(), input).unwrap_err();
-            let message = error.to_string();
+            let message = error.user_message();
             assert!(
                 match expected {
                     "empty" => message.contains("不能为空"),

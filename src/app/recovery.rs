@@ -13,6 +13,7 @@ use thiserror::Error;
 
 use crate::app::editor_controller::ViewMode;
 use crate::app::file_service::{self, FileError};
+use crate::app::i18n;
 use crate::app::platform::paths;
 use crate::app::tab_manager::{Tab, TabManager, TabViewState};
 use crate::core::document::{Document, LineEnding};
@@ -88,6 +89,16 @@ pub enum RecoveryError {
     File(#[from] FileError),
     #[error("recovery JSON is invalid: {0}")]
     Json(#[from] serde_json::Error),
+}
+
+impl RecoveryError {
+    /// User-facing message in the current UI language.
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::File(error) => error.user_message(),
+            Self::Json(_) => i18n::tr("The recovery file is invalid.").to_owned(),
+        }
+    }
 }
 
 /// Directory holding recovery snapshots.

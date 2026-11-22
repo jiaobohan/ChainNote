@@ -551,7 +551,9 @@ fn read_only_lock_button_and_status_are_wired_in_the_ui() {
     assert!(ui.contains("icon: root.read-only ? Icons.lock : Icons.unlock;"));
     assert!(ui.contains("checked <=> root.read-only;"));
     assert!(ui.contains("root.read-only-toggled();"));
-    assert!(ui.contains("if root.read-only : Text {\n                    text: \"只读\";"));
+    assert!(
+        ui.contains("if root.read-only : Text {\n                    text: @tr(\"Read-only\");")
+    );
     assert!(ui.contains("if root.format-bar-visible && !root.read-only : Rectangle {"));
     assert!(ui.contains("read-only: root.hidden-readonly;"));
     assert!(controls.contains("out property <string> lock:"));
@@ -606,8 +608,8 @@ fn plain_text_copy_context_menu_is_wired_in_the_ui() {
     assert!(ui.contains("root.row-context-menu-requested("));
     assert!(ui.contains("in-out property <bool> context-menu-visible: false;"));
     assert!(ui.contains("icon: Icons.copy;"));
-    assert!(ui.contains("text: \"复制\";"));
-    assert!(ui.contains("text: \"以纯文本复制\""));
+    assert!(ui.contains("text: @tr(\"Copy\");"));
+    assert!(ui.contains("text: @tr(\"Copy as plain text\")"));
     assert!(ui.contains("root.copy-plain-text-requested();"));
 }
 
@@ -634,49 +636,49 @@ fn context_menu_exposes_editing_and_context_actions() {
         assert!(ui.contains(callback), "missing {callback}");
     }
     for label in [
-        "剪切",
-        "粘贴",
-        "撤销",
-        "重做",
-        "全选",
-        "查找所选",
-        "格式",
-        "插入",
-        "表格",
-        "打开链接",
-        "编辑链接…",
-        "复制链接地址",
-        "移除链接",
-        "在下方插入行",
-        "在右侧插入列",
-        "删除当前行",
-        "删除当前列",
-        "选中整表",
+        "Cut",
+        "Paste",
+        "Undo",
+        "Redo",
+        "Select all",
+        "Find selection",
+        "Format",
+        "Insert",
+        "Table",
+        "Open link",
+        "Edit link…",
+        "Copy link address",
+        "Remove link",
+        "Insert row below",
+        "Insert column to the right",
+        "Delete current row",
+        "Delete current column",
+        "Select table",
     ] {
         assert!(
-            ui.contains(&format!("text: \"{label}\"")),
+            ui.contains(&format!("text: @tr(\"{label}\")")),
             "missing {label}"
         );
     }
-    assert!(ui.contains("\"标记为未完成\""));
-    assert!(ui.contains("\"标记为已完成\""));
+    assert!(ui.contains("@tr(\"Mark as incomplete\")"));
+    assert!(ui.contains("@tr(\"Mark as complete\")"));
     for label in [
-        "加粗",
-        "斜体",
-        "删除线",
-        "行内代码",
-        "链接…",
-        "无序列表",
-        "有序列表",
-        "任务列表",
-        "引用",
+        "Bold",
+        "Italic",
+        "Strikethrough",
+        "Inline code",
+        "Link…",
+        "Bullet list",
+        "Numbered list",
+        "Task list",
+        "Blockquote",
     ] {
         assert!(
-            ui.contains(&format!("text: \"{label}\"")),
+            ui.contains(&format!("text: @tr(\"{label}\")")),
             "missing format item {label}"
         );
     }
-    assert!(ui.contains("text: \"代码块\""));
+    assert!(ui.contains("text: @tr(\"Code block\")"));
     assert!(ui.contains("block-format-requested(\"fence\")"));
     assert!(ui.contains("context-menu-in-table"));
     assert!(ui.contains("context-menu-on-link"));

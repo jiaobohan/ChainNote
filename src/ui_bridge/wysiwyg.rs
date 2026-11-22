@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 use slint::{ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker, Timer, VecModel};
 use unicode_segmentation::UnicodeSegmentation;
 
-use chainnote::app::editor_controller::{READONLY_BLOCK_ERROR, ViewMode};
+use chainnote::app::editor_controller::{ViewMode, readonly_block_error};
+use chainnote::app::i18n;
 use chainnote::app::image_paste;
 use chainnote::app::image_service;
 use chainnote::app::settings as app_settings;
@@ -133,18 +134,22 @@ impl ImageCache {
             info.raw_destination.as_deref(),
         ) {
             Ok(resolved) => resolved,
-            Err(error) => return CachedImage::failed(error.to_string()),
+            Err(error) => return CachedImage::failed(error.user_message()),
         };
         let image = match slint::Image::load_from_path(&resolved.path) {
             Ok(image) => image,
             Err(_) => {
-                return CachedImage::failed("无法解码图片（支持 PNG、JPEG、SVG）");
+                return CachedImage::failed(i18n::tr(
+                    "Could not decode image (PNG, JPEG, and SVG are supported)",
+                ));
             }
         };
         let size = image.size();
         let pixels = u64::from(size.width) * u64::from(size.height);
         if pixels > IMAGE_MAX_PIXELS {
-            return CachedImage::failed("图片像素尺寸过大，已跳过显示");
+            return CachedImage::failed(i18n::tr(
+                "Image pixel dimensions are too large; display was skipped",
+            ));
         }
         CachedImage {
             image: Some(image),
@@ -3493,7 +3498,9 @@ fn delete_table_row_at_line(ui: &AppWindow, shared: &Shared, line_start: usize) 
             table_error(
                 ui,
                 shared,
-                "表头行/分隔行不能删除；请删除表体行，或切换到 Source 模式。",
+                i18n::tr(
+                    "Table header/separator rows cannot be deleted; delete body rows or switch to Source.",
+                ),
             );
             true
         }
@@ -3601,7 +3608,9 @@ fn delete_table_column_at_line(
             table_error(
                 ui,
                 shared,
-                "表格至少保留一列；请切换到 Source 模式删除整张表。",
+                i18n::tr(
+                    "A table must keep at least one column; switch to Source to delete the whole table.",
+                ),
             );
             true
         }
@@ -4190,7 +4199,7 @@ pub(crate) fn toggle_format(ui: &AppWindow, shared: &Shared, style: InlineStyle)
         return;
     }
     if !selection_editable(shared) {
-        shared.tabs.borrow_mut().set_error(READONLY_BLOCK_ERROR);
+        shared.tabs.borrow_mut().set_error(readonly_block_error());
         super::refresh_ui_status(ui, shared);
         return;
     }
@@ -4247,7 +4256,7 @@ pub(crate) fn prepare_link_edit(ui: &AppWindow, shared: &Shared) {
     }
     let insert_placeholder = text.is_empty() && url.is_empty();
     if insert_placeholder {
-        text = "链接文字".to_owned();
+        text = i18n::tr("Link text").to_owned();
     }
     ui.set_link_edit_text(text.as_str().into());
     ui.set_link_edit_url(url.as_str().into());
@@ -4269,7 +4278,7 @@ pub(crate) fn confirm_link_edit(ui: &AppWindow, shared: &Shared) {
     let url = ui.get_link_edit_url().to_string();
     if !selection_editable(shared) {
         ui.set_link_edit_visible(false);
-        shared.tabs.borrow_mut().set_error(READONLY_BLOCK_ERROR);
+        shared.tabs.borrow_mut().set_error(readonly_block_error());
         super::refresh_ui_status(ui, shared);
         return;
     }
@@ -4913,7 +4922,7 @@ fn apply_range(
             .is_some_and(|layout| layout.is_editable_range(&range))
     };
     if !editable {
-        shared.tabs.borrow_mut().set_error(READONLY_BLOCK_ERROR);
+        shared.tabs.borrow_mut().set_error(readonly_block_error());
         super::refresh_ui_status(ui, shared);
         sync_caret(ui, shared);
         return;
@@ -5317,12 +5326,16 @@ fn paste_image_files(ui: &AppWindow, shared: &Shared, files: &[PathBuf], ignored
     let range = match image_paste_target(shared) {
         ImagePasteTarget::Editable(range) => range,
         ImagePasteTarget::Table => {
-            super::set_transient_error(ui, shared, "表格单元格内不支持粘贴图片");
+            super::set_transient_error(
+                ui,
+                shared,
+                i18n::tr("Pasting images into table cells is not supported"),
+            );
             sync_caret(ui, shared);
             return;
         }
         ImagePasteTarget::ReadOnly => {
-            shared.tabs.borrow_mut().set_error(READONLY_BLOCK_ERROR);
+            shared.tabs.borrow_mut().set_error(readonly_block_error());
             super::refresh_ui_status(ui, shared);
             sync_caret(ui, shared);
             return;
@@ -5346,15 +5359,18 @@ fn paste_image_files(ui: &AppWindow, shared: &Shared, files: &[PathBuf], ignored
                 super::set_transient_error(
                     ui,
                     shared,
-                    format!(
-                        "已粘贴 {} 张图片，已忽略 {ignored} 个非图片文件",
-                        pasted.count()
+                    i18n::trf(
+                        "Pasted {count} images; ignored {ignored} non-image files",
+                        &[
+                            ("count", pasted.count().to_string()),
+                            ("ignored", ignored.to_string()),
+                        ],
                     ),
                 );
             }
         }
         Err(error) => {
-            super::set_transient_error(ui, shared, error.to_string());
+            super::set_transient_error(ui, shared, error.user_message());
             sync_caret(ui, shared);
         }
     }
@@ -5579,7 +5595,10 @@ fn build_row_with_preedit(
     let metadata_collapsible = metadata.as_ref().is_some_and(|info| info.collapsible());
     let metadata_lines = metadata.as_ref().map_or(0, |info| info.lines);
     let metadata_label = if metadata_first {
-        format!("Front Matter · {metadata_lines} 行")
+        i18n::trf(
+            "Front Matter · {lines} lines",
+            &[("lines", metadata_lines.to_string())],
+        )
     } else {
         String::new()
     };

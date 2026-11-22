@@ -2,6 +2,7 @@
 
 use std::fs;
 
+use chainnote::app::i18n::Language;
 use chainnote::app::settings::{
     self, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, DEFAULT_RECENT_MAX, EditorSettings,
     FolderDisplayMode, RecentSettings, RecoverySettings, SessionSettings, Settings, ThemeChoice,
@@ -21,6 +22,7 @@ fn save_and_load_roundtrip() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("ChainNote").join("config.json");
     let settings = Settings {
+        language: Language::ZhCn,
         theme: ThemeChoice::Dark,
         workspace: WorkspaceSettings {
             folder_display: FolderDisplayMode::Document,
@@ -42,7 +44,8 @@ fn save_and_load_roundtrip() {
     };
     settings::save_to(&path, &settings).unwrap();
     let text = fs::read_to_string(&path).unwrap();
-    assert!(text.contains("\"version\": 1"));
+    assert!(text.contains("\"version\": 2"));
+    assert!(text.contains("\"language\": \"zh_CN\""));
     assert!(text.contains("\"theme\": \"dark\""));
     assert!(text.contains("\"folder_display\": \"document\""));
     assert!(text.contains("\"reveal_active_on_tab_switch\": true"));
@@ -81,7 +84,11 @@ fn corrupt_json_returns_a_typed_error_and_keeps_the_file() {
     fs::write(&path, b"{not json").unwrap();
     let error = settings::load_from(&path).unwrap_err();
     assert!(matches!(error, settings::SettingsError::Json(_)));
-    assert!(error.user_message().contains("默认设置"));
+    let message = error.user_message();
+    assert!(
+        message.contains("默认设置") || message.contains("defaults are in use"),
+        "unexpected settings error message: {message}"
+    );
     assert_eq!(fs::read(&path).unwrap(), b"{not json");
 }
 

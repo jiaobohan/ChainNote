@@ -347,15 +347,15 @@ fn table_actions_are_wired_in_the_ui() {
         "all table add controls clear stale hover state before the rebuild"
     );
     assert!(ui.contains("HoverAction"));
-    assert!(ui.contains("在右侧新增列"));
-    assert!(ui.contains("在下方新增行"));
+    assert!(ui.contains("@tr(\"Add column to the right\")"));
+    assert!(ui.contains("@tr(\"Add row below\")"));
     assert!(!ui.contains("删除此行"), "edge row delete button removed");
     assert!(
         !ui.contains("删除此列"),
         "edge column delete button removed"
     );
-    assert!(ui.contains("删除当前行"));
-    assert!(ui.contains("删除当前列"));
+    assert!(ui.contains("@tr(\"Delete current row\")"));
+    assert!(ui.contains("@tr(\"Delete current column\")"));
     assert!(ui.contains("table-delete-row-enabled"));
     assert!(ui.contains("table-delete-column-enabled"));
     assert!(ui.contains("Ctrl+Shift+Backspace"));

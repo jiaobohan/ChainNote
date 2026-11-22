@@ -12,21 +12,43 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::app::i18n;
 use crate::app::platform::paths;
 
 /// Errors returned when a path cannot be moved to the trash.
 #[derive(Debug, Error)]
 pub enum TrashError {
-    #[error("目标不存在：{0}")]
+    #[error("Target does not exist: {0}")]
     Missing(PathBuf),
-    #[error("无法删除根目录或盘符")]
+    #[error("Cannot delete a root directory or drive")]
     Refused,
-    #[error("当前平台不支持回收站删除")]
+    #[error("This platform does not support trash deletion")]
     Unsupported,
-    #[error("无法移到回收站：{0}")]
+    #[error("{0}")]
     Failed(String),
-    #[error("无法读取回收站目录：{0}")]
+    #[error("Could not read the trash directory: {0}")]
     Io(String),
+}
+
+impl TrashError {
+    /// User-facing message in the current UI language.
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::Missing(path) => i18n::trf(
+                "Target does not exist: {path}",
+                &[("path", path.display().to_string())],
+            ),
+            Self::Refused => i18n::tr("Cannot delete a root directory or drive").to_owned(),
+            Self::Unsupported => {
+                i18n::tr("This platform does not support trash deletion").to_owned()
+            }
+            Self::Failed(message) => message.clone(),
+            Self::Io(message) => i18n::trf(
+                "Could not read the trash directory: {path}",
+                &[("path", message.clone())],
+            ),
+        }
+    }
 }
 
 /// Move one file or directory to the system trash.
@@ -68,12 +90,15 @@ fn trash_impl(path: &Path) -> Result<(), TrashError> {
     // for the duration of the call; pTo is null for deletion.
     let result = unsafe { SHFileOperationW(&mut operation) };
     if result != 0 {
-        return Err(TrashError::Failed(format!(
-            "系统文件操作失败（错误码 {result}）"
+        return Err(TrashError::Failed(i18n::trf(
+            "System file operation failed (error code {code})",
+            &[("code", result.to_string())],
         )));
     }
     if operation.fAnyOperationsAborted != 0 {
-        return Err(TrashError::Failed("操作已取消".to_owned()));
+        return Err(TrashError::Failed(
+            i18n::tr("Operation cancelled").to_owned(),
+        ));
     }
     Ok(())
 }
@@ -82,13 +107,17 @@ fn trash_impl(path: &Path) -> Result<(), TrashError> {
 fn trash_impl(path: &Path) -> Result<(), TrashError> {
     let trash_dir = macos_trash_dir().ok_or(TrashError::Unsupported)?;
     std::fs::create_dir_all(&trash_dir)
-        .map_err(|error| TrashError::Io(format!("{}：{error}", trash_dir.display())))?;
-    let name = path
-        .file_name()
-        .ok_or_else(|| TrashError::Failed("无法确定文件名".to_owned()))?;
+        .map_err(|error| TrashError::Io(format!("{}: {error}", trash_dir.display())))?;
+    let name = path.file_name().ok_or_else(|| {
+        TrashError::Failed(i18n::tr("Could not determine the file name").to_owned())
+    })?;
     let target = unique_target(&trash_dir, name);
-    std::fs::rename(path, &target)
-        .map_err(|error| TrashError::Failed(format!("{}：{error}", path.display())))?;
+    std::fs::rename(path, &target).map_err(|error| {
+        TrashError::Failed(i18n::trf(
+            "Could not move to trash: {error}",
+            &[("error", format!("{}: {error}", path.display()))],
+        ))
+    })?;
     Ok(())
 }
 
@@ -106,13 +135,13 @@ fn trash_impl(path: &Path) -> Result<(), TrashError> {
     let files_dir = trash_dir.join("files");
     let info_dir = trash_dir.join("info");
     std::fs::create_dir_all(&files_dir)
-        .map_err(|error| TrashError::Io(format!("{}：{error}", files_dir.display())))?;
+        .map_err(|error| TrashError::Io(format!("{}: {error}", files_dir.display())))?;
     std::fs::create_dir_all(&info_dir)
-        .map_err(|error| TrashError::Io(format!("{}：{error}", info_dir.display())))?;
+        .map_err(|error| TrashError::Io(format!("{}: {error}", info_dir.display())))?;
 
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| TrashError::Failed("无法确定文件名".to_owned()))?;
+    let file_name = path.file_name().ok_or_else(|| {
+        TrashError::Failed(i18n::tr("Could not determine the file name").to_owned())
+    })?;
     let target = unique_target_with(&files_dir, file_name, |candidate| {
         candidate.exists()
             || candidate.file_name().is_some_and(|name| {
@@ -121,9 +150,9 @@ fn trash_impl(path: &Path) -> Result<(), TrashError> {
                     .exists()
             })
     });
-    let target_name = target
-        .file_name()
-        .ok_or_else(|| TrashError::Failed("无法确定回收站文件名".to_owned()))?;
+    let target_name = target.file_name().ok_or_else(|| {
+        TrashError::Failed(i18n::tr("Could not determine the trash file name").to_owned())
+    })?;
     let info_path = info_dir.join(format!("{}.trashinfo", target_name.to_string_lossy()));
     let info = format!(
         "[Trash Info]\nPath={}\nDeletionDate={}\n",
@@ -139,13 +168,16 @@ fn trash_impl(path: &Path) -> Result<(), TrashError> {
             .write(true)
             .create_new(true)
             .open(&info_path)
-            .map_err(|error| TrashError::Io(format!("{}：{error}", info_path.display())))?;
+            .map_err(|error| TrashError::Io(format!("{}: {error}", info_path.display())))?;
         file.write_all(info.as_bytes())
-            .map_err(|error| TrashError::Io(format!("{}：{error}", info_path.display())))?;
+            .map_err(|error| TrashError::Io(format!("{}: {error}", info_path.display())))?;
     }
     if let Err(error) = std::fs::rename(path, &target) {
         let _ = std::fs::remove_file(&info_path);
-        return Err(TrashError::Failed(format!("{}：{error}", path.display())));
+        return Err(TrashError::Failed(i18n::trf(
+            "Could not move to trash: {error}",
+            &[("error", format!("{}: {error}", path.display()))],
+        )));
     }
     Ok(())
 }

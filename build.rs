@@ -27,7 +27,16 @@ const ICON_SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
 
 fn main() {
     verify_icon_assets();
-    slint_build::compile("ui/app-window.slint").expect("failed to compile Slint UI");
+    // Slint bundles the `.po` catalogs into the binary. English is the source
+    // language and `zh_CN` is the first translation; the app selects the
+    // catalog from the persisted language at startup.
+    let config = slint_build::CompilerConfiguration::new()
+        .with_bundled_translations("translations")
+        // Keep `.po` msgids context-free. The extractor must be run with
+        // `--no-default-translation-context`.
+        .with_default_translation_context(slint_build::DefaultTranslationContext::None);
+    slint_build::compile_with_config("ui/app-window.slint", config)
+        .expect("failed to compile Slint UI");
     embed_windows_resources();
 }
 

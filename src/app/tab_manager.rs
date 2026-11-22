@@ -20,6 +20,7 @@ use crate::app::editor_controller::{
     ActionDecision, EditorController, PendingAction, UnsavedChoice, UnsavedResolution, ViewMode,
 };
 use crate::app::file_service::{FileError, SaveError};
+use crate::app::i18n;
 use crate::app::platform::paths;
 use crate::app::recent_files::{MAX_RECENT_FOLDERS, RecentFiles};
 use crate::core::document::Document;
@@ -515,7 +516,10 @@ impl TabManager {
         if let Some(index) = self.find_tab_by_path(path)
             && index != self.active
         {
-            let message = format!("该路径已在另一个标签中打开：{}", path.display());
+            let message = i18n::trf(
+                "This path is already open in another tab: {path}",
+                &[("path", path.display().to_string())],
+            );
             self.active_mut().set_error(message);
             return Err(SaveAsError::Conflict(path.to_path_buf()));
         }
@@ -744,7 +748,10 @@ impl TabManager {
         if let Some(index) = self.find_tab_by_path(path)
             && Some(self.tabs[index].id) != Some(current)
         {
-            let message = format!("该路径已在另一个标签中打开：{}", path.display());
+            let message = i18n::trf(
+                "This path is already open in another tab: {path}",
+                &[("path", path.display().to_string())],
+            );
             if let Some(tab) = self.tab_index(current) {
                 self.tabs[tab].controller.set_error(message);
             }

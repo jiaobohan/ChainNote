@@ -12,10 +12,11 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::app::file_service::{self, FileError};
+use crate::app::i18n::{self, Language};
 use crate::app::platform::paths;
 
 /// Current settings schema version.
-pub const SETTINGS_VERSION: u32 = 1;
+pub const SETTINGS_VERSION: u32 = 2;
 
 /// Default editor font family. Maple Mono Normal NL NF CN is a monospaced
 /// family with CJK coverage; Slint falls back to the platform font when it is
@@ -216,6 +217,9 @@ impl Default for RecentSettings {
 /// Validated runtime settings.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
+    /// UI and Rust-message language. Applied at startup; changing it requires
+    /// a restart so every dynamic string is rebuilt in one language.
+    pub language: Language,
     pub theme: ThemeChoice,
     pub workspace: WorkspaceSettings,
     pub editor: EditorSettings,
@@ -235,8 +239,9 @@ impl Settings {
 
         let font_family = sanitize_font_family(&self.editor.font_family);
         if font_family.is_empty() {
-            warnings.push(format!(
-                "设置项 editor.font_family 无效，已恢复默认值 {DEFAULT_FONT_FAMILY}"
+            warnings.push(i18n::trf(
+                "Settings field editor.font_family is invalid; restored default {default}",
+                &[("default", DEFAULT_FONT_FAMILY.to_owned())],
             ));
         }
         let font_family = if font_family.is_empty() {
@@ -250,8 +255,13 @@ impl Settings {
         {
             self.editor.font_size
         } else {
-            warnings.push(format!(
-                "设置项 editor.font_size 超出 {MIN_FONT_SIZE}–{MAX_FONT_SIZE}，已恢复默认值 {DEFAULT_FONT_SIZE}"
+            warnings.push(i18n::trf(
+                "Settings field editor.font_size is outside {min}–{max}; restored default {default}",
+                &[
+                    ("min", MIN_FONT_SIZE.to_string()),
+                    ("max", MAX_FONT_SIZE.to_string()),
+                    ("default", DEFAULT_FONT_SIZE.to_string()),
+                ],
             ));
             DEFAULT_FONT_SIZE
         };
@@ -261,15 +271,24 @@ impl Settings {
         {
             self.recovery.interval_secs
         } else {
-            warnings.push(format!(
-                "设置项 recovery.interval_secs 超出 {MIN_RECOVERY_INTERVAL_SECS}–{MAX_RECOVERY_INTERVAL_SECS}，已恢复默认值 {DEFAULT_RECOVERY_INTERVAL_SECS}"
+            warnings.push(i18n::trf(
+                "Settings field recovery.interval_secs is outside {min}–{max}; restored default {default}",
+                &[
+                    ("min", MIN_RECOVERY_INTERVAL_SECS.to_string()),
+                    ("max", MAX_RECOVERY_INTERVAL_SECS.to_string()),
+                    ("default", DEFAULT_RECOVERY_INTERVAL_SECS.to_string()),
+                ],
             ));
             DEFAULT_RECOVERY_INTERVAL_SECS
         };
 
         let recent_max = if self.recent.max == 0 || self.recent.max > MAX_RECENT_MAX {
-            warnings.push(format!(
-                "设置项 recent.max 超出 1–{MAX_RECENT_MAX}，已恢复默认值 {DEFAULT_RECENT_MAX}"
+            warnings.push(i18n::trf(
+                "Settings field recent.max is outside 1–{max}; restored default {default}",
+                &[
+                    ("max", MAX_RECENT_MAX.to_string()),
+                    ("default", DEFAULT_RECENT_MAX.to_string()),
+                ],
             ));
             DEFAULT_RECENT_MAX
         } else {
@@ -278,6 +297,7 @@ impl Settings {
 
         (
             Self {
+                language: self.language,
                 theme: self.theme,
                 workspace: self.workspace,
                 editor: EditorSettings {
@@ -321,11 +341,17 @@ impl SettingsError {
     /// Short user-facing warning without dumping the full file contents.
     pub fn user_message(&self) -> String {
         match self {
-            Self::File(error) => format!("无法读取或写入设置：{error}"),
-            Self::Json(_) => "设置文件格式无效，已使用默认设置。".to_owned(),
-            Self::UnsupportedVersion(version) => {
-                format!("设置文件版本 {version} 高于当前应用版本，已使用默认设置。")
+            Self::File(error) => i18n::trf(
+                "Could not read or write settings: {error}",
+                &[("error", error.user_message())],
+            ),
+            Self::Json(_) => {
+                i18n::tr("The settings file is invalid; defaults are in use.").to_owned()
             }
+            Self::UnsupportedVersion(version) => i18n::trf(
+                "Settings version {version} is newer than this app; defaults are in use.",
+                &[("version", version.to_string())],
+            ),
         }
     }
 }
@@ -349,6 +375,9 @@ pub fn load_from(path: &Path) -> Result<Option<LoadedSettings>, SettingsError> {
     if dto.version > SETTINGS_VERSION {
         return Err(SettingsError::UnsupportedVersion(dto.version));
     }
+    // Resolve the persisted language before generating sanitized warnings.
+    let language = Language::parse(&dto.language).unwrap_or_default().resolve();
+    i18n::set_language(language);
     Ok(Some(dto.into_settings()))
 }
 
@@ -374,6 +403,7 @@ pub fn save_to(path: &Path, settings: &Settings) -> Result<(), SettingsError> {
 #[serde(default)]
 struct SettingsDto {
     version: u32,
+    language: String,
     theme: String,
     workspace: WorkspaceDto,
     editor: EditorDto,
@@ -393,6 +423,7 @@ impl From<&Settings> for SettingsDto {
     fn from(settings: &Settings) -> Self {
         Self {
             version: SETTINGS_VERSION,
+            language: settings.language.as_str().to_owned(),
             theme: settings.theme.as_str().to_owned(),
             workspace: WorkspaceDto {
                 folder_display: settings.workspace.folder_display.as_str().to_owned(),
@@ -423,22 +454,30 @@ impl SettingsDto {
     fn into_settings(self) -> LoadedSettings {
         let defaults = Settings::default();
         let mut warnings = Vec::new();
+        let language = Language::parse(&self.language).unwrap_or_else(|| {
+            warnings.push(i18n::trf(
+                "Settings field language is not recognized ({value}); restored default system",
+                &[("value", printable(&self.language))],
+            ));
+            defaults.language
+        });
         let theme = ThemeChoice::parse(&self.theme).unwrap_or_else(|| {
-            warnings.push(format!(
-                "设置项 theme 无法识别（{}），已恢复默认值 system",
-                printable(&self.theme)
+            warnings.push(i18n::trf(
+                "Settings field theme is not recognized ({value}); restored default system",
+                &[("value", printable(&self.theme))],
             ));
             defaults.theme
         });
         let folder_display = FolderDisplayMode::parse(&self.workspace.folder_display)
             .unwrap_or_else(|| {
-                warnings.push(format!(
-                    "设置项 workspace.folder_display 无法识别（{}），已恢复默认值 tree",
-                    printable(&self.workspace.folder_display)
+                warnings.push(i18n::trf(
+                    "Settings field workspace.folder_display is not recognized ({value}); restored default tree",
+                    &[("value", printable(&self.workspace.folder_display))],
                 ));
                 defaults.workspace.folder_display
             });
         let settings = Settings {
+            language,
             theme,
             workspace: WorkspaceSettings {
                 folder_display,
@@ -583,7 +622,7 @@ fn printable(value: &str) -> String {
         text.push('…');
     }
     if text.is_empty() {
-        "(空)".to_owned()
+        i18n::tr("(empty)").to_owned()
     } else {
         text
     }
@@ -613,6 +652,7 @@ mod tests {
     #[test]
     fn invalid_values_fall_back_with_warnings() {
         let settings = Settings {
+            language: Language::ZhCn,
             theme: ThemeChoice::Dark,
             workspace: WorkspaceSettings {
                 folder_display: FolderDisplayMode::Document,
@@ -633,6 +673,7 @@ mod tests {
             recent: RecentSettings { max: 0 },
         };
         let (settings, warnings) = settings.sanitized();
+        assert_eq!(settings.language, Language::ZhCn);
         assert_eq!(settings.theme, ThemeChoice::Dark);
         assert!(settings.workspace.reveal_active_on_tab_switch);
         assert_eq!(settings.editor.font_family, DEFAULT_FONT_FAMILY);
@@ -667,6 +708,7 @@ mod tests {
     #[test]
     fn dto_roundtrip_preserves_values() {
         let settings = Settings {
+            language: Language::En,
             theme: ThemeChoice::Dark,
             workspace: WorkspaceSettings {
                 folder_display: FolderDisplayMode::Document,
@@ -728,6 +770,7 @@ mod tests {
 
     #[test]
     fn printable_does_not_echo_control_characters() {
+        i18n::set_language(crate::app::i18n::ResolvedLanguage::ZhCn);
         assert_eq!(printable("a\nb"), "a?b");
         assert_eq!(printable(""), "(空)");
         assert_eq!(printable(&"x".repeat(40)).chars().count(), 33);

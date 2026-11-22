@@ -1,0 +1,860 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: chainnote\n"
+"Language: zh_CN\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+#: ui/app-window.slint
+msgid "Untitled"
+msgstr "未命名"
+
+#: ui/app-window.slint
+msgid "Src"
+msgstr "源码"
+
+#: ui/app-window.slint
+msgid "Source"
+msgstr "源码"
+
+#: ui/app-window.slint
+msgid "Wys"
+msgstr "渲染"
+
+#: ui/app-window.slint
+msgid "Wysiwyg"
+msgstr "渲染"
+
+#: ui/app-window.slint
+msgid "Unsaved changes"
+msgstr "未保存的修改"
+
+#: ui/app-window.slint
+msgid "Drag to resize the folder sidebar; double-click to reset"
+msgstr "拖动调整文件夹侧边栏宽度，双击恢复默认"
+
+#: ui/app-window.slint
+msgid "Drag to resize the outline; double-click to reset"
+msgstr "拖动调整大纲宽度，双击恢复默认"
+
+#: ui/app-window.slint
+msgid "Drag to resize the title/summary; double-click to recenter"
+msgstr "拖动调整标题/摘要宽度，双击恢复居中"
+
+#: ui/app-window.slint
+msgid "Drag to resize the child nodes panel; double-click to reset"
+msgstr "拖动调整子节点面板高度，双击恢复默认"
+
+#: ui/app-window.slint
+msgid "Ln 1, Col 1"
+msgstr "第 1 行，第 1 列"
+
+#: ui/app-window.slint
+msgid "Sel 0"
+msgstr "选中 0"
+
+#: ui/app-window.slint
+msgid "0 chars"
+msgstr "0 字符"
+
+#: ui/app-window.slint
+msgid "0 words · about 0 min"
+msgstr "0 词 · 约 0 分钟"
+
+#: ui/app-window.slint
+msgid "Saved"
+msgstr "已保存"
+
+#: ui/app-window.slint
+msgid "Create"
+msgstr "创建"
+
+#: ui/app-window.slint
+msgid "In use: {} (default font unavailable, fell back)"
+msgstr "当前生效：{}（默认字体不可用，已自动回退）"
+
+#: ui/app-window.slint
+msgid "In use: {} (font unavailable, fell back)"
+msgstr "当前生效：{}（字体不可用，已自动回退）"
+
+#: ui/app-window.slint
+msgid "In use: {}"
+msgstr "当前生效：{}"
+
+#: ui/app-window.slint
+msgid "New tab (Ctrl+T)"
+msgstr "新建标签 (Ctrl+T)"
+
+#: ui/app-window.slint
+msgid "Modified"
+msgstr "已修改"
+
+#: ui/app-window.slint
+msgid "Undo (Ctrl+Z)"
+msgstr "撤销 (Ctrl+Z)"
+
+#: ui/app-window.slint
+msgid "Redo (Ctrl+Y)"
+msgstr "重做 (Ctrl+Y)"
+
+#: ui/app-window.slint
+msgid "Save document (Ctrl+S)"
+msgstr "保存文档 (Ctrl+S)"
+
+#: ui/app-window.slint
+msgid "Hide formatting toolbar"
+msgstr "隐藏格式工具栏"
+
+#: ui/app-window.slint
+msgid "Show formatting toolbar"
+msgstr "显示格式工具栏"
+
+#: ui/app-window.slint
+msgid "Turn off read-only mode (restore editing and show markers near the cursor)"
+msgstr "关闭只读模式（恢复编辑并显示光标附近标记）"
+
+#: ui/app-window.slint
+msgid "Turn on read-only mode (Markdown markers stay hidden when clicked)"
+msgstr "开启只读模式（点击 Markdown 符号不再显示原文）"
+
+#: ui/app-window.slint
+msgid "Switch to Wysiwyg editing"
+msgstr "切换到渲染模式"
+
+#: ui/app-window.slint
+msgid "Switch to Markdown source"
+msgstr "切换到 Markdown 源码"
+
+#: ui/app-window.slint
+msgid "More actions"
+msgstr "更多操作"
+
+#: ui/app-window.slint
+msgid "Bold (Ctrl+B)"
+msgstr "加粗 (Ctrl+B)"
+
+#: ui/app-window.slint
+msgid "Italic (Ctrl+I)"
+msgstr "斜体 (Ctrl+I)"
+
+#: ui/app-window.slint
+msgid "Strikethrough (Ctrl+Shift+X)"
+msgstr "删除线 (Ctrl+Shift+X)"
+
+#: ui/app-window.slint
+msgid "Inline code (Ctrl+E)"
+msgstr "行内代码 (Ctrl+E)"
+
+#: ui/app-window.slint
+msgid "Insert or edit link"
+msgstr "插入或编辑链接"
+
+#: ui/app-window.slint
+msgid "Heading 1"
+msgstr "一级标题"
+
+#: ui/app-window.slint
+msgid "Heading 2"
+msgstr "二级标题"
+
+#: ui/app-window.slint
+msgid "Heading 3"
+msgstr "三级标题"
+
+#: ui/app-window.slint
+msgid "Heading 4"
+msgstr "四级标题"
+
+#: ui/app-window.slint
+msgid "Heading 5"
+msgstr "五级标题"
+
+#: ui/app-window.slint
+msgid "Heading 6"
+msgstr "六级标题"
+
+#: ui/app-window.slint
+msgid "Bullet list"
+msgstr "无序列表"
+
+#: ui/app-window.slint
+msgid "Numbered list"
+msgstr "有序列表"
+
+#: ui/app-window.slint
+msgid "Task list"
+msgstr "任务列表"
+
+#: ui/app-window.slint
+msgid "Blockquote"
+msgstr "引用"
+
+#: ui/app-window.slint
+msgid "Code block"
+msgstr "代码块"
+
+#: ui/app-window.slint
+msgid "Find"
+msgstr "查找"
+
+#: ui/app-window.slint
+msgid "Match case"
+msgstr "区分大小写"
+
+#: ui/app-window.slint
+msgid "Match whole word"
+msgstr "全词匹配"
+
+#: ui/app-window.slint
+msgid "Previous"
+msgstr "上一个"
+
+#: ui/app-window.slint
+msgid "Previous match (Shift+Enter)"
+msgstr "上一个匹配 (Shift+Enter)"
+
+#: ui/app-window.slint
+msgid "Next"
+msgstr "下一个"
+
+#: ui/app-window.slint
+msgid "Next match (Enter)"
+msgstr "下一个匹配 (Enter)"
+
+#: ui/app-window.slint
+msgid "Close find"
+msgstr "关闭查找"
+
+#: ui/app-window.slint
+msgid "Replace with"
+msgstr "替换为"
+
+#: ui/app-window.slint
+msgid "Replace"
+msgstr "替换"
+
+#: ui/app-window.slint
+msgid "Replace current match"
+msgstr "替换当前匹配"
+
+#: ui/app-window.slint
+msgid "Replace all"
+msgstr "全部替换"
+
+#: ui/app-window.slint
+msgid "Replace all matches"
+msgstr "替换全部匹配"
+
+#: ui/app-window.slint
+msgid "Dismiss error"
+msgstr "关闭错误提示"
+
+#: ui/app-window.slint
+msgid "Dismiss font warning"
+msgstr "关闭字体提示"
+
+#: ui/app-window.slint
+msgid "New document (Ctrl+N)"
+msgstr "新建文档 (Ctrl+N)"
+
+#: ui/app-window.slint
+msgid "Open document (Ctrl+O)"
+msgstr "打开文档 (Ctrl+O)"
+
+#: ui/app-window.slint
+msgid "Open folder (Ctrl+Shift+K)"
+msgstr "打开文件夹 (Ctrl+Shift+K)"
+
+#: ui/app-window.slint
+msgid "Open a folder to show the file tree"
+msgstr "打开文件夹后可显示文件结构"
+
+#: ui/app-window.slint
+msgid "Hide file tree (Ctrl+Shift+B)"
+msgstr "隐藏文件结构 (Ctrl+Shift+B)"
+
+#: ui/app-window.slint
+msgid "Show file tree (Ctrl+Shift+B)"
+msgstr "显示文件结构 (Ctrl+Shift+B)"
+
+#: ui/app-window.slint
+msgid "Find (Ctrl+F)"
+msgstr "查找 (Ctrl+F)"
+
+#: ui/app-window.slint
+msgid "Hide outline"
+msgstr "隐藏大纲"
+
+#: ui/app-window.slint
+msgid "Show outline"
+msgstr "显示大纲"
+
+#: ui/app-window.slint
+msgid "Switch to document nodes to see child nodes at the bottom"
+msgstr "切换到文档节点后可在页面底部查看子节点"
+
+#: ui/app-window.slint
+msgid "Open a file to see its child nodes"
+msgstr "打开文件后可查看子节点"
+
+#: ui/app-window.slint
+msgid "Hide child nodes panel"
+msgstr "隐藏子节点面板"
+
+#: ui/app-window.slint
+msgid "Show child nodes panel"
+msgstr "显示子节点面板"
+
+#: ui/app-window.slint
+msgid "Reopen last folder: {}"
+msgstr "重新打开上次文件夹：{}"
+
+#: ui/app-window.slint
+msgid "Settings (Ctrl+,)"
+msgstr "设置 (Ctrl+,)"
+
+#: ui/app-window.slint
+msgid "Reveal active file"
+msgstr "定位到当前文件"
+
+#: ui/app-window.slint
+msgid "Collapse the active file's folder (click again to collapse parent folders)"
+msgstr "折叠当前标签所在目录（连续点击折叠上级目录）"
+
+#: ui/app-window.slint
+msgid "Refresh folder"
+msgstr "刷新文件夹"
+
+#: ui/app-window.slint
+msgid "Open root note"
+msgstr "打开根目录笔记"
+
+#: ui/app-window.slint
+msgid "The folder is empty or contains only hidden items/symlinks"
+msgstr "文件夹为空，或只包含隐藏项/符号链接"
+
+#: ui/app-window.slint
+msgid "{} expand/collapse"
+msgstr "{} 展开/折叠"
+
+#: ui/app-window.slint
+msgid "{} folder"
+msgstr "{}，文件夹"
+
+#: ui/app-window.slint
+msgid "{} file"
+msgstr "{}，文件"
+
+#: ui/app-window.slint
+msgid "Outline"
+msgstr "大纲"
+
+#: ui/app-window.slint
+msgid "This document has no headings"
+msgstr "当前文档没有标题"
+
+#: ui/app-window.slint
+msgid "Markdown source editor"
+msgstr "Markdown 源码编辑区"
+
+#: ui/app-window.slint
+msgid "Rich text editor"
+msgstr "富文本编辑区"
+
+#: ui/app-window.slint
+msgid "Image"
+msgstr "图片"
+
+#: ui/app-window.slint
+msgid "Click this line to edit Markdown"
+msgstr "点击此行编辑 Markdown"
+
+#: ui/app-window.slint
+msgid "Read-only placeholder · switch to Source to edit"
+msgstr "只读占位 · 切到源码编辑"
+
+#: ui/app-window.slint
+msgid "Add column to the right"
+msgstr "在右侧新增列"
+
+#: ui/app-window.slint
+msgid "Add row below"
+msgstr "在下方新增行"
+
+#: ui/app-window.slint
+msgid "{} items"
+msgstr "{} 项"
+
+#: ui/app-window.slint
+msgid "New child node"
+msgstr "新建子节点"
+
+#: ui/app-window.slint
+msgid "Refresh child nodes"
+msgstr "刷新子节点"
+
+#: ui/app-window.slint
+msgid "This file has no child nodes"
+msgstr "当前文件没有子节点"
+
+#: ui/app-window.slint
+msgid "Read-only"
+msgstr "只读"
+
+#: ui/app-window.slint
+msgid "Save As…"
+msgstr "另存为…"
+
+#: ui/app-window.slint
+msgid "Find and replace"
+msgstr "查找与替换"
+
+#: ui/app-window.slint
+msgid "Delete current row"
+msgstr "删除当前行"
+
+#: ui/app-window.slint
+msgid "Delete current column"
+msgstr "删除当前列"
+
+#: ui/app-window.slint
+msgid "Open folder…"
+msgstr "打开文件夹…"
+
+#: ui/app-window.slint
+msgid "Reopen last folder"
+msgstr "重新打开上次文件夹"
+
+#: ui/app-window.slint
+msgid "Recent folders"
+msgstr "最近文件夹"
+
+#: ui/app-window.slint
+msgid "No recent folders"
+msgstr "暂无最近文件夹"
+
+#: ui/app-window.slint
+msgid "Clear recent folders"
+msgstr "清除最近文件夹"
+
+#: ui/app-window.slint
+msgid "Close current tab"
+msgstr "关闭当前标签"
+
+#: ui/app-window.slint
+msgid "Settings"
+msgstr "设置"
+
+#: ui/app-window.slint
+msgid "Cut"
+msgstr "剪切"
+
+#: ui/app-window.slint
+msgid "Copy"
+msgstr "复制"
+
+#: ui/app-window.slint
+msgid "Copy as plain text"
+msgstr "以纯文本复制"
+
+#: ui/app-window.slint
+msgid "Paste"
+msgstr "粘贴"
+
+#: ui/app-window.slint
+msgid "Undo"
+msgstr "撤销"
+
+#: ui/app-window.slint
+msgid "Redo"
+msgstr "重做"
+
+#: ui/app-window.slint
+msgid "Select all"
+msgstr "全选"
+
+#: ui/app-window.slint
+msgid "Find selection"
+msgstr "查找所选"
+
+#: ui/app-window.slint
+msgid "Format"
+msgstr "格式"
+
+#: ui/app-window.slint
+msgid "Insert"
+msgstr "插入"
+
+#: ui/app-window.slint
+msgid "Open link"
+msgstr "打开链接"
+
+#: ui/app-window.slint
+msgid "Edit link…"
+msgstr "编辑链接…"
+
+#: ui/app-window.slint
+msgid "Copy link address"
+msgstr "复制链接地址"
+
+#: ui/app-window.slint
+msgid "Remove link"
+msgstr "移除链接"
+
+#: ui/app-window.slint
+msgid "Insert row below"
+msgstr "在下方插入行"
+
+#: ui/app-window.slint
+msgid "Insert column to the right"
+msgstr "在右侧插入列"
+
+#: ui/app-window.slint
+msgid "Select table"
+msgstr "选中整表"
+
+#: ui/app-window.slint
+msgid "Mark as incomplete"
+msgstr "标记为未完成"
+
+#: ui/app-window.slint
+msgid "Mark as complete"
+msgstr "标记为已完成"
+
+#: ui/app-window.slint
+msgid "Inline formatting"
+msgstr "行内格式"
+
+#: ui/app-window.slint
+msgid "Bold"
+msgstr "加粗"
+
+#: ui/app-window.slint
+msgid "Italic"
+msgstr "斜体"
+
+#: ui/app-window.slint
+msgid "Strikethrough"
+msgstr "删除线"
+
+#: ui/app-window.slint
+msgid "Inline code"
+msgstr "行内代码"
+
+#: ui/app-window.slint
+msgid "Paragraph formatting"
+msgstr "段落格式"
+
+#: ui/app-window.slint
+msgid "Link…"
+msgstr "链接…"
+
+#: ui/app-window.slint
+msgid "Table"
+msgstr "表格"
+
+#: ui/app-window.slint
+msgid "Open"
+msgstr "打开"
+
+#: ui/app-window.slint
+msgid "New child node…"
+msgstr "新建子节点…"
+
+#: ui/app-window.slint
+msgid "New sibling node…"
+msgstr "新建同级节点…"
+
+#: ui/app-window.slint
+msgid "Open with default app"
+msgstr "用默认应用打开"
+
+#: ui/app-window.slint
+msgid "Show in file manager"
+msgstr "在文件管理器中显示"
+
+#: ui/app-window.slint
+msgid "Copy path"
+msgstr "复制路径"
+
+#: ui/app-window.slint
+msgid "Copy relative path"
+msgstr "复制相对路径"
+
+#: ui/app-window.slint
+msgid "Refresh"
+msgstr "刷新"
+
+#: ui/app-window.slint
+msgid "Rename…"
+msgstr "重命名…"
+
+#: ui/app-window.slint
+msgid "Delete…"
+msgstr "删除…"
+
+#: ui/app-window.slint
+msgid "Close tab"
+msgstr "关闭标签页"
+
+#: ui/app-window.slint
+msgid "Close"
+msgstr "关闭"
+
+#: ui/app-window.slint
+msgid "Close other tabs"
+msgstr "关闭其他标签页"
+
+#: ui/app-window.slint
+msgid "Close tabs to the left"
+msgstr "关闭左侧标签页"
+
+#: ui/app-window.slint
+msgid "Close tabs to the right"
+msgstr "关闭右侧标签页"
+
+#: ui/app-window.slint
+msgid "Close all tabs"
+msgstr "关闭所有标签页"
+
+#: ui/app-window.slint
+msgid "Cancel (Esc)"
+msgstr "取消 (Esc)"
+
+#: ui/app-window.slint
+msgid "Location"
+msgstr "位置"
+
+#: ui/app-window.slint
+msgid "Enter name"
+msgstr "输入名称"
+
+#: ui/app-window.slint
+msgid "Enter {} · Esc to cancel"
+msgstr "Enter {} · Esc 取消"
+
+#: ui/app-window.slint
+msgid "Cancel"
+msgstr "取消"
+
+#: ui/app-window.slint
+msgid "Moves to the system trash only; it is not permanently deleted."
+msgstr "仅移入系统回收站，不会永久删除。"
+
+#: ui/app-window.slint
+msgid "Esc to cancel"
+msgstr "Esc 取消"
+
+#: ui/app-window.slint
+msgid "Delete"
+msgstr "删除"
+
+#: ui/app-window.slint
+msgid "Moving does not change file contents; open tabs, recent folders, and history follow the new path."
+msgstr "移动不会修改文件内容；已打开的标签、最近文件夹和历史记录会跟随新路径。"
+
+#: ui/app-window.slint
+msgid "Move"
+msgstr "移动"
+
+#: ui/app-window.slint
+msgid "Save the current document before {}?"
+msgstr "执行“{}”前是否保存当前文档？"
+
+#: ui/app-window.slint
+msgid "Discard changes"
+msgstr "放弃修改"
+
+#: ui/app-window.slint
+msgid "Save"
+msgstr "保存"
+
+#: ui/app-window.slint
+msgid "Open external link?"
+msgstr "打开外部链接？"
+
+#: ui/app-window.slint
+msgid "Only http, https, and mailto links are supported. The system default app will open the link after confirmation."
+msgstr "仅支持 http、https 和 mailto 链接；确认后将使用系统默认程序打开。"
+
+#: ui/app-window.slint
+msgid "Insert / edit link"
+msgstr "插入 / 编辑链接"
+
+#: ui/app-window.slint
+msgid "Link text"
+msgstr "链接文字"
+
+#: ui/app-window.slint
+msgid "Link address (http/https/mailto only)"
+msgstr "链接地址（仅 http/https/mailto）"
+
+#: ui/app-window.slint
+msgid "Link address"
+msgstr "链接地址"
+
+#: ui/app-window.slint
+msgid "OK"
+msgstr "确定"
+
+#: ui/app-window.slint
+msgid "Recover unsaved drafts"
+msgstr "恢复未保存的草稿"
+
+#: ui/app-window.slint
+msgid "Drafts from the previous run were found. Recovering opens them as unsaved tabs and never overwrites the original files."
+msgstr "检测到上次运行留下的草稿。恢复后只会打开为未保存标签，不会自动覆盖原文件。"
+
+#: ui/app-window.slint
+msgid "↑/↓ or Tab to select, Enter to recover, Delete to discard"
+msgstr "↑/↓ 或 Tab 选择，Enter 恢复，Delete 丢弃"
+
+#: ui/app-window.slint
+msgid "{} · changed on disk"
+msgstr "{} · 磁盘文件已变化"
+
+#: ui/app-window.slint
+msgid "Recover"
+msgstr "恢复"
+
+#: ui/app-window.slint
+msgid "Discard"
+msgstr "丢弃"
+
+#: ui/app-window.slint
+msgid "Settings are stored in a local configuration file; documents and telemetry are never uploaded."
+msgstr "设置保存在本地配置文件中。"
+
+#: ui/app-window.slint
+msgid "Appearance"
+msgstr "外观"
+
+#: ui/app-window.slint
+msgid "Language"
+msgstr "语言"
+
+#: ui/app-window.slint
+msgid "Restart to apply"
+msgstr "重启后生效"
+
+#: ui/app-window.slint
+msgid "System"
+msgstr "跟随系统"
+
+#: ui/app-window.slint
+msgid "Simplified Chinese"
+msgstr "简体中文"
+
+#: ui/app-window.slint
+msgid "Theme"
+msgstr "主题"
+
+#: ui/app-window.slint
+msgid "Light"
+msgstr "浅色"
+
+#: ui/app-window.slint
+msgid "Dark"
+msgstr "深色"
+
+#: ui/app-window.slint
+msgid "Editor font"
+msgstr "编辑器字体"
+
+#: ui/app-window.slint
+msgid "Font size"
+msgstr "字号"
+
+#: ui/app-window.slint
+msgid "Editor font size"
+msgstr "编辑器字号"
+
+#: ui/app-window.slint
+msgid "Word wrap"
+msgstr "自动换行"
+
+#: ui/app-window.slint
+msgid "Off: horizontal scroll"
+msgstr "关闭后长行横向滚动"
+
+#: ui/app-window.slint
+msgid "Center layout"
+msgstr "居中布局"
+
+#: ui/app-window.slint
+msgid "860 px with wrap"
+msgstr "自动换行开启时 860 px"
+
+#: ui/app-window.slint
+msgid "Keep original margins"
+msgstr "按原边距居中"
+
+#: ui/app-window.slint
+msgid "Non-MD default source"
+msgstr "非 MD 默认源码"
+
+#: ui/app-window.slint
+msgid "Future opens only"
+msgstr "仅影响之后打开的文件"
+
+#: ui/app-window.slint
+msgid "Open non-MD files in Source"
+msgstr "非 Markdown 文件默认使用源码"
+
+#: ui/app-window.slint
+msgid "Folder display"
+msgstr "文件夹显示"
+
+#: ui/app-window.slint
+msgid "Tree / folder notes"
+msgstr "树形 / 文件夹笔记"
+
+#: ui/app-window.slint
+msgid "Tree"
+msgstr "树形"
+
+#: ui/app-window.slint
+msgid "Document node"
+msgstr "文档节点"
+
+#: ui/app-window.slint
+msgid "Reveal on switch"
+msgstr "切换标签展开"
+
+#: ui/app-window.slint
+msgid "Scroll to active file"
+msgstr "展开并滚动到活动文件"
+
+#: ui/app-window.slint
+msgid "Expand tree on tab switch"
+msgstr "切换标签时展开文件树"
+
+#: ui/app-window.slint
+msgid "Session and recovery"
+msgstr "会话与恢复"
+
+#: ui/app-window.slint
+msgid "Restore last session"
+msgstr "恢复上次会话"
+
+#: ui/app-window.slint
+msgid "Reopen tabs at startup"
+msgstr "启动时重新打开上次的标签"
+
+#: ui/app-window.slint
+msgid "Crash draft recovery"
+msgstr "崩溃草稿恢复"
+
+#: ui/app-window.slint
+msgid "Save draft snapshots periodically"
+msgstr "定期写入未保存草稿快照"
+
+#: ui/app-window.slint
+msgid "Restore defaults"
+msgstr "恢复默认"
+
+#: ui/app-window.slint
+msgid "Apply"
+msgstr "应用"

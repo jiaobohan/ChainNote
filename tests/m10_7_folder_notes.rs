@@ -195,13 +195,13 @@ fn folder_note_ui_hooks_are_wired() {
         "children-panel-title-width",
         "width: children-list-area.title-width;",
         "split-touch := TouchArea",
-        "拖动调整标题/摘要宽度，双击恢复居中",
+        "Drag to resize the title/summary; double-click to recenter",
         "folder-document-mode",
         "folder-row-toggle-requested",
         "folder-root-open-requested",
         "settings-folder-display-mode",
-        "text: \"文档节点\";",
-        "text: \"当前文件没有子节点\";",
+        "text: @tr(\"Document node\");",
+        "text: @tr(\"This file has no child nodes\");",
         "icon: Icons.child-nodes;",
     ] {
         assert!(

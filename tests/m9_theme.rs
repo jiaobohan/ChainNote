@@ -110,7 +110,7 @@ fn runtime_theme_and_font_hooks_exist() {
         "in-out property <string> settings-effective-font",
         "in-out property <bool> settings-font-substituted",
         "property <string> settings-effective-font-label",
-        "\"当前生效：\" + root.settings-effective-font",
+        "@tr(\"In use: {}\", root.settings-effective-font)",
         "text: root.settings-effective-font-label",
         "settings-editor-size",
         "settings-theme-mode",

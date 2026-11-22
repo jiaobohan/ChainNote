@@ -11,6 +11,33 @@ packages and three-platform release acceptance are still deferred
 covers pasting image files copied from the OS file manager into `assets/`
 (2026-11-22).
 
+## [Unreleased] — 界面多语言（英文源 + zh_CN 翻译，2026-11-22）
+
+### Added
+
+- Settings now include `language` (`system` / `zh_CN` / `en`, settings schema
+  v2). The default follows the operating-system locale; a language change is
+  persisted and applies after restart.
+- Simplified Chinese and English UI support. English is the source language; Slint
+  strings use bundled gettext `.po` files under
+  `translations/<lang>/LC_MESSAGES/chainnote.po`, and Rust app/UI messages use
+  `app::i18n::tr/trf` with the same English source strings.
+- `tests/i18n_catalog.rs` checks `.po` coverage, no empty translations, and no
+  untranslated Chinese literals in `.slint` or `src/app`/`src/ui_bridge`.
+- `doc/decisions/ADR-0014-i18n.md` records the source/target language policy,
+  restart behaviour, and non-goals.
+
+### Changed
+
+- All user-visible `.slint` strings and all `src/app`/`src/ui_bridge` messages
+  and error texts are localized. Document text, file names, paths, Markdown
+  syntax, and third-party OS error details remain untranslated.
+- Language selection is exposed as a dropdown in the settings dialog; changing
+  it requires a restart. See `doc/decisions/ADR-0014-i18n.md`.
+- The Chinese UI now renders the `Source`/`Wysiwyg` mode names as
+  「源码」/「渲染」, including the toolbar mode button, tooltips, read-only
+  placeholder, settings hint, and Rust error messages.
+
 ## [Unreleased] — 非 Markdown 默认 Source 与 Auto/Manual 模式（2026-11-22）
 
 ### Added

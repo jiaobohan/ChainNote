@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::app::i18n;
 use crate::app::node_title;
 use crate::app::platform::paths;
 
@@ -24,14 +25,33 @@ pub const MAX_DIRECTORY_ENTRIES: usize = 2_000;
 /// Folder-tree failures. Errors never contain document text.
 #[derive(Debug, Error)]
 pub enum FolderError {
-    #[error("无法读取文件夹 {path}：{source}")]
+    #[error("Could not read folder {path}: {source}")]
     Read {
         path: PathBuf,
         #[source]
         source: io::Error,
     },
-    #[error("该路径不是文件夹：{0}")]
+    #[error("Path is not a directory: {0}")]
     NotDirectory(PathBuf),
+}
+
+impl FolderError {
+    /// User-facing message in the current UI language.
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::Read { path, source } => i18n::trf(
+                "Could not read folder {path}: {source}",
+                &[
+                    ("path", path.display().to_string()),
+                    ("source", source.to_string()),
+                ],
+            ),
+            Self::NotDirectory(path) => i18n::trf(
+                "Path is not a directory: {path}",
+                &[("path", path.display().to_string())],
+            ),
+        }
+    }
 }
 
 /// One flattened row visible in the sidebar.
@@ -180,7 +200,10 @@ impl FolderTree {
             next.expanded.insert(path.clone());
             if let Err(error) = next.ensure_children(index) {
                 next.expanded.remove(&path);
-                next.warn(format!("无法刷新子文件夹：{error}"));
+                next.warn(i18n::trf(
+                    "Could not refresh subfolder: {error}",
+                    &[("error", error.user_message())],
+                ));
             }
         }
         *self = next;
@@ -331,7 +354,10 @@ impl FolderTree {
                 return changed;
             }
             if let Err(error) = self.ensure_children(index) {
-                self.warn(format!("无法展开活动文件所在目录：{error}"));
+                self.warn(i18n::trf(
+                    "Could not expand the active file's folder: {error}",
+                    &[("error", error.user_message())],
+                ));
                 return changed;
             }
             if self.expanded.insert(current.clone()) {
@@ -528,9 +554,12 @@ impl FolderTree {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(source) => {
-                    self.warn(format!(
-                        "无法读取文件夹中的一项（{}）：{source}",
-                        path.display()
+                    self.warn(i18n::trf(
+                        "Could not read an entry in the folder ({path}): {source}",
+                        &[
+                            ("path", path.display().to_string()),
+                            ("source", source.to_string()),
+                        ],
                     ));
                     continue;
                 }
@@ -538,9 +567,12 @@ impl FolderTree {
             let file_type = match entry.file_type() {
                 Ok(file_type) => file_type,
                 Err(source) => {
-                    self.warn(format!(
-                        "无法读取文件类型 {}：{source}",
-                        entry.path().display()
+                    self.warn(i18n::trf(
+                        "Could not read file type {path}: {source}",
+                        &[
+                            ("path", entry.path().display().to_string()),
+                            ("source", source.to_string()),
+                        ],
                     ));
                     continue;
                 }
@@ -581,9 +613,12 @@ impl FolderTree {
             }
         }
         if truncated {
-            self.warn(format!(
-                "文件夹 {} 超过 {MAX_DIRECTORY_ENTRIES} 个可显示项，已截断显示。",
-                path.display()
+            self.warn(i18n::trf(
+                "Folder {path} has more than {max} visible entries; the list was truncated.",
+                &[
+                    ("path", path.display().to_string()),
+                    ("max", MAX_DIRECTORY_ENTRIES.to_string()),
+                ],
             ));
         }
         // Ordering is applied by `titled_children`, so titles and collisions

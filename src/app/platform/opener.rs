@@ -7,17 +7,33 @@
 
 use std::path::Path;
 
+use crate::app::i18n;
 use crate::core::markdown::is_allowed_link;
 
 /// Error returned when a link cannot be opened.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
-    #[error("链接协议不在允许列表中")]
+    #[error("Link protocol is not allowed")]
     Blocked,
-    #[error("无法打开链接：{0}")]
+    #[error("Could not open link: {0}")]
     Failed(String),
-    #[error("无法打开文件：{0}")]
+    #[error("Could not open file: {0}")]
     FileFailed(String),
+}
+
+impl OpenError {
+    /// User-facing message in the current UI language.
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::Blocked => i18n::tr("Link protocol is not allowed").to_owned(),
+            Self::Failed(error) => {
+                i18n::trf("Could not open link: {error}", &[("error", error.clone())])
+            }
+            Self::FileFailed(error) => {
+                i18n::trf("Could not open file: {error}", &[("error", error.clone())])
+            }
+        }
+    }
 }
 
 /// Open an `http`/`https`/`mailto` link with the system default application.

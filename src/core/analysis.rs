@@ -15,7 +15,8 @@ use super::markdown::{Block, MarkdownDoc, StyledRun, plain_text};
 pub struct OutlineItem {
     /// Heading level 1..=6.
     pub level: u8,
-    /// Heading text with inline Markdown removed; empty headings use `(无标题)`.
+    /// Heading text with inline Markdown removed; empty headings use an empty string
+    /// and the UI supplies its localized placeholder.
     pub text: String,
     /// Source byte range of the complete heading block.
     pub source_range: Range<usize>,
@@ -73,11 +74,7 @@ fn collect_outline(blocks: &[Block], body_start: usize, out: &mut Vec<OutlineIte
                 let text = plain_text(runs);
                 out.push(OutlineItem {
                     level: *level,
-                    text: if text.is_empty() {
-                        "(无标题)".to_owned()
-                    } else {
-                        text
-                    },
+                    text,
                     source_range: range.clone(),
                 });
             }
@@ -282,7 +279,7 @@ List item
         let source = "#\n\n# Same\n\n# Same\n";
         let items = outline_of(source);
         assert_eq!(items.len(), 3);
-        assert_eq!(items[0].text, "(无标题)");
+        assert_eq!(items[0].text, "");
         assert_eq!(items[1].text, "Same");
         assert_eq!(items[2].text, "Same");
     }

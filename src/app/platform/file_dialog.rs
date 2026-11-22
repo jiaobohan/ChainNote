@@ -10,6 +10,8 @@ use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use rfd::FileDialog;
 use thiserror::Error;
 
+use crate::app::i18n;
+
 #[derive(Debug, Error)]
 pub enum DialogError {
     #[error("file dialog is unavailable: {0}")]
@@ -17,6 +19,21 @@ pub enum DialogError {
 
     #[error("file dialog failed: {0}")]
     Failed(String),
+}
+
+impl DialogError {
+    /// User-facing message in the current UI language.
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::Unavailable(error) => i18n::trf(
+                "File dialog is unavailable: {error}",
+                &[("error", error.clone())],
+            ),
+            Self::Failed(error) => {
+                i18n::trf("File dialog failed: {error}", &[("error", error.clone())])
+            }
+        }
+    }
 }
 
 /// A native window that owns the dialog.
@@ -78,7 +95,7 @@ pub fn open_file(parent: Option<&dyn DialogParent>) -> Result<Option<PathBuf>, D
         return Ok(None);
     };
     Ok(dialog(parent)
-        .set_title("Open Markdown file")
+        .set_title(i18n::tr("Open Markdown file"))
         .add_filter(
             "Markdown (*.md;*.markdown;*.mdown)",
             &["md", "markdown", "mdown"],
@@ -94,7 +111,9 @@ pub fn open_folder(parent: Option<&dyn DialogParent>) -> Result<Option<PathBuf>,
     let Some(_active) = active_dialog() else {
         return Ok(None);
     };
-    Ok(dialog(parent).set_title("Open folder").pick_folder())
+    Ok(dialog(parent)
+        .set_title(i18n::tr("Open folder"))
+        .pick_folder())
 }
 
 /// Ask the user for a save path. `None` means the dialog was cancelled or
@@ -107,7 +126,7 @@ pub fn save_file(
         return Ok(None);
     };
     Ok(dialog(parent)
-        .set_title("Save Markdown file")
+        .set_title(i18n::tr("Save Markdown file"))
         .add_filter(
             "Markdown (*.md;*.markdown;*.mdown)",
             &["md", "markdown", "mdown"],

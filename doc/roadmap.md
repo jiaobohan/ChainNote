@@ -237,6 +237,14 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-22：**P10 界面多语言实现完成（待验收）**。源语言为英文，简体中文作为
+  `zh_CN` 翻译；Slint 通过 bundled `.po` 编译进二进制，Rust 通过
+  `app::i18n::tr/trf` 使用同一套英文源串。设置新增 `language`（system / `zh_CN` /
+  `en`，settings schema v2），语言切换重启后生效；默认跟随系统。`.slint` 全部
+  用户文案和 `src/app`/`src/ui_bridge` 用户提示已迁移，`tests/i18n_catalog.rs`
+  检查翻译覆盖与无直写中文。文档内容、文件名、路径和 Markdown 语法不翻译；
+  `Source`/`Wysiwyg` 模式名在中文界面显示为「源码」/「渲染」。决策见
+  [ADR-0014](decisions/ADR-0014-i18n.md)；待当前平台中英文 GUI 验收。
 - 2026-11-22：**P9 非 Markdown 文件默认 Source（Auto/Manual）**。项目所有者确认：
   打开 `.md`/`.markdown`/`.mdown`（扩展名大小写不敏感）默认 `Wysiwyg`，其他 UTF-8
   文本文件默认 `Source`；无路径 `Untitled` 仍默认 `Wysiwyg`。模式来源区分
@@ -895,7 +903,9 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   打包/CI/三平台验收暂缓，M9 仍为“进行中”；
 - UI 调色板：2026-11-15 起浅色/深色为黑红两套（Ember Light / Crimson Noir），
   语义 token 与主题切换机制不变，证据见 `doc/evidence/UI-crimson-palette/`；
-- 下一步：完成 W2/W3/W4/S1/P7/P9、M8.6 与 M10 系列的当前平台 GUI/IME 验收；随后
+- P10 界面多语言：英文源 + `zh_CN` 翻译、设置语言项、Rust `tr/trf` 与
+  `tests/i18n_catalog.rs` 已实现；待当前平台中英文 GUI 验收；
+- 下一步：完成 W2/W3/W4/S1/P7/P9、P10、M8.6 与 M10 系列的当前平台 GUI/IME 验收；随后
   M9 发布收尾（打包、CI、三平台验收）按范围变更暂缓；M6 源码高亮不排期；
 - v1.0 后：按第 8 节评估 P1（相对/本地文件链接）、P2（文档锚点）、P4（源码高亮实验）
   与 P5（非等宽/比例字体的完整 WYSIWYG 排版）、P6（CJK/无 italic 字形的真正倾斜）；
@@ -918,6 +928,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 | P7 | [WYSIWYG 本地图片显示](milestones/P7-local-images.md) | v0.3+（待定） | Markdown 图片目标保留；app 路径解析/加载与缓存；固定高度可编辑图片行；本地安全规则；粘贴文件复制到 `assets/` | 第一阶段实现完成、待验收；第二阶段（粘贴文件到 `assets/`）实现完成、待验收 |
 | P8 | [WYSIWYG 结构化编辑毫秒级增量架构](wysiwyg-incremental-plan.md) | 待定 | 块相对坐标/索引、增量解析/布局/meta、差分测试；10 MB 结构化编辑目标 1–10 ms | 方案记录，未排期 |
 | P9 | [非 Markdown 文件默认 Source 模式](milestones/P9-non-markdown-source.md) | v1.0 follow-up（2026-11-22 指定） | `is_markdown_path`；Auto/Manual 模式来源；会话/恢复按标签保存来源；设置可关闭 | 实现完成、待验收 |
+| P10 | [界面多语言（i18n）](decisions/ADR-0014-i18n.md) | v1.1（2026-11-22 提前实现） | 英文源 + `zh_CN` 翻译；Slint bundled `.po` + Rust `tr/trf`；设置语言项；重启生效；`tests/i18n_catalog.rs` 覆盖检查 | 实现完成、待验收 |
 
 规则：
 
@@ -929,7 +940,9 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   Wysiwyg 直接编辑，行内图片保持普通可编辑源文本，HTML 仍为只读占位；第二阶段
   只处理文件管理器复制的图片文件（复制到 `assets/`），不支持剪贴板位图/截图、
   拖放或远程图片；
-- M9 功能冻结不变；P1/P2/P4/P5/P6/P7 不阻塞 v1.0 发布。
+- M9 功能冻结不变；P1/P2/P4/P5/P6/P7 不阻塞 v1.0 发布；
+- P10 已实现英文源 + 简体中文翻译并暴露语言设置；新增语言必须先通过
+  `tests/i18n_catalog.rs` 覆盖检查，不得先上线半量翻译。
 
 > 2026-11-13 记录：默认 `renderer-femtovg` 的 font hinting/整像素 y 取整会让同字号、
 > 同样式的 CJK 可见墨迹高度出现 1–3 px 差异（例如 `没`/`有`、`做`），布局 advance

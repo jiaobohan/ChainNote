@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use crate::app::file_service::{self, FileError};
+use crate::app::i18n;
 use crate::app::image_service::MAX_IMAGE_FILE_BYTES;
 
 /// Folder (relative to the Markdown file) that receives pasted images.
@@ -56,44 +57,109 @@ impl PastedImages {
 /// Why copied files could not be turned into Markdown images.
 #[derive(Debug, Error)]
 pub enum ImagePasteError {
-    #[error("请先保存文档，再粘贴图片")]
+    #[error("Save the document before pasting an image")]
     NoDocumentPath,
-    #[error("剪贴板中没有图片文件")]
+    #[error("No image file in the clipboard")]
     NoImages,
-    #[error("不支持的图片格式：{0}")]
+    #[error("Unsupported image format: {0}")]
     UnsupportedFormat(PathBuf),
-    #[error("图片文件不存在：{0}")]
+    #[error("Image file does not exist: {0}")]
     Missing(PathBuf),
-    #[error("不是普通文件：{0}")]
+    #[error("Not a regular file: {0}")]
     NotAFile(PathBuf),
-    #[error("图片文件超过 16 MB 上限：{0}")]
+    #[error("Image file exceeds the 16 MB limit: {0}")]
     TooLarge(PathBuf),
-    #[error("图片文件名不是合法 UTF-8：{0}")]
+    #[error("Image file name is not valid UTF-8: {0}")]
     NonUtf8Name(PathBuf),
-    #[error("图片文件名包含控制字符：{0}")]
+    #[error("Image file name contains control characters: {0}")]
     ControlCharacter(PathBuf),
-    #[error("无法读取图片文件 {path}：{source}")]
+    #[error("Could not read image file {path}: {source}")]
     Inspect {
         path: PathBuf,
         #[source]
         source: io::Error,
     },
-    #[error("assets 已存在但不是文件夹：{0}")]
+    #[error("assets exists but is not a directory: {0}")]
     AssetsNotDirectory(PathBuf),
-    #[error("无法创建图片目录 {path}：{source}")]
+    #[error("Could not create image directory {path}: {source}")]
     CreateAssets {
         path: PathBuf,
         #[source]
         source: FileError,
     },
-    #[error("无法在 {dir} 中找到可用的图片文件名：{name}")]
+    #[error("Could not find an available image file name in {dir}: {name}")]
     NoAvailableName { dir: PathBuf, name: String },
-    #[error("无法复制图片到 {path}：{source}")]
+    #[error("Could not copy image to {path}: {source}")]
     Copy {
         path: PathBuf,
         #[source]
         source: FileError,
     },
+}
+
+impl ImagePasteError {
+    /// User-facing message in the current UI language.
+    pub fn user_message(&self) -> String {
+        let path = |path: &PathBuf| path.display().to_string();
+        match self {
+            Self::NoDocumentPath => {
+                i18n::tr("Save the document before pasting an image").to_owned()
+            }
+            Self::NoImages => i18n::tr("No image file in the clipboard").to_owned(),
+            Self::UnsupportedFormat(path_buf) => i18n::trf(
+                "Unsupported image format: {path}",
+                &[("path", path(path_buf))],
+            ),
+            Self::Missing(path_buf) => i18n::trf(
+                "Image file does not exist: {path}",
+                &[("path", path(path_buf))],
+            ),
+            Self::NotAFile(path_buf) => {
+                i18n::trf("Not a regular file: {path}", &[("path", path(path_buf))])
+            }
+            Self::TooLarge(path_buf) => i18n::trf(
+                "Image file exceeds the 16 MB limit: {path}",
+                &[("path", path(path_buf))],
+            ),
+            Self::NonUtf8Name(path_buf) => i18n::trf(
+                "Image file name is not valid UTF-8: {path}",
+                &[("path", path(path_buf))],
+            ),
+            Self::ControlCharacter(path_buf) => i18n::trf(
+                "Image file name contains control characters: {path}",
+                &[("path", path(path_buf))],
+            ),
+            Self::Inspect {
+                path: path_buf,
+                source,
+            } => i18n::trf(
+                "Could not read image file {path}: {source}",
+                &[("path", path(path_buf)), ("source", source.to_string())],
+            ),
+            Self::AssetsNotDirectory(path_buf) => i18n::trf(
+                "assets exists but is not a directory: {path}",
+                &[("path", path(path_buf))],
+            ),
+            Self::CreateAssets {
+                path: path_buf,
+                source,
+            } => i18n::trf(
+                "Could not create image directory {path}: {source}",
+                &[("path", path(path_buf)), ("source", source.user_message())],
+            ),
+            Self::NoAvailableName { dir, name } => i18n::trf(
+                "Could not find an available image file name in {dir}: {name}",
+                &[("dir", dir.display().to_string()), ("name", name.clone())],
+            ),
+            Self::Copy {
+                path: path_buf,
+                source,
+            } => i18n::trf(
+                "Could not copy image to {path}: {source}",
+                &[("path", path(path_buf)), ("source", source.user_message())],
+            ),
+        }
+    }
 }
 
 /// Split clipboard paths into pasteable images and ignored files.

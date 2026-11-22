@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::app::i18n;
 use crate::app::platform::paths;
 
 /// Upper bound for a single local image file.
@@ -39,22 +40,48 @@ pub struct ResolvedImage {
 /// Why a Markdown image destination cannot be displayed as a local image.
 #[derive(Debug, Error)]
 pub enum ImageError {
-    #[error("图片路径为空")]
+    #[error("Image path is empty")]
     Empty,
-    #[error("文档尚未保存，无法解析相对图片路径")]
+    #[error("The document has not been saved; cannot resolve a relative image path")]
     NoDocumentPath,
-    #[error("不支持远程地址、data: 或 file: 图片")]
+    #[error("Remote, data:, and file: images are not supported")]
     UnsupportedScheme,
-    #[error("不支持 UNC、设备或无效的图片路径")]
+    #[error("UNC, device, and invalid image paths are not supported")]
     UnsupportedPath,
-    #[error("图片文件不存在")]
+    #[error("Image file does not exist")]
     Missing,
-    #[error("图片路径不是文件")]
+    #[error("Image path is not a file")]
     NotAFile,
-    #[error("图片文件超过 16 MB 上限")]
+    #[error("Image file exceeds the 16 MB limit")]
     TooLarge,
-    #[error("无法读取图片文件：{0}")]
+    #[error("Could not read image file: {0}")]
     Io(#[from] std::io::Error),
+}
+
+impl ImageError {
+    /// User-facing message in the current UI language.
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::Empty => i18n::tr("Image path is empty").to_owned(),
+            Self::NoDocumentPath => {
+                i18n::tr("The document has not been saved; cannot resolve a relative image path")
+                    .to_owned()
+            }
+            Self::UnsupportedScheme => {
+                i18n::tr("Remote, data:, and file: images are not supported").to_owned()
+            }
+            Self::UnsupportedPath => {
+                i18n::tr("UNC, device, and invalid image paths are not supported").to_owned()
+            }
+            Self::Missing => i18n::tr("Image file does not exist").to_owned(),
+            Self::NotAFile => i18n::tr("Image path is not a file").to_owned(),
+            Self::TooLarge => i18n::tr("Image file exceeds the 16 MB limit").to_owned(),
+            Self::Io(error) => i18n::trf(
+                "Could not read image file: {error}",
+                &[("error", error.to_string())],
+            ),
+        }
+    }
 }
 
 /// Resolve a Markdown image destination to an absolute local file.
