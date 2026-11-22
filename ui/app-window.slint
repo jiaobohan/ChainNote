@@ -19,8 +19,13 @@ export struct EditorFontMetrics {
     size: length,
     // Vertical metrics of the primary font reported by Slint's text layout.
     // The painted strikethrough line centers on `cap-height` above the
-    // baseline; all values are converted to em ratios by the bridge.
+    // baseline; the painted caret and the row's text top use `caret_box`,
+    // built from the ascent, descent and measured line box. All values are
+    // converted to em ratios by the bridge.
     ascent: length,
+    // Descender depth below the baseline (positive, unlike Slint's negative
+    // `font-metrics.descent`).
+    descent: length,
     x-height: length,
     cap-height: length,
     advance: length,
@@ -32,6 +37,11 @@ export struct EditorFontMetrics {
     zwj: length,
     flag: length,
     vs16: length,
+    // Natural line height of the editor text line, in logical pixels (0 until
+    // the probe settles). Slint 1.18 forces the requested family's line-height
+    // ratio on fallback runs, so this is the line box the editor paints; a
+    // renderer with per-run metrics yields the taller CJK fallback instead.
+    line-box: length,
 }
 
 // W1 rich-text row DTO. Every visible character still maps to a source byte;
@@ -531,6 +541,7 @@ export component AppWindow inherits Window {
     out property <EditorFontMetrics> measured-editor-metrics: {
         size: Theme.font.editor-size,
         ascent: max(0px, measure-text.font-metrics.ascent),
+        descent: max(0px, -measure-text.font-metrics.descent),
         x-height: max(0px, measure-text.font-metrics.x-height),
         cap-height: max(0px, measure-text.font-metrics.cap-height),
         advance: measured-editor-advance,
@@ -542,6 +553,7 @@ export component AppWindow inherits Window {
         zwj: max(0px, measure-zwj.preferred-width / 10),
         flag: max(0px, measure-flag.preferred-width / 10),
         vs16: max(0px, measure-vs16.preferred-width / 10),
+        line-box: max(0px, measure-line-box.preferred-height / 10),
     };
 
     in-out property <length> wysiwyg-scroll-y <=> editor-view.content-y;
@@ -833,6 +845,23 @@ export component AppWindow inherits Window {
         width: 1000px;
         height: 20px;
         text: "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM";
+        font-family: Theme.font.editor-family;
+        font-size: Theme.font.editor-size;
+        wrap: TextWrap.no-wrap;
+        opacity: 0;
+    }
+
+    // Multi-line probe for the editor line box. Slint's single-line preferred
+    // height short-circuits to the requested family's face, so the newlines
+    // force the real shaped layout. Ten lines keep the integer rounding error
+    // of `preferred-height` below 0.1 px; CJK text makes the probe measure the
+    // fallback line on renderers that do not force the requested face's ratio.
+    measure-line-box := Text {
+        x: -10000px;
+        y: -10000px;
+        width: 1000px;
+        height: 100px;
+        text: "中\n中\n中\n中\n中\n中\n中\n中\n中\n中";
         font-family: Theme.font.editor-family;
         font-size: Theme.font.editor-size;
         wrap: TextWrap.no-wrap;

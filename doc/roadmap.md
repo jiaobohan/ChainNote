@@ -246,6 +246,18 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   ibus 暂不覆盖。新增键位映射单元测试；Debian 13 + KDE Plasma 6 + fcitx5 5.1.12
   本地烟测通过（普通提交、点选候选、选区替换、Esc 取消），Linux 正式 IME
   验收仍待 M9。
+- 2026-11-21：**光标/行盒改用实测字体垂直度量（P5 切面）**。`EditorFontMetrics`
+  增加 `descent`（Slint `font-metrics.descent` 取正），`FontMetrics` 增加
+  `descent` 与唯一的 `caret_box()`（`ascent + descent`，1.2–2.0 em 限幅）；
+  Wysiwyg/Source 行高取 `max(设计行高, caret_box × font-size)`，光标高度和行内
+  `text_top` 共用 `caret_box`，删除 `1.2 × font-size` 与 `0.15em` 常量。Debian
+  默认字体回退到 Noto Sans CJK（ascent 1.16 / descent 0.288）时，16 px 光标
+  19.2→23.2 px、Source 行距 20→23.2 px；Windows 默认度量 1.17 em 仍走 1.2 em
+  下限（Wysiwyg 几何不变，Source 文本顶部从 0 变成与光标顶边一致的 0.025 em，
+  约 0.35 px），新增 `caret_box_tracks_the_measured_vertical_metrics`、
+  `rows_grow_to_the_measured_font_box`、
+  `caret_and_text_top_follow_the_measured_font_box`；Linux 上 fmt/clippy/test/release
+  通过。拉丁主字体 + 更高 CJK 回退的逐行行盒仍为 P5 剩余项。
 - 2026-11-20：**多平台图标素材与 Linux 桌面集成**。`ui/icon.svg` 逐尺寸渲染到
   `packaging/icons/`（16–256），Windows `.ico`、Slint 窗口图标与 Linux hicolor
   主题共用同一批位图；`build.rs` 校验各档 PNG 尺寸、`.ico` 条目与
@@ -847,7 +859,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 | P2 | 文档内锚点链接 `#标题` | v1.1 | 复用 M7 标题/源范围；定义标题 ID 与重复标题规则 | 未排期 |
 | P3 | ~~WYSIWYG 编辑器~~ | 已提升为主线 | 由 M5.5 决策；不再是候选需求 | 已提升 |
 | P4 | 源码语法高亮（实验） | 待定 | 仅在 WYSIWYG 架构允许或 Slint 提供可编辑富文本后评估 | 未排期 |
-| P5 | 非等宽/比例字体与 fallback 基线的完整 WYSIWYG 排版 | v1.1 | 方案 C：统一渲染/布局源（Slint 前缀测量扩展到换行/选区/命中，或引入 shaping 引擎）；S1 已实现可见光标前缀实测，剩余项未排期 | 未排期 |
+| P5 | 非等宽/比例字体与 fallback 基线的完整 WYSIWYG 排版 | v1.1 | 方案 C：统一渲染/布局源（Slint 前缀测量扩展到换行/选区/命中，或引入 shaping 引擎）；S1 已实现可见光标前缀实测，2026-11-21 光标/行盒改为实测 ascent+descent 与 ten-line line-box，换行/选区/命中与回退墨迹剩余项未排期 | 未排期 |
 | P6 | WYSIWYG CJK/无 italic 字形的真正倾斜 | 待定（依赖 P5） | 字形 shaping/合成斜切能力；保持 advance/基线/光标/选区/IME 不变；ADR 与验收基线 | 未排期 |
 | P7 | [WYSIWYG 本地图片显示](milestones/P7-local-images.md) | v0.3+（待定） | Markdown 图片目标保留；app 路径解析/加载与缓存；固定高度可编辑图片行；本地安全规则 | 第一阶段实现完成、待验收 |
 | P8 | [WYSIWYG 结构化编辑毫秒级增量架构](wysiwyg-incremental-plan.md) | 待定 | 块相对坐标/索引、增量解析/布局/meta、差分测试；10 MB 结构化编辑目标 1–10 ms | 方案记录，未排期 |

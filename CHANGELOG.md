@@ -23,6 +23,27 @@ packages and three-platform release acceptance are still deferred
   KWin's `VirtualKeyboard.available` is false. X11 (XIM), other compositors and
   sessions without fcitx5 keep the platform input path. ibus is not covered.
 
+## [Unreleased] — 光标/行盒跟随实测字体度量（2026-11-21）
+
+### Fixed
+
+- The painted caret height and the rich-text text top no longer assume a
+  1.2 em / 0.15 em font box. The bridge now measures `descent` together with
+  `ascent`, plus the real natural line height from a ten-line probe, and the
+  single `FontMetrics::caret_box()` drives the caret height, the text top and
+  the minimum row height, so changing the editor font (or landing on a
+  different fallback face on Linux) keeps the caret aligned with the line box.
+- Source rows grow to the measured font box, so a face whose ascent + descent
+  exceeds the 1.25 em pitch (for example Noto Sans CJK at 1.448 em) no longer
+  lets descenders and the caret overflow into the next line.
+
+### Changed
+
+- `EditorFontMetrics` and `FontMetrics` gained `descent` and `line_box`; the
+  1.2 em floor keeps the Cascadia/Maple-like Wysiwyg geometry unchanged. Source
+  rows now share the caret's top edge at 0.025 em instead of 0 (about 0.35 px
+  at the 14 px design size).
+
 ## [Unreleased] — 多平台图标构建与 Linux 桌面集成（2026-11-20）
 
 ### Added

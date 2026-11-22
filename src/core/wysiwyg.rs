@@ -97,6 +97,24 @@ pub struct FontMetrics {
     /// real face keeps the line through lowercase glyphs when the configured
     /// family falls back to another font with taller metrics.
     pub ascent: f32,
+    /// Font descent (baseline to the bottom of the descender), in em units,
+    /// stored as a positive magnitude.
+    ///
+    /// Together with [`Self::ascent`] this is the vertical box the painted
+    /// caret covers. It must be measured with the real face for the same
+    /// reason as the ascent: a fallback font can be much taller than the
+    /// design baseline, and a font-independent caret then looks short and
+    /// shifted.
+    pub descent: f32,
+    /// Measured natural line height of the editor text line, in em units, or
+    /// zero while the probe has not settled.
+    ///
+    /// Slint 1.18 forces the requested family's line-height ratio on fallback
+    /// runs, so this is the line box the editor actually paints, including any
+    /// line gap the face reports. On a renderer that uses per-run metrics the
+    /// probe measures the CJK fallback line instead, which is the taller and
+    /// therefore safe value.
+    pub line_box: f32,
     /// Font x-height in em units, or the design fallback when the face does
     /// not report one. Used as a strike fallback when the cap height is absent.
     pub x_height: f32,
@@ -119,6 +137,8 @@ impl Default for FontMetrics {
             vs16: 1.0,
             // Design fallbacks roughly matching Cascadia Mono at 14 px.
             ascent: 0.93,
+            descent: 0.24,
+            line_box: 0.0,
             x_height: 0.55,
             cap_height: 0.70,
         }
@@ -167,11 +187,37 @@ impl FontMetrics {
             flag: sanitized_ratio(self.flag, default.flag),
             vs16: sanitized_ratio(self.vs16, default.vs16),
             ascent: sanitized_ratio(self.ascent, default.ascent),
+            // A face without a reported descent keeps the design value; zero
+            // stays valid so a compact face can still be measured faithfully.
+            descent: sanitized_optional_ratio(self.descent, default.descent),
+            // Zero means the probe has not settled; NaN and negative probe
+            // results fall back to zero rather than inventing a box.
+            line_box: sanitized_optional_ratio(self.line_box, 0.0),
             // Zero keeps its meaning ("face did not report this metric") so the
             // strike line can fall back to the cap height.
             x_height: sanitized_optional_ratio(self.x_height, default.x_height),
             cap_height: sanitized_optional_ratio(self.cap_height, default.cap_height),
         }
+    }
+
+    /// Height of the font's vertical box in em units, used for the painted
+    /// caret, the text top offset and the minimum row height.
+    ///
+    /// The box is the larger of the primary face's `ascent + descent` and the
+    /// measured natural line height (the latter includes the face's line gap).
+    /// The 1.2 em floor keeps the historical Cascadia/Maple-like look when a
+    /// compact face reports a shorter box; the 2 em ceiling stops a symbol or
+    /// emoji fallback with extreme metrics from inflating every row. Both the
+    /// core layout (row heights) and the UI bridge (caret and text top) call
+    /// this one function so the three values can never drift apart.
+    pub fn caret_box(&self) -> f32 {
+        /// Design caret height; also the minimum box for compact faces.
+        const MIN_CARET_BOX_EM: f32 = 1.2;
+        /// Upper bound for pathological fallback metrics.
+        const MAX_CARET_BOX_EM: f32 = 2.0;
+        (self.ascent + self.descent)
+            .max(self.line_box)
+            .clamp(MIN_CARET_BOX_EM, MAX_CARET_BOX_EM)
     }
 
     /// Whether the measured space/narrow advances match the ASCII cell.
@@ -198,6 +244,8 @@ impl FontMetrics {
             (self.flag, other.flag),
             (self.vs16, other.vs16),
             (self.ascent, other.ascent),
+            (self.descent, other.descent),
+            (self.line_box, other.line_box),
             (self.x_height, other.x_height),
             (self.cap_height, other.cap_height),
         ]
@@ -1925,9 +1973,10 @@ impl WysiwygLayout {
         let (design_font_size, _) = row_metrics(RowKind::Paragraph);
         let font_size = design_font_size * font_scale;
         // The native source editor uses `line-height-factor: 1.25`; keep the
-        // virtual row grid on the same factor so entering Source mode does not
-        // change the visible line pitch.
-        let line_height = font_size * 1.25;
+        // virtual row grid on that factor as the design pitch, but never let
+        // the row be shorter than the measured font box or the painted caret
+        // and the glyphs would overflow into the next line.
+        let line_height = (font_size * 1.25).max(metrics.caret_box() * font_size);
         let char_width = font_size * metrics.cell;
         let mut rows: Vec<Row> = Vec::with_capacity(line_starts.len());
         let mut content_width = PADDING_X * 2.0 * font_scale;
@@ -2316,6 +2365,10 @@ impl WysiwygLayout {
                 line_height = IMAGE_ROW_HEIGHT;
             } else {
                 line_height *= font_scale;
+                // Keep the design pitch as the minimum, but grow the row when
+                // the measured face needs a taller box (for example a CJK
+                // fallback whose ascent and descent exceed the 1.5 em pitch).
+                line_height = line_height.max(metrics.caret_box() * font_size);
             }
             if table_info
                 .as_ref()
@@ -8997,6 +9050,8 @@ mod tests {
             space: -1.0,
             wide: f32::INFINITY,
             ascent: f32::NAN,
+            descent: f32::NAN,
+            line_box: f32::NAN,
             x_height: f32::NAN,
             cap_height: -1.0,
             ..FontMetrics::default()
@@ -9014,6 +9069,8 @@ mod tests {
         assert!((measured.enclosed - 1.0).abs() < 0.001);
         assert!((measured.emoji - 19.2 / 14.0).abs() < 0.001);
         assert!((measured.ascent - defaults.ascent).abs() < 0.001);
+        assert!((measured.descent - defaults.descent).abs() < 0.001);
+        assert!((measured.line_box - defaults.line_box).abs() < 0.001);
         assert!((measured.x_height - defaults.x_height).abs() < 0.001);
         assert!(!measured.differs(&measured));
         assert!(measured.differs(&defaults));
@@ -9023,6 +9080,115 @@ mod tests {
             ..defaults
         };
         assert!(taller.differs(&defaults));
+        let deeper = FontMetrics {
+            descent: 0.32,
+            ..defaults
+        };
+        assert!(deeper.differs(&defaults));
+        let taller_line = FontMetrics {
+            line_box: 1.448,
+            ..defaults
+        };
+        assert!(taller_line.differs(&defaults));
+    }
+
+    #[test]
+    fn caret_box_tracks_the_measured_vertical_metrics() {
+        // Cascadia/Maple-like design defaults keep the historical 1.2 em caret.
+        assert!((FontMetrics::default().caret_box() - 1.2).abs() < 1e-4);
+
+        // Noto Sans CJK SC (ascent 1.16, descent 0.288) must grow the caret to
+        // the real font box instead of staying at the design fraction.
+        let noto = FontMetrics {
+            ascent: 1.16,
+            descent: 0.288,
+            ..FontMetrics::default()
+        };
+        assert!((noto.caret_box() - 1.448).abs() < 1e-4);
+
+        // A taller measured line box (a renderer that keeps the CJK fallback's
+        // metrics) must win over a Latin-only primary face (DejaVu, 1.164 em).
+        let taller_line = FontMetrics {
+            ascent: 0.928,
+            descent: 0.236,
+            line_box: 1.448,
+            ..FontMetrics::default()
+        };
+        assert!((taller_line.caret_box() - 1.448).abs() < 1e-4);
+
+        // A smaller measured line box must not shrink the primary face box.
+        let smaller_line = FontMetrics {
+            ascent: 1.16,
+            descent: 0.288,
+            line_box: 1.1,
+            ..FontMetrics::default()
+        };
+        assert!((smaller_line.caret_box() - 1.448).abs() < 1e-4);
+
+        // Compact faces keep the design floor; pathological metrics are capped.
+        let compact = FontMetrics {
+            ascent: 0.80,
+            descent: 0.20,
+            ..FontMetrics::default()
+        };
+        assert!((compact.caret_box() - 1.2).abs() < 1e-4);
+        let huge = FontMetrics {
+            ascent: 1.80,
+            descent: 0.60,
+            ..FontMetrics::default()
+        };
+        assert!((huge.caret_box() - 2.0).abs() < 1e-4);
+        let huge_line = FontMetrics {
+            line_box: 2.6,
+            ..FontMetrics::default()
+        };
+        assert!((huge_line.caret_box() - 2.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn rows_grow_to_the_measured_font_box() {
+        let noto = FontMetrics {
+            ascent: 1.16,
+            descent: 0.288,
+            ..FontMetrics::default()
+        };
+        let font_box = noto.caret_box();
+        let font_size = 14.0;
+
+        // Source rows keep the 1.25 em design pitch only while it fits; Noto's
+        // 1.448 em box must raise the row so the caret and descenders do not
+        // overflow into the next line.
+        let source = WysiwygLayout::build_source("text", 1.0, noto, None);
+        let source_row = &source.rows[0];
+        assert!((source_row.font_size - font_size).abs() < 1e-4);
+        assert!((source_row.line_height - font_box * font_size).abs() < 1e-4);
+
+        // Rich text keeps its 1.5 em pitch because that already fits the box.
+        let doc = markdown::parse("text");
+        let rich = WysiwygLayout::build_with_font("text", &doc, 1.0, noto);
+        let rich_row = &rich.rows[0];
+        assert!((rich_row.line_height - rich_row.font_size * 1.5).abs() < 1e-4);
+
+        // Fixed-height chrome rows are not forced to the font box.
+        let doc = markdown::parse("---\ntitle: x\n---\n");
+        let metadata = WysiwygLayout::build_with_font("---\ntitle: x\n---\n", &doc, 1.0, noto);
+        let header = metadata
+            .rows
+            .iter()
+            .find(|row| row.kind == RowKind::FrontMatter && row.source_start == 0)
+            .expect("front matter header row");
+        assert!((header.line_height - 30.0).abs() < 1e-4);
+
+        // A taller measured line box must also grow Source rows.
+        let latin = FontMetrics {
+            ascent: 0.928,
+            descent: 0.236,
+            line_box: 1.448,
+            ..FontMetrics::default()
+        };
+        let tall_source = WysiwygLayout::build_source("text", 1.0, latin, None);
+        let tall_row = &tall_source.rows[0];
+        assert!((tall_row.line_height - 1.448 * tall_row.font_size).abs() < 1e-4);
     }
 
     #[test]

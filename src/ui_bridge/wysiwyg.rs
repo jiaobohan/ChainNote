@@ -1384,15 +1384,22 @@ fn reveal_table_caret(
 
 /// Vertical height of the painted caret for one row.
 ///
-/// Wysiwyg text is painted at `font-size * 0.15` inside a 1.5x line box, so a
-/// 1.2x caret centered in that box starts on the text top. Source rows use a
-/// 1.25x line box and must keep the same text-top factor; otherwise the caret
-/// is taller than the glyphs and visibly shifted.
+/// The caret covers the measured font box (ascent plus descent) instead of a
+/// font-independent fraction, so switching fonts or hitting a different
+/// fallback face on another platform cannot leave the caret shorter or taller
+/// than the glyphs. [`FontMetrics::caret_box`] owns the floor/ceiling and is
+/// also used for the row height and the text top offset.
 fn caret_height_for_row(row: &LayoutRow) -> f32 {
-    // Match the reference editor: the caret spans the line box and extends a
-    // few pixels above/below the glyph ink. Source rows now start text at 0,
-    // so a 1.2x caret centered in the 1.25x box no longer looks shifted up.
-    row.font_size * 1.2
+    row.metrics().caret_box() * row.font_size
+}
+
+/// Distance from the row top to the text flow origin.
+///
+/// Slint top-aligns the line box at the text flow origin, so placing the
+/// font's ascent/descent box at the vertical center of the row keeps the
+/// glyphs and the caret (which is centered in the same row) on one axis.
+fn text_top_for_row(row: &LayoutRow) -> f32 {
+    ((row.line_height - caret_height_for_row(row)) * 0.5).max(0.0)
 }
 
 /// Re-wrap the rows whose revealed marker set changed with the caret.
@@ -5303,7 +5310,7 @@ fn build_row_with_preedit(
         level: row.level as i32,
         font_size: row.font_size,
         height: if row.hidden { 0.0 } else { row.line_height },
-        text_top: if row.plain { 0.0 } else { row.font_size * 0.15 },
+        text_top: text_top_for_row(row),
         indent: row.content_x,
         prefix_start,
         bullet_offset: row.list_indent(),
@@ -7766,16 +7773,52 @@ next
     }
 
     #[test]
-    fn source_caret_height_matches_text_top_and_rich_keeps_the_wysiwyg_height() {
+    fn caret_and_text_top_follow_the_measured_font_box() {
+        // Cascadia/Maple-like defaults keep the historical 1.2 em caret; the
+        // Source text top moves from 0 to the 0.025 em centering offset so it
+        // shares the caret's top edge.
         let source = "text";
         let plain = WysiwygLayout::build_source(source, 1.0, FontMetrics::default(), None);
         let row = &plain.rows[0];
         let caret = caret_height_for_row(row);
         assert!((caret - row.font_size * 1.2).abs() < 1e-4);
         assert!(caret < row.line_height);
+        assert!((text_top_for_row(row) * 2.0 + caret - row.line_height).abs() < 1e-4);
 
         let rich = WysiwygLayout::build(source, &markdown::parse(source));
         let rich_row = &rich.rows[0];
-        assert!((caret_height_for_row(rich_row) - rich_row.font_size * 1.2).abs() < 1e-4);
+        let rich_caret = caret_height_for_row(rich_row);
+        assert!((rich_caret - rich_row.font_size * 1.2).abs() < 1e-4);
+        assert!(
+            (text_top_for_row(rich_row) * 2.0 + rich_caret - rich_row.line_height).abs() < 1e-4
+        );
+
+        // A Noto-Sans-CJK-like face (ascent 1.16, descent 0.288) grows the
+        // caret to the real 1.448 em box and keeps the text top on the caret
+        // top, in both modes.
+        let metrics = FontMetrics {
+            ascent: 1.16,
+            descent: 0.288,
+            ..FontMetrics::default()
+        };
+        let tall_source = WysiwygLayout::build_source(source, 1.0, metrics, None);
+        let tall_row = &tall_source.rows[0];
+        let tall_caret = caret_height_for_row(tall_row);
+        assert!((tall_caret - tall_row.font_size * 1.448).abs() < 1e-4);
+        assert!((tall_row.line_height - tall_caret).abs() < 1e-4);
+        assert!(text_top_for_row(tall_row).abs() < 1e-4);
+
+        let tall_rich =
+            WysiwygLayout::build_with_font(source, &markdown::parse(source), 1.0, metrics);
+        let tall_rich_row = &tall_rich.rows[0];
+        let tall_rich_caret = caret_height_for_row(tall_rich_row);
+        assert!((tall_rich_caret - tall_rich_row.font_size * 1.448).abs() < 1e-4);
+        assert!(tall_rich_caret < tall_rich_row.line_height);
+        assert!(
+            (text_top_for_row(tall_rich_row) * 2.0 + tall_rich_caret - tall_rich_row.line_height)
+                .abs()
+                < 1e-4
+        );
+        assert!(text_top_for_row(tall_rich_row) > 0.0);
     }
 }

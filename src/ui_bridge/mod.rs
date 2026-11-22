@@ -2504,6 +2504,8 @@ fn apply_measured_metrics(ui: &AppWindow, shared: &Shared, measured: EditorFontM
         || measured.size <= 1.0
         || !measured.advance.is_finite()
         || measured.advance <= 1.0
+        || !measured.descent.is_finite()
+        || !measured.line_box.is_finite()
     {
         return false;
     }
@@ -2522,15 +2524,20 @@ fn apply_measured_metrics(ui: &AppWindow, shared: &Shared, measured: EditorFontM
         ],
     );
     metrics.ascent = measured.ascent / measured.size;
+    metrics.descent = measured.descent / measured.size;
+    metrics.line_box = measured.line_box / measured.size;
     metrics.x_height = measured.x_height / measured.size;
     metrics.cap_height = measured.cap_height / measured.size;
     let metrics = metrics.sanitized();
     // Opt-in probe used by the W2 GUI font-metric evidence script.
     if std::env::var_os("CHAINNOTE_FONT_TRACE").is_some() {
         eprintln!(
-            "font_metrics size={:.3} ascent={:.3} x_height={:.3} cap_height={:.3} advance={:.3} space={:.3} narrow={:.3} wide={:.3} emoji={:.3} zwj={:.3} flag={:.3} vs16={:.3} -> {:?}",
+            "font_metrics size={:.3} ascent={:.3} descent={:.3} box={:.3} line_box={:.3} x_height={:.3} cap_height={:.3} advance={:.3} space={:.3} narrow={:.3} wide={:.3} emoji={:.3} zwj={:.3} flag={:.3} vs16={:.3} -> {:?}",
             measured.size,
             measured.ascent,
+            measured.descent,
+            metrics.caret_box() * measured.size,
+            measured.line_box,
             measured.x_height,
             measured.cap_height,
             measured.advance,
