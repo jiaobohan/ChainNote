@@ -58,6 +58,26 @@ pub enum ViewMode {
     Source,
 }
 
+/// Coarse file kind used to decide whether a path change updates an auto view
+/// mode. Untitled is its own kind so saving a path-less document as `.txt`
+/// still applies the non-Markdown default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DocumentKind {
+    Untitled,
+    Markdown,
+    Other,
+}
+
+impl DocumentKind {
+    fn of(path: Option<&Path>) -> Self {
+        match path {
+            None => Self::Untitled,
+            Some(path) if node_title::is_markdown_path(path) => Self::Markdown,
+            Some(_) => Self::Other,
+        }
+    }
+}
+
 /// Actual edit recorded by [`EditorController::replace_source_range_applied`].
 ///
 /// Automatic ordered-list renumbering can expand the requested range, so the
@@ -155,6 +175,11 @@ pub struct EditorController {
     error: Option<String>,
     pending: Option<PendingAction>,
     view_mode: ViewMode,
+    /// True when the user picked the mode explicitly. Auto modes follow the
+    /// file type when a path changes between Markdown and non-Markdown.
+    view_mode_manual: bool,
+    /// Settings-controlled default for non-Markdown text documents.
+    source_for_non_markdown: bool,
     /// Per-tab read-only mode. The document, history and save path stay intact;
     /// every edit entry point rejects changes until the mode is turned off.
     read_only: bool,
@@ -200,6 +225,8 @@ impl EditorController {
             error: None,
             pending: None,
             view_mode: ViewMode::default(),
+            view_mode_manual: false,
+            source_for_non_markdown: true,
             read_only: false,
             document_serial: 0,
             wysiwyg_readonly_cache: None,
@@ -389,8 +416,20 @@ impl EditorController {
         self.view_mode
     }
 
+    /// Whether the user chose the current mode explicitly.
+    ///
+    /// Auto modes are derived from the file type and are re-derived when a
+    /// Save As or rename switches between Markdown and non-Markdown.
+    pub fn view_mode_is_manual(&self) -> bool {
+        self.view_mode_manual
+    }
+
     /// Change the view mode and report whether it changed.
+    ///
+    /// Calling this is an explicit user choice, so the mode stops following
+    /// the file type even when the requested mode equals the current one.
     pub fn set_view_mode(&mut self, mode: ViewMode) -> bool {
+        self.view_mode_manual = true;
         if self.view_mode == mode {
             return false;
         }
@@ -404,7 +443,26 @@ impl EditorController {
             ViewMode::Wysiwyg => ViewMode::Source,
             ViewMode::Source => ViewMode::Wysiwyg,
         };
+        self.view_mode_manual = true;
         self.view_mode
+    }
+
+    /// Restore the mode saved in a session or recovery snapshot.
+    ///
+    /// `manual` records whether the user had chosen the mode explicitly; auto
+    /// modes keep following the file type after a restart.
+    pub fn restore_view_mode(&mut self, mode: ViewMode, manual: bool) {
+        self.view_mode = mode;
+        self.view_mode_manual = manual;
+    }
+
+    /// Update the file-type default used for future opens and auto mode path
+    /// changes.
+    ///
+    /// The current tab keeps its mode: the setting is a default, not a
+    /// retroactive switch.
+    pub fn set_source_for_non_markdown(&mut self, enabled: bool) {
+        self.source_for_non_markdown = enabled;
     }
 
     /// Current per-tab read-only mode.
@@ -1405,11 +1463,16 @@ impl EditorController {
 
     /// Update only the document path after an on-disk rename. Dirty state,
     /// history and view state are intentionally preserved.
+    ///
+    /// An auto view mode follows the new file type when the rename switches
+    /// between Markdown and non-Markdown; a manually chosen mode is kept.
     pub fn rename_path(&mut self, path: PathBuf) {
+        let previous_kind = DocumentKind::of(self.document.path());
         // The rename/move was performed by this application, so the loaded
         // stamp carries over to the new path. A later external edit still
         // differs and is detected normally.
         self.document.rename_path(path);
+        self.refresh_auto_view_mode(previous_kind);
     }
 
     pub fn save(&mut self) -> Result<(), SaveError> {
@@ -1460,11 +1523,13 @@ impl EditorController {
         {
             return self.save();
         }
+        let previous_kind = DocumentKind::of(self.document.path());
         match file_service::save_document_as(&mut self.document, path) {
             Ok(()) => {
                 self.history.break_merge();
                 self.error = None;
                 self.refresh_disk_after_save();
+                self.refresh_auto_view_mode(previous_kind);
                 Ok(())
             }
             Err(error) => {
@@ -1604,9 +1669,35 @@ impl EditorController {
         self.pending_link = None;
         self.pending = None;
         self.error = None;
-        self.view_mode = ViewMode::default();
+        self.view_mode = self.default_view_mode();
+        self.view_mode_manual = false;
         self.read_only = false;
         self.wysiwyg_readonly_cache = None;
+    }
+
+    /// Default mode derived from the path and the settings-controlled flag.
+    ///
+    /// A path-less Untitled document never starts in Source; the user can
+    /// still choose Source manually before the first save.
+    fn default_view_mode(&self) -> ViewMode {
+        match self.document.path() {
+            Some(path) if self.source_for_non_markdown && !node_title::is_markdown_path(path) => {
+                ViewMode::Source
+            }
+            _ => ViewMode::Wysiwyg,
+        }
+    }
+
+    /// Re-derive an auto mode after Save As/rename changed the document kind.
+    ///
+    /// Only Markdown↔non-Markdown transitions (including Untitled→file)
+    /// change the mode; a move or a rename inside the same kind keeps the
+    /// current view, so the viewport does not jump on unrelated path changes.
+    fn refresh_auto_view_mode(&mut self, previous_kind: DocumentKind) {
+        if self.view_mode_manual || DocumentKind::of(self.document.path()) == previous_kind {
+            return;
+        }
+        self.view_mode = self.default_view_mode();
     }
 
     fn clamp_cursors_to_document(&mut self) {

@@ -78,6 +78,10 @@ pub struct SessionTabDto {
     pub outline_visible: bool,
     /// `"wysiwyg"` or `"source"`.
     pub view_mode: String,
+    /// `true` when the user chose `view_mode` explicitly. Auto modes follow
+    /// the file type after a later Save As/rename; older sessions default to
+    /// auto.
+    pub view_mode_manual: bool,
 }
 
 impl Default for SessionTabDto {
@@ -90,6 +94,7 @@ impl Default for SessionTabDto {
             wysiwyg_scroll: 0.0,
             outline_visible: false,
             view_mode: "wysiwyg".to_owned(),
+            view_mode_manual: false,
         }
     }
 }
@@ -224,6 +229,7 @@ pub fn to_dto_with_workspace(
                     ViewMode::Source => "source",
                 }
                 .to_owned(),
+                view_mode_manual: controller.view_mode_is_manual(),
             }
         })
         .collect();
@@ -253,7 +259,19 @@ pub fn to_dto_with_workspace(
 
 /// Rebuild tabs from a session DTO. Missing files and non-UTF-8 paths are
 /// skipped with a non-blocking warning. Content always comes from disk.
+///
+/// The saved per-tab mode and its auto/manual origin win over the current
+/// file-type default; `source_for_non_markdown` only configures later opens
+/// and path changes.
 pub fn restore(dto: &SessionDto) -> RestoredSession {
+    restore_with_source_for_non_markdown(dto, true)
+}
+
+/// Like [`restore`], with the configured non-Markdown view-mode default.
+pub fn restore_with_source_for_non_markdown(
+    dto: &SessionDto,
+    source_for_non_markdown: bool,
+) -> RestoredSession {
     let mut warnings = Vec::new();
     let mut tabs = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -261,7 +279,10 @@ pub fn restore(dto: &SessionDto) -> RestoredSession {
         let Some(path_text) = tab_dto.path.as_deref() else {
             // A path-less session tab only makes sense as a clean Untitled tab.
             let mut controller = EditorController::new();
-            controller.set_view_mode(parse_view_mode(&tab_dto.view_mode));
+            controller.restore_view_mode(
+                parse_view_mode(&tab_dto.view_mode),
+                tab_dto.view_mode_manual,
+            );
             tabs.push(Tab::with_controller(controller, view_from_dto(tab_dto)));
             continue;
         };
@@ -287,7 +308,10 @@ pub fn restore(dto: &SessionDto) -> RestoredSession {
             Err(_) => false,
         };
         if restored {
-            controller.set_view_mode(parse_view_mode(&tab_dto.view_mode));
+            controller.restore_view_mode(
+                parse_view_mode(&tab_dto.view_mode),
+                tab_dto.view_mode_manual,
+            );
             controller.jump_to(tab_dto.cursor);
             controller.update_cursor(tab_dto.cursor, tab_dto.anchor);
             tabs.push(Tab::with_controller(controller, view_from_dto(tab_dto)));
@@ -307,7 +331,8 @@ pub fn restore(dto: &SessionDto) -> RestoredSession {
             .filter(|value| !value.is_empty())
             .map(PathBuf::from),
     );
-    let mut manager = TabManager::from_restored(tabs, dto.active_tab, recent_files);
+    let mut manager =
+        TabManager::from_restored(tabs, dto.active_tab, recent_files, source_for_non_markdown);
     manager.set_recent_folders(recent_folders_from(dto));
     let workspace_folder = non_empty_path(dto.workspace_folder.as_deref());
     let last_workspace_folder = non_empty_path(dto.last_workspace_folder.as_deref());

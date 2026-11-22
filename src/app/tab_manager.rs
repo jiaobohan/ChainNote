@@ -208,6 +208,9 @@ pub struct TabManager {
     /// Recently opened folder-sidebar roots. Kept separately from recent files
     /// so the overflow menu can switch the workspace without opening a tab.
     recent_folders: RecentFiles,
+    /// Settings-controlled default mode for non-Markdown text documents.
+    /// Applied to new tabs/controllers and to auto modes after path changes.
+    source_for_non_markdown: bool,
     close: Option<CloseFlow>,
 }
 
@@ -220,30 +223,66 @@ impl Default for TabManager {
 impl TabManager {
     /// Create a manager with one clean Untitled tab.
     pub fn new() -> Self {
+        Self::with_source_for_non_markdown(true)
+    }
+
+    /// Create a manager with the configured non-Markdown view-mode default.
+    ///
+    /// The flag only affects new opens and auto modes whose path changes
+    /// between Markdown and non-Markdown; it never rewrites the initial
+    /// Untitled tab or an existing manual choice.
+    pub fn with_source_for_non_markdown(source_for_non_markdown: bool) -> Self {
+        let mut tab = Tab::new_untitled();
+        tab.controller
+            .set_source_for_non_markdown(source_for_non_markdown);
         Self {
-            tabs: vec![Tab::new_untitled()],
+            tabs: vec![tab],
             active: 0,
             recent_files: RecentFiles::default(),
             recent_folders: RecentFiles::with_max(std::iter::empty(), MAX_RECENT_FOLDERS),
+            source_for_non_markdown,
             close: None,
         }
     }
 
     /// Build a manager around restored tabs. An empty list becomes one
     /// Untitled tab so the active-controller invariant always holds.
-    pub fn from_restored(tabs: Vec<Tab>, active: usize, recent_files: RecentFiles) -> Self {
-        let tabs = if tabs.is_empty() {
+    pub fn from_restored(
+        tabs: Vec<Tab>,
+        active: usize,
+        recent_files: RecentFiles,
+        source_for_non_markdown: bool,
+    ) -> Self {
+        let mut tabs = if tabs.is_empty() {
             vec![Tab::new_untitled()]
         } else {
             tabs
         };
+        for tab in &mut tabs {
+            tab.controller
+                .set_source_for_non_markdown(source_for_non_markdown);
+        }
         let active = active.min(tabs.len().saturating_sub(1));
         Self {
             tabs,
             active,
             recent_files,
             recent_folders: RecentFiles::with_max(std::iter::empty(), MAX_RECENT_FOLDERS),
+            source_for_non_markdown,
             close: None,
+        }
+    }
+
+    /// Update the configured non-Markdown default for every tab.
+    ///
+    /// Current modes are intentionally left alone: the setting is a default
+    /// for future opens and Markdown↔non-Markdown path changes, not a command
+    /// that switches the user's open tabs.
+    pub fn set_source_for_non_markdown(&mut self, source_for_non_markdown: bool) {
+        self.source_for_non_markdown = source_for_non_markdown;
+        for tab in &mut self.tabs {
+            tab.controller
+                .set_source_for_non_markdown(source_for_non_markdown);
         }
     }
 
@@ -347,7 +386,9 @@ impl TabManager {
 
     /// Create a new empty tab and activate it.
     pub fn new_tab(&mut self) -> TabId {
-        let tab = Tab::new_untitled();
+        let mut tab = Tab::new_untitled();
+        tab.controller
+            .set_source_for_non_markdown(self.source_for_non_markdown);
         let id = tab.id;
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
@@ -391,6 +432,7 @@ impl TabManager {
             return Ok(self.tabs[index].id);
         }
         let mut controller = EditorController::new();
+        controller.set_source_for_non_markdown(self.source_for_non_markdown);
         let mut record_recent = true;
         match controller.open_path(path) {
             Ok(()) => {}
@@ -490,13 +532,14 @@ impl TabManager {
         cursor: usize,
         anchor: usize,
         view_mode: ViewMode,
+        view_mode_manual: bool,
         view: TabViewState,
     ) -> TabId {
         let existing = document.path().and_then(|path| self.find_tab_by_path(path));
         if let Some(index) = existing {
             let mut controller = std::mem::take(&mut self.tabs[index].controller);
             controller.adopt_document(document);
-            controller.set_view_mode(view_mode);
+            controller.restore_view_mode(view_mode, view_mode_manual);
             controller.jump_to(cursor);
             controller.update_cursor(cursor, anchor);
             self.tabs[index].controller = controller;
@@ -505,7 +548,8 @@ impl TabManager {
             return self.tabs[index].id;
         }
         let mut controller = EditorController::from_document(document);
-        controller.set_view_mode(view_mode);
+        controller.set_source_for_non_markdown(self.source_for_non_markdown);
+        controller.restore_view_mode(view_mode, view_mode_manual);
         controller.jump_to(cursor);
         controller.update_cursor(cursor, anchor);
         let tab = Tab::with_controller(controller, view);

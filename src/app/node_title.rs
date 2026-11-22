@@ -11,12 +11,35 @@
 //! their full physical filename.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 /// Lowercase note suffixes hidden from node titles. Matching is exact-case.
 pub const NOTE_SUFFIXES: [&str; 2] = [".md", ".markdown"];
 
+/// Extensions treated as Markdown when choosing the default view mode.
+///
+/// This is deliberately broader and case-insensitive compared with
+/// [`NOTE_SUFFIXES`]: the open/save dialogs accept `.mdown`, and `README.MD`
+/// should still open as a Markdown document. Display titles keep their own
+/// exact-case rule so an uppercase suffix remains visible in the tree.
+pub const MARKDOWN_EXTENSIONS: [&str; 3] = ["md", "markdown", "mdown"];
+
 /// Default suffix used when creating a new note from a title.
 pub const DEFAULT_NOTE_SUFFIX: &str = ".md";
+
+/// Whether `path` names a Markdown document for view-mode selection.
+///
+/// The extension match is ASCII case-insensitive and also accepts `.mdown`,
+/// matching the native open/save dialog filters.
+pub fn is_markdown_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            MARKDOWN_EXTENSIONS
+                .iter()
+                .any(|candidate| extension.eq_ignore_ascii_case(candidate))
+        })
+}
 
 /// Strip a lowercase note suffix from `name`.
 ///
@@ -111,6 +134,30 @@ mod tests {
 
     fn titles(entries: &[(&str, bool)]) -> Vec<String> {
         resolve_titles(entries.iter().copied())
+    }
+
+    #[test]
+    fn markdown_paths_accept_dialog_suffixes_case_insensitively() {
+        for name in [
+            "note.md",
+            "note.markdown",
+            "note.mdown",
+            "README.MD",
+            "Notes.Markdown",
+        ] {
+            assert!(is_markdown_path(Path::new(name)), "{name}");
+        }
+        for name in [
+            "note.txt",
+            "note.md.txt",
+            "note",
+            "LICENSE",
+            "photo.png",
+            ".md",
+        ] {
+            assert!(!is_markdown_path(Path::new(name)), "{name}");
+        }
+        assert!(!is_markdown_path(Path::new("")));
     }
 
     #[test]

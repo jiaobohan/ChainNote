@@ -529,6 +529,7 @@ export component AppWindow inherits Window {
     in-out property <string> settings-editor-size: "16";
     in-out property <bool> settings-word-wrap: true;
     in-out property <bool> settings-center-layout: false;
+    in-out property <bool> settings-source-for-non-markdown: true;
     in-out property <int> settings-folder-display-mode: 0;
     in-out property <bool> settings-reveal-on-tab-switch: false;
     in-out property <bool> settings-session-restore: true;
@@ -5948,6 +5949,16 @@ export component AppWindow inherits Window {
                                 ToggleSwitch {
                                     label: "按原边距居中";
                                     checked <=> root.settings-center-layout;
+                                }
+                            }
+
+                            SettingRow {
+                                label: "非 MD 默认源码";
+                                hint: "仅影响之后打开的文件";
+
+                                ToggleSwitch {
+                                    label: "非 Markdown 文件默认使用 Source";
+                                    checked <=> root.settings-source-for-non-markdown;
                                 }
                             }
 

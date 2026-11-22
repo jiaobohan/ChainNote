@@ -115,6 +115,7 @@ fn runtime_theme_and_font_hooks_exist() {
         "settings-editor-size",
         "settings-theme-mode",
         "settings-reveal-on-tab-switch",
+        "settings-source-for-non-markdown",
         "measured-editor-metrics",
         "EditorFontMetrics",
         "editor-metrics-changed",

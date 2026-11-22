@@ -11,6 +11,30 @@ packages and three-platform release acceptance are still deferred
 covers pasting image files copied from the OS file manager into `assets/`
 (2026-11-22).
 
+## [Unreleased] — 非 Markdown 默认 Source 与 Auto/Manual 模式（2026-11-22）
+
+### Added
+
+- Non-Markdown UTF-8 text files (`.txt`, `.json`, files without an extension,
+  …) now open in `Source` by default, while `.md`/`.markdown`/`.mdown`
+  (case-insensitive) keep opening in `Wysiwyg`. A path-less `Untitled` document
+  still starts in `Wysiwyg`.
+- Each tab records whether its mode is automatic or was chosen by the user.
+  Manual choices survive Save As/rename; automatic modes follow the file type
+  when a path changes between Markdown and non-Markdown and keep the current
+  view for same-kind renames/moves. The origin is persisted in the session and
+  crash-recovery snapshots (`view_mode_manual`, defaulting to auto for older
+  files).
+- Settings now expose `editor.source_for_non_markdown` (default on). Turning it
+  off makes new opens default to `Wysiwyg`; changing the setting does not
+  switch already-open tabs.
+
+### Changed
+
+- External-change reloads keep both the current view mode and its auto/manual
+  origin. Session restore prefers the saved per-tab mode over the current
+  file-type default.
+
 ## [Unreleased] — 模式切换保持滚动位置（2026-11-22）
 
 ### Fixed

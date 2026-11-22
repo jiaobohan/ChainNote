@@ -441,7 +441,10 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     ) = if initial_paths.is_empty() {
         match loaded_session {
             Ok(Some(dto)) => {
-                let restored = session::restore(&dto);
+                let restored = session::restore_with_source_for_non_markdown(
+                    &dto,
+                    profile.editor.source_for_non_markdown,
+                );
                 let session::RestoredSession {
                     manager,
                     window,
@@ -459,9 +462,16 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
                     last_workspace_folder,
                 )
             }
-            Ok(None) => (TabManager::new(), None, Vec::new(), None, false, None),
+            Ok(None) => (
+                TabManager::with_source_for_non_markdown(profile.editor.source_for_non_markdown),
+                None,
+                Vec::new(),
+                None,
+                false,
+                None,
+            ),
             Err(error) => (
-                TabManager::new(),
+                TabManager::with_source_for_non_markdown(profile.editor.source_for_non_markdown),
                 None,
                 vec![format!("无法读取上次会话，已从空文档启动：{error}")],
                 None,
@@ -470,7 +480,8 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
             ),
         }
     } else {
-        let mut manager = TabManager::new();
+        let mut manager =
+            TabManager::with_source_for_non_markdown(profile.editor.source_for_non_markdown);
         let mut last_folder = None;
         if let Ok(Some(dto)) = &loaded_session {
             manager.set_recent_files(session::recent_files_from(dto));
@@ -2771,6 +2782,7 @@ pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
     ui.set_settings_editor_size(format_font_size(settings.editor.font_size).into());
     ui.set_settings_word_wrap(settings.editor.word_wrap);
     ui.set_settings_center_layout(settings.editor.center_layout);
+    ui.set_settings_source_for_non_markdown(settings.editor.source_for_non_markdown);
     ui.set_settings_folder_display_mode(settings.workspace.folder_display.as_slint_mode());
     ui.set_settings_reveal_on_tab_switch(settings.workspace.reveal_active_on_tab_switch);
     ui.set_settings_session_restore(settings.session.restore);
@@ -2788,6 +2800,7 @@ fn reset_settings_dialog(ui: &AppWindow) {
     ui.set_settings_editor_size(format_font_size(defaults.editor.font_size).into());
     ui.set_settings_word_wrap(defaults.editor.word_wrap);
     ui.set_settings_center_layout(defaults.editor.center_layout);
+    ui.set_settings_source_for_non_markdown(defaults.editor.source_for_non_markdown);
     ui.set_settings_folder_display_mode(defaults.workspace.folder_display.as_slint_mode());
     ui.set_settings_reveal_on_tab_switch(defaults.workspace.reveal_active_on_tab_switch);
     ui.set_settings_session_restore(defaults.session.restore);
@@ -2841,6 +2854,7 @@ fn apply_settings_from_ui(ui: &AppWindow, shared: &Shared) {
             font_size,
             word_wrap: ui.get_settings_word_wrap(),
             center_layout: ui.get_settings_center_layout(),
+            source_for_non_markdown: ui.get_settings_source_for_non_markdown(),
         },
         session: chainnote::app::settings::SessionSettings {
             restore: ui.get_settings_session_restore(),
@@ -2868,6 +2882,8 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
     let font_changed =
         family_changed || (previous.editor.font_size - settings.editor.font_size).abs() > 0.001;
     let wrap_changed = previous.editor.word_wrap != settings.editor.word_wrap;
+    let source_default_changed =
+        previous.editor.source_for_non_markdown != settings.editor.source_for_non_markdown;
     let recent_changed = previous.recent.max != settings.recent.max;
     let folder_display_changed =
         previous.workspace.folder_display != settings.workspace.folder_display;
@@ -2886,6 +2902,15 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
         .tabs
         .borrow_mut()
         .set_recent_limit(settings.recent.max);
+    if source_default_changed {
+        // The setting is a default, not a retroactive switch: open tabs keep
+        // their current mode. New opens and auto modes after a file-type
+        // change use the new value.
+        shared
+            .tabs
+            .borrow_mut()
+            .set_source_for_non_markdown(settings.editor.source_for_non_markdown);
+    }
 
     if recovery_changed {
         if !settings.recovery.enabled {
@@ -3560,6 +3585,7 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
         return;
     }
     let id = shared.tabs.borrow().active_id();
+    let mode_before = shared.tabs.borrow().view_mode();
     let Some(path) = choose_save_path(ui, shared) else {
         ui.invoke_focus_editor();
         return;
@@ -3594,9 +3620,14 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
     // Save As changes the document path, so relative image destinations may
     // resolve against a new directory. Rebuild rows before any pending action
     // so the Wysiwyg pane does not keep the previous document's thumbnails.
-    let wysiwyg_active = shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg;
-    if wysiwyg_active {
+    // An auto mode may also switch between Wysiwyg and Source here (for
+    // example `.md` -> `.txt`); in that case the old rich rows must not stay
+    // on screen while the controller reports Source.
+    let mode_after = shared.tabs.borrow().view_mode();
+    if mode_after == ViewMode::Wysiwyg {
         wysiwyg::rebuild(ui, shared);
+    } else if mode_before != mode_after {
+        wysiwyg::rebuild_preserving_source_anchor(ui, shared);
     }
     let action = shared.tabs.borrow_mut().take_pending_action();
     if let Some(action) = action {
@@ -5289,6 +5320,7 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
                 ui.invoke_focus_editor();
                 return;
             };
+            let mode_before = shared.tabs.borrow().view_mode();
             shared.tabs.borrow_mut().rename_paths(&old_path, &new_path);
             // A folder note's filename also changes with the folder name.
             // The first rebase moved `<old>/.<old>.md` to `<new>/.<old>.md`;
@@ -5328,8 +5360,13 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
             refresh_tabs(ui, shared);
             refresh_recent(shared);
             refresh_ui_status(ui, shared);
-            if active_changed && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
-                wysiwyg::rebuild(ui, shared);
+            if active_changed {
+                let mode_after = shared.tabs.borrow().view_mode();
+                if mode_after == ViewMode::Wysiwyg {
+                    wysiwyg::rebuild(ui, shared);
+                } else if mode_before != mode_after {
+                    wysiwyg::rebuild_preserving_source_anchor(ui, shared);
+                }
             }
             schedule_recovery(ui, shared);
             save_session(ui, shared);
@@ -5646,6 +5683,7 @@ fn confirm_folder_move(ui: &AppWindow, shared: &Shared) {
     ui.set_folder_move_visible(false);
     ui.set_folder_move_error("".into());
 
+    let mode_before = shared.tabs.borrow().view_mode();
     shared
         .tabs
         .borrow_mut()
@@ -5674,8 +5712,13 @@ fn confirm_folder_move(ui: &AppWindow, shared: &Shared) {
     refresh_tabs(ui, shared);
     refresh_recent(shared);
     refresh_ui_status(ui, shared);
-    if active_changed && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
-        wysiwyg::rebuild(ui, shared);
+    if active_changed {
+        let mode_after = shared.tabs.borrow().view_mode();
+        if mode_after == ViewMode::Wysiwyg {
+            wysiwyg::rebuild(ui, shared);
+        } else if mode_before != mode_after {
+            wysiwyg::rebuild_preserving_source_anchor(ui, shared);
+        }
     }
     schedule_recovery(ui, shared);
     save_session(ui, shared);

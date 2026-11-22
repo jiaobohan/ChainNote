@@ -44,6 +44,9 @@ pub struct RecoverySnapshot {
     pub mixed_line_endings: bool,
     /// `"wysiwyg"` or `"source"`.
     pub view_mode: String,
+    /// `true` when the user chose `view_mode` explicitly; older snapshots
+    /// default to an auto mode.
+    pub view_mode_manual: bool,
     pub saved_at_ms: u64,
     /// Original file mtime when the snapshot was written; used to warn when
     /// the disk file changed during the crash.
@@ -63,6 +66,7 @@ impl Default for RecoverySnapshot {
             has_bom: false,
             mixed_line_endings: false,
             view_mode: "wysiwyg".to_owned(),
+            view_mode_manual: false,
             saved_at_ms: 0,
             original_modified_ms: None,
         }
@@ -132,6 +136,7 @@ pub fn snapshot_for_tab(tab: &Tab) -> Option<RecoverySnapshot> {
             ViewMode::Source => "source",
         }
         .to_owned(),
+        view_mode_manual: controller.view_mode_is_manual(),
         saved_at_ms: now_ms(),
         original_modified_ms: controller.path().and_then(file_service::file_modified_ms),
     })
@@ -272,12 +277,12 @@ pub fn document_from_snapshot(snapshot: &RecoverySnapshot) -> Document {
 }
 
 /// View state to use when opening a restored draft.
-pub fn view_from_snapshot(snapshot: &RecoverySnapshot) -> (ViewMode, TabViewState) {
+pub fn view_from_snapshot(snapshot: &RecoverySnapshot) -> (ViewMode, bool, TabViewState) {
     let mode = match snapshot.view_mode.as_str() {
         "source" => ViewMode::Source,
         _ => ViewMode::Wysiwyg,
     };
-    (mode, TabViewState::default())
+    (mode, snapshot.view_mode_manual, TabViewState::default())
 }
 
 /// Restore a snapshot into a dirty tab and remove the snapshot file.
@@ -286,12 +291,13 @@ pub fn restore_into(
     stored: &StoredSnapshot,
 ) -> Result<u64, RecoveryError> {
     let document = document_from_snapshot(&stored.snapshot);
-    let (mode, view) = view_from_snapshot(&stored.snapshot);
+    let (mode, manual, view) = view_from_snapshot(&stored.snapshot);
     let tab_id = manager.restore_draft(
         document,
         stored.snapshot.cursor,
         stored.snapshot.anchor,
         mode,
+        manual,
         view,
     );
     delete_snapshot(stored)?;

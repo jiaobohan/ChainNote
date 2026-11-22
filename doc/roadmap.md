@@ -237,6 +237,16 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-22：**P9 非 Markdown 文件默认 Source（Auto/Manual）**。项目所有者确认：
+  打开 `.md`/`.markdown`/`.mdown`（扩展名大小写不敏感）默认 `Wysiwyg`，其他 UTF-8
+  文本文件默认 `Source`；无路径 `Untitled` 仍默认 `Wysiwyg`。模式来源区分
+  Auto/Manual：手动切换后标签固定；Auto 在另存为/重命名跨越 Markdown↔非 Markdown
+  时跟随新类型，同类型改名/移动保持模式。会话与崩溃快照新增 `view_mode_manual`
+  （旧文件缺省 Auto）；新增设置 `editor.source_for_non_markdown`（默认开启，关闭后
+  所有新打开文件默认 `Wysiwyg`），修改设置不切换已打开标签。新增
+  `app::node_title::is_markdown_path`、`tests/p9_non_markdown_source.rs` 与设置接线；
+  证据见 `doc/evidence/P9-non-markdown-source/`。状态“实现完成、待验收”，待当前
+  平台 GUI 手工验证打开/切换/另存为/设置开关/重启恢复。
 - 2026-11-22：**Wysiwyg/Source 模式切换保持滚动位置（S1 follow-up）**。此前切换
   模式走整体重建且不恢复锚点，滚轮滚到中段后切到另一模式会回到顶部；光标在
   视口外时，“光标可见”逻辑还会把视口拉回光标。现在重建前从旧布局捕获视口
@@ -849,7 +859,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 - 规划文档：完成；
 - 代码：M0–M5、M5.5、W1、M7、M8、M8.5 与 M9 非发布部分已完成；W2/W3/W4/S1/P7、
-  M8.6 与 M10/M10.5–M10.9、最近文件夹、M10.7 点前缀 follow-up 已实现，其中多项
+  P9、M8.6 与 M10/M10.5–M10.9、最近文件夹、M10.7 点前缀 follow-up 已实现，其中多项
   待当前平台 GUI/IME 验收；M9 整体仍为“进行中”；
 - 本地验收：Windows 11 x64 上 fmt/clippy/test/release/窗口冒烟通过（历史）；2026-11-22
   起开发机为 Debian 13 x86_64，门禁与后续 GUI 验收在当前平台执行；M0–M5、M7、W1、
@@ -885,7 +895,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   打包/CI/三平台验收暂缓，M9 仍为“进行中”；
 - UI 调色板：2026-11-15 起浅色/深色为黑红两套（Ember Light / Crimson Noir），
   语义 token 与主题切换机制不变，证据见 `doc/evidence/UI-crimson-palette/`；
-- 下一步：完成 W2/W3/W4/S1/P7、M8.6 与 M10 系列的当前平台 GUI/IME 验收；随后
+- 下一步：完成 W2/W3/W4/S1/P7/P9、M8.6 与 M10 系列的当前平台 GUI/IME 验收；随后
   M9 发布收尾（打包、CI、三平台验收）按范围变更暂缓；M6 源码高亮不排期；
 - v1.0 后：按第 8 节评估 P1（相对/本地文件链接）、P2（文档锚点）、P4（源码高亮实验）
   与 P5（非等宽/比例字体的完整 WYSIWYG 排版）、P6（CJK/无 italic 字形的真正倾斜）；
@@ -907,6 +917,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 | P6 | WYSIWYG CJK/无 italic 字形的真正倾斜 | 待定（依赖 P5） | 字形 shaping/合成斜切能力；保持 advance/基线/光标/选区/IME 不变；ADR 与验收基线 | 未排期 |
 | P7 | [WYSIWYG 本地图片显示](milestones/P7-local-images.md) | v0.3+（待定） | Markdown 图片目标保留；app 路径解析/加载与缓存；固定高度可编辑图片行；本地安全规则；粘贴文件复制到 `assets/` | 第一阶段实现完成、待验收；第二阶段（粘贴文件到 `assets/`）实现完成、待验收 |
 | P8 | [WYSIWYG 结构化编辑毫秒级增量架构](wysiwyg-incremental-plan.md) | 待定 | 块相对坐标/索引、增量解析/布局/meta、差分测试；10 MB 结构化编辑目标 1–10 ms | 方案记录，未排期 |
+| P9 | [非 Markdown 文件默认 Source 模式](milestones/P9-non-markdown-source.md) | v1.0 follow-up（2026-11-22 指定） | `is_markdown_path`；Auto/Manual 模式来源；会话/恢复按标签保存来源；设置可关闭 | 实现完成、待验收 |
 
 规则：
 

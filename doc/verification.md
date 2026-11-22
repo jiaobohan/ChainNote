@@ -1,6 +1,6 @@
 # 验证与验收规范
 
-> 状态：M0–M5 已完成（Windows 本地证据）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；M8.6 标签页关闭右键菜单实现完成、待当前平台 GUI 验收；W2 Wysiwyg 软换行实现完成（2026-11-07 字体度量实测修复；2026-11-16 行内 IME 组合输入（覆盖层回退）；2026-11-18 选区行内预编辑；2026-11-19 鼠标跨行拖选卡死修复）、待真实 IME 复核；W4 只读预览实现完成、待当前平台 GUI 手工验收；M9 非发布部分完成（M9 整体进行中；打包与 CI 暂缓）；M10 文件夹侧边栏实现完成、待当前平台 GUI 验收；M10.5 文件夹右键菜单与文件操作实现完成、待当前平台 GUI 验收；M10.6 文件夹拖拽移动实现完成、待当前平台 GUI 验收；M10.7 文件夹文档与底部子节点面板实现完成、待当前平台 GUI 验收；M10.8 外部修改检测与保存保护实现完成、待当前平台 GUI 验收；M10 follow-up 最近文件夹已完成并验收通过（2026-11-20，项目所有者 Windows GUI 手工验收）；P7 本地图片第一/第二阶段实现完成、待验收（第二阶段 2026-11-22 加入粘贴图片文件到 `assets/`）；M6 已取消；CI 门禁暂缓
+> 状态：M0–M5 已完成（Windows 本地证据）；M5.5 WYSIWYG 原型已完成（含 IME 手工复核）；W1 WYSIWYG MVP 已完成并验收通过；M7 导航与写作辅助已完成并验收通过（含真实 IME 复核）；M8 多标签/最近文件/会话与崩溃恢复已完成；M8.5 UI 打磨与鼠标光标已完成并验收通过；M8.6 标签页关闭右键菜单实现完成、待当前平台 GUI 验收；W2 Wysiwyg 软换行实现完成（2026-11-07 字体度量实测修复；2026-11-16 行内 IME 组合输入（覆盖层回退）；2026-11-18 选区行内预编辑；2026-11-19 鼠标跨行拖选卡死修复）、待真实 IME 复核；W4 只读预览实现完成、待当前平台 GUI 手工验收；M9 非发布部分完成（M9 整体进行中；打包与 CI 暂缓）；M10 文件夹侧边栏实现完成、待当前平台 GUI 验收；M10.5 文件夹右键菜单与文件操作实现完成、待当前平台 GUI 验收；M10.6 文件夹拖拽移动实现完成、待当前平台 GUI 验收；M10.7 文件夹文档与底部子节点面板实现完成、待当前平台 GUI 验收；M10.8 外部修改检测与保存保护实现完成、待当前平台 GUI 验收；M10 follow-up 最近文件夹已完成并验收通过（2026-11-20，项目所有者 Windows GUI 手工验收）；P7 本地图片第一/第二阶段实现完成、待验收（第二阶段 2026-11-22 加入粘贴图片文件到 `assets/`）；P9 非 Markdown 文件默认 Source（Auto/Manual）实现完成、待验收；M6 已取消；CI 门禁暂缓
 >
 > 更新日期：2026-11-22
 > 适用：所有路标
@@ -43,6 +43,7 @@ cargo build --release
 | 图片粘贴 | `app::image_paste`、`app::file_service`、`core::wysiwyg` 单元测试，`ui_bridge` 手工/静态检查 | 复制到 `assets/`、重名、百分号编码与 `image_service` 解析、失败回滚、未保存/只读/表格拒绝、非图片忽略、文本粘贴不回归、图片 Markdown 全量重建 | 是（P7 第二阶段起） |
 | front matter 元数据 | `core::markdown::front_matter`、`core::analysis`、`core::wysiwyg`、`ui_bridge::wysiwyg` 单元测试、`tests/wysiwyg_editing.rs` | 列 0 围栏、`...` 闭合、块标量缩进、缩进/未闭合降级、元数据行无列表/引用/表格几何、大纲与字数排除、默认全折叠、折叠高度/整行命中/光标跳过/搜索展开、折叠面板 UI 接线（无编辑按钮）、夹具 `fixtures/markdown/front-matter.md` | 是（2026-11-18 起） |
 | 设置/可靠性属性测试 | `tests/m9_settings.rs`、`tests/m9_reliability.rs` | 设置降级、编辑/撤销/搜索不变量 | 是（M9 起） |
+| 视图模式默认 | `app::node_title`、`app::editor_controller`、`app::tab_manager`、`app::session`、`app::recovery` 单元/集成测试、`tests/p9_non_markdown_source.rs` | 扩展名矩阵、Auto/Manual、另存为/重命名跨类型、会话/恢复、设置关闭、外部重载 | 是（P9 起） |
 | 文件夹树 | `app::folder_tree` 单元测试、`tests/m10_folder_sidebar.rs` | 排序/所有文件展示、展开/折叠、刷新、打开失败保留旧树、Reopen/会话往返 | 是（M10 起） |
 | 节点标题 | `app::node_title` 单元测试、`tests/editor_controller.rs` | 大小写敏感的后缀隐藏、同级冲突消歧、固定后缀新建/重命名、标签/子节点标题 | 是（ADR-0011 起） |
 | 外部修改检测 | `app::editor_controller` 单元测试、`tests/editor_controller.rs`、`tests/m8_tab_manager.rs` | 磁盘版本检测、干净重载、脏标签保留、保存/关闭保护、删除与虚拟笔记 | 是（M10.8 起） |

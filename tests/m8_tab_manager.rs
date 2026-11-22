@@ -497,7 +497,7 @@ fn open_in_active_reuses_a_clean_untitled_tab() {
 
 #[test]
 fn manager_without_tabs_always_has_an_untitled_tab() {
-    let manager = TabManager::from_restored(Vec::new(), 99, Default::default());
+    let manager = TabManager::from_restored(Vec::new(), 99, Default::default(), true);
     assert_eq!(manager.tab_count(), 1);
     assert_eq!(manager.active_index(), 0);
     assert_eq!(manager.active().document().text(), "");

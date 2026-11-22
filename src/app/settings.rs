@@ -143,6 +143,11 @@ pub struct EditorSettings {
     /// Center the writing column at a readable width instead of stretching it
     /// across the pane. Shared by Source and Wysiwyg.
     pub center_layout: bool,
+    /// Open non-Markdown text files in Source mode by default.
+    ///
+    /// This is a default for future opens and auto modes whose path changes
+    /// between Markdown and non-Markdown; it never switches an open tab.
+    pub source_for_non_markdown: bool,
 }
 
 impl Default for EditorSettings {
@@ -152,6 +157,7 @@ impl Default for EditorSettings {
             font_size: DEFAULT_FONT_SIZE,
             word_wrap: true,
             center_layout: false,
+            source_for_non_markdown: true,
         }
     }
 }
@@ -279,6 +285,7 @@ impl Settings {
                     font_size,
                     word_wrap: self.editor.word_wrap,
                     center_layout: self.editor.center_layout,
+                    source_for_non_markdown: self.editor.source_for_non_markdown,
                 },
                 session: self.session,
                 recovery: RecoverySettings {
@@ -396,6 +403,7 @@ impl From<&Settings> for SettingsDto {
                 font_size: settings.editor.font_size,
                 word_wrap: settings.editor.word_wrap,
                 center_layout: settings.editor.center_layout,
+                source_for_non_markdown: settings.editor.source_for_non_markdown,
             },
             session: SessionDto {
                 restore: settings.session.restore,
@@ -441,6 +449,7 @@ impl SettingsDto {
                 font_size: self.editor.font_size,
                 word_wrap: self.editor.word_wrap,
                 center_layout: self.editor.center_layout,
+                source_for_non_markdown: self.editor.source_for_non_markdown,
             },
             session: SessionSettings {
                 restore: self.session.restore,
@@ -483,6 +492,7 @@ struct EditorDto {
     font_size: f32,
     word_wrap: bool,
     center_layout: bool,
+    source_for_non_markdown: bool,
 }
 
 impl Default for EditorDto {
@@ -493,6 +503,7 @@ impl Default for EditorDto {
             font_size: editor.font_size,
             word_wrap: editor.word_wrap,
             center_layout: editor.center_layout,
+            source_for_non_markdown: editor.source_for_non_markdown,
         }
     }
 }
@@ -592,6 +603,7 @@ mod tests {
         assert_eq!(settings.editor.font_size, DEFAULT_FONT_SIZE);
         assert!(settings.editor.word_wrap);
         assert!(!settings.editor.center_layout);
+        assert!(settings.editor.source_for_non_markdown);
         assert!(settings.session.restore);
         assert!(settings.recovery.enabled);
         assert_eq!(settings.recovery.interval_ms(), 5_000);
@@ -611,6 +623,7 @@ mod tests {
                 font_size: 200.0,
                 word_wrap: false,
                 center_layout: true,
+                source_for_non_markdown: false,
             },
             session: SessionSettings { restore: false },
             recovery: RecoverySettings {
@@ -626,6 +639,7 @@ mod tests {
         assert_eq!(settings.editor.font_size, DEFAULT_FONT_SIZE);
         assert!(!settings.editor.word_wrap);
         assert!(settings.editor.center_layout);
+        assert!(!settings.editor.source_for_non_markdown);
         assert!(!settings.session.restore);
         assert!(!settings.recovery.enabled);
         assert_eq!(
@@ -663,6 +677,7 @@ mod tests {
                 font_size: 18.0,
                 word_wrap: false,
                 center_layout: true,
+                source_for_non_markdown: false,
             },
             session: SessionSettings { restore: false },
             recovery: RecoverySettings {
