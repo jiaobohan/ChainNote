@@ -331,6 +331,11 @@ export component AppWindow inherits Window {
     in-out property <int> caret-row: 0;
     in-out property <length> caret-x: 0px;
     in-out property <length> caret-height: 18px;
+    // Minimum space kept below the caret when the viewport auto-scrolls.
+    // Without it the last line sits directly on the status bar / bottom panel
+    // edge; the tail rows in the row model let the scroll reach this margin
+    // even at the end of the document.
+    private property <length> caret-scroll-margin: max(32px, root.hidden-height * 2);
     // Painted task checkbox size. The row pointer hit test reuses this value
     // so the visual box and its click target stay identical.
     private property <length> task-box-size: 14px;
@@ -580,6 +585,7 @@ export component AppWindow inherits Window {
     in-out property <string> link-url: "";
     out property <length> editor-content-height: editor-view.content-height;
     out property <length> editor-scroll-y: editor-view.content-y;
+    out property <length> editor-visible-height: editor-view.visible-height;
     out property <length> wysiwyg-viewport-width: editor-view.visible-width;
 
 
@@ -795,6 +801,9 @@ export component AppWindow inherits Window {
     callback ensure-caret-visible(length, length);
     callback reset-wysiwyg-scroll();
     callback wysiwyg-resized(length);
+    // Reports the editor viewport height after a layout pass. The bridge uses
+    // it to size the UI-only tail rows that allow scrolling past the last line.
+    callback wysiwyg-viewport-resized(length);
 
     // Bridge -> UI helpers. Keeping these as callbacks avoids exposing the
     // internal TextInput element to Rust.
@@ -2365,6 +2374,7 @@ export component AppWindow inherits Window {
                     vertical-scrollbar-policy: ScrollBarPolicy.always-off;
 
                     changed width => { root.wysiwyg-resized(self.width); }
+                    changed height => { root.wysiwyg-viewport-resized(self.height); }
 
                     for row[index] in root.wysiwyg-rows : row-item := Rectangle {
                         width: max(editor-view.visible-width, root.wysiwyg-content-width);
@@ -6149,10 +6159,11 @@ export component AppWindow inherits Window {
     }
     ensure-caret-visible(y, h) => {
         if (!root.suppress-caret-scroll && editor-view.height > 1px) {
+            let margin = min(root.caret-scroll-margin, max(0px, (editor-view.height - h) / 2));
             if (y + editor-view.content-y < 0px) {
                 editor-view.content-y = min(0px, 0px - y);
-            } else if (y + h + editor-view.content-y > editor-view.height) {
-                editor-view.content-y = editor-view.height - y - h;
+            } else if (y + h + editor-view.content-y > editor-view.height - margin) {
+                editor-view.content-y = editor-view.height - margin - y - h;
             }
         }
     }
@@ -6207,8 +6218,11 @@ export component AppWindow inherits Window {
     scroll-to-caret => {
         if (root.caret-y + editor-view.content-y < 0px) {
             editor-view.content-y = min(0px, -root.caret-y);
-        } else if (root.caret-y + editor-view.content-y > editor-view.visible-height - 24px) {
-            editor-view.content-y = min(0px, editor-view.visible-height - root.caret-y - 24px);
+        } else if (root.caret-y + root.caret-height + editor-view.content-y
+            > editor-view.visible-height - root.caret-scroll-margin) {
+            editor-view.content-y = min(0px,
+                editor-view.visible-height - root.caret-scroll-margin
+                    - root.caret-y - root.caret-height);
         }
     }
 

@@ -1433,6 +1433,30 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         }
     });
 
+    ui.on_wysiwyg_viewport_resized({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |height| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if !height.is_finite() || height <= 1.0 {
+                return;
+            }
+            // Height changes arrive during layout (window resize, search bar,
+            // bottom child panel). Defer the model edit until after the pass
+            // so the `ListView` is not mutated while it computes its viewport.
+            let weak = ui.as_weak();
+            let shared = shared.clone();
+            Timer::single_shot(Duration::from_millis(0), move || {
+                let Some(ui) = weak.upgrade() else {
+                    return;
+                };
+                wysiwyg::update_tail_padding(&ui, &shared);
+            });
+        }
+    });
+
     ui.on_wysiwyg_resized({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -2063,6 +2087,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
     });
 
     ui.invoke_scroll_top();
+    wysiwyg::update_tail_padding(ui, shared);
     refresh_ui_status(ui, shared);
 }
 

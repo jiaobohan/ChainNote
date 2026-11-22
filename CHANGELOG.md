@@ -11,6 +11,20 @@ packages and three-platform release acceptance are still deferred
 covers pasting image files copied from the OS file manager into `assets/`
 (2026-11-22).
 
+## [Unreleased] — 正文末尾留白与光标底部余量（2026-11-22）
+
+### Added
+
+- Long documents now keep a UI-only tail of about half a viewport below the
+  last visual line, so the end of the document can scroll up to the vertical
+  centre instead of sticking to the status bar or bottom child panel. The
+  padding lives only in the lazy `ListView` model; it never enters
+  `Document.text`, byte/line mapping, selection, search, undo or the outline.
+  Documents that already fit the viewport get no extra blank space.
+- Automatic caret scrolling now keeps about two text rows (at least 32 px)
+  below the caret, including after `Primary+End` and search-result jumps. The
+  tail rows let that margin remain reachable at the very end of a long document.
+
 ## [Unreleased] — 开发期 UI 验收改为当前平台（2026-11-22）
 
 ### Changed

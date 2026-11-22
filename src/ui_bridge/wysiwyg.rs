@@ -46,6 +46,16 @@ const IMAGE_MAX_PIXELS: u64 = 32 * 1024 * 1024;
 /// this; longer prefixes fall back to the row geometry until the unified
 /// layout source (ADR-0008 §6) lands.
 const MEASURE_PREFIX_MAX_BYTES: usize = 8 * 1024;
+/// Fraction of the viewport reserved below the last document line.
+///
+/// Half a viewport is enough to bring the last line to the vertical centre
+/// without turning a short document into a scrollable blank page.
+const TAIL_VIEWPORT_RATIO: f32 = 0.5;
+/// Upper bound for one tail padding; a lazily instantiated 1 px line at a
+/// huge viewport must not inflate the model length without limit.
+const TAIL_MAX_ROWS: usize = 512;
+/// Number of trailing visual lines sampled for the tail row height.
+const TAIL_LINE_SAMPLE: usize = 32;
 
 /// One decoded image (or one typed load failure) for a row model.
 #[derive(Clone)]
@@ -166,6 +176,96 @@ impl ImageCache {
     }
 }
 
+/// UI-only empty rows appended after the last document line.
+///
+/// These rows belong to the `ListView` model, never to `WysiwygLayout`:
+/// byte offsets, caret mapping, selection, search and the outline must keep
+/// using the document layout only. They exist so the viewport can scroll past
+/// the last line and leave comfortable space below the caret.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct TailPadding {
+    rows: usize,
+    height: f32,
+    font_size: f32,
+}
+
+/// Size the tail padding from the real document height and the viewport.
+///
+/// Short documents that already fit stay non-scrollable; only content taller
+/// than the viewport receives the half-viewport tail. The row height comes
+/// from the trailing text lines so the appended rows blend into the local
+/// average height used by the `ListView` anchor.
+fn tail_padding_for_viewport(
+    content_height: f32,
+    viewport_height: f32,
+    line_height: f32,
+    font_size: f32,
+) -> TailPadding {
+    if !content_height.is_finite()
+        || !viewport_height.is_finite()
+        || !line_height.is_finite()
+        || viewport_height <= 1.0
+        || content_height <= viewport_height + 0.5
+    {
+        return TailPadding::default();
+    }
+    let line_height = line_height.max(1.0);
+    let rows = ((viewport_height * TAIL_VIEWPORT_RATIO / line_height).ceil() as usize)
+        .clamp(1, TAIL_MAX_ROWS);
+    TailPadding {
+        rows,
+        height: line_height,
+        font_size: if font_size.is_finite() {
+            font_size.max(1.0)
+        } else {
+            1.0
+        },
+    }
+}
+
+/// Typical text line height near the end of the document.
+///
+/// Sampling the trailing rows avoids using one tall image/table row as the
+/// height of every blank padding row, which would overstate the tail.
+fn typical_line_height(layout: &WysiwygLayout) -> f32 {
+    let mut total = 0.0;
+    let mut lines = 0usize;
+    for row in layout.rows.iter().rev() {
+        let count = row.line_count().max(1);
+        total += row.line_height * count as f32;
+        lines += count;
+        if lines >= TAIL_LINE_SAMPLE {
+            break;
+        }
+    }
+    if lines == 0 {
+        0.0
+    } else {
+        (total / lines as f32).max(1.0)
+    }
+}
+
+fn tail_padding_for(ui: &AppWindow, layout: &WysiwygLayout) -> TailPadding {
+    let font_size = layout.rows.last().map_or(0.0, |row| row.font_size);
+    tail_padding_for_viewport(
+        layout.total_height,
+        ui.get_editor_visible_height(),
+        typical_line_height(layout),
+        font_size,
+    )
+}
+
+fn tail_row(index: usize, padding: TailPadding) -> RichRow {
+    RichRow {
+        height: padding.height,
+        font_size: padding.font_size,
+        // Negative source offsets mark UI-only rows; real document rows
+        // always start at a non-negative byte offset.
+        source_start: -1 - index as i32,
+        ..Default::default()
+    }
+}
+
 /// Layout/selection/caret shared with the lazy Slint row model.
 #[derive(Default)]
 struct RowModelData {
@@ -179,6 +279,8 @@ struct RowModelData {
     /// already part of `spans`; the UI paints only its background segments.
     preedit: Option<Range<usize>>,
     images: ImageCache,
+    /// Scroll-past-end rows, appended after every real visual line.
+    tail: TailPadding,
 }
 
 /// Lazy `Model` for Wysiwyg rows.
@@ -213,6 +315,55 @@ impl WysiwygRowsModel {
             removed: std::cell::Cell::new(0),
             #[cfg(test)]
             changed: std::cell::Cell::new(0),
+        }
+    }
+
+    /// Install the tail geometry before the next full model reset.
+    ///
+    /// `reset()` already notifies every row, so the caller must not send
+    /// separate `row_added`/`row_removed` notifications for this change.
+    fn set_tail_padding_silent(&self, padding: TailPadding) {
+        self.data.borrow_mut().tail = padding;
+    }
+
+    /// Update the tail geometry in place and notify only the affected rows.
+    ///
+    /// Used when the viewport height changes without a document rebuild. The
+    /// real rows keep their indices; the padding is always the final range of
+    /// the model, so added/removed notifications can be sent at the current
+    /// visual-line boundary.
+    fn set_tail_padding(&self, padding: TailPadding) {
+        let (real, old) = {
+            let data = self.data.borrow();
+            let Some(layout) = data.layout.as_ref() else {
+                return;
+            };
+            (layout.visual_line_count(), data.tail)
+        };
+        if old == padding {
+            return;
+        }
+        self.data.borrow_mut().tail = padding;
+        let height_changed = (old.height - padding.height).abs() > 0.01;
+        let overlap = old.rows.min(padding.rows);
+        if padding.rows > old.rows {
+            #[cfg(test)]
+            self.added.set(self.added.get() + padding.rows - old.rows);
+            self.notify
+                .row_added(real + old.rows, padding.rows - old.rows);
+        } else if padding.rows < old.rows {
+            #[cfg(test)]
+            self.removed
+                .set(self.removed.get() + old.rows - padding.rows);
+            self.notify
+                .row_removed(real + padding.rows, old.rows - padding.rows);
+        }
+        if height_changed {
+            for index in real..real + overlap {
+                #[cfg(test)]
+                self.changed.set(self.changed.get() + 1);
+                self.notify.row_changed(index);
+            }
         }
     }
 
@@ -500,11 +651,11 @@ impl Model for WysiwygRowsModel {
     type Data = RichRow;
 
     fn row_count(&self) -> usize {
-        self.data
-            .borrow()
-            .layout
-            .as_ref()
-            .map_or(0, |layout| layout.visual_line_count())
+        let data = self.data.borrow();
+        let Some(layout) = data.layout.as_ref() else {
+            return 0;
+        };
+        layout.visual_line_count() + data.tail.rows
     }
 
     fn row_data(&self, visual: usize) -> Option<Self::Data> {
@@ -514,8 +665,10 @@ impl Model for WysiwygRowsModel {
         let caret = data.caret;
         let ime_selection = data.ime_selection.clone();
         let preedit = data.preedit.clone();
-        if visual >= layout.visual_line_count() {
-            return None;
+        let real = layout.visual_line_count();
+        if visual >= real {
+            let index = visual - real;
+            return (index < data.tail.rows).then(|| tail_row(index, data.tail));
         }
         let (row, line) = layout.row_for_visual(visual)?;
         Some(build_row_with_preedit(
@@ -943,9 +1096,11 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, preserve_scroll: bool, reveal_
     } else {
         None
     };
+    let tail_padding = tail_padding_for(ui, &layout);
     {
         let mut state = shared.wysiwyg.borrow_mut();
         state.rows_model.set_document_path(document_path.as_deref());
+        state.rows_model.set_tail_padding_silent(tail_padding);
         state
             .rows_model
             .reset(layout.clone(), selection.clone(), (caret_row, caret_local));
@@ -1189,6 +1344,8 @@ pub(crate) fn rewrap(ui: &AppWindow, shared: &Shared, wrap_width: Option<f32>) {
     let (caret_row, caret_local) = layout
         .caret_position(cursor)
         .map_or((0, 0), |position| (position.row, position.local));
+    let tail_padding = tail_padding_for(ui, &layout);
+    state.rows_model.set_tail_padding_silent(tail_padding);
     state
         .rows_model
         .reset(layout.clone(), selection, (caret_row, caret_local));
@@ -1254,17 +1411,38 @@ fn layout_scale(size: f32) -> f32 {
 /// describe different scroll positions and the hidden IME input can end up
 /// outside the clipped pane (which makes Slint drop keyboard focus).
 fn listview_row_height(ui: &AppWindow, layout: &WysiwygLayout) -> f32 {
-    let row_count = layout.visual_line_count();
-    if row_count == 0 {
+    let real_rows = layout.visual_line_count();
+    if real_rows == 0 {
         return 0.0;
     }
+    // `content-height` includes the UI-only tail rows, so the average must
+    // divide by the actual model length instead of the document line count.
+    // Otherwise every outline jump and the IME anchor would drift once the
+    // viewport reserves scroll-past-end space.
+    let model_rows = ui.get_wysiwyg_rows().row_count().max(real_rows);
     let content_height = ui.get_editor_content_height();
     let average = if content_height > 1.0 {
-        content_height / row_count as f32
+        content_height / model_rows as f32
     } else {
-        layout.total_height / row_count as f32
+        layout.total_height / real_rows as f32
     };
     average.max(1.0)
+}
+
+/// Recompute the UI-only scroll-past-end padding from the current viewport.
+///
+/// Called after viewport height changes and after layout edits that may have
+/// made a short document scrollable (or vice versa). The document layout is
+/// never modified; only the lazy row model gains/removes trailing blank rows.
+pub(crate) fn update_tail_padding(ui: &AppWindow, shared: &Shared) {
+    let padding = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        tail_padding_for(ui, layout)
+    };
+    shared.wysiwyg.borrow().rows_model.set_tail_padding(padding);
 }
 
 /// Scroll offset that brings `row` near the top with at most `context` pixels
@@ -1481,6 +1659,8 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
             .map_or((0, 0), |position| (position.row, position.local));
         let content_width = layout.ui_content_width();
         if changed {
+            let tail_padding = tail_padding_for(ui, &layout);
+            state.rows_model.set_tail_padding_silent(tail_padding);
             state
                 .rows_model
                 .reset(layout.clone(), selection, caret_position);
@@ -3034,6 +3214,11 @@ fn metadata_toggle_at(shared: &Shared, visual: usize) -> bool {
     let Some(layout) = state.layout.as_ref() else {
         return false;
     };
+    // Blank scroll-past-end rows are not part of the document; a click there
+    // must not toggle the leading front-matter card through row 0.
+    if visual >= layout.visual_line_count() {
+        return false;
+    }
     let Some((index, line)) = layout.row_for_visual(visual) else {
         return false;
     };
@@ -3872,6 +4057,12 @@ pub(crate) fn handle_row_context_menu(
 fn row_offset_at(shared: &Shared, visual: usize, x: f32) -> Option<(usize, bool)> {
     let state = shared.wysiwyg.borrow();
     let layout = state.layout.as_ref()?;
+    // A press in the UI-only tail below the last line means the end of the
+    // document, not a hit on the last wrapped line.
+    if visual >= layout.visual_line_count() {
+        let end = shared.tabs.borrow().document().text().len();
+        return Some((end, layout.is_read_only()));
+    }
     let (row, line) = layout.row_for_visual(visual)?;
     let info = &layout.rows[row];
     if let Some(table) = info.table.as_ref() {
@@ -4765,6 +4956,8 @@ fn try_apply_local_edit(
     let byte_delta = edit.byte_delta;
     state.rows_model.update_layout(layout.clone());
     if wrap_changed {
+        let tail_padding = tail_padding_for(ui, &layout);
+        state.rows_model.set_tail_padding_silent(tail_padding);
         state
             .rows_model
             .reset(layout.clone(), selection, caret_position);
@@ -4795,6 +4988,10 @@ fn try_apply_local_edit(
     }
     ui.set_wysiwyg_content_width(content_width);
     sync_caret(ui, shared);
+    // A local edit can cross the viewport height threshold. Update the
+    // scroll-past-end padding after the caret sync so the new row count cannot
+    // change the average-height coordinate space under that scroll.
+    update_tail_padding(ui, shared);
     super::refresh_ui_status(ui, shared);
     super::schedule_document_meta(ui, shared);
     super::schedule_recovery(ui, shared);
@@ -6073,6 +6270,59 @@ body
         model.update(0..0, (2, 0), &[]);
         let body = model.row_data(2).expect("body row");
         assert!(body.text.contains("粗体"));
+    }
+
+    #[test]
+    fn tail_padding_is_only_added_for_documents_taller_than_the_viewport() {
+        assert_eq!(
+            tail_padding_for_viewport(400.0, 600.0, 20.0, 14.0),
+            TailPadding::default(),
+            "short documents must stay non-scrollable"
+        );
+        let padding = tail_padding_for_viewport(1200.0, 600.0, 20.0, 14.0);
+        assert_eq!(padding.rows, 15);
+        assert!((padding.height - 20.0).abs() < 0.01);
+        assert!((padding.font_size - 14.0).abs() < 0.01);
+        assert_eq!(
+            tail_padding_for_viewport(f32::NAN, 600.0, 20.0, 14.0),
+            TailPadding::default(),
+            "invalid metrics never create a tail"
+        );
+    }
+
+    #[test]
+    fn lazy_row_model_appends_blank_tail_rows_without_moving_document_rows() {
+        let source = "first
+second
+";
+        let layout = Rc::new(WysiwygLayout::build(source, &markdown::parse(source)));
+        let real = layout.visual_line_count();
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.reset(layout.clone(), 0..0, (0, 0));
+
+        let tail = TailPadding {
+            rows: 3,
+            height: 21.0,
+            font_size: 14.0,
+        };
+        model.set_tail_padding(tail);
+        assert_eq!(model.row_count(), real + 3);
+        assert_eq!(model.added.get(), 3);
+        let first_tail = model.row_data(real).expect("first tail row");
+        assert!(first_tail.text.is_empty());
+        assert!((first_tail.height - 21.0).abs() < 0.01);
+        assert_eq!(first_tail.source_start, -1);
+        assert!(model.row_data(real + 3).is_none());
+        assert!(
+            model.row_data(real - 1).is_some(),
+            "document rows keep their indices and content"
+        );
+
+        model.set_tail_padding(TailPadding::default());
+        assert_eq!(model.row_count(), real);
+        assert_eq!(model.removed.get(), 3);
+        assert!(model.row_data(real).is_none());
     }
 
     #[test]
