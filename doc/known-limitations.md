@@ -80,6 +80,13 @@
 - Windows 使用 `MoveFileExW` 原子替换；Unix 使用同目录 `rename` 并同步父目录。
 - Linux 文件对话框走 xdg-desktop-portal；缺少 portal 的桌面环境下打开/另存对话框
   会失败。
+- KDE Wayland 未配置 KWin“虚拟键盘”后端时，ChainNote 用内置 D-Bus 桥接直接驱动
+  fcitx5（不要求用户改系统设置）；候选词面板由编辑器绘制。该桥接只覆盖正文
+  编辑区，查找/替换、链接、文件夹命名/新建和设置等输入框仍走平台 text-input，
+  在 KDE Wayland 未配置输入法后端时这些输入框的中文输入仍不可用。桥接也只覆盖
+  fcitx5，ibus 用户仍需在 KWin 中选择输入法后端，或让应用经 XWayland/XIM 运行。
+  fcitx5 需要提供 `/org/freedesktop/portal/inputmethod`（5.1.x）；缺失时退回
+  平台/合成器输入路径，行为与旧版本相同。
 - Linux 面板/Dock 图标由桌面环境按 `chainnote.desktop` 与图标主题解析；直接运行
   二进制、未把包的 `share/` 复制到 `~/.local/share`（开发时可跑
   `scripts/install-linux-dev.sh`）时可能显示通用图标。Wayland 没有窗口图标协议，

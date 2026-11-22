@@ -257,6 +257,19 @@ gtk-update-icon-cache -f -t ~/.local/share/icons/hicolor 2>/dev/null || true
 AppImage 已内置同一套 `.desktop` 与 16–256 px 图标；直接运行未安装的二进制时，
 面板可能显示通用图标。
 
+### 输入法
+
+KDE Wayland 下，ChainNote 内置 fcitx5 的 D-Bus 输入桥，不需要修改 KWin
+“虚拟键盘”设置：直接输入拼音即可看到组合文本和候选词，候选面板显示在光标
+下方，可点击选词；`1`–`9`、空格、方向键和 `PageUp/PageDown` 仍由 fcitx5 处理。
+`Esc` 取消组合并恢复原选区。
+
+该桥接只在 Wayland 且检测到 KWin 没有输入法后端时启用；X11 会话继续使用 XIM，
+其他合成器使用合成器提供的 text-input。它目前只作用于正文编辑区，查找/替换、
+链接、文件夹命名和设置等输入框仍使用平台输入法。桥接只支持 fcitx5；如果使用
+ibus，仍需在 KWin 中选择对应的输入法后端，或让应用通过 XWayland 运行。若
+fcitx5 比 ChainNote 晚启动，在编辑区按一次键会自动重试连接。
+
 从源码开发时可先运行 `scripts/install-linux-dev.sh`（`--release` 指向 release
 二进制，`--uninstall` 移除），之后 `cargo run` 也会使用这套图标。
 

@@ -619,6 +619,12 @@ struct TableMenuTarget {
 }
 
 impl WysiwygState {
+    /// Whether an input method composition is currently active.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn preedit_active(&self) -> bool {
+        self.preedit_active
+    }
+
     pub(crate) fn new() -> Self {
         let data = Rc::new(RefCell::new(RowModelData::default()));
         Self {
@@ -652,6 +658,8 @@ pub(crate) fn apply_read_only(ui: &AppWindow, shared: &Shared, read_only: bool) 
     clear_context_menu(ui, shared);
     end_preedit_preview(ui, shared);
     cancel_ime_replacement(shared);
+    #[cfg(target_os = "linux")]
+    super::linux_ime_show_candidates(ui, &[], -1);
     ui.set_link_edit_visible(false);
     let changed = shared.tabs.borrow_mut().set_read_only(read_only);
     // Keep a stale button binding in sync even when the controller value did
@@ -2199,6 +2207,8 @@ pub(crate) fn handle_hidden_preedit(ui: &AppWindow, shared: &Shared, preedit: &s
             cancel_ime_replacement(shared);
             sync_caret(ui, shared);
         }
+        #[cfg(target_os = "linux")]
+        super::linux_ime_show_candidates(ui, &[], -1);
         return;
     }
     let active = !preedit.is_empty();
@@ -2229,6 +2239,44 @@ pub(crate) fn handle_hidden_preedit(ui: &AppWindow, shared: &Shared, preedit: &s
         return;
     }
     begin_ime_replacement(ui, shared);
+}
+
+/// Preedit arriving from the built-in fcitx5 client on Wayland.
+///
+/// The platform path receives preedit through the hidden `TextInput`; the
+/// client-side bridge has no platform preedit, so the visible overlay text is
+/// supplied here. The inline preview already inserts the composition into the
+/// layout and hides the overlay, so the property stays empty in that case.
+#[cfg(target_os = "linux")]
+pub(crate) fn handle_client_ime_preedit(ui: &AppWindow, shared: &Shared, preedit: &str) {
+    if preedit.is_empty() {
+        handle_hidden_preedit(ui, shared, "");
+        ui.set_preedit_preview("".into());
+        return;
+    }
+    if shared.tabs.borrow().is_read_only() {
+        ui.set_preedit_preview("".into());
+        return;
+    }
+    handle_hidden_preedit(ui, shared, preedit);
+    if ui.get_preedit_inline() {
+        ui.set_preedit_preview("".into());
+    } else {
+        ui.set_preedit_preview(preedit.into());
+    }
+}
+
+/// Commit arriving from the built-in fcitx5 client for text the hidden input
+/// cannot accept as one key event (newlines and other control characters).
+#[cfg(target_os = "linux")]
+pub(crate) fn apply_client_ime_commit(ui: &AppWindow, shared: &Shared, text: &str) {
+    if text.is_empty() || shared.tabs.borrow().is_read_only() {
+        return;
+    }
+    // Restore the selection and remove any inline composition before inserting.
+    handle_hidden_preedit(ui, shared, "");
+    ui.set_preedit_preview("".into());
+    insert_text(ui, shared, text);
 }
 
 /// Overlay fallback: collapse the selection behind the first preedit update
@@ -2304,6 +2352,20 @@ fn end_ime_replacement(ui: &AppWindow, shared: &Shared) {
     sync_caret(ui, shared);
 }
 
+/// Reset the built-in fcitx5 interface when the editor cancels a composition
+/// through a pointer gesture or mode switch. The platform IME path is not
+/// affected: `composing` is only set by the client-side bridge.
+#[cfg(target_os = "linux")]
+fn reset_client_ime(shared: &Shared) {
+    if !shared.ime.composing.get() {
+        return;
+    }
+    if let Some(client) = shared.ime.client.borrow_mut().as_mut() {
+        client.reset();
+    }
+    shared.ime.composing.set(false);
+}
+
 /// Drop a pending IME replacement without restoring the old selection, e.g.
 /// when a pointer gesture moves the caret during a composition.
 fn cancel_ime_replacement(shared: &Shared) {
@@ -2311,6 +2373,9 @@ fn cancel_ime_replacement(shared: &Shared) {
     if state.ime.take().is_some() {
         state.rows_model.set_ime_selection(None);
     }
+    drop(state);
+    #[cfg(target_os = "linux")]
+    reset_client_ime(shared);
 }
 
 /// Insert the composition into a temporary layout so it wraps and shifts the
@@ -2605,6 +2670,11 @@ fn end_preedit_preview(ui: &AppWindow, shared: &Shared) {
 /// End an inline composition before a pointer action and map an offset from
 /// the preview layout back to the unchanged document.
 fn end_preedit_preview_for_offset(ui: &AppWindow, shared: &Shared, offset: usize) -> usize {
+    #[cfg(target_os = "linux")]
+    if shared.ime.composing.get() {
+        reset_client_ime(shared);
+        super::linux_ime_show_candidates(ui, &[], -1);
+    }
     let mapped = {
         let state = shared.wysiwyg.borrow();
         state.preedit_preview.as_ref().map_or(offset, |preview| {
@@ -2707,6 +2777,9 @@ fn ime_selection_replacement(
 
 /// Apply the hidden input's line text to the controller.
 pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) {
+    // A commit replaces any client-side composition overlay. The platform path
+    // leaves this property empty, so clearing is harmless there.
+    ui.set_preedit_preview("".into());
     if shared.tabs.borrow().is_read_only() {
         // A read-only hidden input should never emit `edited`, but a stale
         // platform callback must not bypass the controller guard.

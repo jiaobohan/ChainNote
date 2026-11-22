@@ -278,6 +278,11 @@
 > 状态（2026-11-20）：`scripts/package-linux.sh` 已提供（tar.gz + 可选 AppImage），
 > 携带 `.desktop` 与 16–256 px hicolor 图标，启动时设置 `chainnote` app id；
 > 已在 Debian 上完成 tar.gz 构建与暂存验证，AppImage 与运行冒烟未做；`.deb` 未做。
+>
+> 状态（2026-11-21）：KDE Wayland 下的 fcitx5 输入改由应用内 D-Bus 桥接提供
+> （仅在 KWin 未配置虚拟键盘后端时启用），候选面板在编辑器内绘制；Debian 13 +
+> Plasma 6 + fcitx5 5.1.12 本地烟测通过。Linux 正式 IME 验收仍需在 Ubuntu
+> 22.04/24.04 及 fcitx5/ibus 环境按手工脚本执行。
 
 - 发布 AppImage（便携）与 `.deb`（Ubuntu 22.04/24.04 LTS）；
 - 提供 `.desktop` 文件、图标、可选 `.md` MIME 关联；

@@ -237,6 +237,15 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-21：**Linux Wayland 内置 fcitx5 输入桥**。KDE Wayland 下 winit/Slint
+  只走 `zwp_text_input_v3`，KWin 未配置虚拟键盘后端时不会把该协议转给 fcitx5；
+  新增 `app::platform::linux_ime`，在检测到 KWin 缺少输入法后端且会话总线存在
+  fcitx5 时，直接通过 D-Bus 输入上下文处理组合、候选与提交，候选面板在编辑器内
+  按光标定位并支持鼠标选词；提交复用隐藏输入的 `edited` 管线，因此选区替换、
+  取消、表格/只读与撤销语义不变。X11、其他合成器和 fcitx5 缺失时保持原路径；
+  ibus 暂不覆盖。新增键位映射单元测试；Debian 13 + KDE Plasma 6 + fcitx5 5.1.12
+  本地烟测通过（普通提交、点选候选、选区替换、Esc 取消），Linux 正式 IME
+  验收仍待 M9。
 - 2026-11-20：**多平台图标素材与 Linux 桌面集成**。`ui/icon.svg` 逐尺寸渲染到
   `packaging/icons/`（16–256），Windows `.ico`、Slint 窗口图标与 Linux hicolor
   主题共用同一批位图；`build.rs` 校验各档 PNG 尺寸、`.ico` 条目与

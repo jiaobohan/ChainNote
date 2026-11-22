@@ -205,6 +205,12 @@ export struct RecoveryEntry {
     conflict: bool,
 }
 
+// One entry of the built-in fcitx5 candidate panel.
+export struct ImeCandidate {
+    label: string,
+    text: string,
+}
+
 export component AppWindow inherits Window {
     title: root.window-title;
     // Window/taskbar icon; derived from ui/icon.svg by scripts/gen-icon.ps1.
@@ -347,6 +353,11 @@ export component AppWindow inherits Window {
     in-out property <bool> suppress-input: false;
     in-out property <string> hidden-text;
     in-out property <string> preedit-preview;
+    // Candidate list from the built-in fcitx5 client (Wayland). The popup is
+    // rendered by the editor so it does not depend on KWin's input-method
+    // surface or on fcitx5's own classic UI.
+    in-out property <[ImeCandidate]> ime-candidates;
+    in-out property <int> ime-candidate-cursor: -1;
     // True while the composition is inserted into the row layout. The overlay
     // fallback is hidden and the hidden IME bridge keeps its unshifted anchor.
     in-out property <bool> preedit-inline: false;
@@ -741,6 +752,15 @@ export component AppWindow inherits Window {
     callback table-delete-row-at-cursor-requested();
     callback table-delete-column-at-cursor-requested();
     callback editor-key(string, bool, bool, bool) -> bool;
+    // Key releases are forwarded to the client-side fcitx5 bridge so its
+    // modifier/composition state matches real key presses.
+    callback editor-key-released(string, bool, bool, bool);
+    // The hidden IME input gained or lost Slint focus (dialogs, search bar).
+    callback hidden-focus-changed(bool);
+    // Caret rectangle in window coordinates for the native candidate window.
+    callback ime-cursor-changed(length, length, length, length);
+    // Candidate clicked in the built-in fcitx5 panel.
+    callback ime-candidate-clicked(int);
     callback hidden-edited(string);
     callback hidden-preedit-changed(string);
     callback sync-hidden(string, int, int, bool, length, length, length, length);
@@ -2273,6 +2293,10 @@ export component AppWindow inherits Window {
                             reject
                         }
                     }
+                    key-released(event) => {
+                        root.editor-key-released(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+                        accept
+                    }
                 }
 
                 editor-view := ListView {
@@ -3073,6 +3097,59 @@ export component AppWindow inherits Window {
                     content-y <=> editor-view.content-y;
                     content-height: editor-view.content-height;
                     viewport-height: editor-view.visible-height;
+                }
+
+                // Built-in fcitx5 candidate panel. It is positioned from the
+                // painted caret instead of a compositor popup, so it also works
+                // on KDE Wayland where KWin has no virtual-keyboard backend.
+                if root.ime-candidates.length > 0 : candidate-panel := Rectangle {
+                    private property <length> popup-width: 280px;
+                    private property <length> row-height: 26px;
+                    private property <length> popup-height:
+                        8px + root.ime-candidates.length * self.row-height;
+                    private property <length> caret-x:
+                        editor-view.x + root.painted-caret-x - root.caret-table-offset();
+                    x: clamp(self.caret-x, 8px, max(8px, parent.width - self.popup-width - 8px));
+                    y: (root.caret-viewport-y + root.hidden-height + 4px + self.popup-height <= parent.height - 8px)
+                        ? root.caret-viewport-y + root.hidden-height + 4px
+                        : max(8px, root.caret-viewport-y - self.popup-height - 4px);
+                    width: self.popup-width;
+                    height: self.popup-height;
+                    background: Theme.color.surface-raised;
+                    border-color: Theme.color.border;
+                    border-width: Theme.border.width;
+                    border-radius: Theme.radius.sm;
+                    clip: true;
+
+                    for candidate[index] in root.ime-candidates : Rectangle {
+                        x: 4px;
+                        y: 4px + index * candidate-panel.row-height;
+                        width: max(1px, parent.width - 8px);
+                        height: candidate-panel.row-height;
+                        background: index == root.ime-candidate-cursor
+                            ? Theme.color.accent-subtle
+                            : (candidate-touch.has-hover ? Theme.color.surface-muted : transparent);
+                        border-radius: Theme.radius.xs;
+
+                        Text {
+                            x: 6px;
+                            y: 0px;
+                            width: max(1px, parent.width - 12px);
+                            height: parent.height;
+                            text: candidate.label + candidate.text;
+                            color: index == root.ime-candidate-cursor ? Theme.color.accent : Theme.color.text;
+                            font-size: Theme.font.ui-size;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            wrap: TextWrap.no-wrap;
+                        }
+
+                        candidate-touch := TouchArea {
+                            clicked => {
+                                root.ime-candidate-clicked(index);
+                            }
+                        }
+                    }
                 }
             }
 
@@ -6035,6 +6112,12 @@ export component AppWindow inherits Window {
         hidden.text = text;
         hidden.set-selection-offsets(anchor, caret);
         suppress-input = false;
+        root.ime-cursor-changed(
+            hidden.absolute-position.x + root.hidden-offset,
+            hidden.absolute-position.y,
+            1px,
+            max(1px, hidden.height)
+        );
     }
     focus-search => {
         search-input.focus();
@@ -6081,6 +6164,12 @@ export component AppWindow inherits Window {
                 hidden.anchor-position-byte-offset,
                 hidden.cursor-position-byte-offset
             );
+            root.ime-cursor-changed(
+                hidden.absolute-position.x + root.hidden-offset,
+                hidden.absolute-position.y,
+                1px,
+                max(1px, hidden.height)
+            );
         }
     }
 
@@ -6092,7 +6181,17 @@ export component AppWindow inherits Window {
                 hidden.anchor-position-byte-offset,
                 hidden.cursor-position-byte-offset
             );
+            root.ime-cursor-changed(
+                hidden.absolute-position.x + root.hidden-offset,
+                hidden.absolute-position.y,
+                1px,
+                max(1px, hidden.height)
+            );
         }
+    }
+
+    changed hidden-focused => {
+        root.hidden-focus-changed(hidden-focused);
     }
 
     changed recovery-visible => {

@@ -9,6 +9,20 @@ portable Windows x64 and Linux x64 packages; installers, code signing, macOS
 packages and three-platform release acceptance are still deferred
 (2026-11-06 scope change, narrowed 2026-11-15).
 
+## [Unreleased] — Linux Wayland fcitx5 输入桥（2026-11-21）
+
+### Added
+
+- KDE Wayland sessions where KWin has no virtual-keyboard/input-method backend now
+  get a built-in fcitx5 client over the session D-Bus. Preedit, candidate lists and
+  commits work without changing KWin or desktop settings; the candidate panel is
+  drawn by the editor at the caret and supports mouse selection. Commits still go
+  through the hidden input's `edited` pipeline, so selection replacement, cancel,
+  tables, read-only documents and undo keep their existing behaviour.
+- The bridge is enabled only on Wayland when fcitx5 owns its D-Bus service and
+  KWin's `VirtualKeyboard.available` is false. X11 (XIM), other compositors and
+  sessions without fcitx5 keep the platform input path. ibus is not covered.
+
 ## [Unreleased] — 多平台图标构建与 Linux 桌面集成（2026-11-20）
 
 ### Added
