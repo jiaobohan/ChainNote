@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
+use slint::fontique_011::fontique;
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{
     CloseRequestResponse, ComponentHandle, LogicalPosition, LogicalSize, Model, ModelRc,
@@ -2596,6 +2597,8 @@ fn apply_default_font_fallback(ui: &AppWindow, shared: &Shared, metrics: &FontMe
     shared.font_fallback_applied.set(true);
     ui.global::<Theme>()
         .set_editor_font_fallback(fallback.into());
+    ui.set_settings_effective_font(fallback.into());
+    ui.set_settings_font_substituted(true);
     if std::env::var_os("CHAINNOTE_FONT_TRACE").is_some() {
         eprintln!(
             "default font fallback: {} -> {} (measured metrics were proportional)",
@@ -2651,6 +2654,77 @@ fn refresh_font_warning(ui: &AppWindow, shared: &Shared, metrics: &FontMetrics) 
     ui.set_font_warning_visible(true);
 }
 
+/// Resolve a requested family to the face Slint actually selects.
+///
+/// Slint queries the requested family followed by the generic sans-serif and
+/// system-UI families. If the requested name is not installed, the renderer
+/// silently paints the first generic fallback; the settings dialog must show
+/// that family instead of echoing the missing name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ResolvedFontFamily {
+    family: String,
+    substituted: bool,
+}
+
+fn resolve_effective_font_family(requested: &str) -> ResolvedFontFamily {
+    let mut collection = slint::fontique_011::shared_collection();
+    let requested_id = collection.family_id(requested);
+    let mut source_cache = fontique::SourceCache::default();
+    let selected = {
+        let mut query = collection.query(&mut source_cache);
+        // Same order as Slint's `FontRequest::query_fontique`: the named family
+        // first, then the generic sans-serif/system-UI fallbacks.
+        query.set_families(
+            std::iter::once(fontique::QueryFamily::from(requested)).chain(
+                [
+                    fontique::GenericFamily::SansSerif,
+                    fontique::GenericFamily::SystemUi,
+                ]
+                .map(fontique::QueryFamily::Generic),
+            ),
+        );
+        let mut selected = None;
+        query.matches_with(|font| {
+            selected = Some(font.family.0);
+            fontique::QueryStatus::Stop
+        });
+        selected
+    };
+    let Some(id) = selected else {
+        // A backend without system-font metadata cannot resolve the fallback;
+        // keep the requested name rather than inventing a family.
+        return ResolvedFontFamily {
+            family: requested.to_owned(),
+            substituted: false,
+        };
+    };
+    let family = collection.family_name(id).unwrap_or(requested).to_owned();
+    ResolvedFontFamily {
+        family,
+        substituted: requested_id != Some(id),
+    }
+}
+
+/// Refresh the settings-only "effective font" line. The default monospace
+/// fallback is already known to the bridge; otherwise resolve the requested
+/// family through Slint's shared font collection.
+fn refresh_settings_effective_font(ui: &AppWindow, requested: &str) {
+    let fallback = ui.global::<Theme>().get_editor_font_fallback();
+    let (family, substituted) = if fallback.is_empty() {
+        let resolved = resolve_effective_font_family(requested);
+        (resolved.family, resolved.substituted)
+    } else {
+        (fallback.to_string(), true)
+    };
+    if std::env::var_os("CHAINNOTE_FONT_TRACE").is_some() {
+        eprintln!(
+            "settings effective font: requested={requested} actual={family} substituted={substituted}"
+        );
+    }
+    ui.set_settings_effective_font(family.into());
+    ui.set_settings_font_substituted(substituted);
+}
+
 /// Push the persisted profile into the Slint theme global.
 fn apply_settings_to_ui(ui: &AppWindow, settings: &Settings) {
     let theme = ui.global::<Theme>();
@@ -2677,6 +2751,7 @@ pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
     ui.set_settings_session_restore(settings.session.restore);
     ui.set_settings_recovery_enabled(settings.recovery.enabled);
     ui.set_settings_error("".into());
+    refresh_settings_effective_font(ui, settings.editor.font_family.as_str());
     ui.set_settings_visible(true);
     ui.invoke_focus_settings();
 }

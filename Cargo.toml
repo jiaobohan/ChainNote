@@ -17,7 +17,10 @@ rfd = "0.17"
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-slint = { version = "1.18.1", features = ["raw-window-handle-06"] }
+# `unstable-fontique-011` exposes Slint's shared font collection so the
+# settings UI can resolve a requested family to the face the renderer actually
+# uses (missing families fall back to the platform sans-serif/system UI).
+slint = { version = "1.18.1", features = ["raw-window-handle-06", "unstable-fontique-011"] }
 thiserror = "2.0.21"
 unicode-segmentation = "1.12"
 unicode-width = "0.2"

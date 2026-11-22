@@ -244,8 +244,10 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   用既有字体度量探针识别比例回退，仅在配置仍为默认字体时自动切换到平台等宽字体
   （Windows Consolas / macOS Menlo / Linux DejaVu Sans Mono），并通过
   `Theme.editor-font-fallback` 让绘制和全部探针共用同一字体；显式选择其它字体
-  的行为和警告不变。Linux GUI 手工复核拖选光标/高亮一致；P5 完整比例字体排版
-  仍未排期。
+  的行为和警告不变。设置面板打开时通过 Slint 共享 fontique 集合解析请求族，
+  字体输入下方显示渲染器实际选择的族；不存在的族名显示 SansSerif/SystemUi
+  回退，默认族的平台等宽回退也会标注。Linux GUI 手工复核拖选光标/高亮一致；
+  P5 完整比例字体排版仍未排期。
 - 2026-11-21：**Linux Wayland 内置 fcitx5 输入桥**。KDE Wayland 下 winit/Slint
   只走 `zwp_text_input_v3`，KWin 未配置虚拟键盘后端时不会把该协议转给 fcitx5；
   新增 `app::platform::linux_ime`，在检测到 KWin 缺少输入法后端且会话总线存在

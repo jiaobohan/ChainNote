@@ -554,13 +554,21 @@ fmt/clippy/test/release 通过，项目所有者于 2026-11-19 手工复核通�
   字体，下一次探针按新字体重新测量并重建布局；
 - 用户在设置中更换字体时清空回退并重新探测；显式选择的非默认比例字体仍保持
   原行为（警告，不强制替换）；
-- 设置面板的占位文本使用 `Theme.configured-font-family`，不会显示回退后的族名。
+- 设置面板的占位文本使用 `Theme.configured-font-family`；字体输入下方新增
+  “当前生效”行。打开设置时通过与渲染器共享的 fontique 集合解析请求族，请求族
+  不存在时显示 Slint 实际选中的 SansSerif/SystemUi 回退族；默认字体回退到平台
+  等宽族时显示该族并标注已自动回退；
+- `Cargo.toml` 启用 Slint `unstable-fontique-011`，仅用于读取渲染器使用的同一
+  fontique 集合，不新增 crate，也不维护第二套系统字体扫描。
 
 自动化与手工验证：
 
 - `app::platform::fonts::tests::the_default_fallback_is_a_concrete_family_name`；
 - `ui_bridge::font_fallback_tests::only_the_shipped_default_switches_to_the_platform_fallback`；
 - `tests/m9_theme.rs` 静态检查回退属性和 `effective-editor-family` 接线；
+- 设置解析复用渲染器的共享 fontique 集合：Linux 上把默认族改为
+  `Maple Mono Normal NL NF CN1` 时解析为 `Noto Sans CJK SC` 并标记回退；
+  `CHAINNOTE_FONT_TRACE=1` 打开设置会输出 requested/actual/substituted；
 - Linux GUI 默认配置下拖选长行：回退前光标在高亮末端左侧约 7 个字符，回退后
   光标与高亮端点一致；显式选择 `Noto Sans CJK SC` 时仍显示非等宽警告并保留用户
   选择。

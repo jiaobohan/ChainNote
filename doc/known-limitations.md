@@ -33,7 +33,9 @@
   对回退字体的 run 仍套用请求字体的行高比例，因此 CJK 回退的可见墨迹仍可能超出
   行盒；本项只保证光标/文本顶部与行盒、基线一致，回退墨迹边界属于 P5。
 - 默认字体缺失或解析为比例字体时，编辑器自动回退到系统等宽字体（Windows
-  Consolas / macOS Menlo / Linux DejaVu Sans Mono）；手动选择的非默认字体不会被
+  Consolas / macOS Menlo / Linux DejaVu Sans Mono）；设置面板字体输入下方显示
+  当前实际生效的字体，请求族不存在时按 Slint 的 SansSerif/SystemUi 顺序显示
+  实际回退族，默认字体回退到平台等宽字体时也会标注。手动选择的非默认字体不会被
   强制替换。手动选择非等宽字体时会显示可关闭警告，但交互位置仍不保证，见上一条。
 - CJK 标点采用局部避头尾表，不是完整 UAX #14；泰文/高棉文等复杂上下文断行未覆盖。
   完整 UAX #14 会新增 URL/ASCII 符号或 Markdown 标记断点，暂缓（ADR-0007）。

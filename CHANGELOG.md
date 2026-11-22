@@ -11,6 +11,20 @@ packages and three-platform release acceptance are still deferred
 
 ## [Unreleased] — 默认字体缺失时的等宽回退（2026-11-22）
 
+### Added
+
+- The Settings dialog now shows the effective editor font below the font field.
+  The bridge resolves the requested family through Slint's shared fontique
+  collection, so an uninstalled family names the actual sans-serif/system-UI
+  fallback instead of echoing the unavailable name; the default-family
+  monospace substitution is marked as well.
+
+### Changed
+
+- Enabled Slint's `unstable-fontique-011` feature to read the renderer's shared
+  font collection. No new crate is added, and the UI does not keep a second
+  system-font scan.
+
 ### Fixed
 
 - When the default editor family is not installed, Slint falls back to the

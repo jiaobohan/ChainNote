@@ -529,6 +529,19 @@ export component AppWindow inherits Window {
     in-out property <bool> settings-session-restore: true;
     in-out property <bool> settings-recovery-enabled: true;
     in-out property <string> settings-error: "";
+    // The bridge resolves these when Settings opens: `settings-effective-font`
+    // is the family the renderer really picks, not the requested family. A
+    // missing family resolves to Slint's sans-serif/system-UI fallback, and the
+    // default-family monospace fallback is reflected as a substitution too.
+    in-out property <string> settings-effective-font: "";
+    in-out property <bool> settings-font-substituted: false;
+    property <string> settings-effective-font-label:
+        "当前生效：" + root.settings-effective-font
+            + (root.settings-font-substituted
+                ? (Theme.editor-font-fallback != ""
+                    ? "（默认字体不可用，已自动回退）"
+                    : "（字体不可用，已自动回退）")
+                : "");
     // Measured advances of the configured editor font. Each probe is a run of
     // one glyph class at the current editor font size; the bridge converts the
     // absolute advances to em ratios for CJK/emoji/space geometry. Emoji
@@ -5870,13 +5883,28 @@ export component AppWindow inherits Window {
                                 label: "编辑器字体";
                                 fill: true;
 
-                                font-family-input := LineEdit {
+                                VerticalLayout {
                                     horizontal-stretch: 1;
-                                    height: Theme.metrics.input-height;
-                                    text <=> root.settings-editor-font;
-                                    placeholder-text: Theme.configured-font-family;
-                                    accessible-label: "编辑器字体";
-                                    accepted => { root.settings-apply-requested(); }
+                                    spacing: 2px;
+
+                                    font-family-input := LineEdit {
+                                        horizontal-stretch: 1;
+                                        height: Theme.metrics.input-height;
+                                        text <=> root.settings-editor-font;
+                                        placeholder-text: Theme.configured-font-family;
+                                        accessible-label: "编辑器字体";
+                                        accepted => { root.settings-apply-requested(); }
+                                    }
+
+                                    Text {
+                                        text: root.settings-effective-font-label;
+                                        font-size: Theme.font.status-size;
+                                        color: root.settings-font-substituted
+                                            ? Theme.color.warning
+                                            : Theme.color.text-subtle;
+                                        overflow: elide;
+                                        wrap: TextWrap.no-wrap;
+                                    }
                                 }
                             }
 
