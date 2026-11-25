@@ -49,3 +49,8 @@ slint-build = "1.18.1"
 insta = "1.49.0"
 proptest = "1.9"
 tempfile = "3.27.0"
+
+# Portable packages ship this executable, so release builds drop the symbol
+# table and debug info. Debug builds keep symbols for backtraces.
+[profile.release]
+strip = true

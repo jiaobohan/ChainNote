@@ -10,7 +10,8 @@
 # The binary is linked against the static MSVC CRT so the package runs on a
 # clean Windows 10/11 machine without the Visual C++ redistributable. Icon and
 # version metadata come from packaging/windows (see build.rs); the script fails
-# when either is missing from the produced executable.
+# when either is missing from the produced executable. The package also ships
+# `AGENTS.md` and the complete `doc/` tree so README links work offline.
 
 [CmdletBinding()]
 param(
@@ -102,6 +103,18 @@ foreach ($document in @("README.md", "LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOT
     }
     Copy-Item $source (Join-Path $stageDir $document)
 }
+# Ship the complete documentation tree so README links and screenshots work
+# offline.
+$docs = Join-Path $repoRoot "doc"
+if (-not (Test-Path $docs)) {
+    throw "missing documentation directory: doc"
+}
+Copy-Item -Recurse -Path $docs -Destination (Join-Path $stageDir "doc")
+$agents = Join-Path $repoRoot "AGENTS.md"
+if (-not (Test-Path $agents)) {
+    throw "missing release document: AGENTS.md"
+}
+Copy-Item $agents (Join-Path $stageDir "AGENTS.md")
 
 # Normalise the staged text files (clone settings decide LF vs CRLF) and their
 # timestamps, so repeated runs of the same commit produce the same archive and

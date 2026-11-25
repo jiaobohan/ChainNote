@@ -3,7 +3,8 @@
 > 日期：2026-11-15
 >
 > 状态：Windows x64 便携包已构建、校验并在解压后的独立目录中启动验证；Linux x64
-> 脚本已提供，但**未在 Linux 环境执行**；安装包、代码签名、macOS 包与 CI 未做。
+> tar.gz 已在 Debian 13 x86_64 执行并验证包内字段与可复现性（2026-11-25），
+> AppImage 与解压后运行冒烟未做；安装包、代码签名、macOS 包与 CI 未做。
 >
 > 规范：[`doc/milestones/M9-release-hardening.md`](../../milestones/M9-release-hardening.md) §8、
 > 决策：[ADR-0009](../../decisions/ADR-0009-license-and-portable-packages.md)
@@ -67,6 +68,40 @@ ZIP 内顶层目录为 `ChainNote-0.1.0-win-x64\`，条目与上表一致（5 �
 （本轮连续打包 + `touch src/main.rs` 重建实测：exe 恒为 `5d0be6d1…`，
 ZIP 恒为 `f2ca9219…`）。暂存的 4 份文档会统一转成 CRLF，避免 clone 的
 `core.autocrlf` 设置影响压缩包哈希。
+
+## 3.1 Linux 便携包（2026-11-25）
+
+构建命令（Debian 13 x86_64，`appimagetool` 未安装）：
+
+```bash
+SKIP_APPIMAGE=1 scripts/package-linux.sh --skip-checks
+```
+
+| 文件 | 大小 |
+| --- | --- |
+| `dist/ChainNote-0.1.0-linux-x86_64/chainnote` | 33,665,856 B（`file` 标记 `stripped`） |
+
+压缩包的 SHA-256 由打包脚本写入 `dist/SHA256SUMS.txt`（该文件不随包分发）。
+
+包内顶层目录为 `ChainNote-0.1.0-linux-x86_64/`，共 585 个文件（其中 `doc/`
+568 个）：`chainnote`、`install-desktop.sh`、`uninstall-desktop.sh`、`AGENTS.md`、
+`README.md`、`LICENSE`、`CHANGELOG.md`、`THIRD_PARTY_NOTICES.md`、完整 `doc/`
+树（含 evidence 截图与日志）、`share/applications/chainnote.desktop`、
+`share/icons/hicolor/scalable/apps/chainnote.svg` 与 16/24/32/48/64/128/256 px 的
+`chainnote.png`。README 不再删除截图行，`doc/` 与源码树逐字节一致。
+
+可复现性：tar 使用 `--format=gnu --sort=name --mtime='2000-01-01 00:00:00 UTC'
+--owner=0 --group=0 --numeric-owner`，gzip 输入为管道（MTIME=0）；暂存目录用
+`install -d` 固定为 0755，不受 umask 影响。连续两次打包字节级一致；`tar -tvzf`
+的属主均为 `0/0`，时间均为 2000-01-01 UTC。release
+二进制由 `[profile.release] strip = true` 剥离符号表（不存在 `.symtab`/debug 段）。
+
+桌面集成脚本已在解压目录含空格与 `$` 的临时路径下实测：生成的 `.desktop` 把
+`Exec` 写成带引号、转义 `$` 的绝对路径，`TryExec` 写成绝对路径；16–256 px PNG
+与 SVG 安装到 `$XDG_DATA_HOME/icons/hicolor` 且与包内字节一致；
+`install-desktop.sh --uninstall` 与独立的 `uninstall-desktop.sh` 都会删除用户级
+desktop 项与全部图标，后者还会打印程序目录与用户数据位置，但不删除它们。
+AppImage 与解压后运行冒烟未验证。
 
 ## 4. 可执行文件校验
 

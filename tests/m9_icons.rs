@@ -133,6 +133,46 @@ fn linux_packages_install_every_icon_size() {
 }
 
 #[test]
+fn packaged_installer_rewrites_exec_and_installs_every_size() {
+    assert_eq!(
+        declared_sizes("packaging/linux/install-desktop.sh", "sizes"),
+        SIZES,
+        "the packaged installer must install every size"
+    );
+    let installer = read_text("packaging/linux/install-desktop.sh");
+    assert!(
+        installer.contains("Exec=\"%s\" %%F"),
+        "the packaged installer must rewrite Exec to an absolute path"
+    );
+    assert!(
+        installer.contains("TryExec=%s"),
+        "the packaged installer must rewrite TryExec to an absolute path"
+    );
+    assert!(installer.contains("package_dir/chainnote"));
+    assert!(installer.contains("share/icons/hicolor"));
+    assert!(installer.contains("--uninstall"));
+    assert!(
+        read_text("scripts/package-linux.sh").contains(
+            "install -m 0755 packaging/linux/install-desktop.sh \"$stage/install-desktop.sh\""
+        ),
+        "package-linux.sh must stage the desktop installer"
+    );
+}
+
+#[test]
+fn packaged_uninstaller_delegates_to_installer() {
+    let uninstaller = read_text("packaging/linux/uninstall-desktop.sh");
+    assert!(uninstaller.contains("install-desktop.sh"));
+    assert!(uninstaller.contains("--uninstall"));
+    assert!(
+        read_text("scripts/package-linux.sh").contains(
+            "install -m 0755 packaging/linux/uninstall-desktop.sh \"$stage/uninstall-desktop.sh\""
+        ),
+        "package-linux.sh must stage the standalone uninstaller"
+    );
+}
+
+#[test]
 fn dev_installer_uses_the_same_sizes() {
     assert_eq!(
         declared_sizes("scripts/install-linux-dev.sh", "sizes"),

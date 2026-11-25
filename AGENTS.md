@@ -18,6 +18,8 @@
 | 功能、快捷键、用户操作 | `doc/user-guide.md` |
 | 已知限制 | `doc/known-limitations.md` |
 | 门禁、证据格式、性能口径 | `doc/verification.md` |
+| 构建环境与仓库结构 | `doc/development.md` |
+| 打包、图标与发布步骤 | `doc/release.md` |
 | 版本号与依赖版本 | `Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml` |
 | 变更历史 | `CHANGELOG.md` 与 roadmap 变更记录 |
 

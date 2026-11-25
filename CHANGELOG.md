@@ -11,6 +11,42 @@ packages and three-platform release acceptance are still deferred
 covers pasting image files copied from the OS file manager into `assets/`
 (2026-11-22).
 
+## [Unreleased] — 打包可复现与 release 裁剪（2026-11-25）
+
+### Added
+
+- Linux portable packages ship `install-desktop.sh`, which installs the
+  user-level `.desktop` entry and hicolor icons under
+  `${XDG_DATA_HOME:-~/.local/share}` and rewrites `Exec`/`TryExec` to the
+  extracted binary's absolute path. `--uninstall` removes the user-level copy.
+- `uninstall-desktop.sh` is the standalone uninstall entry point; it delegates
+  to `install-desktop.sh --uninstall` and prints the folder/data locations that
+  remain after removing the desktop integration.
+- Linux tar.gz and Windows ZIP packages now include `AGENTS.md` and the complete
+  `doc/` tree (including evidence screenshots and logs), so README links and
+  screenshots resolve offline. The packaging scripts no longer strip screenshot
+  lines from the staged README. AppImage stays lean and does not carry docs.
+
+### Changed
+
+- Linux portable archives are reproducible: `scripts/package-linux.sh` now sorts
+  tar entries, pins timestamps to 2000-01-01 UTC, records root ownership and uses
+  the GNU header format. Repacking the same commit yields the same SHA-256 and no
+  longer embeds the build user name.
+- `[profile.release] strip = true` removes the symbol table and debug info from
+  packaged executables (Linux x64 package: 46,859,488 → 33,665,856 B).
+
+## [Unreleased] — README 改为应用介绍（2026-11-25）
+
+### Changed
+
+- Root `README.md` / `README.en.md` are now product introductions: positioning,
+  screenshots, features, download/run, settings, limitations, feedback and a
+  documentation map. Per-slice status stays a short summary pointing at the roadmap.
+- Build environment, commands and repository layout moved to `doc/development.md`;
+  packaging, icons, versioning and release steps moved to `doc/release.md`.
+  `AGENTS.md` and `doc/README.md` record the new single-source split.
+
 ## [Unreleased] — 界面多语言（英文源 + zh_CN 翻译，2026-11-22）
 
 ### Added

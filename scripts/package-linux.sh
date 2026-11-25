@@ -6,9 +6,12 @@
 #   dist/ChainNote-<version>-x86_64.AppImage          when appimagetool is available
 #   dist/SHA256SUMS.txt                              checksums
 #
-# The package ships the desktop entry and every icon size in `share/`. Copy
-# `share/*` into `~/.local/share` so the panel/dock can resolve `Icon=chainnote`;
-# see README.md. The AppImage already carries the same tree plus `.DirIcon`.
+# The package ships the desktop entry and every icon size in `share/`, plus
+# `install-desktop.sh`/`uninstall-desktop.sh`: the installer copies that tree
+# into the user data directory and points the entry at the extracted binary, so
+# the panel/dock can resolve `Icon=chainnote`; see README.md. It also carries
+# `AGENTS.md` and the complete `doc/` tree so README links work offline. The
+# AppImage already carries the same desktop tree plus `.DirIcon`, but not docs.
 #
 #   scripts/package-linux.sh [--skip-checks]
 #
@@ -59,8 +62,12 @@ fi
 
 echo "==> Staging $stage"
 rm -rf "$stage"
-mkdir -p "$stage"
+# `install -d` pins the mode to 0755; `mkdir` would inherit umask and leak it
+# into the archive.
+install -d "$stage"
 install -m 0755 "$binary" "$stage/chainnote"
+install -m 0755 packaging/linux/install-desktop.sh "$stage/install-desktop.sh"
+install -m 0755 packaging/linux/uninstall-desktop.sh "$stage/uninstall-desktop.sh"
 for document in README.md LICENSE CHANGELOG.md THIRD_PARTY_NOTICES.md; do
     if [ ! -f "$document" ]; then
         echo "missing release document: $document" >&2
@@ -70,6 +77,18 @@ for document in README.md LICENSE CHANGELOG.md THIRD_PARTY_NOTICES.md; do
     # Normalise line endings so the archive does not depend on clone settings.
     sed -i 's/$//' "$stage/$document"
 done
+
+# Ship the complete documentation tree so README links and screenshots work
+# offline. Normalise modes (the checkout's umask decides them otherwise) while
+# keeping the byte-exact evidence fixtures untouched.
+if [ ! -d doc ] || [ ! -f AGENTS.md ]; then
+    echo "missing documentation: doc/ or AGENTS.md" >&2
+    exit 1
+fi
+cp -a doc "$stage/"
+find "$stage/doc" -type d -exec chmod 0755 {} +
+find "$stage/doc" -type f -exec chmod 0644 {} +
+install -m 0644 AGENTS.md "$stage/AGENTS.md"
 
 # Desktop integration: without this tree a Wayland/X11 panel cannot resolve
 # `Icon=chainnote` and falls back to a generic icon.
@@ -86,7 +105,16 @@ done
 archive="$out/$package.tar.gz"
 echo "==> Creating $archive"
 rm -f "$archive"
-tar -C "$out" -czf "$archive" "$package"
+# Same commit must produce the same archive hash on every run: sort entries,
+# pin timestamps (matching the Windows script), and record root ownership
+# instead of the build user. `--format=gnu` keeps the header layout stable and
+# avoids PAX atime/ctime records; gzip stores no mtime for stdin input.
+tar -C "$out" \
+    --format=gnu \
+    --sort=name \
+    --mtime='2000-01-01 00:00:00 UTC' \
+    --owner=0 --group=0 --numeric-owner \
+    -czf "$archive" "$package"
 
 artifacts=("$package.tar.gz")
 

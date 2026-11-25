@@ -342,4 +342,6 @@ M1 与 M2 可以在 M0 完成后并行。M2 是决策门：M3/M5 的具体实现
 - 已完成路标保留原文，并在文首记录完成日期和证据位置；
 - 架构决策写入 `doc/decisions/ADR-XXXX-*.md`（由 M2 创建），不要只留在聊天记录里；
 - 用户操作与快捷键维护在 `user-guide.md`，已知限制维护在 `known-limitations.md`；
+- 构建环境与仓库结构维护在 `development.md`，打包/图标/版本发布维护在
+  `release.md`；根 `README.md` 只做应用介绍与链接，不再放构建、打包与版本细节；
 - 状态只维护在 `roadmap.md` 的状态表与第 7 节，README/AGENTS 只保留摘要和链接。

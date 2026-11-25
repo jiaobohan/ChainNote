@@ -280,16 +280,21 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 ## 12. Linux 桌面集成
 
 Wayland 没有窗口图标协议，Dock/任务栏图标来自 `chainnote.desktop` 和图标主题。
-便携包在 `share/` 下提供两者，复制到用户数据目录后刷新缓存：
+便携包提供 `install-desktop.sh`，把 `.desktop` 与 16–256 px/缩放入口安装到
+`${XDG_DATA_HOME:-~/.local/share}`，并把启动器的 `Exec`/`TryExec` 指向解压后的
+二进制（不要求 `chainnote` 在 `PATH` 中）：
 
 ```bash
-cp -r share/* ~/.local/share/
-update-desktop-database ~/.local/share/applications 2>/dev/null || true
-gtk-update-icon-cache -f -t ~/.local/share/icons/hicolor 2>/dev/null || true
+./install-desktop.sh    # 安装/刷新用户级入口与图标
+./uninstall-desktop.sh  # 移除用户级入口与图标
 ```
 
-AppImage 已内置同一套 `.desktop` 与 16–256 px 图标；直接运行未安装的二进制时，
-面板可能显示通用图标。
+`uninstall-desktop.sh` 等价于 `install-desktop.sh --uninstall`，只清理桌面集成，
+不删除程序目录、设置、会话或恢复草稿。
+
+移动或重命名解压目录后需重新运行。AppImage 已内置同一套 `.desktop` 与图标，但
+仍需要桌面集成（AppImageLauncher/appimaged 或手动复制 `share/`）才能让 Wayland
+面板解析 `Icon=chainnote`；直接运行未安装的 AppImage 时面板可能显示通用图标。
 
 ### 输入法
 

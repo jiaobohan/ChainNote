@@ -107,8 +107,8 @@
 - 开发期 UI 手工验收在当前开发平台进行（2026-11-22 起 Debian 13 x86_64 / KDE
   Wayland）；Windows 证据为历史记录，macOS/Linux 的完整 GUI 验收尚未完成。
 - 三平台 CI 门禁已暂缓（2026-11-02 范围变更）；2026-11-06 起 M9 打包/CI 也暂缓。
-- Windows x64 便携 ZIP 已构建、校验与冒烟；Linux x64 tar.gz + AppImage 脚本已提供，
-  但尚未在 Linux 验证；macOS 包暂不产出。
+- Windows x64 便携 ZIP 已构建、校验与冒烟；Linux x64 tar.gz 已在 Debian 13 验证
+  打包与可复现性，AppImage 与解压后运行冒烟未验证；macOS 包暂不产出。
 - 不提供安装程序、文件关联、自动更新和代码签名；安装包、签名/公证、macOS 包与
   三平台验收仍暂缓。
 - Windows 使用 `MoveFileExW` 原子替换；Unix 使用同目录 `rename` 并同步父目录。
@@ -122,9 +122,9 @@
   fcitx5 需要提供 `/org/freedesktop/portal/inputmethod`（5.1.x）；缺失时退回
   平台/合成器输入路径，行为与旧版本相同。
 - Linux 面板/Dock 图标由桌面环境按 `chainnote.desktop` 与图标主题解析；直接运行
-  二进制、未把包的 `share/` 复制到 `~/.local/share`（开发时可跑
+  二进制且未运行包内的 `install-desktop.sh`（开发时可跑
   `scripts/install-linux-dev.sh`）时可能显示通用图标。Wayland 没有窗口图标协议，
-  `Window.icon` 只影响 X11。
+  `Window.icon` 只影响 X11；AppImage 仍需桌面集成才能让面板解析 `Icon=chainnote`。
 - macOS 不显示窗口图标；Dock 图标由 `.app` 包提供，当前不产出 macOS 包。
 
 ## 7. 界面语言

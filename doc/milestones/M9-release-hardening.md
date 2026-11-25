@@ -279,6 +279,9 @@
 > 携带 `.desktop` 与 16–256 px hicolor 图标，启动时设置 `chainnote` app id；
 > 已在 Debian 上完成 tar.gz 构建与暂存验证，AppImage 与运行冒烟未做；`.deb` 未做。
 >
+> 状态（2026-11-25）：tar.gz 条目按名称排序并统一为 root 属主/2000-01-01 UTC，
+> 同一提交连续打包 SHA-256 一致；release 二进制启用 `strip = true`。
+>
 > 状态（2026-11-21）：KDE Wayland 下的 fcitx5 输入改由应用内 D-Bus 桥接提供
 > （仅在 KWin 未配置虚拟键盘后端时启用），候选面板在编辑器内绘制；Debian 13 +
 > Plasma 6 + fcitx5 5.1.12 本地烟测通过。Linux 正式 IME 验收仍需在 Ubuntu
