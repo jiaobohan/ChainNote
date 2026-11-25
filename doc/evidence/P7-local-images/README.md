@@ -268,3 +268,24 @@ Enter、Backspace、格式化、链接和查找替换。图片源编辑回退完
   [`milestones/P7-local-images.md`](../../milestones/P7-local-images.md) 5.3 节脚本验收。
 - 粘贴使用同步文件复制（单文件 ≤16 MB，通常数毫秒）；多张大图会短暂占用 UI
   线程，未做后台进度提示。
+
+## 9. 2026-11-25 删除图片行滚动锚点 follow-up
+
+- 现象：在文档中部选中一行独立图片并删除后，视口大幅跳到后面的内容；原因是结构性
+  重建把旧视口像素偏移套到新布局，固定 180 px 图片行消失后该像素指向更靠后的源行，
+  延迟光标可见性检查再把视口拉回。
+- 修复：行项把 `ListView` 实际绘制的首个可视行及行内偏移上报给桥接层；结构性编辑
+  从该行捕获绝对源偏移，用本次编辑 range/替换长度平移，重建后在 `ListView` 平均
+  行高空间恢复并做一次首行校正；表格行/列编辑复用该路径。
+- 新增/相关测试：
+  - `deleting_a_tall_image_line_keeps_the_top_source_line`
+  - `scroll_anchor_keeps_the_reported_first_visual_row_and_offset`
+  - `anchor_edit_mapping_handles_insertions_and_containing_deletes`
+  - `scroll_anchor_maps_the_top_pixel_to_a_visual_line`
+  - `source_anchor_maps_across_source_and_wysiwyg_layouts`
+- 自动化门禁：`cargo fmt --all -- --check`、`cargo clippy --all-targets
+  --all-features -- -D warnings`、`cargo test --all-targets`、
+  `cargo build --release` 通过（Debian 13 x86_64）。
+- GUI 手工复核待执行：将文档滚到首行处于视口中部的位置，选中整行 `![...](...)`
+  后按 Delete/Backspace，确认视口第一行保持原相对位置（含部分露出的行）；对表格
+  行/列删除做同样检查。

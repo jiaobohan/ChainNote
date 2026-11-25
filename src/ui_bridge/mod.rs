@@ -4542,6 +4542,22 @@ pub(crate) fn after_edit(ui: &AppWindow, shared: &Shared) {
     schedule_recovery(ui, shared);
 }
 
+/// Rebuild after an edit and translate the viewport anchor through its range.
+///
+/// Structural deletes (for example removing a fixed-height image line) change
+/// the byte offsets before the viewport. Passing the controller's applied edit
+/// lets the Wysiwyg bridge keep the same source line at the top instead of
+/// resolving the stale offset to a later line.
+pub(crate) fn after_edit_with_scroll_edit(
+    ui: &AppWindow,
+    shared: &Shared,
+    range: std::ops::Range<usize>,
+    replacement_len: usize,
+) {
+    wysiwyg::after_document_change_edited(ui, shared, range, replacement_len);
+    schedule_recovery(ui, shared);
+}
+
 pub(crate) fn refresh_ui_status(ui: &AppWindow, shared: &Shared) {
     let transient = shared.transient_error.borrow().clone();
     let controller_error = shared.tabs.borrow().active().error_message().is_some();

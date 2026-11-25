@@ -233,6 +233,16 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-25：**删除图片行保持滚动位置（P7-AC5 follow-up）**。此前在文档中部选中
+  一行固定 180 px 的独立图片并删除会触发整体重建：旧实现把重建前的视口像素偏移
+  直接套到新布局，图片行消失后该像素落到更靠后的源行；随后光标可见性检查又把视口
+  拉回，表现为大幅跳跃。现在行项把 `ListView` 实际绘制的首个可视行及其行内偏移
+  上报给桥接层，结构性编辑从该行捕获绝对源偏移，按本次编辑的 range/替换长度平移，
+  重建后在 `ListView` 平均行高空间恢复并做一次首行校正，使第一行保持原来的相对
+  位置；表格行/列编辑也走该路径。新增 `deleting_a_tall_image_line_keeps_the_top_source_line`、
+  `scroll_anchor_keeps_the_reported_first_visual_row_and_offset`、
+  `anchor_edit_mapping_handles_insertions_and_containing_deletes` 单元测试；
+  自动化门禁通过，当前平台 GUI 手工复核待执行。
 - 2026-11-22：**证据规范调整：截图改为按需**。`doc/verification.md` 第 5 节第 3 项由
   “每个路标必须留关键界面截图”改为“仅在存在肉眼可见回归时要求截图”，录屏同样按需；
   第 2.1 节、第 3 节平台说明与第 6 节 DoD 同步。可复现性改由固定 fixtures、逐项

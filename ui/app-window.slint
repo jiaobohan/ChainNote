@@ -367,6 +367,12 @@ export component AppWindow inherits Window {
     // hidden IME input from this value keeps the native candidate window on
     // the painted caret even when headings/images make the average drift.
     in-out property <length> caret-viewport-y: 0px;
+    // First visual row intersecting the viewport top, reported by row items.
+    // The bridge captures this instead of converting the average-height
+    // `content-y` back to a source row: fixed-height images, headings and
+    // tables make that conversion ambiguous.
+    in-out property <int> editor-first-row: -1;
+    in-out property <length> editor-first-offset: 0px;
     in-out property <bool> caret-visible: true;
     in-out property <length> hidden-offset: 0px;
     in-out property <length> hidden-width: 600px;
@@ -2411,15 +2417,46 @@ export component AppWindow inherits Window {
                         // the top still reports its real within-row offset; a
                         // row anywhere else notifies `changed` below with the
                         // exact laid-out y.
+                        // First visible row/offset. `ListView` assigns each
+                        // row a real viewport y; using it avoids deriving a
+                        // source line from the average-height `content-y`.
+                        private property <bool> viewport-first:
+                            self.y + editor-view.content-y <= 0px
+                            && self.y + self.height + editor-view.content-y > 0px;
+                        private property <length> viewport-first-offset:
+                            self.viewport-first
+                                ? 0px - (self.y + editor-view.content-y)
+                                : 0px;
+                        private property <int> viewport-first-row:
+                            self.viewport-first ? index : -1;
                         init => {
                             if (index == root.caret-row) {
                                 root.caret-viewport-y =
                                     (self.height - root.caret-height) / 2;
                             }
+                            // Seed only the first created row while no report
+                            // exists. Later rows start with y = 0 during init
+                            // and would otherwise overwrite it before layout.
+                            if (self.viewport-first && root.editor-first-row < 0) {
+                                root.editor-first-row = index;
+                                root.editor-first-offset = self.viewport-first-offset;
+                            }
                         }
                         changed caret-anchor-y => {
                             if (index == root.caret-row) {
                                 root.caret-viewport-y = self.caret-anchor-y;
+                            }
+                        }
+                        changed viewport-first-row => {
+                            if (self.viewport-first-row >= 0) {
+                                root.editor-first-row = self.viewport-first-row;
+                                root.editor-first-offset = self.viewport-first-offset;
+                            }
+                        }
+                        changed viewport-first-offset => {
+                            if (self.viewport-first) {
+                                root.editor-first-row = index;
+                                root.editor-first-offset = self.viewport-first-offset;
                             }
                         }
                         // Shared per-table horizontal slice. `table-scroll-x`

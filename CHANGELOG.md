@@ -11,6 +11,20 @@ packages and three-platform release acceptance are still deferred
 covers pasting image files copied from the OS file manager into `assets/`
 (2026-11-22).
 
+## [Unreleased] — 删除图片行保持滚动位置（2026-11-25）
+
+### Fixed
+
+- Deleting a selected line that contains a standalone image no longer makes the
+  Wysiwyg viewport jump. Structural edits now capture the first visual row that
+  Slint actually paints at the viewport top, including its within-row offset,
+  translate that anchor through the controller's applied edit range, and restore
+  the row at the same relative position after the new row model is installed.
+  The target is placed in the `ListView`'s average-height scroll space and then
+  corrected once against the newly reported first row. A fixed 180 px image
+  row, heading or table can no longer make the old pixel offset resolve to a
+  later source line. Table row/column edits use the same anchored rebuild path.
+
 ## [Unreleased] — 打包可复现与 release 裁剪（2026-11-25）
 
 ### Added

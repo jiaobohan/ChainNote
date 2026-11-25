@@ -709,14 +709,25 @@ struct ScrollAnchor {
 }
 
 /// How a rebuild should treat the current viewport.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum RebuildScroll {
     /// New document/tab: start at the top.
     Reset,
     /// Same layout kind: keep the current top pixel while rows move slightly.
     KeepPixel,
-    /// Different layout kind: keep the source position at the viewport top.
+    /// Keep the source position at the viewport top.
     KeepSource,
+    /// Keep the source position after translating it through one edit.
+    ///
+    /// A rebuild happens after the controller already changed the document, so
+    /// the outgoing layout's absolute source offset no longer describes the
+    /// same line when bytes before the viewport were deleted or inserted. The
+    /// recorded range/replacement length maps the old anchor into the new
+    /// document before resolving the target.
+    KeepSourceEdited {
+        range: Range<usize>,
+        replacement_len: usize,
+    },
 }
 
 /// Slint-side state for the rich editor.
@@ -1031,7 +1042,7 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_
         shared.tabs.borrow_mut().update_cursor(cursor, anchor);
     }
     ui.set_preedit_inline(false);
-    let scroll_before = if scroll == RebuildScroll::KeepPixel {
+    let scroll_before = if matches!(scroll, RebuildScroll::KeepPixel) {
         ui.get_editor_scroll_y()
     } else {
         0.0
@@ -1040,18 +1051,28 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_
     // rows. A viewport at the very top has no anchor to restore, but the
     // fallback still suppresses the caret pass so a caret below the fold
     // cannot pull the view away from the top during a mode switch.
-    let source_anchor = if scroll == RebuildScroll::KeepSource {
-        let state = shared.wysiwyg.borrow();
-        Some(
+    let source_anchor = if matches!(
+        scroll,
+        RebuildScroll::KeepSource | RebuildScroll::KeepSourceEdited { .. }
+    ) {
+        let captured = {
+            let state = shared.wysiwyg.borrow();
             state
                 .layout
                 .as_ref()
                 .and_then(|layout| capture_scroll_anchor(ui, layout))
-                .unwrap_or(ScrollAnchor {
-                    source: 0,
-                    within: 0.0,
-                }),
-        )
+        };
+        let anchor = match &scroll {
+            RebuildScroll::KeepSourceEdited {
+                range,
+                replacement_len,
+            } => captured.map(|anchor| map_anchor_through_edit(anchor, range, *replacement_len)),
+            _ => captured,
+        };
+        Some(anchor.unwrap_or(ScrollAnchor {
+            source: 0,
+            within: 0.0,
+        }))
     } else {
         None
     };
@@ -1149,7 +1170,7 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_
                 None
             }
         }
-        RebuildScroll::KeepSource => source_anchor,
+        RebuildScroll::KeepSource | RebuildScroll::KeepSourceEdited { .. } => source_anchor,
     };
     let tail_padding = tail_padding_for(ui, &layout);
     {
@@ -1161,6 +1182,7 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_
             .reset(layout.clone(), selection.clone(), (caret_row, caret_local));
         state.layout = Some(layout);
     }
+    reset_first_row_report(ui);
 
     let content_width = shared
         .wysiwyg
@@ -1225,6 +1247,31 @@ pub(crate) fn after_document_change(ui: &AppWindow, shared: &Shared) {
     finish_document_change(ui, shared);
 }
 
+/// Rebuild after an edit whose replacement range is known.
+///
+/// The viewport keeps the same source line at its top. Translating the anchor
+/// through `range`/`replacement_len` is what prevents a structural delete such
+/// as removing a fixed-height image line from landing on a later line: the
+/// controller has already changed the document, so the old absolute source
+/// offset would otherwise point past the edit.
+pub(crate) fn after_document_change_edited(
+    ui: &AppWindow,
+    shared: &Shared,
+    range: Range<usize>,
+    replacement_len: usize,
+) {
+    rebuild_inner(
+        ui,
+        shared,
+        RebuildScroll::KeepSourceEdited {
+            range,
+            replacement_len,
+        },
+        true,
+    );
+    finish_document_change(ui, shared);
+}
+
 /// Rebuild after a task checkbox toggle and return focus to the editor.
 ///
 /// The document caret is intentionally unchanged by the toggle; unlike a text
@@ -1259,15 +1306,92 @@ fn current_wrap_width(ui: &AppWindow, shared: &Shared) -> Option<f32> {
     (measured.is_finite() && measured > 1.0).then_some(measured)
 }
 
+/// Forget the previous viewport-first report before the row model resets.
+///
+/// The new rows seed the report from their first laid-out row; keeping the old
+/// document's index would make `capture_scroll_anchor` read a stale line until
+/// the user scrolls again.
+fn reset_first_row_report(ui: &AppWindow) {
+    ui.set_editor_first_row(-1);
+    ui.set_editor_first_offset(0.0);
+}
+
 fn capture_scroll_anchor(ui: &AppWindow, layout: &WysiwygLayout) -> Option<ScrollAnchor> {
     let scroll = ui.get_editor_scroll_y();
     if !scroll.is_finite() || scroll > -0.5 {
         return None;
     }
-    scroll_anchor_at_content_y(layout, -scroll)
+    // Use the row that Slint actually paints at the viewport top. Turning
+    // `content-y` back into a row through the real cumulative heights is not
+    // equivalent: ListView anchors rows in its average-height space, so an
+    // earlier fixed-height image or heading moves the mapping by whole rows.
+    let visual = ui.get_editor_first_row();
+    if visual < 0 {
+        // The UI has not reported a row yet (first layout pass or a reset in
+        // flight); keep the previous real-content mapping as a fallback.
+        return scroll_anchor_at_content_y(layout, -scroll);
+    }
+    scroll_anchor_for_visual(layout, visual as usize, ui.get_editor_first_offset())
 }
 
-/// Anchor the source position currently painted at `top`.
+/// Build an anchor from a flat visual row and its within-row viewport offset.
+///
+/// The row index is what the `ListView` reports, so no average-height
+/// conversion is involved. The offset is clamped to the row's real line box.
+fn scroll_anchor_for_visual(
+    layout: &WysiwygLayout,
+    visual: usize,
+    offset: f32,
+) -> Option<ScrollAnchor> {
+    let (row, line) = layout.row_for_visual(visual)?;
+    let info = &layout.rows[row];
+    let visual_line = info.visual_line(line);
+    let within = if offset.is_finite() { offset } else { 0.0 };
+    Some(ScrollAnchor {
+        source: info.source_start + visual_line.start,
+        within: within.clamp(0.0, info.line_height),
+    })
+}
+
+/// Translate a top-of-viewport anchor through the edit that caused a rebuild.
+///
+/// `range` is in the outgoing document and `replacement_len` is the byte length
+/// the controller inserted in its place. An anchor inside removed text lands on
+/// the edit start; an anchor after it moves by the byte delta.
+fn map_anchor_through_edit(
+    anchor: ScrollAnchor,
+    range: &Range<usize>,
+    replacement_len: usize,
+) -> ScrollAnchor {
+    let removed = range.end.saturating_sub(range.start);
+    let mut within = anchor.within;
+    let source =
+        if anchor.source < range.start || (anchor.source == range.start && range.is_empty()) {
+            // Content before the anchor, or an insertion exactly at its top: the
+            // anchor still describes the same source position.
+            anchor.source
+        } else if anchor.source == range.start {
+            // A deletion/replacement starts at the anchor line. Show the new line
+            // from its top instead of preserving a pixel offset into a row that no
+            // longer exists.
+            within = 0.0;
+            range.start
+        } else if anchor.source >= range.end {
+            let delta = replacement_len as isize - removed as isize;
+            (anchor.source as isize + delta).max(0) as usize
+        } else {
+            within = 0.0;
+            range.start
+        };
+    ScrollAnchor { source, within }
+}
+
+/// Anchor the source position at a real-layout content offset.
+///
+/// `KeepPixel` uses this to preserve an established offset while only row
+/// contents move. Viewport capture for source-anchored rebuilds uses the
+/// first-row report instead, because the painted top follows the `ListView`'s
+/// average-height space rather than the real cumulative row tops.
 fn scroll_anchor_at_content_y(layout: &WysiwygLayout, top: f32) -> Option<ScrollAnchor> {
     if !top.is_finite() || top < 0.5 {
         return None;
@@ -1284,17 +1408,21 @@ fn scroll_anchor_at_content_y(layout: &WysiwygLayout, top: f32) -> Option<Scroll
 
 /// Resolve an anchor against a layout to a `content-y` target.
 ///
-/// The source offset makes the anchor independent of row indices, so the same
-/// anchor can be restored after a mode switch or a rewrap.
-fn scroll_target_for_anchor(layout: &WysiwygLayout, anchor: ScrollAnchor) -> Option<f32> {
-    let row = layout.row_for_offset(anchor.source);
-    let info = layout.rows.get(row)?;
-    let local = anchor
-        .source
-        .clamp(info.source_start, info.source_end)
-        .saturating_sub(info.source_start);
-    let line = info.line_for_local(local);
-    Some((layout.visual_top(row, line) + anchor.within).max(0.0))
+/// The source offset makes the anchor independent of row indices and of the
+/// edit that produced the new layout, so the same anchor survives a mode
+/// switch, a rewrap and a structural edit. `row_height` is the same
+/// average-height scroll space used by [`listview_row_height`]; the real row
+/// tops would put a different row at the viewport top.
+fn scroll_target_for_anchor(
+    layout: &WysiwygLayout,
+    anchor: ScrollAnchor,
+    row_height: f32,
+) -> Option<f32> {
+    if !row_height.is_finite() || row_height <= 0.5 || layout.rows.is_empty() {
+        return None;
+    }
+    let visual = layout.visual_for_offset(anchor.source);
+    Some((row_height * visual as f32 + anchor.within).max(0.0))
 }
 
 fn restore_scroll_anchor(ui: &AppWindow, shared: &Shared, anchor: ScrollAnchor) {
@@ -1302,13 +1430,47 @@ fn restore_scroll_anchor(ui: &AppWindow, shared: &Shared, anchor: ScrollAnchor) 
     let Some(layout) = state.layout.as_ref() else {
         return;
     };
-    let Some(target) = scroll_target_for_anchor(layout, anchor) else {
+    let row_height = listview_row_height(ui, layout);
+    let Some(target) = scroll_target_for_anchor(layout, anchor, row_height) else {
         return;
     };
     if target <= 0.5 {
         ui.invoke_reset_wysiwyg_scroll();
     } else {
         ui.invoke_scroll_wysiwyg_to(target);
+    }
+}
+
+/// Correct the estimate from [`restore_scroll_anchor`] against the row that
+/// Slint actually paints at the viewport top.
+///
+/// The average-height target is exact for ordinary text rows, but a heading or
+/// image taller than the cached average can make `row_height * visual +
+/// within` select the next visual row. The UI reports the real first row and
+/// its within-row offset, so one correction keeps that row's relative position.
+fn correct_scroll_anchor(ui: &AppWindow, shared: &Shared, anchor: ScrollAnchor) {
+    let desired_visual = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        layout.visual_for_offset(anchor.source)
+    };
+    let actual = ui.get_editor_first_row();
+    if actual < 0 {
+        return;
+    }
+    let row_height = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        listview_row_height(ui, layout)
+    };
+    let delta = row_height * (desired_visual as f32 - actual as f32)
+        + (anchor.within - ui.get_editor_first_offset());
+    if delta.is_finite() && delta.abs() > 0.5 {
+        ui.invoke_scroll_wysiwyg_to((-ui.get_editor_scroll_y() + delta).max(0.0));
     }
 }
 
@@ -1327,6 +1489,7 @@ fn schedule_scroll_restore(ui: &AppWindow, shared: &Shared, anchor: ScrollAnchor
             return;
         };
         restore_scroll_anchor(&ui, &shared, anchor);
+        correct_scroll_anchor(&ui, &shared, anchor);
     });
 }
 
@@ -1348,6 +1511,7 @@ fn schedule_scroll_caret_sync(
             return;
         };
         restore_scroll_anchor(&ui, &shared, anchor);
+        correct_scroll_anchor(&ui, &shared, anchor);
         sync_caret(&ui, &shared);
     });
 }
@@ -1416,6 +1580,7 @@ pub(crate) fn rewrap(ui: &AppWindow, shared: &Shared, wrap_width: Option<f32>) {
     state
         .rows_model
         .reset(layout.clone(), selection, (caret_row, caret_local));
+    reset_first_row_report(ui);
     let preedit_range = state
         .preedit_preview
         .as_ref()
@@ -1731,6 +1896,7 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
             state
                 .rows_model
                 .reset(layout.clone(), selection, caret_position);
+            reset_first_row_report(ui);
         } else {
             state.rows_model.update_layout(layout.clone());
         }
@@ -3866,9 +4032,9 @@ fn apply_table_edit(ui: &AppWindow, shared: &Shared, edit: markdown::TableEdit) 
         edit.cursor,
         edit.anchor,
     );
-    if applied.is_some() {
+    if let Some(applied) = applied {
         super::dismiss_all_errors(shared);
-        super::after_edit(ui, shared);
+        super::after_edit_with_scroll_edit(ui, shared, applied.range, applied.replacement.len());
     } else {
         sync_caret(ui, shared);
         super::refresh_ui_status(ui, shared);
@@ -4967,7 +5133,12 @@ fn apply_range(
             &old_selection_rows,
             old_caret_row,
         ) {
-            super::after_edit(ui, shared);
+            super::after_edit_with_scroll_edit(
+                ui,
+                shared,
+                applied.range,
+                applied.replacement.len(),
+            );
         }
     } else {
         sync_caret(ui, shared);
@@ -5032,6 +5203,7 @@ fn try_apply_local_edit(
         state
             .rows_model
             .reset(layout.clone(), selection, caret_position);
+        reset_first_row_report(ui);
     } else {
         state.rows_model.notify_local_edit(
             edit,
@@ -7776,6 +7948,27 @@ plain
     }
 
     #[test]
+    fn scroll_anchor_keeps_the_reported_first_visual_row_and_offset() {
+        let source = "intro\n\n![pic](pic.png)\n\nbravo\n\ncharlie\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let image = layout
+            .rows
+            .iter()
+            .position(|row| row.kind == RowKind::Image)
+            .expect("image row");
+        let visual = layout.visual_for_row(image + 2);
+        let within = 6.0;
+
+        let anchor = scroll_anchor_for_visual(&layout, visual, within).expect("anchor");
+        assert_eq!(anchor.source, layout.rows[image + 2].source_start);
+        assert!((anchor.within - within).abs() < 0.01);
+
+        // The reported row wins over the real cumulative top, which is much
+        // lower because of the fixed-height image row above it.
+        assert!(layout.visual_top(image + 2, 0) > 100.0);
+    }
+
+    #[test]
     fn source_anchor_maps_across_source_and_wysiwyg_layouts() {
         let source = "# Heading\n\nfirst body line\n\nsecond body line\n";
         let doc = markdown::parse(source);
@@ -7783,16 +7976,90 @@ plain
         let plain = WysiwygLayout::build_source(source, 1.0, FontMetrics::default(), None);
         let row = 4;
         let within = 2.5;
-        let top = rich.visual_top(row, 0) + within;
-        let anchor = scroll_anchor_at_content_y(&rich, top).expect("anchor");
+        let visual = rich.visual_for_row(row);
+        let anchor = scroll_anchor_for_visual(&rich, visual, within).expect("anchor");
+        let rich_height = rich.total_height / rich.visual_line_count() as f32;
+        let plain_height = plain.total_height / plain.visual_line_count() as f32;
+        let top = rich_height * visual as f32 + within;
 
         assert_eq!(anchor.source, rich.rows[row].source_start);
-        let restored = scroll_target_for_anchor(&plain, anchor).expect("target");
-        assert!((restored - (plain.visual_top(row, 0) + within)).abs() < 0.01);
+        let restored = scroll_target_for_anchor(&plain, anchor, plain_height).expect("target");
+        assert!(
+            (restored - (plain_height * plain.visual_for_row(row) as f32 + within)).abs() < 0.01
+        );
         assert!(
             (restored - top).abs() > 1.0,
             "the rich heading row makes the same source line start at a different pixel"
         );
+    }
+
+    #[test]
+    fn deleting_a_tall_image_line_keeps_the_top_source_line() {
+        let source = "alpha\n\n![pic](pic.png)\n\nbravo\n\ncharlie\n";
+        let old = WysiwygLayout::build(source, &markdown::parse(source));
+        let image = old
+            .rows
+            .iter()
+            .position(|row| row.kind == RowKind::Image)
+            .expect("image row");
+        let target_row = image + 2;
+        let within = 5.0;
+        let visual = old.visual_for_row(target_row);
+        let anchor = scroll_anchor_for_visual(&old, visual, within).expect("anchor");
+        assert_eq!(anchor.source, old.rows[target_row].source_start);
+
+        let edit = old.rows[image].source_start..old.rows[image].source_end + 1;
+        let shifted = map_anchor_through_edit(anchor, &edit, 0);
+        let new_source = source.replacen(&source[edit.clone()], "", 1);
+        let new_layout = WysiwygLayout::build(&new_source, &markdown::parse(&new_source));
+        let row_height = 20.0;
+
+        // The source line at the new viewport top is still `bravo`, not the
+        // later line a stale pixel offset would resolve to.
+        assert!(new_source[shifted.source..].starts_with("bravo"));
+        let target = scroll_target_for_anchor(&new_layout, shifted, row_height).expect("target");
+        assert!(
+            (target - (row_height * new_layout.visual_for_offset(shifted.source) as f32 + within))
+                .abs()
+                < 0.01
+        );
+
+        let stale_pixel = scroll_anchor_at_content_y(&new_layout, old.visual_top(target_row, 0))
+            .expect("stale pixel");
+        assert_ne!(
+            stale_pixel.source, shifted.source,
+            "keeping the old pixel would land on a later source line"
+        );
+    }
+
+    #[test]
+    fn anchor_edit_mapping_handles_insertions_and_containing_deletes() {
+        let anchor = |source| ScrollAnchor {
+            source,
+            within: 7.0,
+        };
+
+        // Bytes inserted before the anchor move it by the inserted length.
+        let mapped = map_anchor_through_edit(anchor(10), &(2..2), 3);
+        assert_eq!((mapped.source, mapped.within), (13, 7.0));
+
+        // Deleted bytes before the anchor pull it back.
+        let mapped = map_anchor_through_edit(anchor(20), &(5..12), 1);
+        assert_eq!((mapped.source, mapped.within), (14, 7.0));
+
+        // An edit that covers the anchor line returns to the line's top so a
+        // pixel offset into the deleted image row does not skip the next line.
+        let mapped = map_anchor_through_edit(anchor(20), &(15..30), 0);
+        assert_eq!((mapped.source, mapped.within), (15, 0.0));
+
+        // The south edge of a deletion stays after the edit start.
+        let mapped = map_anchor_through_edit(anchor(30), &(15..30), 0);
+        assert_eq!((mapped.source, mapped.within), (15, 7.0));
+
+        // An insertion exactly at the viewport top keeps showing the inserted
+        // content instead of pushing the viewport past it.
+        let mapped = map_anchor_through_edit(anchor(10), &(10..10), 3);
+        assert_eq!((mapped.source, mapped.within), (10, 7.0));
     }
 
     #[test]
