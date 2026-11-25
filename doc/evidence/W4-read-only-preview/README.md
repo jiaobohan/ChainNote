@@ -2,7 +2,7 @@
 
 > 日期：2026-11-16
 >
-> 状态：实现与自动化验证完成；当前平台 GUI 手工验收待项目所有者。
+> 状态：**验收通过**（2026-11-22，项目所有者当前平台 GUI 手工验收通过；无肉眼可见回归，未附截图）。
 >
 > 规范：[`doc/milestones/W4-read-only-preview.md`](../../milestones/W4-read-only-preview.md)
 
@@ -51,7 +51,7 @@
 | `cargo test --all-targets` | 通过：**36 个测试套件，597 passed，0 failed，19 ignored**（ignored 为既有 release 性能/手工基准） |
 | `cargo build --release` | 通过 |
 
-测试原始汇总日志：[`target/w4-test.log`](../../../target/w4-test.log)（本地产物，不提交）。
+测试原始汇总日志：`target/w4-test.log`（本地产物，不提交，需本地复跑生成）。
 本次新增测试均包含在 `cargo test --all-targets` 中。
 
 ## 5. 手工验收状态

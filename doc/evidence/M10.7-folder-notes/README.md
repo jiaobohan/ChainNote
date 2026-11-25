@@ -2,7 +2,7 @@
 
 > 日期：2026-11-16
 >
-> 状态：实现与自动化验证完成；当前平台 GUI 手工验收待项目所有者。
+> 状态：**验收通过**（2026-11-22，项目所有者当前平台 GUI 手工验收通过；无肉眼可见回归，未附截图）。
 >
 > 规范：[`doc/milestones/M10.7-folder-documents.md`](../../milestones/M10.7-folder-documents.md)
 >
@@ -71,8 +71,8 @@
 | `cargo test --all-targets` | 通过：**37 个测试套件，634 passed，0 failed，19 ignored**（ignored 为既有 release 性能/手工基准） |
 | `cargo build --release` | 通过 |
 
-测试原始日志：[`target/m10.7-test.log`](../../../target/m10.7-test.log)（本地产物，不提交）。
-Clippy 日志：[`target/m10.7-clippy.log`](../../../target/m10.7-clippy.log)。
+测试原始日志：`target/m10.7-test.log`（本地产物，不提交，需本地复跑生成）。
+Clippy 日志：`target/m10.7-clippy.log`（同上）。
 
 ## 5. 手工验收状态
 

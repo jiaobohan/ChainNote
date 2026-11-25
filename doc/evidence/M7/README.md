@@ -202,4 +202,4 @@ m7_analysis_1mb: samples=12 median_ms=34.526 p95_ms=37.588
 - 自动化（120 项 lib、14 项 M7 测试）、Windows GUI 冒烟、1 MB 分析性能与
   canonical `scripts/check.ps1`（含 release build、`large_file`）通过。
 - 三平台验证按 2026-11-02 范围变更留到 M9；录屏作为后续可选补充。
-- M7 状态更新为“已完成”，roadmap 释放 [M8](../milestones/M8-tabs-session.md)。
+- M7 状态更新为“已完成”，roadmap 释放 [M8](../../milestones/M8-tabs-session.md)。

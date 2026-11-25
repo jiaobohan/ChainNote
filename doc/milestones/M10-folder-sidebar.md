@@ -1,8 +1,8 @@
 # M10 文件夹侧边栏
 
-> 状态：实现完成，待当前平台 GUI 手工验收
+> 状态：**已完成**（2026-11-22 项目所有者当前平台 GUI 手工验收通过；无肉眼可见回归，未附截图）
 >
-> 完成日期：2026-11-08（实现；手工验收待项目所有者确认）
+> 完成日期：2026-11-08（实现）；验收日期：2026-11-22（项目所有者当前平台 GUI 手工验收通过）
 >
 > 证据：[`doc/evidence/M10/`](../evidence/M10/README.md)
 >
@@ -131,7 +131,7 @@ cargo build --release
 - 自动化覆盖目录排序、所有文件类型展示、展开/折叠、刷新保留状态、显式打开时
   活动文件祖先展开、切换标签保持树展开状态、文件激活、打开失败保留旧树、
   Reopen 最近文件夹、会话往返和 UI 接线；
-- 当前平台 GUI 手工脚本（第 6 节）待项目所有者确认后，状态才能改为“已完成”。
+- 当前平台 GUI 手工脚本（第 6 节）已由项目所有者执行（2026-11-22 项目所有者当前平台 GUI 手工验收通过，无肉眼可见回归，未附截图），状态改为“已完成”。
 
 ## 5. 实现要点
 
@@ -203,7 +203,7 @@ cargo build --release
   目录和固定的根目录标题会跳过，因此一次点击不会白白消耗。文档节点模式下文件夹
   笔记从自己的文件夹行开始折叠。新增 `FolderTree::collapse_active_directory`、
   `ActiveDirectoryCollapse`、桥接错误映射与对应单元/桥接测试；证据见
-  [`doc/evidence/UI-folder-collapse/`](../../evidence/UI-folder-collapse/README.md)。
+  [`doc/evidence/UI-folder-collapse/`](../evidence/UI-folder-collapse/README.md)。
 
 - 2026-11-18：切换标签默认不再自动展开活动文件的祖先目录；文件树的展开状态和
   可见行保持不变，活动高亮只更新当前可见行。新增设置
@@ -218,5 +218,5 @@ cargo build --release
   同日引入节点标题（ADR-0011）：小写 `.md`/`.markdown` 从行标题隐藏，同级冲突
   时文件显示完整物理名；路径、会话和最近文件不变。
   `tests/m10_folder_sidebar.rs` 的 UI 接线断言改为锁定“行内无类型图标”；
-  证据见 [`doc/evidence/UI-folder-tree-plain-labels/`](../../evidence/UI-folder-tree-plain-labels/README.md)
-  与 [`doc/evidence/UI-node-titles/`](../../evidence/UI-node-titles/README.md)。
+  证据见 [`doc/evidence/UI-folder-tree-plain-labels/`](../evidence/UI-folder-tree-plain-labels/README.md)
+  与 [`doc/evidence/UI-node-titles/`](../evidence/UI-node-titles/README.md)。

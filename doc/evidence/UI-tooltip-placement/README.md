@@ -1,5 +1,7 @@
 # UI tooltip placement evidence
 
+> 状态：**验收通过**（2026-11-22，项目所有者当前平台 GUI 手工验收通过；无肉眼可见回归，未附截图）。
+
 范围：活动栏按钮、工具栏/对话框按钮、表格新增行/列条带的 tooltip 位置与
 窗口边缘处理。实现位于 `ui/controls.slint` 的 `TooltipSource` /
 `TooltipOverlay`，`AppWindow` 只负责渲染唯一的窗口级浮层。

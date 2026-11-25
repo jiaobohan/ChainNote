@@ -1,7 +1,7 @@
 # P9 非 Markdown 默认 Source — 证据
 
-> 状态：实现完成、待完整 GUI 手工验收（2026-11-22；默认模式/设置/会话已截图验证）。
-> 路标：[P9 非 Markdown 文件默认 Source 模式](../milestones/P9-non-markdown-source.md)。
+> 状态：**验收通过**（2026-11-22，项目所有者当前平台 GUI 手工验收通过；无肉眼可见回归，未附截图）。
+> 路标：[P9 非 Markdown 文件默认 Source 模式](../../milestones/P9-non-markdown-source.md)。
 
 ## 1. 自动化门禁
 

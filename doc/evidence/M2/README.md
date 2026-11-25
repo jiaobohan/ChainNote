@@ -15,8 +15,8 @@
 | 窗口化编辑器原型 | `examples/spike_windowed_editor.rs` |
 | 固定夹具 | `spikes/fixtures/kitchen-sink.md` |
 | 截图脚本 | `spikes/capture-window.ps1` |
-| ADR G1 | [`../decisions/ADR-0001-source-editor.md`](../decisions/ADR-0001-source-editor.md) |
-| ADR G2 | [`../decisions/ADR-0002-markdown-preview.md`](../decisions/ADR-0002-markdown-preview.md) |
+| ADR G1 | [`doc/decisions/ADR-0001-source-editor.md`](../../decisions/ADR-0001-source-editor.md) |
+| ADR G2 | [`doc/decisions/ADR-0002-markdown-preview.md`](../../decisions/ADR-0002-markdown-preview.md) |
 
 截图：
 

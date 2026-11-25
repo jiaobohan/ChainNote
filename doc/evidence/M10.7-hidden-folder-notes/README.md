@@ -2,7 +2,7 @@
 
 > 日期：2026-11-17
 >
-> 状态：实现完成，自动化门禁通过；当前平台 GUI 手工验收待项目所有者。
+> 状态：**验收通过**（2026-11-22，项目所有者当前平台 GUI 手工验收通过；无肉眼可见回归，未附截图）。
 >
 > 规范：[`doc/milestones/M10.7-folder-documents.md`](../../milestones/M10.7-folder-documents.md)
 >
