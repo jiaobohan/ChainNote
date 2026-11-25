@@ -120,7 +120,7 @@ export component TooltipOverlay {
 
 export global Icons {
     out property <string> new-file: "M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2zM14 2v6h6M12 12v6M9 15h6";
-    out property <string> open-file: "M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2ZM12 18v-6M9 15l3-3 3 3";
+    out property <string> open-file: "M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2zM14 2v6h6M12 18v-6M9 15l3-3 3 3";
     out property <string> folder: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z";
     out property <string> folder-open: "m6 14 1.45-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.55 6a2 2 0 0 1-1.94 1.5H4a2 2 0 0 1-2-2V5c0-1.1.9-2 2-2h3.93a2 2 0 0 1 1.66.9l.82 1.2a2 2 0 0 0 1.66.9H18a2 2 0 0 1 2 2v2";
     out property <string> file-tree: "M21 12h-8M21 6H8M21 18h-8M3 6v4c0 1.1.9 2 2 2h3M3 10v6c0 1.1.9 2 2 2h3";
@@ -137,6 +137,7 @@ export global Icons {
     out property <string> check: "m5 12 4 4L19 6";
     out property <string> close: "M18 6 6 18M6 6l12 12";
     out property <string> refresh: "M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6";
+    out property <string> history: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2";
     out property <string> locate: "M12 2v3M12 19v3M2 12h3M19 12h3M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z";
     out property <string> more: "M6 11.4v1.2M12 11.4v1.2M18 11.4v1.2";
     out property <string> plus: "M12 5v14M5 12h14";
@@ -353,6 +354,14 @@ export component IconButton {
     in property <bool> checkable: false;
     in-out property <bool> checked: false;
     in property <length> button-size: Theme.metrics.icon-button-size;
+    // Rail buttons keep a small visual square but expose the full rail width as
+    // the hit target. Existing callers leave both widths equal to button-size.
+    in property <length> button-width: self.button-size;
+    in property <length> visual-size: self.button-size;
+    // Optional left accent bar for panel toggles in the activity rail. It is
+    // opt-in so toolbar/dialog buttons keep their existing checked style.
+    in property <bool> show-active-indicator: false;
+    in property <length> active-indicator-x: 0px;
     in property <length> icon-size: 17px;
 
     callback clicked();
@@ -361,7 +370,7 @@ export component IconButton {
     out property <bool> has-hover: i-touch.has-hover;
     out property <bool> pressed: self.enabled && i-touch.pressed;
 
-    width: self.button-size;
+    width: self.button-width;
     height: self.button-size;
     horizontal-stretch: 0;
     vertical-stretch: 0;
@@ -381,6 +390,10 @@ export component IconButton {
         Theme.color.text-muted;
 
     i-background := Rectangle {
+        x: (root.width - root.visual-size) / 2;
+        y: (root.height - root.visual-size) / 2;
+        width: root.visual-size;
+        height: root.visual-size;
         border-radius: Theme.radius.md;
         background: !root.enabled ? transparent : root.checked ? Theme.color.surface-raised : i-touch.has-hover ? Theme.color.surface-muted : transparent;
         border-width: root.checked ? Theme.border.width : 0px;
@@ -416,8 +429,21 @@ export component IconButton {
         }
     }
 
+    if root.show-active-indicator && root.checked : Rectangle {
+        x: root.active-indicator-x;
+        y: (root.height - Theme.space.xl) / 2;
+        width: Theme.space.xxs;
+        height: Theme.space.xl;
+        border-radius: Theme.border.width;
+        background: Theme.color.accent;
+    }
+
     if root.has-focus && root.enabled : Rectangle {
         z: 2;
+        x: (root.width - root.visual-size) / 2;
+        y: (root.height - root.visual-size) / 2;
+        width: root.visual-size;
+        height: root.visual-size;
         border-radius: Theme.radius.md;
         border-width: Theme.border.focus-width;
         border-color: Theme.color.focus-ring;
@@ -434,11 +460,18 @@ export component IconButton {
         }
     }
 
+    // Disabled TouchAreas do not receive hover. A transparent enabled overlay
+    // keeps the explanation tooltip reachable without making the action live.
+    i-disabled-hover := TouchArea {
+        enabled: !root.enabled;
+        mouse-cursor: MouseCursor.default;
+    }
+
     TooltipSource {
         width: 100%;
         height: 100%;
         text: root.tooltip;
-        hovered: i-touch.has-hover;
+        hovered: i-touch.has-hover || i-disabled-hover.has-hover || root.has-focus;
         placement: root.tooltip-placement;
     }
 }

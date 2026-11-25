@@ -11,6 +11,38 @@ packages and three-platform release acceptance are still deferred
 covers pasting image files copied from the OS file manager into `assets/`
 (2026-11-22).
 
+## [Unreleased] — 活动栏与文件夹头部按钮优化（2026-11-25）
+
+### Changed
+
+- The left activity rail is now grouped and ordered as document commands
+  (New, Open, Find), workspace/panels (Open folder, File tree, Outline, Child
+  nodes), and bottom utilities (Reopen when no workspace is open, Settings).
+  A short rule separates the document and workspace groups; a stretch spacer
+  pins utilities to the bottom and replaces hard-coded y coordinates.
+- Rail buttons expose a 44×36 px hit target while keeping the 30 px visual
+  square. Checked panel toggles add a 2 px accent bar on the rail's left edge.
+- The Open document icon is now a file with an up arrow (previously a folder
+  with an arrow, which was easily confused with Open folder); Reopen uses a
+  history icon instead of the shared Refresh icon.
+- With no workspace open, File tree now opens the folder picker instead of
+  remaining a disabled dead button. Child nodes is only rendered when document
+  node mode has available children.
+- Disabled `IconButton`s keep their tooltip reachable through a transparent
+  hover layer, and keyboard focus also shows the tooltip.
+- The folder header actions use 28 px targets. The root title is its own layout
+  target (no more hard-coded `parent.width - 124px`) and shows a hover
+  background.
+- The outline rail tooltip now includes `Ctrl+Shift+O`; the tab-strip New tab
+  tooltip now says `Ctrl+N` (the actual shortcut).
+
+### Added
+
+- `tests/ui_activity_rail.rs` locks the rail order/groups, full-width hit
+  target hooks, no-workspace File tree fallback, child-node visibility, and the
+  folder-header layout target.
+- Screenshots and scope notes under `doc/evidence/UI-activity-rail/`.
+
 ## [Unreleased] — 删除图片行保持滚动位置（2026-11-25）
 
 ### Fixed

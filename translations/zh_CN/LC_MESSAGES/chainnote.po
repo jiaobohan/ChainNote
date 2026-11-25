@@ -84,8 +84,8 @@ msgid "In use: {}"
 msgstr "当前生效：{}"
 
 #: ui/app-window.slint
-msgid "New tab (Ctrl+T)"
-msgstr "新建标签 (Ctrl+T)"
+msgid "New tab (Ctrl+N)"
+msgstr "新建标签 (Ctrl+N)"
 
 #: ui/app-window.slint
 msgid "Modified"
@@ -282,6 +282,14 @@ msgstr "显示文件结构 (Ctrl+Shift+B)"
 #: ui/app-window.slint
 msgid "Find (Ctrl+F)"
 msgstr "查找 (Ctrl+F)"
+
+#: ui/app-window.slint
+msgid "Hide outline (Ctrl+Shift+O)"
+msgstr "隐藏大纲 (Ctrl+Shift+O)"
+
+#: ui/app-window.slint
+msgid "Show outline (Ctrl+Shift+O)"
+msgstr "显示大纲 (Ctrl+Shift+O)"
 
 #: ui/app-window.slint
 msgid "Hide outline"

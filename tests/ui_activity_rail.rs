@@ -1,0 +1,93 @@
+//! Static checks for the left activity rail and its shared button primitive.
+//!
+//! Slint UI behaviour is covered by manual acceptance; these checks keep the
+//! intentional order, grouping and accessibility hooks from drifting.
+
+const WINDOW: &str = include_str!("../ui/app-window.slint");
+const CONTROLS: &str = include_str!("../ui/controls.slint");
+
+fn rail_source() -> &'static str {
+    let start = WINDOW
+        .find("activity-rail := Rectangle")
+        .expect("activity rail");
+    let end = start
+        + WINDOW[start..]
+            .find("folder-pane := Rectangle")
+            .expect("folder pane after the activity rail");
+    &WINDOW[start..end]
+}
+
+#[test]
+fn activity_rail_groups_document_workspace_and_utility_actions() {
+    let rail = rail_source();
+    let order = [
+        "icon: Icons.new-file;",
+        "icon: Icons.open-file;",
+        "icon: Icons.search;",
+        "icon: Icons.folder-open;",
+        "icon: Icons.file-tree;",
+        "icon: Icons.outline;",
+        "icon: Icons.child-nodes;",
+        "icon: Icons.history;",
+        "icon: Icons.settings;",
+    ];
+
+    let mut previous = 0;
+    for needle in order {
+        let position = rail
+            .find(needle)
+            .unwrap_or_else(|| panic!("activity rail is missing {needle}"));
+        assert!(
+            position >= previous,
+            "activity rail order changed before {needle}"
+        );
+        previous = position;
+    }
+
+    assert!(rail.contains("button-width: Theme.metrics.rail-width;"));
+    assert!(rail.contains("show-active-indicator: true;"));
+    assert!(rail.contains("padding-top: Theme.space.xxs;"));
+    assert!(rail.contains("vertical-stretch: 1;"));
+    assert!(
+        !rail.contains("y: 41px;"),
+        "rail should not use magic y coordinates"
+    );
+}
+
+#[test]
+fn file_tree_without_a_workspace_opens_the_folder_picker() {
+    let rail = rail_source();
+    assert!(rail.contains(
+        "if (root.folder-visible) {\n                                root.folder-sidebar-visible = !root.folder-sidebar-visible;\n                                root.focus-editor();\n                            } else {\n                                root.open-folder-requested();\n                            }"
+    ));
+}
+
+#[test]
+fn child_nodes_toggle_is_only_rendered_when_available() {
+    let rail = rail_source();
+    assert!(
+        rail.contains("if root.folder-document-mode && root.children-panel-available : IconButton")
+    );
+    assert!(!rail.contains("enabled: root.folder-document-mode && root.children-panel-available"));
+}
+
+#[test]
+fn folder_header_root_target_does_not_hardcode_the_action_width() {
+    assert!(!WINDOW.contains("width: max(0px, parent.width - 124px);"));
+    assert!(WINDOW.contains("folder-root-target := Rectangle"));
+    assert!(WINDOW.contains("folder-root-touch := TouchArea"));
+    assert!(WINDOW.contains("button-size: 28px;"));
+}
+
+#[test]
+fn icon_button_exposes_the_full_rail_hit_target_and_accessible_tooltips() {
+    assert!(CONTROLS.contains("button-width: self.button-size;"));
+    assert!(CONTROLS.contains("visual-size: self.button-size;"));
+    assert!(CONTROLS.contains("show-active-indicator: false;"));
+    assert!(CONTROLS.contains("i-disabled-hover := TouchArea"));
+    assert!(
+        CONTROLS.contains(
+            "hovered: i-touch.has-hover || i-disabled-hover.has-hover || root.has-focus;"
+        )
+    );
+}

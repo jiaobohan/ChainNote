@@ -1186,7 +1186,7 @@ export component AppWindow inherits Window {
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
                         icon: Icons.new-file;
-                        tooltip: @tr("New tab (Ctrl+T)");
+                        tooltip: @tr("New tab (Ctrl+N)");
                         button-size: Theme.metrics.control-height;
                         clicked => { root.new-requested(); }
                     }
@@ -1720,6 +1720,13 @@ export component AppWindow inherits Window {
 
             // Obsidian-style activity rail. It stays visible at every window
             // width and keeps the primary navigation one click away.
+            //
+            // Order is intentional:
+            //   document commands: New, Open, Find
+            //   workspace/panels:  Open folder, File tree, Outline, Child nodes
+            //   utilities:         Reopen (when no workspace), Settings
+            // Groups are separated by a short rule; the spacer keeps utilities
+            // pinned to the bottom without hard-coded y coordinates.
             activity-rail := Rectangle {
                 x: 0;
                 y: 0;
@@ -1729,100 +1736,158 @@ export component AppWindow inherits Window {
                 border-color: Theme.color.border;
                 border-width: Theme.border.width;
 
-                IconButton {
-                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
-                    y: (Theme.metrics.panel-header-height - Theme.metrics.icon-button-size) / 2;
-                    icon: Icons.new-file;
-                    tooltip: @tr("New document (Ctrl+N)");
-                    tooltip-placement: TooltipPlacement.right;
-                    clicked => { root.new-requested(); }
-                }
-                IconButton {
-                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
-                    y: 41px;
-                    icon: Icons.open-file;
-                    tooltip: @tr("Open document (Ctrl+O)");
-                    tooltip-placement: TooltipPlacement.right;
-                    clicked => { root.open-requested(); }
-                }
-                IconButton {
-                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
-                    y: 77px;
-                    icon: Icons.folder-open;
-                    tooltip: @tr("Open folder (Ctrl+Shift+K)");
-                    tooltip-placement: TooltipPlacement.right;
-                    clicked => { root.open-folder-requested(); }
-                }
-                IconButton {
-                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
-                    y: 117px;
-                    icon: Icons.file-tree;
-                    enabled: root.folder-visible;
-                    checked: root.folder-visible && root.folder-sidebar-visible;
-                    tooltip: !root.folder-visible
-                        ? @tr("Open a folder to show the file tree")
-                        : (root.folder-sidebar-visible ? @tr("Hide file tree (Ctrl+Shift+B)") : @tr("Show file tree (Ctrl+Shift+B)"));
-                    tooltip-placement: TooltipPlacement.right;
-                    clicked => {
-                        root.folder-sidebar-visible = !root.folder-sidebar-visible;
-                        root.focus-editor();
+                VerticalLayout {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    padding-top: Theme.space.xxs;
+                    padding-bottom: 5px;
+                    spacing: Theme.space.xs;
+
+                    IconButton {
+                        button-size: Theme.metrics.rail-button-height;
+                        button-width: Theme.metrics.rail-width;
+                        visual-size: Theme.metrics.icon-button-size;
+                        icon-size: Theme.metrics.rail-icon-size;
+                        icon: Icons.new-file;
+                        tooltip: @tr("New document (Ctrl+N)");
+                        tooltip-placement: TooltipPlacement.right;
+                        clicked => { root.new-requested(); }
                     }
-                }
-                IconButton {
-                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
-                    y: 153px;
-                    icon: Icons.search;
-                    checked: root.search-visible;
-                    tooltip: root.search-visible ? @tr("Close find") : @tr("Find (Ctrl+F)");
-                    tooltip-placement: TooltipPlacement.right;
-                    clicked => {
-                        if (root.search-visible) {
-                            root.search-close-requested();
-                        } else {
-                            root.find-requested(false);
+                    IconButton {
+                        button-size: Theme.metrics.rail-button-height;
+                        button-width: Theme.metrics.rail-width;
+                        visual-size: Theme.metrics.icon-button-size;
+                        icon-size: Theme.metrics.rail-icon-size;
+                        icon: Icons.open-file;
+                        tooltip: @tr("Open document (Ctrl+O)");
+                        tooltip-placement: TooltipPlacement.right;
+                        clicked => { root.open-requested(); }
+                    }
+                    IconButton {
+                        button-size: Theme.metrics.rail-button-height;
+                        button-width: Theme.metrics.rail-width;
+                        visual-size: Theme.metrics.icon-button-size;
+                        icon-size: Theme.metrics.rail-icon-size;
+                        icon: Icons.search;
+                        checked: root.search-visible;
+                        show-active-indicator: true;
+                        active-indicator-x: Theme.space.xs;
+                        tooltip: root.search-visible ? @tr("Close find") : @tr("Find (Ctrl+F)");
+                        tooltip-placement: TooltipPlacement.right;
+                        clicked => {
+                            if (root.search-visible) {
+                                root.search-close-requested();
+                            } else {
+                                root.find-requested(false);
+                            }
                         }
                     }
-                }
-                IconButton {
-                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
-                    y: 189px;
-                    icon: Icons.outline;
-                    checked: root.outline-visible;
-                    tooltip: root.outline-visible ? @tr("Hide outline") : @tr("Show outline");
-                    tooltip-placement: TooltipPlacement.right;
-                    clicked => { root.outline-visible = !root.outline-visible; }
-                }
-                IconButton {
-                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
-                    y: 225px;
-                    icon: Icons.child-nodes;
-                    enabled: root.folder-document-mode && root.children-panel-available;
-                    checked: root.children-panel-visible;
-                    tooltip: !root.folder-document-mode
-                        ? @tr("Switch to document nodes to see child nodes at the bottom")
-                        : (!root.children-panel-available
-                            ? @tr("Open a file to see its child nodes")
-                            : (root.children-panel-visible ? @tr("Hide child nodes panel") : @tr("Show child nodes panel")));
-                    tooltip-placement: TooltipPlacement.right;
-                    clicked => { root.children-panel-toggle-requested(); }
-                }
 
-                if root.folder-can-reopen && !root.folder-visible : IconButton {
-                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
-                    y: parent.height - 74px;
-                    icon: Icons.refresh;
-                    tooltip: @tr("Reopen last folder: {}", root.folder-last-path);
-                    tooltip-placement: TooltipPlacement.right;
-                    clicked => { root.reopen-folder-requested(); }
-                }
+                    Rectangle {
+                        width: Theme.metrics.rail-width;
+                        height: Theme.border.width;
+                        background: transparent;
 
-                IconButton {
-                    x: (parent.width - Theme.metrics.icon-button-size) / 2;
-                    y: parent.height - 38px;
-                    icon: Icons.settings;
-                    tooltip: @tr("Settings (Ctrl+,)");
-                    tooltip-placement: TooltipPlacement.right;
-                    clicked => { root.settings-open-requested(); }
+                        Rectangle {
+                            x: (parent.width - Theme.space.xxxl) / 2;
+                            y: 0;
+                            width: Theme.space.xxxl;
+                            height: Theme.border.width;
+                            background: Theme.color.border;
+                        }
+                    }
+
+                    IconButton {
+                        button-size: Theme.metrics.rail-button-height;
+                        button-width: Theme.metrics.rail-width;
+                        visual-size: Theme.metrics.icon-button-size;
+                        icon-size: Theme.metrics.rail-icon-size;
+                        icon: Icons.folder-open;
+                        tooltip: @tr("Open folder (Ctrl+Shift+K)");
+                        tooltip-placement: TooltipPlacement.right;
+                        clicked => { root.open-folder-requested(); }
+                    }
+                    IconButton {
+                        button-size: Theme.metrics.rail-button-height;
+                        button-width: Theme.metrics.rail-width;
+                        visual-size: Theme.metrics.icon-button-size;
+                        icon-size: Theme.metrics.rail-icon-size;
+                        icon: Icons.file-tree;
+                        checked: root.folder-visible && root.folder-sidebar-visible;
+                        show-active-indicator: true;
+                        active-indicator-x: Theme.space.xs;
+                        tooltip: !root.folder-visible
+                            ? @tr("Open a folder to show the file tree")
+                            : (root.folder-sidebar-visible ? @tr("Hide file tree (Ctrl+Shift+B)") : @tr("Show file tree (Ctrl+Shift+B)"));
+                        tooltip-placement: TooltipPlacement.right;
+                        clicked => {
+                            if (root.folder-visible) {
+                                root.folder-sidebar-visible = !root.folder-sidebar-visible;
+                                root.focus-editor();
+                            } else {
+                                root.open-folder-requested();
+                            }
+                        }
+                    }
+                    IconButton {
+                        button-size: Theme.metrics.rail-button-height;
+                        button-width: Theme.metrics.rail-width;
+                        visual-size: Theme.metrics.icon-button-size;
+                        icon-size: Theme.metrics.rail-icon-size;
+                        icon: Icons.outline;
+                        checked: root.outline-visible;
+                        show-active-indicator: true;
+                        active-indicator-x: Theme.space.xs;
+                        tooltip: root.outline-visible
+                            ? @tr("Hide outline (Ctrl+Shift+O)")
+                            : @tr("Show outline (Ctrl+Shift+O)");
+                        tooltip-placement: TooltipPlacement.right;
+                        clicked => { root.outline-visible = !root.outline-visible; }
+                    }
+                    if root.folder-document-mode && root.children-panel-available : IconButton {
+                        button-size: Theme.metrics.rail-button-height;
+                        button-width: Theme.metrics.rail-width;
+                        visual-size: Theme.metrics.icon-button-size;
+                        icon-size: Theme.metrics.rail-icon-size;
+                        icon: Icons.child-nodes;
+                        checked: root.children-panel-visible;
+                        show-active-indicator: true;
+                        active-indicator-x: Theme.space.xs;
+                        tooltip: root.children-panel-visible
+                            ? @tr("Hide child nodes panel")
+                            : @tr("Show child nodes panel");
+                        tooltip-placement: TooltipPlacement.right;
+                        clicked => { root.children-panel-toggle-requested(); }
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: transparent;
+                    }
+
+                    if root.folder-can-reopen && !root.folder-visible : IconButton {
+                        button-size: Theme.metrics.rail-button-height;
+                        button-width: Theme.metrics.rail-width;
+                        visual-size: Theme.metrics.icon-button-size;
+                        icon-size: Theme.metrics.rail-icon-size;
+                        icon: Icons.history;
+                        tooltip: @tr("Reopen last folder: {}", root.folder-last-path);
+                        tooltip-placement: TooltipPlacement.right;
+                        clicked => { root.reopen-folder-requested(); }
+                    }
+
+                    IconButton {
+                        button-size: Theme.metrics.rail-button-height;
+                        button-width: Theme.metrics.rail-width;
+                        visual-size: Theme.metrics.icon-button-size;
+                        icon-size: Theme.metrics.rail-icon-size;
+                        icon: Icons.settings;
+                        tooltip: @tr("Settings (Ctrl+,)");
+                        tooltip-placement: TooltipPlacement.right;
+                        clicked => { root.settings-open-requested(); }
+                    }
                 }
             }
 
@@ -1870,64 +1935,83 @@ export component AppWindow inherits Window {
                             padding-right: Theme.space.xs;
                             spacing: Theme.space.xs;
 
-                            AppIcon {
-                                icon-size: 14px;
-                                commands: Icons.home;
-                                color: Theme.color.text-muted;
+                            // The root title is its own hit area. Keeping it in
+                            // the layout removes the old hard-coded
+                            // `parent.width - 124px` action-width assumption.
+                            folder-root-target := Rectangle {
+                                horizontal-stretch: 1;
+                                height: parent.height;
+                                background: folder-root-touch.has-hover && !root.folder-drag-active
+                                    ? Theme.color.surface-muted
+                                    : transparent;
+                                animate background { duration: Theme.motion.fast; }
+
+                                HorizontalLayout {
+                                    width: 100%;
+                                    height: 100%;
+                                    spacing: Theme.space.xs;
+                                    cross-axis-alignment: center;
+
+                                    AppIcon {
+                                        icon-size: 14px;
+                                        commands: Icons.home;
+                                        color: Theme.color.text-muted;
+                                    }
+
+                                    Text {
+                                        text: root.folder-root-name;
+                                        color: Theme.color.text;
+                                        font-size: Theme.font.caption-size;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        wrap: TextWrap.no-wrap;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+
+                                // The root header is the workspace root's
+                                // document node. This touch area only covers the
+                                // home icon and title, never the action buttons.
+                                folder-root-touch := TouchArea {
+                                    width: 100%;
+                                    height: 100%;
+                                    mouse-cursor: MouseCursor.pointer;
+                                    accessible-role: button;
+                                    accessible-label: @tr("Open root note");
+                                    clicked => { root.folder-root-open-requested(); }
+                                    pointer-event(event) => {
+                                        if (event.kind == PointerEventKind.down
+                                            && event.button == PointerEventButton.right) {
+                                            root.folder-empty-context-menu-requested(
+                                                self.absolute-position.x + self.mouse-x,
+                                                self.absolute-position.y + self.mouse-y
+                                            );
+                                        }
+                                    }
+                                }
                             }
 
-                            Text {
-                                text: root.folder-root-name;
-                                color: Theme.color.text;
-                                font-size: Theme.font.caption-size;
-                                font-weight: 600;
-                                vertical-alignment: center;
-                                overflow: elide;
-                                wrap: TextWrap.no-wrap;
-                                horizontal-stretch: 1;
-                            }
                             IconButton {
-                                button-size: 24px;
-                                icon-size: 14px;
+                                button-size: 28px;
+                                icon-size: 15px;
                                 icon: Icons.locate;
                                 tooltip: @tr("Reveal active file");
                                 clicked => { root.folder-locate-requested(); }
                             }
                             IconButton {
-                                button-size: 24px;
-                                icon-size: 14px;
+                                button-size: 28px;
+                                icon-size: 15px;
                                 icon: Icons.chevrons-up;
                                 tooltip: @tr("Collapse the active file's folder (click again to collapse parent folders)");
                                 clicked => { root.folder-collapse-requested(); }
                             }
                             IconButton {
-                                button-size: 24px;
-                                icon-size: 14px;
+                                button-size: 28px;
+                                icon-size: 15px;
                                 icon: Icons.refresh;
                                 tooltip: @tr("Refresh folder");
                                 clicked => { root.folder-refresh-requested(); }
-                            }
-                        }
-
-                        // The root header is the workspace root's document node.
-                        // Keep the locate/collapse/refresh buttons outside this hit area.
-                        TouchArea {
-                            x: 0;
-                            y: 0;
-                            width: max(0px, parent.width - 124px);
-                            height: parent.height;
-                            mouse-cursor: MouseCursor.pointer;
-                            accessible-role: button;
-                            accessible-label: @tr("Open root note");
-                            clicked => { root.folder-root-open-requested(); }
-                            pointer-event(event) => {
-                                if (event.kind == PointerEventKind.down
-                                    && event.button == PointerEventButton.right) {
-                                    root.folder-empty-context-menu-requested(
-                                        self.absolute-position.x + self.mouse-x,
-                                        self.absolute-position.y + self.mouse-y
-                                    );
-                                }
                             }
                         }
                     }
