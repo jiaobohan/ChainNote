@@ -849,14 +849,23 @@ export component MenuItem {
 // instead of at the edge of the centered writing column.
 export component AppScrollBar {
     in-out property <length> content-y: 0px;
+    // Scroll-space height used for the thumb position. A `ListView` reports an
+    // average-height estimate here, so this value changes while scrolling.
     in property <length> content-height: 0px;
+    // Actual laid-out document height, including UI-only tail rows. Thumb
+    // length must use this stable value: `content-height` can change under the
+    // pointer while dragging over headings, images or the shorter tail rows.
+    // Zero falls back to `content-height`.
+    in property <length> document-height: 0px;
     in property <length> viewport-height: 0px;
     in property <length> minimum-thumb-height: 24px;
 
     out property <length> scroll-range: max(0px, content-height - viewport-height);
     out property <bool> has-overflow: scroll-range > 0px;
+    private property <length> thumb-content-height:
+        document-height > 0px ? document-height : content-height;
     out property <float> visible-ratio:
-        min(1.0, viewport-height / max(content-height, 1px));
+        min(1.0, viewport-height / max(self.thumb-content-height, 1px));
     out property <length> thumb-height:
         max(minimum-thumb-height, self.height * visible-ratio);
     out property <length> travel: max(1px, self.height - thumb-height);

@@ -11,6 +11,21 @@ packages and three-platform release acceptance are still deferred
 covers pasting image files copied from the OS file manager into `assets/`
 (2026-11-22).
 
+## [Unreleased] — 编辑器滚动条滑块长度稳定（2026-11-25）
+
+### Fixed
+
+- The Wysiwyg/Source overlay scrollbar no longer changes its thumb length
+  while it is dragged or while the document scrolls. Slint's `ListView`
+  reports `content-height` as an average-height estimate from the rows it
+  currently has instantiated, so scrolling over headings, images and the
+  shorter UI-only tail rows could resize the thumb under the pointer. The
+  bridge now publishes the complete row-model height (document rows plus tail
+  padding), and the scrollbar uses that stable value for the thumb length
+  while keeping the `ListView` estimate for the scroll position. New unit and
+  UI-wiring assertions lock the split; `cargo fmt`, `clippy`, `test` and
+  `build --release` remain the gate.
+
 ## [Unreleased] — 活动栏与文件夹头部按钮优化（2026-11-25）
 
 ### Changed

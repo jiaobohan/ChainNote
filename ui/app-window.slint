@@ -325,6 +325,11 @@ export component AppWindow inherits Window {
     );
     in-out property <[RichRow]> wysiwyg-rows;
     in-out property <length> wysiwyg-content-width: 800px;
+    // Actual height of every row in the lazy model, including the UI-only
+    // scroll-past-end tail. The bridge publishes it after layout/tail changes;
+    // the overlay scrollbar uses it for a stable thumb length because
+    // `ListView.content-height` is an estimate from the instantiated rows.
+    in-out property <length> editor-scroll-content-height: 0px;
     // Per-table horizontal offsets (one entry per rendered table). The bridge
     // preserves them across row-model rebuilds; drag/wheel updates stay in
     // the UI so scrolling is immediate.
@@ -3286,6 +3291,7 @@ export component AppWindow inherits Window {
                     height: max(1px, parent.height - 8px);
                     content-y <=> editor-view.content-y;
                     content-height: editor-view.content-height;
+                    document-height: root.editor-scroll-content-height;
                     viewport-height: editor-view.visible-height;
                 }
 

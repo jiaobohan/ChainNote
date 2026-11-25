@@ -233,6 +233,16 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-25：**编辑区纵向滚动条滑块长度稳定（UI follow-up）**。此前把
+  Wysiwyg/Source 纵向滚动条拖到底部时，滑块长度会在指针下变化：
+  `ListView.content-height` 是按当前已实例化行计算的平均高度估计，滚过标题、
+  图片、表格或更矮的末尾留白行时该值会改变。新增桥接属性
+  `editor-scroll-content-height`，由行模型发布
+  `layout.total_height + tail.rows * tail.height` 的文档实际高度；`AppScrollBar`
+  只用它计算滑块长度，滚动位置仍使用 `ListView` 估计，因此拖动到底部时长度
+  不变且仍可到达文档末尾。新增
+  `row_model_total_height_includes_tail_padding` 与 UI 接线静态断言；
+  fmt/clippy/test/release 通过，当前平台 GUI 手工复核待项目所有者。
 - 2026-11-25：**活动栏与文件夹头部按钮优化（UI follow-up）**。活动栏按
   “文档命令（新建/打开/查找）→ 工作区/面板（打开文件夹/文件结构/大纲/子节点）→
   底部工具（Reopen/设置）”重新分组排序，前两组间加细分隔线，底部工具用

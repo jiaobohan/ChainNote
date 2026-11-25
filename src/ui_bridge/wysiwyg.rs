@@ -323,6 +323,20 @@ impl WysiwygRowsModel {
         }
     }
 
+    /// Height of the complete row model, including the UI-only tail rows.
+    ///
+    /// `ListView` derives its `content-height` from the rows it currently has
+    /// instantiated, so that estimate changes while scrolling across
+    /// variable-height headings, images and the shorter tail rows. The overlay
+    /// scrollbar sizes its thumb from this stable total instead.
+    fn total_height(&self) -> f32 {
+        let data = self.data.borrow();
+        let Some(layout) = data.layout.as_ref() else {
+            return 0.0;
+        };
+        layout.total_height + data.tail.rows as f32 * data.tail.height
+    }
+
     /// Install the tail geometry before the next full model reset.
     ///
     /// `reset()` already notifies every row, so the caller must not send
@@ -1190,7 +1204,7 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_
         .layout
         .as_ref()
         .map_or(0.0, |layout| layout.ui_content_width());
-    ui.set_wysiwyg_content_width(content_width);
+    publish_layout_geometry(ui, shared, content_width);
     ui.set_source_mode(mode == ViewMode::Source);
     if let Some(anchor) = scroll_anchor {
         // Keep the synchronous caret sync from scrolling with a stale
@@ -1591,7 +1605,7 @@ pub(crate) fn rewrap(ui: &AppWindow, shared: &Shared, wrap_width: Option<f32>) {
     let content_width = layout.ui_content_width();
     state.layout = Some(layout);
     drop(state);
-    ui.set_wysiwyg_content_width(content_width);
+    publish_layout_geometry(ui, shared, content_width);
     if let Some(preedit) = reapply_preedit {
         if !start_preedit_preview(ui, shared, &preedit) {
             ui.set_preedit_inline(false);
@@ -1661,6 +1675,27 @@ fn listview_row_height(ui: &AppWindow, layout: &WysiwygLayout) -> f32 {
     average.max(1.0)
 }
 
+/// Publish layout geometry consumed by the overlay scrollbar.
+///
+/// `wysiwyg-content-width` drives the horizontal scroll range, while
+/// `editor-scroll-content-height` is the stable row-model height used for the
+/// vertical thumb length. Both follow layout edits, never the scroll position.
+fn publish_layout_geometry(ui: &AppWindow, shared: &Shared, content_width: f32) {
+    ui.set_wysiwyg_content_width(content_width);
+    publish_scroll_content_height(ui, shared);
+}
+
+/// Publish the stable row-model height used by the overlay scrollbar.
+///
+/// `ListView::content-height` is recomputed from the visible rows and changes
+/// as the viewport moves over headings, images or the shorter tail rows. The
+/// thumb length must not follow that estimate, otherwise dragging the bar to
+/// the bottom resizes the thumb under the pointer.
+fn publish_scroll_content_height(ui: &AppWindow, shared: &Shared) {
+    let height = shared.wysiwyg.borrow().rows_model.total_height();
+    ui.set_editor_scroll_content_height(height);
+}
+
 /// Recompute the UI-only scroll-past-end padding from the current viewport.
 ///
 /// Called after viewport height changes and after layout edits that may have
@@ -1675,6 +1710,7 @@ pub(crate) fn update_tail_padding(ui: &AppWindow, shared: &Shared) {
         tail_padding_for(ui, layout)
     };
     shared.wysiwyg.borrow().rows_model.set_tail_padding(padding);
+    publish_scroll_content_height(ui, shared);
 }
 
 /// Scroll offset that brings `row` near the top with at most `context` pixels
@@ -1907,7 +1943,7 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
             shared.wysiwyg_scroll_generation.get().wrapping_add(1),
         )
     };
-    ui.set_wysiwyg_content_width(content_width);
+    publish_layout_geometry(ui, shared, content_width);
     if changed {
         shared.wysiwyg_scroll_generation.set(generation);
         if let Some(anchor) = anchor {
@@ -2994,7 +3030,7 @@ fn apply_preedit_layout_edit(
         .notify_local_edit(edit.clone(), &[], None, selection, caret_position);
     state.layout = Some(layout);
     drop(state);
-    ui.set_wysiwyg_content_width(content_width);
+    publish_layout_geometry(ui, shared, content_width);
     Some(edit)
 }
 
@@ -5229,7 +5265,7 @@ fn try_apply_local_edit(
             offsets.set_row_data(table_index, limit);
         }
     }
-    ui.set_wysiwyg_content_width(content_width);
+    publish_layout_geometry(ui, shared, content_width);
     sync_caret(ui, shared);
     // A local edit can cross the viewport height threshold. Update the
     // scroll-past-end padding after the caret sync so the new row count cannot
@@ -6576,6 +6612,24 @@ second
         assert_eq!(model.row_count(), real);
         assert_eq!(model.removed.get(), 3);
         assert!(model.row_data(real).is_none());
+    }
+
+    #[test]
+    fn row_model_total_height_includes_tail_padding() {
+        let source = "# title\n\nbody\n";
+        let layout = Rc::new(WysiwygLayout::build(source, &markdown::parse(source)));
+        let document_height = layout.total_height;
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.reset(layout, 0..0, (0, 0));
+        assert!((model.total_height() - document_height).abs() < 0.01);
+
+        model.set_tail_padding(TailPadding {
+            rows: 4,
+            height: 21.0,
+            font_size: 14.0,
+        });
+        assert!((model.total_height() - (document_height + 84.0)).abs() < 0.01);
     }
 
     #[test]

@@ -543,6 +543,27 @@ fn task_checkbox_hit_area_is_wired_in_the_ui() {
 }
 
 #[test]
+fn scrollbar_thumb_length_uses_the_stable_row_model_height() {
+    let ui = include_str!("../ui/app-window.slint");
+    let controls = include_str!("../ui/controls.slint");
+    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+
+    // `ListView.content-height` is an average-height estimate that is
+    // recomputed from the instantiated rows while scrolling. Dragging the bar
+    // to the bottom made the thumb resize under the pointer, so its length
+    // must come from the complete row-model height instead.
+    assert!(ui.contains("in-out property <length> editor-scroll-content-height: 0px;"));
+    assert!(ui.contains("document-height: root.editor-scroll-content-height;"));
+    assert!(controls.contains("in property <length> document-height: 0px;"));
+    assert!(controls.contains("document-height > 0px ? document-height : content-height"));
+    assert!(controls.contains("min(1.0, viewport-height / max(self.thumb-content-height, 1px))"));
+    assert!(bridge.contains("fn total_height(&self) -> f32"));
+    assert!(bridge.contains("layout.total_height + data.tail.rows as f32 * data.tail.height"));
+    assert!(bridge.contains("fn publish_scroll_content_height("));
+    assert!(bridge.contains("ui.set_editor_scroll_content_height(height);"));
+}
+
+#[test]
 fn read_only_lock_button_and_status_are_wired_in_the_ui() {
     let ui = include_str!("../ui/app-window.slint");
     let controls = include_str!("../ui/controls.slint");
