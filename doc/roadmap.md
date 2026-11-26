@@ -2,7 +2,7 @@
 
 > 状态：以第 1 节状态表和第 7 节当前状态为准。
 >
-> 更新日期：2026-11-25
+> 更新日期：2026-11-26
 
 本文件只负责“顺序、依赖、发布切片和状态”。每个路标的目标、验收标准和证据要求见 `milestones/` 下对应文档。
 
@@ -233,6 +233,10 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 ### 变更记录
 
+- 2026-11-26：**3 个 UI follow-up 验收通过**。项目所有者当前平台（Debian 13
+  x86_64 / KDE Wayland）GUI 手工验收通过：编辑区滚动条滑块长度稳定、活动栏与
+  文件夹头部按钮分组及命中区、删除图片行保持视口首行；无肉眼可见回归，未附截图
+  （`verification.md` 第 5 节按需）。状态与证据已同步。
 - 2026-11-25：**编辑区纵向滚动条滑块长度稳定（UI follow-up）**。此前把
   Wysiwyg/Source 纵向滚动条拖到底部时，滑块长度会在指针下变化：
   `ListView.content-height` 是按当前已实例化行计算的平均高度估计，滚过标题、
@@ -242,7 +246,8 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   只用它计算滑块长度，滚动位置仍使用 `ListView` 估计，因此拖动到底部时长度
   不变且仍可到达文档末尾。新增
   `row_model_total_height_includes_tail_padding` 与 UI 接线静态断言；
-  fmt/clippy/test/release 通过，当前平台 GUI 手工复核待项目所有者。
+  fmt/clippy/test/release 通过；项目所有者 2026-11-26 当前平台 GUI 手工复核通过
+  （无肉眼可见回归，未附截图）。
 - 2026-11-25：**活动栏与文件夹头部按钮优化（UI follow-up）**。活动栏按
   “文档命令（新建/打开/查找）→ 工作区/面板（打开文件夹/文件结构/大纲/子节点）→
   底部工具（Reopen/设置）”重新分组排序，前两组间加细分隔线，底部工具用
@@ -254,8 +259,9 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   保留 tooltip，键盘焦点也显示 tooltip。文件夹头部按钮 24→28 px，根标题改为
   独立布局命中区并增加 hover，移除 `parent.width - 124px` 硬编码；大纲
   tooltip 补 `Ctrl+Shift+O`，标签栏 New tab tooltip 修正为 `Ctrl+N`。新增
-  `tests/ui_activity_rail.rs`，fmt/clippy/test/release 通过；当前平台 GUI
-  手工验收待项目所有者。证据见 `doc/evidence/UI-activity-rail/`。
+  `tests/ui_activity_rail.rs`，fmt/clippy/test/release 通过；项目所有者
+  2026-11-26 当前平台 GUI 手工验收通过（无肉眼可见回归，未附截图）。
+  证据见 `doc/evidence/UI-activity-rail/`。
 - 2026-11-25：**删除图片行保持滚动位置（P7-AC5 follow-up）**。此前在文档中部选中
   一行固定 180 px 的独立图片并删除会触发整体重建：旧实现把重建前的视口像素偏移
   直接套到新布局，图片行消失后该像素落到更靠后的源行；随后光标可见性检查又把视口
@@ -265,7 +271,8 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   位置；表格行/列编辑也走该路径。新增 `deleting_a_tall_image_line_keeps_the_top_source_line`、
   `scroll_anchor_keeps_the_reported_first_visual_row_and_offset`、
   `anchor_edit_mapping_handles_insertions_and_containing_deletes` 单元测试；
-  自动化门禁通过，当前平台 GUI 手工复核待执行。
+  自动化门禁通过；项目所有者 2026-11-26 当前平台 GUI 手工复核通过
+  （无肉眼可见回归，未附截图）。
 - 2026-11-22：**证据规范调整：截图改为按需**。`doc/verification.md` 第 5 节第 3 项由
   “每个路标必须留关键界面截图”改为“仅在存在肉眼可见回归时要求截图”，录屏同样按需；
   第 2.1 节、第 3 节平台说明与第 6 节 DoD 同步。可复现性改由固定 fixtures、逐项
@@ -911,12 +918,14 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 
 - 规划文档：完成；
 - 代码：M0–M5、M5.5、W1、M7、M8、M8.5、W3/W4/S1、P7、P9、P10、M8.6、
-  M10/M10.5–M10.9 与全部 UI follow-up 已验收通过；W2 的 GUI/IME 验收通过，但
+  M10/M10.5–M10.9 与全部 UI follow-up 已验收通过（含 2026-11-25 的滚动条滑块、
+  活动栏分组、删除图片行滚动锚点，2026-11-26 验收）；W2 的 GUI/IME 验收通过，但
   W2-AC7 换行全量重建 p95 66.7 ms 仍高于 50 ms 目标，暂留“待验收”；M9 非发布部分
   完成，M9 整体仍为“进行中”（打包、CI、三平台验收暂缓）；
 - 本地验收：Windows 11 x64 上 fmt/clippy/test/release/窗口冒烟通过（历史）；2026-11-22
   起开发机为 Debian 13 x86_64，门禁与后续 GUI 验收在当前平台执行；M0–M5、M7、W1、
-  M8、M8.5、W2/W3/W4/S1、P7、P9、P10、M8.6、M10 系列与 UI follow-up 已完成验收；
+  M8、M8.5、W2/W3/W4/S1、P7、P9、P10、M8.6、M10 系列与 UI follow-up 已完成验收
+  （最近一批为 2026-11-26 的 3 个 UI follow-up）；
 - M2 证据：`doc/evidence/M2/` 已有截图、交互记录、debug/release 性能数据；M2 已完成；
   M3 窗口化后 1.1 MB 源码峰值约 94.9 MB；M2 的 1 MB 预览 211.8 MB 已由 M5 的
   块级虚拟化降至约 77 MB（编辑后峰值 113.7 MB）；
@@ -952,6 +961,11 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 - P10 界面多语言：英文源 + `zh_CN` 翻译、设置语言项、Rust `tr/trf` 与
   `tests/i18n_catalog.rs` 已实现，当前平台中英文 GUI 验收通过（2026-11-22，
   无截图，证据见 `doc/evidence/P10-i18n/`）；
+- UI follow-up（2026-11-25 实现）：编辑区滚动条滑块长度稳定、活动栏与文件夹头部
+  按钮分组、删除图片行保持视口首行；自动化门禁通过，项目所有者 2026-11-26 当前
+  平台 GUI 手工验收通过（无肉眼可见回归，未附截图）；活动栏证据见
+  `doc/evidence/UI-activity-rail/`，图片行锚点见 `doc/evidence/P7-local-images/`
+  第 9 节；
 - 下一步：除 W2-AC7 性能目标待确认外，已实现功能均已完成验收；剩余工作为 M9
   发布收尾（打包、CI、三平台验收），按范围变更暂缓；M6 源码高亮不排期；
 - v1.0 后：按第 8 节评估 P1（相对/本地文件链接）、P2（文档锚点）、P4（源码高亮实验）
@@ -1027,7 +1041,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 不采用：WebView/CSS skew、旋转整行、改变字宽、仅为截图伪造倾斜。
 
 
-### P7：WYSIWYG 本地图片显示（第一阶段、第二阶段实现完成、待验收）
+### P7：WYSIWYG 本地图片显示（第一阶段、第二阶段已验收）
 
 现状（2026-11-10）：第一阶段已实现：`Block::Image` 保留 `destination`/`title`，
 `app::image_service` 按文档目录解析本地路径并拒绝远程/`data:`/`file:`/UNC/设备
@@ -1070,7 +1084,7 @@ image-only 行固定 180 px 并由 `ImageFit.contain` 显示；bridge 使用文�
 HTML `<img>`、WebView。第二阶段已实现“粘贴文件管理器复制的图片文件”；拖放、
 自然尺寸、行内图片、非 UTF-8 路径、图片刷新与图形化插入命令仍待评估。
 
-#### P7 第二阶段：粘贴图片文件到 `assets/`（2026-11-22 实现完成、待验收）
+#### P7 第二阶段：粘贴图片文件到 `assets/`（2026-11-22 已验收）
 
 现状：`app::image_paste` 负责校验、命名、复制与 Markdown 转义；`arboard` 的
 文件列表读取留在 `ui_bridge::wysiwyg::paste`，文本粘贴路径不变。从文件管理器

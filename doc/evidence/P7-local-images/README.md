@@ -1,9 +1,9 @@
 # P7 本地图片显示证据（第一/第二阶段）
 
-> 状态：**验收通过**（2026-11-22，项目所有者当前平台 GUI 手工验收通过；无肉眼可见回归，未附截图）。
+> 状态：**验收通过**（2026-11-22，项目所有者当前平台 GUI 手工验收通过；2026-11-26 删除图片行滚动锚点 follow-up 复核通过；均无肉眼可见回归，未附截图）。
 
 - 日期：2026-11-10（2026-11-19 图片行编辑 follow-up；2026-11-22 第二阶段
-  粘贴图片文件到 `assets/`）
+  粘贴图片文件到 `assets/`；2026-11-26 删除图片行滚动锚点 follow-up 复核）
 - 平台：第一阶段 Windows 11 x64；第二阶段自动化门禁 Debian 13 x86_64
 - 构建：debug（GUI 截图）、release（门禁/构建）
 - 范围：第一阶段为独立图片块 `![alt](local.png)` 的本地缩略图、固定 180 px 行高、
@@ -254,7 +254,7 @@ Enter、Backspace、格式化、链接和查找替换。图片源编辑回退完
   - `local_edit_rejects_structural_changes` 增加空白行/段落粘贴 `![...]` 必须回退
     全量重建的断言（避免图片元数据丢失）。
 
-### 8.2 未覆盖与待验收
+### 8.2 未覆盖与已知限制
 
 - 在本机 XWayland 会话用一次性 probe（未入库，运行后删除）验证 `arboard` 的
   `set().file_list()` → `get().file_list()` 对两个图片路径往返成功；应用内真实
@@ -263,9 +263,9 @@ Enter、Backspace、格式化、链接和查找替换。图片源编辑回退完
   （Spectacle 后端）成功截取 release 版应用窗口，确认新验收平台可启动/渲染；
   该次截图未覆盖图片粘贴交互。
 - 本环境只运行了 headless 门禁；`arboard` 的 `CF_HDROP`/`text/uri-list` 真实
-  剪贴板读取与当前平台 GUI 粘贴、缩略图显示、状态栏提示尚未手工复核；
-  待项目所有者在当前平台按
-  [`milestones/P7-local-images.md`](../../milestones/P7-local-images.md) 5.3 节脚本验收。
+  剪贴板读取与当前平台 GUI 粘贴、缩略图显示、状态栏提示已在 2026-11-22 由项目
+  所有者按 [`milestones/P7-local-images.md`](../../milestones/P7-local-images.md)
+  5.3 节脚本手工复核通过（无肉眼可见回归，未附截图）。
 - 粘贴使用同步文件复制（单文件 ≤16 MB，通常数毫秒）；多张大图会短暂占用 UI
   线程，未做后台进度提示。
 
@@ -286,6 +286,7 @@ Enter、Backspace、格式化、链接和查找替换。图片源编辑回退完
 - 自动化门禁：`cargo fmt --all -- --check`、`cargo clippy --all-targets
   --all-features -- -D warnings`、`cargo test --all-targets`、
   `cargo build --release` 通过（Debian 13 x86_64）。
-- GUI 手工复核待执行：将文档滚到首行处于视口中部的位置，选中整行 `![...](...)`
-  后按 Delete/Backspace，确认视口第一行保持原相对位置（含部分露出的行）；对表格
-  行/列删除做同样检查。
+- GUI 手工复核通过（2026-11-26，项目所有者当前平台）：将文档滚到首行处于视口
+  中部的位置，选中整行 `![...](...)` 后按 Delete/Backspace，确认视口第一行保持
+  原相对位置（含部分露出的行）；表格行/列删除做同样检查；无肉眼可见回归，
+  未附截图。
