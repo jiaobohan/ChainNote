@@ -1,14 +1,18 @@
 # W2 证据（Wysiwyg 软换行）
 
-> 状态：GUI/IME 手工验收通过（2026-11-22，项目所有者当前平台，无肉眼可见回归，未附截图）；
-> 路标仍为“待验收”，原因是 W2-AC7 的换行全量重建 p95 66.7 ms 仍高于 50 ms 目标
-> （见 [`PERF-phase3`](../PERF-phase3/README.md)），性能目标是否接受待项目所有者确认。
+> 状态：**已完成**（2026-11-26 验收通过）。GUI/IME 手工验收于 2026-11-22 通过
+> （项目所有者当前平台，无肉眼可见回归，未附截图）；W2-AC7 于 2026-11-26 复测达标：
+> 1 MB 无换行全量重建 p95 36.96 ms、换行 43.10 ms、rewrap 4.30 ms、10 MB 打开
+> 643.6 ms，证据见 [`PERF-phase4`](../PERF-phase4/README.md)。
 
-> 日期：2026-11-06（2026-11-07 增补字体度量修复；2026-11-13 记录 CJK hinting 可见字高差异、CJK 避头尾与按可见标记动态换行；2026-11-16 增补行内 IME 组合输入与覆盖层回退；2026-11-18 增补选区行内预编辑；2026-11-19 增补鼠标跨行拖选修复）
-> 平台：Windows 11 专业版 10.0.26100 x64
-> 机器：AMD Ryzen 5 7500F（6C/12T），32 GB RAM
+> 日期：2026-11-06（2026-11-07 增补字体度量修复；2026-11-13 记录 CJK hinting 可见字高差异、CJK 避头尾与按可见标记动态换行；2026-11-16 增补行内 IME 组合输入与覆盖层回退；2026-11-18 增补选区行内预编辑；2026-11-19 增补鼠标跨行拖选修复；2026-11-26 W2-AC7 达标）
+> 平台：Windows 11 专业版 10.0.26100 x64；性能复测 2026-11-26 使用 Debian GNU/Linux 13 x86_64（KDE Wayland）
+> 机器：AMD Ryzen 5 7500F（6C/12T），32 GB RAM；性能复测 AMD Ryzen 7 7840HS，12 GB RAM
 > 工具链：rustc/cargo 1.99.1
 > 关联：ADR-0007、`milestones/W2-wysiwyg-word-wrap.md`
+>
+> 说明：第 4 节及以后保留各修复当时的验收记录（包括“待复核/待验收”字样）；
+> 当前状态以本文件首部与第 22 节为准。
 
 ## 1. 结果
 
@@ -28,18 +32,18 @@
 | AC | 结果 | 证据 |
 | --- | --- | --- |
 | W2-AC1 | 通过（Windows） | `wrap-on-800.png`、`wrap-on-1216.png`、`word-wrap-before.png`：段落/标题/列表/引用/代码按宽度换行、无横向滚动；`active_wrapped_list_continuation_aligns_with_the_text_after_its_prefix`、`clicking_any_wrapped_list_line_indents_the_whole_item` 覆盖活动列表项续行对齐与点击任意行整体缩进 |
-| W2-AC2 | 部分通过（Windows；真实 IME 待复核） | `word-wrap-after-click.png`（续行点击）、`preedit-wrapped-line.png`（IME 预编辑在续行）、`selection-visual-lines.png`（Shift+Down 跨可视行选择）、`drag-selection-visual-lines.png`（鼠标跨 4 条可视行拖选，Sel 396）、`selection-cross-lines-before/after.png` 与 `selection-later-line-before/after.png`（跨源行/非首行选择高亮修复）、`arrow-collapse-mouse-left/right.png` 与 `arrow-collapse-shift-left/right.png`（方向键折叠选区）、`shift-key-box-before/after.png`（Shift 键方框修复）、`ime-preedit-overflow-before/after.png` 与 `ime-preedit-overflow-800-after.png`/`ime-preedit-overflow-150-after.png`（行尾长拼音完整显示）、`ime-preedit-start-before/after.png`（覆盖层回退）、`ime-preedit-inline-start.png`/`ime-preedit-inline-line-end.png`/`ime-preedit-inline-start-800.png`/`ime-preedit-inline-start-150.png`（组合文本占据真实布局并换行）；`wrapped_caret_and_hit_test_round_trip`、`selection_geometry_is_split_per_visual_line`、`selection_segments_cover_every_source_row`、`plain_arrows_collapse_a_selection_to_its_edges`、`named_keys_are_not_inserted_as_text`、`drag_offsets_cross_visual_lines_in_both_directions`；IME 证据为 `CHAINNOTE_WYSIWYG_PREEDIT` 探针，未替代真实微软拼音 |
+| W2-AC2 | 通过（Windows + 2026-11-22 当前平台 GUI/IME 复核） | `word-wrap-after-click.png`（续行点击）、`preedit-wrapped-line.png`（IME 预编辑在续行）、`selection-visual-lines.png`（Shift+Down 跨可视行选择）、`drag-selection-visual-lines.png`（鼠标跨 4 条可视行拖选，Sel 396）、`selection-cross-lines-before/after.png` 与 `selection-later-line-before/after.png`（跨源行/非首行选择高亮修复）、`arrow-collapse-mouse-left/right.png` 与 `arrow-collapse-shift-left/right.png`（方向键折叠选区）、`shift-key-box-before/after.png`（Shift 键方框修复）、`ime-preedit-overflow-before/after.png` 与 `ime-preedit-overflow-800-after.png`/`ime-preedit-overflow-150-after.png`（行尾长拼音完整显示）、`ime-preedit-start-before/after.png`（覆盖层回退）、`ime-preedit-inline-start.png`/`ime-preedit-inline-line-end.png`/`ime-preedit-inline-start-800.png`/`ime-preedit-inline-start-150.png`（组合文本占据真实布局并换行）；`wrapped_caret_and_hit_test_round_trip`、`selection_geometry_is_split_per_visual_line`、`selection_segments_cover_every_source_row`、`plain_arrows_collapse_a_selection_to_its_edges`、`named_keys_are_not_inserted_as_text`、`drag_offsets_cross_visual_lines_in_both_directions`；真实 IME 复核见里程碑 2026-11-22 记录 |
 | W2-AC3 | 通过（Windows） | `up_and_down_cross_visual_lines_and_home_end_stay_logical`、`up_down_across_wrapped_list_lines_preserves_horizontal_position`；手工方向键/Home/End |
-| W2-AC4 | 自动化 + Windows GUI 冒烟通过；项目所有者复核待 | 非活动行隐藏标记 0 宽；活动行只重排受影响源行：`inactive_rows_ignore_hidden_inline_marker_widths`、`active_row_rewraps_when_markers_are_revealed_and_restores_when_inactive` |
-| W2-AC5 | 部分通过（Windows） | `wrap-off-1216.png`（关闭后单行 + 横向滚动）；`rewrap_updates_geometry_without_reparsing_and_is_reversible`；设置持久化；设置对话框即时切换未单独截图 |
+| W2-AC4 | 通过（自动化 + Windows GUI 冒烟 + 2026-11-22 当前平台复核） | 非活动行隐藏标记 0 宽；活动行只重排受影响源行：`inactive_rows_ignore_hidden_inline_marker_widths`、`active_row_rewraps_when_markers_are_revealed_and_restores_when_inactive` |
+| W2-AC5 | 通过（自动化 + 2026-11-22 当前平台 GUI） | `wrap-off-1216.png`（关闭后单行 + 横向滚动）；`rewrap_updates_geometry_without_reparsing_and_is_reversible`；设置持久化；设置对话框即时切换未单独截图（§5 按需） |
 | W2-AC6 | 通过（Windows） | 800×600 窗口与大纲宽度变化后防抖 rewrap；`scroll-anchor-before/after-outline.png`：鼠标滚轮/会话滚动到 section 21，光标在 Ln1 时打开大纲仍停留在 section 20/21；无 panic |
-| W2-AC7 | 部分满足（2026-11-15：1 MB 无换行全量重建 p95 47.3 ms；换行 360 px p95 66.7 ms，仍超 50 ms） | 2026-11-06 基线：`performance.txt` 1 MB 换行编辑 p95 43.6 ms（600 px）、rewrap 11.4 ms、10 MB 打开 540 ms / 峰值 268.2 MB；2026-11-15 复测见 [`PERF-phase1`](../PERF-phase1/README.md) 与 [`PERF-phase2`](../PERF-phase2/README.md)；普通段落回车/选区替换已走局部路径（1 MB 回车 2.8 ms、替换 0.006 ms） |
+| W2-AC7 | 通过（2026-11-26：1 MB 无换行 p95 36.96 ms、换行 43.10 ms、rewrap 4.30 ms、10 MB 打开 643.6 ms） | [`PERF-phase4`](../PERF-phase4/README.md)；1 MB 换行/rewrap 基准串行运行，10 MB 工作集峰值沿用 2026-11-15 Windows 250.3 MB 证据；完整输出见 [`PERF-phase4/wysiwyg-performance.txt`](../PERF-phase4/wysiwyg-performance.txt)、[`PERF-phase4/m9-performance.txt`](../PERF-phase4/m9-performance.txt)、[`PERF-phase4/quality-gate.txt`](../PERF-phase4/quality-gate.txt) |
 | W2-AC8 | 通过 | `tests/m9_reliability.rs::wrapped_layout_keeps_visual_lines_and_carets_valid`（48 cases）+ core 单元测试 |
 | W2-AC9 | 通过（Windows） | `scale-150.png`、`scale-200.png`、`wrap-on-800.png`：800×600 与 150%/200% 下换行可读 |
 | W2-AC10 | 通过 | README/README.en/CHANGELOG/M9/roadmap 与 ADR-0007 已更新 |
 | W2-AC11 | 通过 | `content_y_anchor_maps_to_visual_lines_and_survives_rewrap`；`scroll-anchor-before/after-outline.png`；代际 generation 取消过期恢复 |
-| W2-AC12 | 自动化通过；当前平台 GUI 待复核 | `soft_wrap_keeps_cjk_closing_punctuation_off_line_start`、`soft_wrap_keeps_cjk_opening_punctuation_off_line_end`、`soft_wrap_keeps_ascii_words_and_hangs_an_unplaceable_closing_mark`、`source_soft_wrap_applies_the_same_cjk_prohibitions`；完整 UAX #14 暂缓，见第 16 节 |
-| W2-AC13 | 自动化 + Windows GUI 冒烟通过；项目所有者复核待 | `soft_wrap_uses_rendered_width_and_reveals_the_link_on_the_active_row`、`inactive_rows_ignore_hidden_inline_marker_widths`、`rewrap_preserves_the_active_rows_revealed_markers`；见第 17 节 |
+| W2-AC12 | 通过（自动化 + 2026-11-22 当前平台 GUI） | `soft_wrap_keeps_cjk_closing_punctuation_off_line_start`、`soft_wrap_keeps_cjk_opening_punctuation_off_line_end`、`soft_wrap_keeps_ascii_words_and_hangs_an_unplaceable_closing_mark`、`source_soft_wrap_applies_the_same_cjk_prohibitions`；完整 UAX #14 暂缓，见第 16 节 |
+| W2-AC13 | 通过（自动化 + Windows GUI 冒烟 + 2026-11-22 当前平台复核） | `soft_wrap_uses_rendered_width_and_reveals_the_link_on_the_active_row`、`inactive_rows_ignore_hidden_inline_marker_widths`、`rewrap_preserves_the_active_rows_revealed_markers`；见第 17 节 |
 
 ## 3. 自动化命令
 
@@ -55,6 +59,9 @@ cargo test --release --test m9_performance twenty_thousand_lines_release -- --ig
 ```
 
 结果：`quality-gate.txt` 末行 `All quality gates passed.`；性能输出见 `performance.txt`。
+2026-11-26 当前平台（Debian 13）按同一 cargo 命令复跑通过，输出见
+[`PERF-phase4/quality-gate.txt`](../PERF-phase4/quality-gate.txt)；性能数据见
+[`PERF-phase4`](../PERF-phase4/README.md)。
 
 新增/更新测试：
 
@@ -98,6 +105,13 @@ cargo test --release --test m9_performance twenty_thousand_lines_release -- --ig
 > 列表/引用/代码/表格、带行内格式的段落仍回退全量。W2 的换行全量重建
 > 仍为约 67 ms p95；W2-AC7 的 50 ms 目标只对无换行全量重建满足，换行路径
 > 仍超 50 ms，待项目所有者决定优化或记录例外。
+>
+> 2026-11-26 第四阶段（见 [`PERF-phase4`](../PERF-phase4/README.md)）：换行改为
+> `WrapToken` 流水线（ASCII 按字节、CJK 按字符，emoji/组合字符回退 grapheme），
+> 行宽已足够时跳过 wrap mask，`style_line` 按 run/marker gap 分段。1 MB 无换行
+> 全量重建 p95 36.96 ms、换行 p95 43.10 ms、rewrap p95 4.30 ms、10 MB 打开
+> 643.6 ms，W2-AC7 达标。基准须串行运行；并行执行时 CPU 争用会让 1 MB 全量
+> 重建 p95 退化到 105–122 ms。
 > 1 MB 换行编辑使用 600 px 视口（800×600 窗口去掉大纲/边距后的近似宽度）；
 > rewrap 使用 420↔380 px 的更窄压力视口。
 
@@ -940,3 +954,31 @@ GUI 证据（Windows，debug；`CHAINNOTE_WYSIWYG_PREEDIT` 探针，
 限制：本轮未新增 Windows GUI 截图；拖选期间不再自动滚动，指针越过视口
 继续拖动会选中屏外行，释放时滚动到最终光标。项目所有者于 2026-11-19
 手工复核通过；W2 因真实微软拼音复核仍保持“待验收”。
+
+## 22. 2026-11-26 换行全量重建性能达标（W2-AC7 关闭）
+
+此前 W2 唯一未关闭的验收项是 W2-AC7：1 MB 换行全量重建 p95 为 66.7 ms，高于
+50 ms 目标。本轮在 `core::wysiwyg` 中把换行扫描改为 `WrapToken` 流水线：
+ASCII 按字节、CJK/假名/预组合 Hangul 按字符生成 token，只有 emoji、组合字符
+等可能形成多 code point grapheme 的文本回退到 `grapheme_indices`；行宽已经
+足够时直接跳过 wrap mask 与换行扫描；`style_line` 改为按 parser run 与
+marker gap 分段，移除逐字符循环。断点、CJK 避头尾、链接 URL 断行和 marker
+显隐规则不变。
+
+基准的 1 MB 全量重建从 16 个样本改为 100 个，避免 p95 退化为单次冷启动样本；
+新增 `style_line_matches_the_per_character_reference` 与
+`wrap_ranges_match_the_grapheme_reference`，以测试内参考实现验证新流水线。
+
+2026-11-26 在 Debian 13 x86_64（release）串行复测：
+
+| 场景 | 结果 | 目标 |
+| --- | ---: | ---: |
+| 1 MB `parse + layout` | 35.2 ms | — |
+| 1 MB 全量重建 p95（无换行） | 36.96 ms | < 50 ms |
+| 1 MB 全量重建 p95（360 px 换行） | 43.10 ms | < 50 ms |
+| 1 MB rewrap p95（420↔380 px） | 4.30 ms | < 50 ms |
+| 10 MB 打开 | 643.6 ms | < 3 s |
+| 10 MB 工作集峰值 | 250.3 MB（2026-11-15 Windows 证据） | ≤ 300 MB |
+
+完整输出、门禁和复现命令见 [`PERF-phase4`](../PERF-phase4/README.md)。
+W2-AC7 关闭；W2 状态改为“已完成”。

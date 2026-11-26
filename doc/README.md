@@ -127,7 +127,7 @@ MVP **不要求**：
 | --- | --- | --- |
 | Windows | Windows 10 22H2+ / 11，x86_64 | 便携 ZIP + 安装包 |
 | macOS | macOS 13+，x86_64 + Apple Silicon（Universal） | `.app` + `.dmg` |
-| Linux | Ubuntu 22.04/24.04 LTS，x86_64，glibc 2.35+ | AppImage + `.deb` |
+| Linux | Ubuntu 22.04/24.04 LTS，x86_64，glibc 2.35+ | tar.gz（可选 AppImage） |
 
 **Tier 2（尽力支持，不作为 v1.0 阻塞项）**
 

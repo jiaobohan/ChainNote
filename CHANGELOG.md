@@ -11,6 +11,29 @@ packages and three-platform release acceptance are still deferred
 covers pasting image files copied from the OS file manager into `assets/`
 (2026-11-22).
 
+## [Unreleased] — W2 换行全量重建性能达标（2026-11-26）
+
+### Changed
+
+- W2 soft-wrap is closed: the 1 MB wrapped full-rebuild p95 dropped from
+  66.7 ms to 43.10 ms, and the non-wrapped path from 47.3 ms to 36.96 ms, so
+  both are below the 50 ms W2-AC7 target. A 10 MB open takes 643.6 ms in the
+  release benchmark.
+- The wrap scan now builds `WrapToken`s directly for ASCII bytes and CJK /
+  kana / precomposed Hangul characters, falling back to Unicode grapheme
+  segmentation only for emoji and combining sequences. Rows that already fit
+  skip the wrap mask and break scan, and `style_line` is segmented by parser
+  runs and marker gaps instead of per-character iteration.
+- The 1 MB benchmarks use 100 samples so p95 is not a single cold-start
+  sample. Reference-implementation tests cross-check the token-based wrap and
+  style output against per-character/per-grapheme results.
+
+### Tests
+
+- Run `tests/wysiwyg_performance.rs` with `--test-threads=1`; parallel runs
+  contend for CPU and can push the 1 MB p95 back above 100 ms.
+- Evidence: `doc/evidence/PERF-phase4/` and `doc/evidence/W2/`.
+
 ## [Unreleased] — 编辑器滚动条滑块长度稳定（2026-11-25）
 
 ### Fixed

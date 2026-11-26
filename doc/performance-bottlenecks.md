@@ -1,12 +1,15 @@
 # ChainNote 性能瓶颈记录
 
-> 日期：2026-11-15（初版 2026-11-08；2026-11-15 完成第一、二、第三阶段优化）
+> 日期：2026-11-26（初版 2026-11-08；2026-11-15 完成第一、二、第三阶段优化；
+> 2026-11-26 完成第四阶段换行全量重建优化）
 >
-> 平台：Windows 11 x64（AMD Ryzen 5 7500F，32 GB RAM；release）
+> 平台：Windows 11 x64（AMD Ryzen 5 7500F，32 GB RAM；release）；第四阶段复测
+> Debian GNU/Linux 13 x86_64（AMD Ryzen 7 7840HS，12 GB RAM；release）
 >
-> 范围：**第一至第三阶段优化后**的剩余性能瓶颈。第一阶段修复布局二次扫描、
+> 范围：**第一至第四阶段优化后**的剩余性能瓶颈。第一阶段修复布局二次扫描、
 > 复用重建 parse、查找跳转不重建；第二阶段加入表格/空行/选区/回车局部路径；
-> 第三阶段处理 10 MB 内存、恢复快照、查找正则、rewrap 基准和图片缓存预算。
+> 第三阶段处理 10 MB 内存、恢复快照、查找正则、rewrap 基准和图片缓存预算；
+> 第四阶段优化 Wysiwyg 换行全量重建与 1 MB 基准样本口径。
 
 ## 1. 结论
 
@@ -22,11 +25,16 @@
 - 恢复快照不再每 5 s 重写未变化的 10 MB JSON，序列化/原子写移到 worker；
   查找栏复用已编译正则；图片缓存按解码 RGBA 字节计（128 MB），避免多个
   32 MP 图片接近 1 GB。
+- 第四阶段把 Wysiwyg 换行扫描改为 `WrapToken` 流水线，并在行宽已足够时跳过
+  wrap mask/扫描：1 MB 无换行全量重建 p95 从 **47.3 ms** 降到 **36.96 ms**，
+  360 px 换行从 **66.7 ms** 降到 **43.10 ms**，1 MB rewrap 从 **16.9 ms** 降到
+  **4.30 ms**。
 - **剩余瓶颈**：Markdown 标记/格式化/结构回车/表格结构等全量重建、局部编辑
-  后的 meta 解析、10 MB 解析阶段峰值、10 MB rewrap（约 64 ms）、查找栏内每次
-  编辑的全文扫描、文件夹/图片同步 I/O，以及部分 `ListView` reset。
-- W2-AC7 的“1 MB 全量重建 p95 < 50 ms”：无换行路径 **47.3 ms**，
-  换行全量重建 **66.7 ms**；换行路径仍超 50 ms，W2 因此保留“待验收”。
+  后的 meta 解析、10 MB 解析阶段峰值、查找栏内每次编辑的全文扫描、
+  文件夹/图片同步 I/O，以及部分 `ListView` reset。
+- W2-AC7 已关闭：2026-11-26 复测 1 MB 无换行 p95 **36.96 ms**、换行 p95
+  **43.10 ms**、rewrap p95 **4.30 ms**、10 MB 打开 **643.6 ms**，均达标；
+  证据见 [`PERF-phase4`](evidence/PERF-phase4/README.md)。
 
 ## 2. 实测基线（2026-11-15，release）
 
@@ -95,6 +103,22 @@
 
 证据：[`doc/evidence/PERF-phase3/`](evidence/PERF-phase3/README.md)。
 
+### 3.4 第四阶段（2026-11-26）
+
+| 优化 | 位置 | 效果 |
+| --- | --- | --- |
+| WrapToken 流水线 | `core::wysiwyg::wrap_tokens` | ASCII 按字节、CJK 按字符；仅 emoji/组合字符回退 grapheme；1 MB 换行全量重建 p95 66.7→43.10 ms |
+| 跳过无换行扫描 | `Row::apply_wrap` | 行宽已足够时不构造 wrap mask、不扫描断点 |
+| style_line 分段 | `core::wysiwyg::style_line` | 按 parser run/marker gap 生成样式，移除逐字符循环 |
+| 基准样本 100 | `tests/wysiwyg_performance.rs` | p95 不再退化为单次冷启动样本 |
+| 差异测试 | 测试内参考实现 | `style_line_matches_the_per_character_reference`、`wrap_ranges_match_the_grapheme_reference` |
+
+证据：[`doc/evidence/PERF-phase4/`](evidence/PERF-phase4/README.md)。
+
+2026-11-26 Debian 13 release 串行复测：1 MB `parse + layout` 35.2 ms，无换行
+全量重建 p95 36.96 ms，换行全量重建 p95 43.10 ms，1 MB rewrap p95 4.30 ms，
+10 MB rewrap p95 7.01 ms，10 MB 打开 643.6 ms，20k 行布局 16.8 ms。
+
 ## 4. 剩余全量/外围路径
 
 | 路径 | 代码位置 | 触发条件 | 成本/影响 |
@@ -104,7 +128,7 @@
 | 结构回车回退 | `apply_local_newline` 的拒绝分支 | 列表/引用/代码/表格、带行内格式的段落、非 `"\n"` 续行 | 全量重建 |
 | 选区替换回退 | `plan_replace_spans`/`block_prefix_changed` 拒绝 | 跨 run、跨行、含 marker、替换文本含 Markdown 标记 | 全量重建 |
 | 局部编辑后的 meta | `ui_bridge::refresh_document_meta` | 单行/表格/回车局部编辑后 200 ms 空闲 | 完整 `markdown::parse` + `analyze`：1 MB 约 40 ms，10 MB 约 345 ms |
-| 宽度变化 rewrap | `ui_bridge::wysiwyg::rewrap`、`WysiwygLayout::rewrap` | 窗口/大纲宽度变化，100 ms 防抖 | 遍历所有行重算 `apply_wrap` 并 reset `ListView`；1 MB 约 17 ms，10 MB 约 64 ms |
+| 宽度变化 rewrap | `ui_bridge::wysiwyg::rewrap`、`WysiwygLayout::rewrap` | 窗口/大纲宽度变化，100 ms 防抖 | 遍历所有行重算 `apply_wrap` 并 reset `ListView`；2026-11-26 复测 1 MB 约 4 ms、10 MB 约 7 ms（此前 17/64 ms） |
 | 恢复快照 | `ui_bridge` worker | 脏文档 1 s 防抖，之后每 5 s | 文本 clone/元数据仍在 UI；JSON/写盘在 worker；revision 未变跳过 |
 | 查找刷新 | `EditorController::refresh_search_matches` | 查找栏打开时每次编辑 | 全文扫描（正则已缓存）；1 MB 0.84 ms，10 MB 估算约 8 ms |
 | `ListView` 模型 reset | `WysiwygRowsModel::reset` | 全量重建、rewrap、部分 `wrap_changed` | 清空行高度/滚动缓存；需锚点恢复并放大滚动/IME 抖动风险 |
@@ -126,8 +150,8 @@
 4. **结构回车**：列表自动编号、引用续行、代码块、表格表头回车仍全量。
 5. **切标签/进入 Wysiwyg**：一次 parse + analysis + layout；1 MB 约 75 ms，
    10 MB 约 0.8 s。
-6. **10 MB 窗口缩放**：rewrap 约 64 ms，并 reset `ListView`；比此前估算的
-   0.15–0.25 s 好，但仍是一次可感知的重排。
+6. **10 MB 窗口缩放**：rewrap 约 7 ms（2026-11-26 复测），并 reset `ListView`；
+   重排本身已不再是主要延迟。
 7. **局部编辑 + meta**：普通输入/表格/回车每 200 ms 空闲仍会完整 parse + analyze；
    停顿时 1 MB 约 40 ms、10 MB 约 345 ms。
 8. **10 MB 普通段落回车**：约 24 ms，主要成本是 `Vec` 插入和后续行
@@ -151,7 +175,7 @@
 | F3 查找跳转 | 即时（仅滚动/重绘） | 即时 |
 | 停顿后的 meta | 约 40 ms | 约 345 ms |
 | 切标签/进入 Wysiwyg | 约 75 ms | 约 0.8 s |
-| 窗口/大纲缩放 | 约 17 ms | 约 64 ms + `ListView` reset |
+| 窗口/大纲缩放 | 约 4 ms | 约 7 ms + `ListView` reset（2026-11-26 复测） |
 | 打开 | 约 76 ms（含分析） | 约 0.63 s（含分析） |
 | 10 MB 工作集峰值 | — | 约 250 MB（headless 基准） |
 
@@ -228,13 +252,14 @@
   `tests/m7_performance.rs`、`examples/m9_memprobe.rs`。
 - 证据：[`doc/evidence/PERF-phase1/`](evidence/PERF-phase1/README.md)、
   [`doc/evidence/PERF-phase2/`](evidence/PERF-phase2/README.md)、
-  [`doc/evidence/PERF-phase3/`](evidence/PERF-phase3/README.md)。
+  [`doc/evidence/PERF-phase3/`](evidence/PERF-phase3/README.md)、
+  [`doc/evidence/PERF-phase4/`](evidence/PERF-phase4/README.md)。
 
 ## 8. 状态
 
-- 第一、二、第三阶段代码与自动化门禁已完成；`open_10mb_release` 现已通过
-  （峰值 250.3 MB、总耗时 625 ms）；
-- W3/S1 已于 2026-11-22 验收通过；W2 因换行全量重建 p95 仍超 50 ms 保留“待验收”；内存/恢复/搜索/
-  图片/rewrap 路径未做 Windows GUI 手工冒烟；
-- W2-AC7 换行全量重建仍约 66.7 ms p95，高于 50 ms；W2 不得据此改为已验收；
+- 第一至第四阶段代码与自动化门禁已完成；`open_10mb_release` 现已通过
+  （2026-11-26 复测总耗时 643.6 ms；10 MB 工作集峰值 250.3 MB 沿用 2026-11-15 证据）；
+- W3/S1 已于 2026-11-22 验收通过，W2 已于 2026-11-26 关闭；内存/恢复/搜索/
+  图片路径的当前平台 GUI 冒烟仍归入 M9 发布收尾；
+- W2-AC7 换行全量重建 p95 已从 66.7 ms 降到 43.10 ms，满足 < 50 ms 目标；
 - 后续实现 P0/P1 时需同步更新本表、基准输出和对应路标证据。

@@ -108,7 +108,8 @@
   Wayland）；Windows 证据为历史记录，macOS/Linux 的完整 GUI 验收尚未完成。
 - 三平台 CI 门禁已暂缓（2026-11-02 范围变更）；2026-11-06 起 M9 打包/CI 也暂缓。
 - Windows x64 便携 ZIP 已构建、校验与冒烟；Linux x64 tar.gz 已在 Debian 13 验证
-  打包与可复现性，AppImage 与解压后运行冒烟未验证；macOS 包暂不产出。
+  打包与可复现性；AppImage 为可选增强，未产出；tar.gz 解压后运行冒烟未验证；
+  macOS 包暂不产出。
 - 不提供安装程序、文件关联、自动更新和代码签名；安装包、签名/公证、macOS 包与
   三平台验收仍暂缓。
 - Windows 使用 `MoveFileExW` 原子替换；Unix 使用同目录 `rename` 并同步父目录。

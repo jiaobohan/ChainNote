@@ -1,8 +1,8 @@
 # ChainNote 实现步骤
 
-> 状态：M0–M5 已完成（Windows 本地验收）；M5.5 WYSIWYG 原型、W1 WYSIWYG MVP、M7 导航与写作辅助、M8 多标签/最近文件/会话与崩溃恢复、M8.5 UI 打磨与鼠标光标均已完成并验收通过；W2 软换行（GUI/IME 已验收，W2-AC7 性能目标待确认）、W3 表格渲染、W4 只读预览、S1 Source 虚拟化、M8.6 标签关闭菜单、M10/M10.5–M10.9 文件夹系列、P7 本地图片、P9 非 Markdown 默认 Source 与 P10 界面多语言均已验收通过（2026-11-22 项目所有者当前平台 GUI/IME 手工验收，无肉眼可见回归，未附截图）；M9 非发布部分（设置/主题/性能/可靠性/文档）已完成，M9 整体进行中；M6 已取消；打包/CI/三平台验收按范围变更暂缓
+> 状态：M0–M5 已完成（Windows 本地验收）；M5.5 WYSIWYG 原型、W1 WYSIWYG MVP、W2 软换行、M7 导航与写作辅助、M8 多标签/最近文件/会话与崩溃恢复、M8.5 UI 打磨与鼠标光标、W3 表格渲染、W4 只读预览、S1 Source 虚拟化、M8.6 标签关闭菜单、M10/M10.5–M10.9 文件夹系列、P7 本地图片、P9 非 Markdown 默认 Source 与 P10 界面多语言均已验收通过（2026-11-22 项目所有者当前平台 GUI/IME 手工验收，无肉眼可见回归，未附截图；W2 于 2026-11-26 完成 W2-AC7 复测并关闭）；M9 非发布部分（设置/主题/性能/可靠性/文档）已完成，M9 整体进行中；M6 已取消；打包/CI/三平台验收按范围变更暂缓
 >
-> 更新日期：2026-11-22
+> 更新日期：2026-11-26
 > 依据：[roadmap.md](roadmap.md)、[verification.md](verification.md)  
 > 用途：把路标落成可执行的开发顺序；具体验收标准仍以各路标文档为准。
 
@@ -71,7 +71,7 @@ M1 与 M2 可并行；M4 与 M5 可并行；并行时仍以各自验收为准。
 - 确认发布产物：
   - Windows：便携 ZIP + 安装包（Inno Setup 或 WiX）；
   - macOS：Universal `.app` + `.dmg`；
-  - Linux：AppImage + `.deb`。
+  - Linux：tar.gz（可选 AppImage）；`.deb` 暂缓。
 - 确认三平台验证方式：CI 暂缓，M9 前决定恢复 CI 或改用手工/VM 流程。
 - 列出首批 fixtures：编码、换行、Markdown、异常输入。
 
@@ -326,7 +326,7 @@ W1-AC1–12 全部验收。三平台仍按计划留到 M9；M7 已完成并验�
 - 打包：
   - Windows ZIP + 安装包；
   - macOS Universal `.app`/`.dmg` + Gatekeeper 说明；
-  - Linux AppImage/`.deb` + AppImage 权限说明。
+  - Linux tar.gz（可选 AppImage）；`.deb` 暂缓。
 - 三平台验证（CI 或手工/VM）、许可证/第三方声明、用户文档、发布检查表。
 - 干净 Windows/macOS/Linux 环境安装/运行/卸载验收。
 
@@ -334,8 +334,8 @@ W1-AC1–12 全部验收。三平台仍按计划留到 M9；M7 已完成并验�
 ≤200 MB、10 MB 文档 ≤300 MB 的内存基准有记录。
 
 **出口条件**：v1.0 发布。
-**2026-11-06 状态**：设置/主题/字体/换行、性能优化、可靠性属性测试与 Windows 证据
-已完成；Wysiwyg 软换行作为独立 W2 实现完成（ADR-0007，证据 `doc/evidence/W2/`），GUI/IME 复核已通过，仍留“待验收”仅因 W2-AC7 换行全量重建 p95 66.7 ms 高于 50 ms 目标；
+**2026-11-06 状态（2026-11-26 更新）**：设置/主题/字体/换行、性能优化、可靠性属性测试与 Windows 证据
+已完成；Wysiwyg 软换行作为独立 W2 实现完成并关闭（ADR-0007，证据 `doc/evidence/W2/` 与 `doc/evidence/PERF-phase4/`），GUI/IME 复核通过；W2-AC7 于 2026-11-26 复测达标（1 MB 换行全量重建 p95 43.10 ms、rewrap 4.30 ms、10 MB 打开 643.6 ms）；
 打包、CI、三平台安装验收与 LICENSE 决策暂缓，Step 10 未全部关闭。
 
 ### Step 10.5：M10 文件夹侧边栏

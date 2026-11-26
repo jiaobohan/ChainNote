@@ -4,7 +4,8 @@
 >
 > 状态：Windows x64 便携包已构建、校验并在解压后的独立目录中启动验证；Linux x64
 > tar.gz 已在 Debian 13 x86_64 执行并验证包内字段与可复现性（2026-11-25），
-> AppImage 与解压后运行冒烟未做；安装包、代码签名、macOS 包与 CI 未做。
+> AppImage 为可选增强、未产出；tar.gz 解压后运行冒烟未做；安装包、代码签名、macOS
+> 包与 CI 未做。
 >
 > 规范：[`doc/milestones/M9-release-hardening.md`](../../milestones/M9-release-hardening.md) §8、
 > 决策：[ADR-0009](../../decisions/ADR-0009-license-and-portable-packages.md)
@@ -101,7 +102,7 @@ SKIP_APPIMAGE=1 scripts/package-linux.sh --skip-checks
 与 SVG 安装到 `$XDG_DATA_HOME/icons/hicolor` 且与包内字节一致；
 `install-desktop.sh --uninstall` 与独立的 `uninstall-desktop.sh` 都会删除用户级
 desktop 项与全部图标，后者还会打印程序目录与用户数据位置，但不删除它们。
-AppImage 与解压后运行冒烟未验证。
+AppImage 为可选增强，本轮未产出；`tar.gz` 解压后运行冒烟未验证。
 
 ## 4. 可执行文件校验
 
@@ -163,7 +164,7 @@ x86_64-unknown-linux-gnu`、暂存 `chainnote` + 文档、`tar.gz`、可选 AppI
 语法检查通过**。以下项目仍待 Linux 机器执行：
 
 - [ ] Ubuntu 22.04/24.04 上完整构建与运行；
-- [ ] `tar.gz` 解压运行、`AppImage` 首次运行与 `chmod +x` 说明；
+- [ ] `tar.gz` 解压运行；可选 `AppImage` 首次运行与 `chmod +x` 说明；
 - [ ] xdg-desktop-portal 缺失时的文件对话框降级行为；
 - [ ] `SHA256SUMS.txt` 生成；
 - [ ] 非 Ubuntu 发行版（如 Fedora）冒烟。

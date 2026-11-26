@@ -14,9 +14,9 @@
 >
 > **W2 前置（2026-11-06）**：项目所有者确认“Wysiwyg 自动换行”为 v1.0 必须项，
 > 新增 [W2](W2-wysiwyg-word-wrap.md) 与 ADR-0007；W2 已于 2026-11-22 通过当前平台
-> GUI/IME 手工验收（无肉眼可见回归，未附截图）。2026-11-13
-> W2 增加局部 CJK 避头尾（闭标点不开始可视行、开标点不结束可视行）；完整
-> UAX #14 暂缓，迁移条件见 ADR-0007 第 3 节。
+> GUI/IME 手工验收（无肉眼可见回归，未附截图），并于 2026-11-26 完成 W2-AC7
+> 复测后关闭。2026-11-13 W2 增加局部 CJK 避头尾（闭标点不开始可视行、开标点不
+> 结束可视行）；完整 UAX #14 暂缓，迁移条件见 ADR-0007 第 3 节。
 >
 > **UI 变更（2026-11-07）**：M5 分栏预览面板已移除，发布形态为
 > Wysiwyg/Source 单页；下方与预览相关的性能/验收项保留为历史范围，M9 发布收尾
@@ -33,7 +33,8 @@
 > 公证、macOS 包与 CI 矩阵仍暂缓。实现与校验见
 > [ADR-0009](../decisions/ADR-0009-license-and-portable-packages.md) 与
 > `doc/evidence/M9-portable-packages/`：Windows 包已构建、校验并在解压后的独立目录启动
-> 验证；Linux 脚本只有语法检查，未在 Linux 环境执行；W2 仍未验收。
+> 验证；Linux 脚本只有语法检查，未在 Linux 环境执行；W2 已于 2026-11-26 关闭
+> （W2-AC7 达标，见 `doc/evidence/PERF-phase4/`）。
 
 ## 1. 目标
 
@@ -65,7 +66,7 @@
 - 键盘可访问性、焦点、缩放、对比度；
 - Windows 便携 ZIP + 安装包；
 - macOS Universal `.app` + `.dmg`；
-- Linux AppImage + `.deb`；
+- Linux tar.gz（可选 AppImage）；`.deb` 不在当前范围；
 - 三平台自动化验证（CI 或手工/VM）、版本号、变更日志、许可证与第三方声明；
 - 用户文档与已知限制。
 
@@ -277,7 +278,7 @@
 
 > 状态（2026-11-20）：`scripts/package-linux.sh` 已提供（tar.gz + 可选 AppImage），
 > 携带 `.desktop` 与 16–256 px hicolor 图标，启动时设置 `chainnote` app id；
-> 已在 Debian 上完成 tar.gz 构建与暂存验证，AppImage 与运行冒烟未做；`.deb` 未做。
+> 已在 Debian 上完成 tar.gz 构建与暂存验证；AppImage 为可选增强，未做；`.deb` 不在当前范围。
 >
 > 状态（2026-11-25）：tar.gz 条目按名称排序并统一为 root 属主/2000-01-01 UTC，
 > 同一提交连续打包 SHA-256 一致；release 二进制启用 `strip = true`。
@@ -287,12 +288,12 @@
 > Plasma 6 + fcitx5 5.1.12 本地烟测通过。Linux 正式 IME 验收仍需在 Ubuntu
 > 22.04/24.04 及 fcitx5/ibus 环境按手工脚本执行。
 
-- 发布 AppImage（便携）与 `.deb`（Ubuntu 22.04/24.04 LTS）；
+- 主发布包为 Linux x64 tar.gz；AppImage 为可选增强，不阻塞发布；`.deb` 不在当前范围；
 - 提供 `.desktop` 文件、图标、可选 `.md` MIME 关联；
-- glibc 基线 2.35+；AppImage 至少在 Ubuntu 与一个非 Ubuntu 发行版（如 Fedora）冒烟；
+- glibc 基线 2.35+；若提供 AppImage，至少在 Ubuntu 与一个非 Ubuntu 发行版（如 Fedora）冒烟；
 - 不要求 root/管理员权限；AppImage 需要可执行权限；
 - 无代码签名机制；发布产物附 SHA-256 校验和；
-- 文档说明 AppImage 首次运行、桌面集成与依赖限制。
+- 文档说明 tar.gz 解压运行与可选 AppImage 的桌面集成/依赖限制。
 
 ### 8.4 许可证合规
 
@@ -346,11 +347,11 @@
 | M9-AC6 | 恢复/保存/会话故障演练在三平台通过 | 手工 + 日志 |
 | M9-AC7 | Windows Narrator、macOS VoiceOver 冒烟；Linux Orca 可用时冒烟（否则记录限制）；键盘/缩放/对比度通过 | 检查表 + 录屏 |
 | M9-AC8 | 干净 Windows、macOS、Linux 环境安装/解压、启动、卸载/清理成功 | 手工检查表 |
-| M9-AC9 | Windows ZIP/安装包、macOS `.app`/`.dmg`、Linux AppImage/`.deb` 均可运行，校验和正确 | 手工 + 哈希 |
+| M9-AC9 | Windows ZIP/安装包、macOS `.app`/`.dmg`、Linux tar.gz 均可运行；可选 AppImage 若产出也需可运行，校验和正确 | 手工 + 哈希 |
 | M9-AC10 | 许可证/第三方声明/三平台用户文档齐全 | 文档审查 |
 | M9-AC11 | 三平台自动化验证通过（CI 或手工/VM），无 P0/P1 未解决缺陷 | 验证日志 + 缺陷列表 |
 | M9-AC12 | 发布检查表全部完成 | 发布记录 |
-| M9-AC13 | 三平台系统拦截提示（SmartScreen/Gatekeeper/AppImage 权限）已实测并写入文档 | 手工 + 文档 |
+| M9-AC13 | 三平台系统拦截提示（SmartScreen/Gatekeeper/可选 AppImage 权限）已实测并写入文档 | 手工 + 文档 |
 
 ## 11. 发布检查表
 
@@ -361,7 +362,7 @@
 - [ ] 性能与内存基准报告归档（口径见 `verification.md` 7.1）；
 - [ ] 干净 Windows VM 安装/卸载/文件关联测试；
 - [ ] 干净 macOS（Apple Silicon + 可用的 Intel）`.dmg` 安装/Gatekeeper/卸载测试；
-- [ ] 干净 Linux（Ubuntu 22.04/24.04 + 一个非 Ubuntu 发行版）AppImage/`.deb` 运行/清理测试；
+- [ ] 干净 Linux（Ubuntu 22.04/24.04 + 一个非 Ubuntu 发行版）tar.gz 运行/清理测试；可选 AppImage 首次运行测试；
 - [ ] 三平台便携包在无开发环境机器运行；
 - [ ] 恢复/崩溃演练在三平台通过；
 - [ ] 三平台可访问性冒烟；
@@ -394,6 +395,7 @@
 - [ ] 所有 M9-AC 验收项通过；
 - [ ] 发布检查表全部完成；
 - [x] W2 Wysiwyg 软换行 GUI/IME 复核通过（2026-11-22 当前平台，无肉眼可见回归，未附截图；Windows 微软拼音历史证据见 `doc/evidence/W2/`）；
+- [x] W2-AC7 性能目标通过（2026-11-26 复测：1 MB 无换行 p95 36.96 ms、换行 43.10 ms、rewrap 4.30 ms、10 MB 打开 643.6 ms；证据见 `doc/evidence/PERF-phase4/`）；
 - [ ] 三平台 W2 软换行验证随发布收尾；
 - [x] 许可证合规确认（GPL-3.0-only + `LICENSE` + `THIRD_PARTY_NOTICES.md`；`cargo-deny` 审计随 CI 恢复补齐）；
 - [ ] Windows/macOS/Linux 干净环境安装/运行/卸载证据；
