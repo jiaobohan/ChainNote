@@ -1339,25 +1339,26 @@ impl Row {
         } else if let Some(width) = wrap_width {
             let available = width - self.content_x - right_padding;
             let columns = (available / self.char_width()).max(1.0);
-            let break_words = self.kind != RowKind::CodeBlock;
-            let mask = self.wrap_mask(visible_markers);
-            let ranges = wrap_ranges(
-                &self.text,
-                self.raw_columns,
-                columns,
-                break_words,
-                &mask,
-                &self.metrics,
-            );
-            self.visual_lines = VisualLines::from_vec(
-                ranges
-                    .into_iter()
-                    .map(|range| VisualLine {
-                        start: range.start,
-                        end: range.end,
-                    })
-                    .collect(),
-            );
+            // Hidden markers only remove width, so a row whose raw source
+            // already fits cannot wrap. Skip mask construction and the wrap
+            // scan for the majority of short rows.
+            if self.raw_columns <= columns + 0.01 {
+                self.visual_lines = VisualLines::One(VisualLine {
+                    start: 0,
+                    end: self.text.len(),
+                });
+            } else {
+                let break_words = self.kind != RowKind::CodeBlock;
+                let mask = self.wrap_mask(visible_markers);
+                self.visual_lines = wrap_ranges(
+                    &self.text,
+                    self.raw_columns,
+                    columns,
+                    break_words,
+                    &mask,
+                    &self.metrics,
+                );
+            }
         }
         self.refresh_height();
     }
@@ -7956,51 +7957,87 @@ fn style_line(
     }
 
     let prefix_end = block_prefix_end(text);
+    // The common inactive-line case is one parser run covering the whole
+    // source line (plain prose, headings, list items). Building that span
+    // directly avoids a per-character loop and a growing Vec for every line
+    // in a large document.
+    let line_end = line_start + text.len();
+    if let [run] = runs
+        && run.range.start <= line_start
+        && run.range.end >= line_end
+        && !run.code
+    {
+        let mut spans = vec![StyleSpan {
+            range: 0..text.len(),
+            bold: run.bold,
+            italic: run.italic,
+            strikethrough: run.strikethrough,
+            code: false,
+            link: run.link_syntax,
+            url: run.link.clone(),
+            marker: false,
+        }];
+        unmark_footnote_reference_markers(&mut spans, text);
+        return spans.into_boxed_slice();
+    }
     let mut run_index = runs.partition_point(|run| run.range.end <= line_start);
     let mut spans: Vec<StyleSpan> = Vec::new();
-    for (local, character) in text.char_indices() {
-        let offset = line_start + local;
+    let mut cursor = 0usize;
+    // Walk by parser run and marker gaps instead of by character. A 1 MB
+    // document has ~55k rows; the per-character loop was the dominant cost
+    // of row construction even though most rows have only a few runs.
+    while cursor < text.len() {
+        let offset = line_start + cursor;
         while run_index < runs.len() && runs[run_index].range.end <= offset {
             run_index += 1;
         }
-        let run = runs
-            .get(run_index)
-            .filter(|run| run.range.start <= offset && offset < run.range.end);
-        let mut style = run.map_or(
-            StyleSpan {
-                range: 0..0,
-                bold: false,
-                italic: false,
-                strikethrough: false,
-                code: false,
-                link: false,
-                url: None,
-                marker: true,
-            },
-            |run| StyleSpan {
-                range: 0..0,
-                bold: run.bold,
-                italic: run.italic,
-                strikethrough: run.strikethrough,
-                code: run.code,
-                link: run.link_syntax,
-                url: run.link.clone(),
-                marker: false,
-            },
+        let (next, mut style) = match runs.get(run_index).filter(|run| run.range.start <= offset) {
+            Some(run) => (
+                run.range.end.min(line_end),
+                StyleSpan {
+                    range: 0..0,
+                    bold: run.bold,
+                    italic: run.italic,
+                    strikethrough: run.strikethrough,
+                    code: run.code,
+                    link: run.link_syntax,
+                    url: run.link.clone(),
+                    marker: false,
+                },
+            ),
+            None => {
+                let mut next = runs
+                    .get(run_index)
+                    .map_or(line_end, |run| run.range.start.max(offset).min(line_end));
+                // A marker gap that crosses the block-prefix boundary stays
+                // split: the first inline marker after `- `, `# `, etc. must
+                // remain its own reveal group.
+                if cursor < prefix_end && next > line_start + prefix_end {
+                    next = line_start + prefix_end;
+                }
+                (
+                    next,
+                    StyleSpan {
+                        range: 0..0,
+                        bold: false,
+                        italic: false,
+                        strikethrough: false,
+                        code: false,
+                        link: false,
+                        url: None,
+                        marker: true,
+                    },
+                )
+            }
+        };
+        let end = next.max(
+            offset
+                + text[offset - line_start..]
+                    .chars()
+                    .next()
+                    .map_or(1, char::len_utf8),
         );
-        if style.marker {
-            // Blank-looking lines inside a block still keep their context, but
-            // leading whitespace should not be brighter than syntax markers.
-            style.bold = false;
-            style.italic = false;
-            style.strikethrough = false;
-            style.code = false;
-            style.link = false;
-            style.url = None;
-        }
-        let start = local;
-        let end = local + character.len_utf8();
-        style.range = start..end;
+        style.range = cursor..end - line_start;
         if let Some(last) = spans.last_mut()
             && last.range.end == style.range.start
             && !(style.marker && style.range.start == prefix_end)
@@ -8010,6 +8047,7 @@ fn style_line(
         } else {
             spans.push(style);
         }
+        cursor = end - line_start;
     }
     let mut spans = split_inline_code_markers(spans, text, kind);
     unmark_trailing_whitespace_markers(&mut spans, text);
@@ -8179,10 +8217,10 @@ fn wrap_ranges(
     break_words: bool,
     mask: &WrapMask,
     metrics: &FontMetrics,
-) -> Vec<Range<usize>> {
+) -> VisualLines {
     let max_columns = max_columns.max(1.0);
     if text.is_empty() {
-        return vec![Range { start: 0, end: 0 }];
+        return VisualLines::One(VisualLine { start: 0, end: 0 });
     }
     let hidden_columns: f32 = mask
         .hidden
@@ -8194,55 +8232,185 @@ fn wrap_ranges(
         })
         .sum();
     if (columns - hidden_columns).max(0.0) <= max_columns + 0.01 {
-        return vec![Range {
+        return VisualLines::One(VisualLine {
             start: 0,
             end: text.len(),
-        }];
+        });
     }
 
-    let mut ranges = Vec::new();
+    // ASCII graphemes are exactly one byte, so wrapping can skip Unicode
+    // segmentation. Both token sources feed the same break loop, which keeps
+    // the break rules single-sourced.
+    if text.is_ascii() {
+        wrap_tokens(
+            text.len(),
+            max_columns,
+            break_words,
+            mask,
+            text.bytes()
+                .enumerate()
+                .map(|(start, byte)| ascii_wrap_token(start, byte, metrics)),
+        )
+    } else if text.chars().all(is_simple_wrap_char) {
+        // CJK, kana and precomposed Hangul syllables are one code point per
+        // grapheme; skip Unicode segmentation for the common CJK paragraph.
+        wrap_tokens(
+            text.len(),
+            max_columns,
+            break_words,
+            mask,
+            text.char_indices()
+                .map(|(start, character)| char_wrap_token(start, character, metrics)),
+        )
+    } else {
+        wrap_tokens(
+            text.len(),
+            max_columns,
+            break_words,
+            mask,
+            text.grapheme_indices(true)
+                .map(|(start, grapheme)| grapheme_wrap_token(start, grapheme, metrics)),
+        )
+    }
+}
+
+/// Whether a non-ASCII code point is guaranteed to form a single grapheme.
+///
+/// Restricted to CJK/kana/precomposed Hangul/fullwidth ranges; combining
+/// marks, variation selectors, emoji, ZWJ sequences and Hangul jamo fall back
+/// to the grapheme path so cluster boundaries never change.
+fn is_simple_wrap_char(character: char) -> bool {
+    if character.is_ascii() {
+        return true;
+    }
+    if character.width() == Some(0) {
+        return false;
+    }
+    matches!(
+        character as u32,
+        0x3000..=0x30FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xF900..=0xFAFF
+            | 0xFF00..=0xFFEF
+            | 0xAC00..=0xD7A3
+            | 0x20000..=0x3FFFF
+    )
+}
+
+fn char_wrap_token(start: usize, character: char, metrics: &FontMetrics) -> WrapToken {
+    let columns = if character.is_ascii() {
+        match character {
+            '\t' => 4.0,
+            ' ' => metrics.space / metrics.cell,
+            _ => 1.0,
+        }
+    } else {
+        character_em(character, metrics) / metrics.cell
+    };
+    WrapToken {
+        start,
+        end: start + character.len_utf8(),
+        columns,
+        is_space: character.is_whitespace(),
+        is_closing: is_cjk_line_start_forbidden(character),
+        is_opening: is_cjk_line_end_forbidden(character),
+    }
+}
+
+/// One indivisible wrap unit: one ASCII byte or one grapheme cluster.
+#[derive(Clone, Copy)]
+struct WrapToken {
+    start: usize,
+    end: usize,
+    columns: f32,
+    is_space: bool,
+    is_closing: bool,
+    is_opening: bool,
+}
+
+fn ascii_wrap_token(start: usize, byte: u8, metrics: &FontMetrics) -> WrapToken {
+    WrapToken {
+        start,
+        end: start + 1,
+        columns: match byte {
+            b'\t' => 4.0,
+            b' ' => metrics.space / metrics.cell,
+            _ => 1.0,
+        },
+        // `char::is_whitespace` includes vertical tab, which
+        // `u8::is_ascii_whitespace` omits.
+        is_space: matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C),
+        is_closing: false,
+        is_opening: false,
+    }
+}
+
+fn grapheme_wrap_token(start: usize, grapheme: &str, metrics: &FontMetrics) -> WrapToken {
+    let first = grapheme.chars().next();
+    WrapToken {
+        start,
+        end: start + grapheme.len(),
+        columns: grapheme_columns(grapheme, metrics),
+        is_space: grapheme.chars().all(char::is_whitespace),
+        is_closing: first.is_some_and(is_cjk_line_start_forbidden),
+        is_opening: first.is_some_and(is_cjk_line_end_forbidden),
+    }
+}
+
+/// Split tokens into visual lines using one break algorithm.
+fn wrap_tokens<I>(
+    text_len: usize,
+    max_columns: f32,
+    break_words: bool,
+    mask: &WrapMask,
+    tokens: I,
+) -> VisualLines
+where
+    I: Iterator<Item = WrapToken>,
+{
+    let mut lines = Vec::new();
     let mut line_start = 0usize;
     let mut line_columns = 0.0f32;
     // (byte position, columns from line start to that position)
     let mut last_break: Option<(usize, f32)> = None;
-    let mut previous: Option<&str> = None;
+    let mut previous: Option<WrapToken> = None;
     let mut hidden_index = 0usize;
     let mut atomic_index = 0usize;
     let mut anywhere_index = 0usize;
 
-    for (start, grapheme) in text.grapheme_indices(true) {
-        let end = start + grapheme.len();
-        hidden_index = advance_range_index(&mask.hidden, hidden_index, start);
+    for token in tokens {
+        hidden_index = advance_range_index(&mask.hidden, hidden_index, token.start);
         let hidden_here = mask
             .hidden
             .get(hidden_index)
-            .is_some_and(|range| range.start <= start && end <= range.end);
+            .is_some_and(|range| range.start <= token.start && token.end <= range.end);
         if hidden_here {
             continue;
         }
-        let width = grapheme_columns(grapheme, metrics);
-        atomic_index = advance_range_index(&mask.atomic, atomic_index, start);
+        let width = token.columns;
+        atomic_index = advance_range_index(&mask.atomic, atomic_index, token.start);
         let inside_atomic = mask
             .atomic
             .get(atomic_index)
-            .is_some_and(|range| range.start < start && start < range.end);
-        anywhere_index = advance_range_index(&mask.break_anywhere, anywhere_index, start);
+            .is_some_and(|range| range.start < token.start && token.start < range.end);
+        anywhere_index = advance_range_index(&mask.break_anywhere, anywhere_index, token.start);
         let inside_anywhere = mask
             .break_anywhere
             .get(anywhere_index)
-            .is_some_and(|range| range.start < start && start < range.end);
+            .is_some_and(|range| range.start < token.start && token.start < range.end);
 
-        // Record the boundary before this grapheme before the overflow check.
-        // A candidate exactly at `start` would otherwise be one grapheme late
+        // Record the boundary before this token before the overflow check.
+        // A candidate exactly at `start` would otherwise be one token late
         // and the line would fall back to an earlier break.
-        let boundary_here = (break_words && start > line_start && !inside_atomic)
+        let boundary_here = (break_words && token.start > line_start && !inside_atomic)
             .then(|| {
                 if inside_anywhere {
-                    Some((start, line_columns))
+                    Some((token.start, line_columns))
                 } else {
                     previous
-                        .filter(|previous| can_break_between(previous, grapheme, width))
-                        .map(|_| (start, line_columns))
+                        .filter(|previous| can_break_between(*previous, token))
+                        .map(|_| (token.start, line_columns))
                 }
             })
             .flatten();
@@ -8250,21 +8418,19 @@ fn wrap_ranges(
             last_break = boundary_here;
         }
 
-        if start > line_start && line_columns + width > max_columns + 0.01 {
+        if token.start > line_start && line_columns + width > max_columns + 0.01 {
             let candidate = last_break.filter(|(position, _)| *position > line_start);
             if let Some((break_at, break_columns)) = candidate {
-                ranges.push(line_start..break_at);
+                lines.push(VisualLine {
+                    start: line_start,
+                    end: break_at,
+                });
                 line_start = break_at;
                 line_columns = (line_columns - break_columns).max(0.0);
                 last_break = boundary_here
                     .filter(|(position, _)| *position > line_start)
                     .map(|(position, _)| (position, line_columns));
-            } else if grapheme
-                .chars()
-                .next()
-                .is_some_and(is_cjk_line_start_forbidden)
-                || (grapheme.chars().all(char::is_whitespace) && line_columns > max_columns + 0.01)
-            {
+            } else if token.is_closing || (token.is_space && line_columns > max_columns + 0.01) {
                 // Hanging punctuation: when a closing mark itself does not
                 // fit and there is no earlier break, keep it on the overfull
                 // line instead of starting the next line with it. Whitespace
@@ -8272,21 +8438,26 @@ fn wrap_ranges(
                 // line still starts with real text.
                 last_break = None;
             } else {
-                ranges.push(line_start..start);
-                line_start = start;
+                lines.push(VisualLine {
+                    start: line_start,
+                    end: token.start,
+                });
+                line_start = token.start;
                 line_columns = 0.0;
                 last_break = None;
             }
         }
 
         line_columns += width;
-        previous = Some(grapheme);
+        previous = Some(token);
     }
 
-    ranges.push(line_start..text.len());
-    ranges
+    lines.push(VisualLine {
+        start: line_start,
+        end: text_len,
+    });
+    VisualLines::from_vec(lines)
 }
-
 /// CJK punctuation that must not start a visual line (行首禁则).
 ///
 /// ASCII punctuation is deliberately absent: English wrapping already keeps it
@@ -8317,27 +8488,13 @@ fn is_cjk_line_end_forbidden(character: char) -> bool {
 /// split before whitespace at extreme widths. `wrap_ranges` may append
 /// trailing whitespace after a hanging closing mark so the following line
 /// starts with real text.
-fn can_break_between(previous: &str, current: &str, current_width: f32) -> bool {
-    let previous_is_space = previous.chars().all(char::is_whitespace);
-    let current_is_space = current.chars().all(char::is_whitespace);
-    let current_is_wide = current_width > 1.0 + 0.001;
-    let current_is_closing = current
-        .chars()
-        .next()
-        .is_some_and(is_cjk_line_start_forbidden);
-    let previous_is_closing = previous
-        .chars()
-        .next()
-        .is_some_and(is_cjk_line_start_forbidden);
-    let previous_is_opening = previous
-        .chars()
-        .next()
-        .is_some_and(is_cjk_line_end_forbidden);
+fn can_break_between(previous: WrapToken, current: WrapToken) -> bool {
+    let current_is_wide = current.columns > 1.0 + 0.001;
 
-    !current_is_space
-        && !current_is_closing
-        && !previous_is_opening
-        && (previous_is_space || current_is_wide || previous_is_closing)
+    !current.is_space
+        && !current.is_closing
+        && !previous.is_opening
+        && (previous.is_space || current_is_wide || previous.is_closing)
 }
 
 /// Columns occupied by one grapheme cluster.
@@ -8555,8 +8712,14 @@ fn is_enclosed_alphanumeric(character: char) -> bool {
 /// source adds VS16 they are classified as an emoji cluster by
 /// [`grapheme_em`] instead.
 fn is_emoji_presentation(character: char) -> bool {
+    let codepoint = character as u32;
+    // CJK, kana, Hangul and most other non-emoji scripts fall in the gap
+    // between the two emoji ranges; skip the long match for them.
+    if !(0x231A..=0x2B55).contains(&codepoint) && !(0x1F004..=0x1FAFF).contains(&codepoint) {
+        return false;
+    }
     matches!(
-        character as u32,
+        codepoint,
         0x231A..=0x231B
             | 0x23E9..=0x23EC
             | 0x23F0
@@ -12225,6 +12388,448 @@ plain";
             assert_eq!(segments.len(), expected, "row {row}");
             for segment in segments {
                 assert!(segment.x2 >= segment.x1);
+            }
+        }
+    }
+
+    // Test-only reference implementation: the retired per-character
+    // `style_line` loop. Keep it small and use it only to prove the
+    // range-based production path produces identical spans.
+    fn reference_style_line(
+        text: &str,
+        kind: RowKind,
+        readonly: bool,
+        line_start: usize,
+        runs: &[LayoutInline],
+    ) -> Box<[StyleSpan]> {
+        if text.is_empty() {
+            return Box::new([]);
+        }
+        if readonly {
+            return vec![StyleSpan {
+                range: 0..text.len(),
+                bold: false,
+                italic: false,
+                strikethrough: false,
+                code: false,
+                link: false,
+                url: None,
+                marker: false,
+            }]
+            .into_boxed_slice();
+        }
+        if kind == RowKind::CodeBlock {
+            let marker =
+                text.trim_start().starts_with("```") || text.trim_start().starts_with("~~~");
+            return vec![StyleSpan {
+                range: 0..text.len(),
+                bold: false,
+                italic: false,
+                strikethrough: false,
+                code: true,
+                link: false,
+                url: None,
+                marker,
+            }]
+            .into_boxed_slice();
+        }
+        if kind == RowKind::Rule {
+            return vec![StyleSpan {
+                range: 0..text.len(),
+                bold: false,
+                italic: false,
+                strikethrough: false,
+                code: false,
+                link: false,
+                url: None,
+                marker: true,
+            }]
+            .into_boxed_slice();
+        }
+
+        let prefix_end = block_prefix_end(text);
+        let mut run_index = runs.partition_point(|run| run.range.end <= line_start);
+        let mut spans: Vec<StyleSpan> = Vec::new();
+        for (local, character) in text.char_indices() {
+            let offset = line_start + local;
+            while run_index < runs.len() && runs[run_index].range.end <= offset {
+                run_index += 1;
+            }
+            let run = runs
+                .get(run_index)
+                .filter(|run| run.range.start <= offset && offset < run.range.end);
+            let mut style = run.map_or(
+                StyleSpan {
+                    range: 0..0,
+                    bold: false,
+                    italic: false,
+                    strikethrough: false,
+                    code: false,
+                    link: false,
+                    url: None,
+                    marker: true,
+                },
+                |run| StyleSpan {
+                    range: 0..0,
+                    bold: run.bold,
+                    italic: run.italic,
+                    strikethrough: run.strikethrough,
+                    code: run.code,
+                    link: run.link_syntax,
+                    url: run.link.clone(),
+                    marker: false,
+                },
+            );
+            if style.marker {
+                style.bold = false;
+                style.italic = false;
+                style.strikethrough = false;
+                style.code = false;
+                style.link = false;
+                style.url = None;
+            }
+            let start = local;
+            let end = local + character.len_utf8();
+            style.range = start..end;
+            if let Some(last) = spans.last_mut()
+                && last.range.end == style.range.start
+                && !(style.marker && style.range.start == prefix_end)
+                && last.same_style(&style)
+            {
+                last.range.end = style.range.end;
+            } else {
+                spans.push(style);
+            }
+        }
+        let mut spans = split_inline_code_markers(spans, text, kind);
+        unmark_trailing_whitespace_markers(&mut spans, text);
+        unmark_footnote_reference_markers(&mut spans, text);
+        spans.into_boxed_slice()
+    }
+
+    #[test]
+    fn style_line_matches_the_per_character_reference() {
+        let sources = [
+            SAMPLE,
+            "# *foo* bar\n- [ ] *foo* bar\n  *foo*\n> **bold** quote\nplain text\n`code` and [link](https://example.com)\n[^1] footnote\n![alt](x.png)\n- - *foo* bar\n",
+            "**bold** and *italic* and ~~strike~~ and `code`\n",
+            "a [link](relative.md) b [unsafe](file:///x) c\n",
+            "   leading indent *foo* trailing  \n\n#\n- [ ]\n",
+        ];
+        for source in sources {
+            let doc = markdown::parse(source);
+            let block_spans = layout_parts(source, &doc);
+            let layout = WysiwygLayout::build(source, &doc);
+            for row in &layout.rows {
+                let line_runs = block_spans
+                    .iter()
+                    .filter(|span| {
+                        span.range.start <= row.source_end && span.range.end > row.source_start
+                    })
+                    .filter_map(|span| {
+                        span.runs
+                            .as_ref()
+                            .map(|runs| (span.range.end - span.range.start, runs.clone()))
+                    })
+                    .min_by_key(|(len, _)| *len)
+                    .map(|(_, runs)| runs);
+                let runs = line_runs.as_deref().unwrap_or(&[]);
+                let expected =
+                    reference_style_line(&row.text, row.kind, row.readonly, row.source_start, runs);
+                let actual = style_line(&row.text, row.kind, row.readonly, row.source_start, runs);
+                assert_eq!(
+                    actual.as_ref(),
+                    expected.as_ref(),
+                    "style mismatch for line {:?} ({:?})",
+                    row.text,
+                    row.kind
+                );
+            }
+        }
+
+        let inline = |range: std::ops::Range<usize>,
+                      bold: bool,
+                      italic: bool,
+                      code: bool,
+                      link_syntax: bool,
+                      url: Option<&str>| LayoutInline {
+            range,
+            bold,
+            italic,
+            strikethrough: false,
+            code,
+            link: url.map(Arc::from),
+            link_syntax,
+            image: None,
+        };
+        let cases: Vec<(&str, usize, Vec<LayoutInline>)> = vec![
+            (
+                "abcdef",
+                10,
+                vec![inline(8..14, false, false, false, false, None)],
+            ),
+            (
+                "abcdef",
+                10,
+                vec![inline(8..11, true, false, false, false, None)],
+            ),
+            (
+                "**bold**",
+                0,
+                vec![inline(2..6, true, false, false, false, None)],
+            ),
+            (
+                "a`code`b",
+                0,
+                vec![inline(1..7, false, false, true, false, None)],
+            ),
+            (
+                "x [^1] y",
+                0,
+                vec![inline(0..7, false, false, false, false, None)],
+            ),
+            (
+                "overlap text",
+                0,
+                vec![
+                    inline(0..7, true, false, false, false, None),
+                    inline(3..11, false, true, false, false, None),
+                ],
+            ),
+            (
+                "a [link](https://example.com) b",
+                0,
+                vec![
+                    inline(2..7, false, false, false, true, Some("https://example.com")),
+                    inline(
+                        8..27,
+                        false,
+                        false,
+                        false,
+                        true,
+                        Some("https://example.com"),
+                    ),
+                ],
+            ),
+        ];
+        for (text, line_start, mut runs) in cases {
+            runs.sort_by_key(|run| run.range.start);
+            let expected = reference_style_line(text, RowKind::Paragraph, false, line_start, &runs);
+            let actual = style_line(text, RowKind::Paragraph, false, line_start, &runs);
+            assert_eq!(
+                actual.as_ref(),
+                expected.as_ref(),
+                "style mismatch for {text:?}"
+            );
+        }
+    }
+
+    // Test-only reference implementation: the retired grapheme-based wrap
+    // loop. It is the cross-check for the tokenized production path.
+    fn reference_can_break_between(previous: &str, current: &str, current_width: f32) -> bool {
+        let previous_is_space = previous.chars().all(char::is_whitespace);
+        let current_is_space = current.chars().all(char::is_whitespace);
+        let current_is_wide = current_width > 1.0 + 0.001;
+        let current_is_closing = current
+            .chars()
+            .next()
+            .is_some_and(is_cjk_line_start_forbidden);
+        let previous_is_closing = previous
+            .chars()
+            .next()
+            .is_some_and(is_cjk_line_start_forbidden);
+        let previous_is_opening = previous
+            .chars()
+            .next()
+            .is_some_and(is_cjk_line_end_forbidden);
+        !current_is_space
+            && !current_is_closing
+            && !previous_is_opening
+            && (previous_is_space || current_is_wide || previous_is_closing)
+    }
+
+    // Intentional `Vec<Range>` payloads; the lint targets accidental whole-range inits.
+    #[allow(clippy::single_range_in_vec_init)]
+    fn reference_wrap_ranges(
+        text: &str,
+        columns: f32,
+        max_columns: f32,
+        break_words: bool,
+        mask: &WrapMask,
+        metrics: &FontMetrics,
+    ) -> Vec<std::ops::Range<usize>> {
+        let max_columns = max_columns.max(1.0);
+        if text.is_empty() {
+            return vec![0..0];
+        }
+        let hidden_columns: f32 = mask
+            .hidden
+            .iter()
+            .map(|range| {
+                let start = range.start.min(text.len());
+                let end = range.end.min(text.len()).max(start);
+                columns_of(&text[start..end], metrics)
+            })
+            .sum();
+        if (columns - hidden_columns).max(0.0) <= max_columns + 0.01 {
+            return vec![0..text.len()];
+        }
+
+        let mut ranges = Vec::new();
+        let mut line_start = 0usize;
+        let mut line_columns = 0.0f32;
+        let mut last_break: Option<(usize, f32)> = None;
+        let mut previous: Option<&str> = None;
+        let mut hidden_index = 0usize;
+        let mut atomic_index = 0usize;
+        let mut anywhere_index = 0usize;
+        for (start, grapheme) in text.grapheme_indices(true) {
+            let end = start + grapheme.len();
+            hidden_index = advance_range_index(&mask.hidden, hidden_index, start);
+            let hidden_here = mask
+                .hidden
+                .get(hidden_index)
+                .is_some_and(|range| range.start <= start && end <= range.end);
+            if hidden_here {
+                continue;
+            }
+            let width = grapheme_columns(grapheme, metrics);
+            atomic_index = advance_range_index(&mask.atomic, atomic_index, start);
+            let inside_atomic = mask
+                .atomic
+                .get(atomic_index)
+                .is_some_and(|range| range.start < start && start < range.end);
+            anywhere_index = advance_range_index(&mask.break_anywhere, anywhere_index, start);
+            let inside_anywhere = mask
+                .break_anywhere
+                .get(anywhere_index)
+                .is_some_and(|range| range.start < start && start < range.end);
+            let boundary_here = (break_words && start > line_start && !inside_atomic)
+                .then(|| {
+                    if inside_anywhere {
+                        Some((start, line_columns))
+                    } else {
+                        previous
+                            .filter(|previous| {
+                                reference_can_break_between(previous, grapheme, width)
+                            })
+                            .map(|_| (start, line_columns))
+                    }
+                })
+                .flatten();
+            if boundary_here.is_some() {
+                last_break = boundary_here;
+            }
+            if start > line_start && line_columns + width > max_columns + 0.01 {
+                let candidate = last_break.filter(|(position, _)| *position > line_start);
+                if let Some((break_at, break_columns)) = candidate {
+                    ranges.push(line_start..break_at);
+                    line_start = break_at;
+                    line_columns = (line_columns - break_columns).max(0.0);
+                    last_break = boundary_here
+                        .filter(|(position, _)| *position > line_start)
+                        .map(|(position, _)| (position, line_columns));
+                } else if grapheme
+                    .chars()
+                    .next()
+                    .is_some_and(is_cjk_line_start_forbidden)
+                    || (grapheme.chars().all(char::is_whitespace)
+                        && line_columns > max_columns + 0.01)
+                {
+                    last_break = None;
+                } else {
+                    ranges.push(line_start..start);
+                    line_start = start;
+                    line_columns = 0.0;
+                    last_break = None;
+                }
+            }
+            line_columns += width;
+            previous = Some(grapheme);
+        }
+        ranges.push(line_start..text.len());
+        ranges
+    }
+
+    #[test]
+    // The mask vectors intentionally hold concrete source ranges.
+    #[allow(clippy::single_range_in_vec_init)]
+    fn wrap_ranges_match_the_grapheme_reference() {
+        let metrics = FontMetrics::default();
+        let texts = [
+            "",
+            "hello world this is a long line with spaces",
+            "https://example.com/a/very/long/path?with=query",
+            "这是第 1 段，包含 **粗体**、*斜体*、`代码` 与 [链接](https://example.com/1)。",
+            "。。。。。，。，。",
+            "（开头）结尾。",
+            "e\u{301}e\u{301}e\u{301}e\u{301}",
+            "🙂🙂🙂🙂🙂🙂🙂🙂",
+            "👨‍👩‍👧‍👦👨‍👩‍👧‍👦",
+            "🇨🇳🇺🇸🇯🇵",
+            "❤️❤️❤️",
+            "한글 자모 각각",
+            "a\tb\tc\td\te",
+            "  leading and trailing  ",
+            "supercalifragilisticexpialidocious",
+            "中文English混合 long words 和 URLs https://example.com/abc/def",
+        ];
+        for text in texts {
+            let columns = columns_of(text, &metrics);
+            let boundaries: Vec<usize> = text
+                .char_indices()
+                .map(|(index, _)| index)
+                .chain(std::iter::once(text.len()))
+                .collect();
+            let boundary = |index: usize| boundaries[index.min(boundaries.len() - 1)];
+            let masks = if text.is_empty() {
+                vec![WrapMask::default()]
+            } else {
+                let second = boundary(1);
+                let third = boundary(2.min(boundaries.len() - 1));
+                let fourth = boundary(3.min(boundaries.len() - 1));
+                vec![
+                    WrapMask::default(),
+                    WrapMask {
+                        hidden: vec![boundary(0)..second],
+                        ..WrapMask::default()
+                    },
+                    WrapMask {
+                        atomic: vec![boundary(0)..third],
+                        ..WrapMask::default()
+                    },
+                    WrapMask {
+                        break_anywhere: vec![boundary(0)..fourth],
+                        ..WrapMask::default()
+                    },
+                    WrapMask {
+                        hidden: vec![boundary(0)..second],
+                        atomic: vec![second..third],
+                        break_anywhere: vec![third..fourth],
+                    },
+                ]
+            };
+            for max_columns in [1.0, 2.5, 5.0, 11.0, 30.0, 80.0] {
+                for break_words in [true, false] {
+                    for mask in &masks {
+                        let expected = reference_wrap_ranges(
+                            text,
+                            columns,
+                            max_columns,
+                            break_words,
+                            mask,
+                            &metrics,
+                        );
+                        let actual =
+                            wrap_ranges(text, columns, max_columns, break_words, mask, &metrics);
+                        let actual: Vec<std::ops::Range<usize>> =
+                            actual.iter().map(|line| line.start..line.end).collect();
+                        assert_eq!(
+                            actual, expected,
+                            "wrap mismatch for {text:?} width={max_columns} break_words={break_words} mask={mask:?}"
+                        );
+                    }
+                }
             }
         }
     }
