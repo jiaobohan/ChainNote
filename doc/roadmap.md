@@ -2,7 +2,7 @@
 
 > 状态：以第 1 节状态表和第 7 节当前状态为准。
 >
-> 更新日期：2026-11-26
+> 更新日期：2026-11-27
 
 本文件只负责“顺序、依赖、发布切片和状态”。每个路标的目标、验收标准和证据要求见 `milestones/` 下对应文档。
 
@@ -27,7 +27,7 @@
 | M8 | [多标签与会话恢复](milestones/M8-tabs-session.md) | 多标签、最近文件、会话/崩溃恢复 | M4, M7 | v1.0 | 已完成 |
 | M8.5 | [UI 打磨与鼠标光标](milestones/M8.5-ui-polish.md) | 设计 token、统一组件状态、光标语义、缩放视觉基线 | M8 | v1.0 | 已完成 |
 | M8.6 | [标签页关闭右键菜单](milestones/M8.6-tab-close-menu.md) | 标签页右键关闭/关闭其他/左侧/右侧/全部；批量未保存保护；关闭全部保留窗口 | M8 | v1.0 | 已完成（2026-11-22 验收通过） |
-| M9 | [性能、可靠性与发布](milestones/M9-release-hardening.md) | 设置/主题/性能/可靠性/文档；发布包与三平台验收暂缓（W2 已验收；S1 已验收） | M8.5, W2, S1 | v1.0 | 进行中 |
+| M9 | [性能、可靠性与发布](milestones/M9-release-hardening.md) | 设置/主题/性能/可靠性/文档；Linux 便携包已重建并解压冒烟，发布说明/升级回滚已补；当前正式支持 Debian 13，三平台包与验收暂缓（W2 已验收；S1 已验收） | M8.5, W2, S1 | v1.0 | 进行中 |
 | M10 | [文件夹侧边栏](milestones/M10-folder-sidebar.md) | 打开本地文件夹；左侧懒加载树展示所有可见文件；点击文件打开；Reopen 恢复上次文件夹；会话恢复 | M8, M8.5 | v1.0 | 已完成（2026-11-22 验收通过） |
 | M10.5 | [文件夹右键菜单与文件操作](milestones/M10.5-folder-context-menu.md) | 文件树右键菜单；打开/定位/复制；新建/重命名/回收站删除；标签路径同步 | M10 | v1.0 | 已完成（2026-11-22 验收通过） |
 | M10.6 | [文件夹拖拽移动](milestones/M10.6-folder-drag-move.md) | 拖动文件/文件夹到目录；先确认后移动；标签/最近文件/展开状态同步 | M10.5 | v1.0 | 已完成（2026-11-22 验收通过） |
@@ -205,7 +205,7 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 4. M4 与 M5 可并行；先保证数据安全与编辑命令，再扩大预览语法；
 5. M5.5、W1、M7 与 M8 均已完成（W1/M7 含真实微软拼音复核）；M6 源码高亮取消；
 6. M8.5 已完成；M9 设置/主题/性能/可靠性已完成；
-7. W2 Wysiwyg 软换行已于 2026-11-26 验收关闭（2026-11-22 当前平台 GUI/IME 通过；W2-AC7 复测：1 MB 无换行 p95 36.96 ms、换行 43.10 ms、rewrap 4.30 ms、10 MB 打开 643.6 ms）；M9 发布收尾已按 ADR-0009 收敛：LICENSE 定为 GPL-3.0-only，Windows x64 便携 ZIP 已构建并冒烟，Linux x64 tar.gz 已在 Debian 13 执行并验证可复现（2026-11-25）；AppImage 为可选增强，未产出不阻塞发布；tar.gz 解压后运行冒烟待做；安装包/CI/三平台验收仍暂缓；
+7. W2 Wysiwyg 软换行已于 2026-11-26 验收关闭（2026-11-22 当前平台 GUI/IME 通过；W2-AC7 复测：1 MB 无换行 p95 36.96 ms、换行 43.10 ms、rewrap 4.30 ms、10 MB 打开 643.6 ms）；M9 发布收尾已按 ADR-0009 收敛：LICENSE 定为 GPL-3.0-only，Windows x64 便携 ZIP 已构建并冒烟，Linux x64 tar.gz 已在 Debian 13 执行并验证可复现（2026-11-25），并于 2026-11-27 从当前工作树重建、解压启动冒烟通过（SHA-256 见证据）；发布说明/升级回滚已补；当前 Debian 13 产物硬性要求 glibc 2.35+，`GLIBC_2.39` 仅弱符号；Ubuntu 22.04 加载器级验证通过，完整 GUI 实跑待做；AppImage 为可选增强，未产出不阻塞发布；安装包/CI/三平台验收仍暂缓；
 8. M8.6 标签页关闭右键菜单、M10 文件夹侧边栏、M10.5 右键菜单与文件操作、
    M10.6 文件夹拖拽移动、M10.7 文件夹文档与底部子节点面板、节点标题规则、
    M10.8 外部修改检测与保存保护、M10.9 文件节点与子节点创建、M10.7 follow-up
@@ -232,6 +232,27 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
 - 决策门未通过时，不得默默进入依赖它的实现路标。
 
 ### 变更记录
+
+- 2026-11-27：**支持范围收窄为当前开发平台**。项目所有者决定暂不处理跨发行版
+  打包/兼容性；正式支持仅为 Debian 13 x86_64 / KDE Wayland。Windows 11 x64 保留
+  历史验证，Ubuntu 22.04/24.04 与 Debian 12 为 best-effort，macOS、glibc < 2.35、
+  非 x86_64 不支持。M9 三平台/干净环境验收仍暂缓，M9 保持进行中；矩阵见
+  `doc/README.md` 3.5。
+
+- 2026-11-27：**M9 发布收尾可执行项完成**。Linux x64 tar.gz 从当前工作树
+  重新构建（release 二进制 33,748,928 B；包大小与 SHA-256 见
+  `doc/evidence/M9-portable-packages/logs/linux-package.txt`），连续两次打包字节级
+  一致，并在 Debian 13 / KDE Wayland 下解压到仓库外临时目录、以隔离的 XDG/HOME
+  启动，成功打开
+  `fixtures/markdown/kitchen-sink.md`（Wysiwyg；8 秒后仍存活；stderr/stdout 为空；
+  无 `panic.log`；SIGTERM 正常退出）。补齐 `doc/release.md` 第 7 节 0.1.0 发布说明
+  与第 8 节升级/回滚，README 中英文下载段增加升级/回滚与 glibc 说明；M9 检查表
+  新增 §11.1 进度。Debian 13 产物最高硬性依赖是 `GLIBC_2.35`；`GLIBC_2.39` 只是
+  可选弱符号（`pidfd_spawnp`/`pidfd_getpid`），用 Ubuntu 22.04 的 glibc 2.35 与
+  原生运行库执行 `ld.so --list` 只报警告并解析全部 NEEDED 库（退出码 0）。
+  Ubuntu 22.04/24.04 完整 GUI 实跑、Windows 同 commit 重建、三平台干净环境验收、
+  CI、安装包/签名与 macOS 包仍未完成；M9 保持“进行中”。证据见
+  `doc/evidence/M9-portable-packages/`。
 
 - 2026-11-26：**W2 Wysiwyg 软换行验收关闭**。W2-AC7 的最后缺口是 1 MB
   换行全量重建 p95 66.7 ms 高于 50 ms。`core::wysiwyg` 改为 `WrapToken` 流水线
@@ -964,9 +985,15 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   2026-11-22 项目所有者当前平台 GUI/IME 手工验收通过（无肉眼可见回归，未附截图）；
   W2-AC7 于 2026-11-26 复测达标（1 MB 无换行 p95 36.96 ms、换行 43.10 ms、
   rewrap 4.30 ms、10 MB 打开 643.6 ms），证据见 `doc/evidence/PERF-phase4/`；
+- 支持范围（2026-11-27）：正式支持仅 Debian 13 x86_64 / KDE Wayland；Windows 11 x64
+  为历史验证；Ubuntu 22.04/24.04 与 Debian 12 为 best-effort；macOS、glibc < 2.35、
+  非 x86_64 不支持；矩阵见 `doc/README.md` 3.5；
 - M9 证据：`doc/evidence/M9/` 已有设置/浅色/深色截图、设置/主题/可靠性/性能测试、
   10 MB 打开约 480–490 ms 与工作集峰值约 265 MB、20k 行 24.1 MB、10×1 MB 标签 22.4 MB；
-  打包/CI/三平台验收暂缓，M9 仍为“进行中”；
+  `doc/evidence/M9-portable-packages/` 新增 2026-11-27 Linux 门禁（46 套件 789
+  passed/0 failed）、重建包（SHA-256 见证据日志）、解压启动截图与日志；当前包硬性
+  要求 glibc 2.35+（2.39 为弱符号）；三平台干净环境/CI/安装包/签名暂缓，M9 仍为
+  “进行中”；
 - UI 调色板：2026-11-15 起浅色/深色为黑红两套（Ember Light / Crimson Noir），
   语义 token 与主题切换机制不变，证据见 `doc/evidence/UI-crimson-palette/`；
 - P10 界面多语言：英文源 + `zh_CN` 翻译、设置语言项、Rust `tr/trf` 与
@@ -977,8 +1004,10 @@ M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与
   平台 GUI 手工验收通过（无肉眼可见回归，未附截图）；活动栏证据见
   `doc/evidence/UI-activity-rail/`，图片行锚点见 `doc/evidence/P7-local-images/`
   第 9 节；
-- 下一步：已实现功能均已完成验收，W2 已于 2026-11-26 关闭；剩余工作为 M9
-  发布收尾（打包、CI、三平台验收），按范围变更暂缓；M6 源码高亮不排期；
+- 下一步：已实现功能均已完成验收，W2 已于 2026-11-26 关闭；M9 可执行的发布收尾
+  （Linux 重建/冒烟、发布说明/升级回滚、检查表进度）已于 2026-11-27 完成；剩余为
+  Debian 13 上的版本号/CHANGELOG/Git tag 与同 commit 包校验；Windows/macOS、其他
+  Linux、CI、安装包/签名按支持矩阵与范围变更暂缓；M6 源码高亮不排期；
 - v1.0 后：按第 8 节评估 P1（相对/本地文件链接）、P2（文档锚点）、P4（源码高亮实验）
   与 P5（非等宽/比例字体的完整 WYSIWYG 排版）、P6（CJK/无 italic 字形的真正倾斜）；
   P7 本地图片显示第一阶段与第二阶段（粘贴图片文件到 `assets/`）均已验收，

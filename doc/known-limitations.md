@@ -104,14 +104,24 @@
 
 ## 6. 平台与发布
 
+- 当前正式支持仅 **Debian 13 x86_64 / KDE Wayland**；Windows 11 x64 为历史验证，
+  Ubuntu 22.04/24.04 与 Debian 12 为 best-effort，macOS、glibc < 2.35 与非 x86_64
+  不支持。矩阵见[平台支持策略](README.md#35-跨平台支持策略)。
 - 开发期 UI 手工验收在当前开发平台进行（2026-11-22 起 Debian 13 x86_64 / KDE
-  Wayland）；Windows 证据为历史记录，macOS/Linux 的完整 GUI 验收尚未完成。
+  Wayland）；Windows 证据为历史记录；Debian 13 已验收，其他 Linux 与 macOS 的
+  完整 GUI 验收尚未完成。
 - 三平台 CI 门禁已暂缓（2026-11-02 范围变更）；2026-11-06 起 M9 打包/CI 也暂缓。
-- Windows x64 便携 ZIP 已构建、校验与冒烟；Linux x64 tar.gz 已在 Debian 13 验证
-  打包与可复现性；AppImage 为可选增强，未产出；tar.gz 解压后运行冒烟未验证；
-  macOS 包暂不产出。
+- Windows x64 便携 ZIP 已构建、校验与冒烟（2026-11-15 历史构建）；Linux x64
+  tar.gz 已在 Debian 13 验证打包、可复现性并与 2026-11-27 完成解压启动冒烟；
+  当前 Linux 二进制硬性要求 glibc 2.35+；`GLIBC_2.39` 只是 Rust std 的可选
+  弱符号，2.35 加载器会警告后继续。Ubuntu 22.04/24.04 的完整 GUI 实跑尚未完成；
+  Ubuntu 20.04、Debian 11、RHEL/Rocky 9 等 glibc < 2.35 的系统无法运行；
+  便携包不是 AppImage，依赖系统提供 fontconfig/freetype/expat 等运行库，
+  最小化安装需自行补齐；AppImage 为可选增强，未产出；macOS 包暂不产出。
 - 不提供安装程序、文件关联、自动更新和代码签名；安装包、签名/公证、macOS 包与
   三平台验收仍暂缓。
+- 升级/回滚只能手动替换程序目录；设置/会话在用户目录，回滚到旧版本时更高
+  schema 的 `config.json` 会回退默认值。详见[发布说明](release.md)第 8 节。
 - Windows 使用 `MoveFileExW` 原子替换；Unix 使用同目录 `rename` 并同步父目录。
 - Linux 文件对话框走 xdg-desktop-portal；缺少 portal 的桌面环境下打开/另存对话框
   会失败。

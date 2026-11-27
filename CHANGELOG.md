@@ -11,6 +11,55 @@ packages and three-platform release acceptance are still deferred
 covers pasting image files copied from the OS file manager into `assets/`
 (2026-11-22).
 
+## [Unreleased] — 支持范围收窄为当前开发平台（2026-11-27）
+
+### Changed
+
+- Formal support is now **Debian 13 x86_64 / KDE Plasma 6 / Wayland**. Windows 11 x64
+  remains historically verified; Ubuntu 22.04/24.04 and Debian 12 are best-effort;
+  macOS, glibc < 2.35 and non-x86_64 targets are unsupported. The matrix lives in
+  `doc/README.md` 3.5 and is summarized in README, the release guide, known
+  limitations, the roadmap and M9.
+
+## [Unreleased] — M9 发布收尾：Linux 包冒烟与升级文档（2026-11-27）
+
+### Added
+
+- `doc/release.md` now contains the 0.1.0 release-notes section and per-platform
+  upgrade/rollback instructions, including where settings, sessions and recovery
+  drafts live and what happens when downgrading a newer settings schema.
+- `doc/evidence/M9-portable-packages/` now has Linux gate/package/smoke logs and a
+  screenshot from the extracted package.
+
+### Changed
+
+- Rebuilt `dist/ChainNote-0.1.0-linux-x86_64.tar.gz` from the current working
+  tree, reproducible across two consecutive builds; the exact size and SHA-256
+  are recorded in `doc/evidence/M9-portable-packages/logs/linux-package.txt`.
+  The archive was extracted outside the repository and launched with
+  isolated XDG/HOME paths; it opened `fixtures/markdown/kitchen-sink.md` in
+  Wysiwyg mode, stayed alive, wrote no settings/session state, produced no
+  stderr/stdout or `panic.log`, and exited on SIGTERM.
+- The Debian 13 build has a hard glibc floor of 2.35, matching the Ubuntu 22.04
+  baseline. `GLIBC_2.39` is a weak version reference for optional Rust
+  `pidfd_spawnp`/`pidfd_getpid` symbols, so the Ubuntu 22.04 glibc 2.35 loader only
+  warns. A loader-level check with Ubuntu 22.04 glibc and runtime libraries resolved
+  every NEEDED library (exit 0); a full GUI run on Ubuntu 22.04/24.04 remains a
+  release follow-up. glibc < 2.35 is unsupported.
+- README (Chinese and English) links the new upgrade/rollback guidance and calls
+  out the glibc floor and the still-pending Ubuntu 22.04/24.04 GUI acceptance.
+
+### Fixed
+
+- `scripts/check.sh` and `scripts/package-linux.sh` are executable again, so the
+  documented `scripts/package-linux.sh` release command (and its internal
+  `scripts/check.sh` call) works without an explicit `bash`.
+
+### Tests
+
+- Linux release gates: `bash scripts/check.sh` passed with 46 suites, 789 passed,
+  0 failed, 19 ignored; logs under `doc/evidence/M9-portable-packages/logs/`.
+
 ## [Unreleased] — W2 换行全量重建性能达标（2026-11-26）
 
 ### Changed

@@ -9,6 +9,15 @@
 （Linux 另外可选 AppImage）。没有安装程序、文件关联、自动更新和代码签名；
 macOS 包暂不产出（见 [M9 发布收尾](milestones/M9-release-hardening.md)）。
 
+当前正式支持的系统与版本：**Debian 13 x86_64 / KDE Wayland**（当前构建、GUI/IME
+与便携包冒烟平台）；Windows 11 x64 为历史验证；Ubuntu 22.04/24.04 与 Debian 12
+为 best-effort；macOS、glibc < 2.35 与非 x86_64 不支持。完整矩阵见
+[平台支持策略](README.md#35-跨平台支持策略)。
+
+Linux 包当前在 Debian 13 x86_64 上构建，硬性要求 glibc 2.35+（Ubuntu 22.04
+基线）；产物中的 `GLIBC_2.39` 是可选弱符号，2.35 加载器只报警告。Ubuntu
+22.04/24.04 的完整 GUI 实跑仍待验收，见第 2 节与 M9 证据。
+
 ## 2. 生成发布包
 
 ```powershell
@@ -18,10 +27,19 @@ powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -SkipChecks
 ```
 
 ```bash
-# Linux（建议在 Ubuntu 22.04 上构建，与声明的 glibc 基线一致）
+# Linux（硬性 glibc 下限 2.35+；Debian 13 产物同样满足，但会带
+# GLIBC_2.39 弱符号警告。若要在 22.04 上完整验收，建议在 22.04 构建）
 scripts/package-linux.sh              # 需要 appimagetool 才会额外产出 AppImage
 SKIP_APPIMAGE=1 scripts/package-linux.sh
 ```
+
+2026-11-27 的 Linux 包在 Debian 13 上重新构建并解压启动冒烟通过，SHA-256 见
+`evidence/M9-portable-packages/logs/linux-package.txt`；硬性要求 glibc 2.35+，
+`GLIBC_2.39` 只是弱符号。已用 Ubuntu 22.04 的 glibc 2.35 与原生运行库做
+加载器级验证（只报警告，全部 NEEDED 库解析成功），完整 GUI 实跑仍待做。
+Windows ZIP 是 2026-11-15 的历史构建，
+发布前必须从同一 release commit 在 Windows 上重建。详细证据见
+[`evidence/M9-portable-packages/`](evidence/M9-portable-packages/README.md)。
 
 两个脚本都会先跑 `scripts/check.*`，再把 `chainnote(.exe)`、`README.md`、`LICENSE`、
 `CHANGELOG.md`、`THIRD_PARTY_NOTICES.md`、`AGENTS.md` 与完整 `doc/` 树放进按版本
@@ -78,9 +96,11 @@ powershell -ExecutionPolicy Bypass -File scripts/bump-version.ps1 <version>
 
 1. 运行上面的 bump 脚本；
 2. 把 `CHANGELOG.md` 的 `[Unreleased]` 段改成 `## [<version>] — YYYY-MM-DD`；
-3. 跑 `scripts/check.ps1` 过门禁，再跑打包脚本；
-4. 提交后打标签：`git tag -a v<version> -m "ChainNote <version>"`，并附对应源码归档；
-5. 把压缩包、`SHA256SUMS.txt` 与证据一起归档。
+3. 跑 `scripts/check.sh`/`scripts/check.ps1` 过门禁，再跑 Windows/Linux 打包脚本；
+4. 对 Linux tar.gz 做解压启动冒烟并记录 SHA-256；Windows ZIP 从同一 release commit
+   重新构建（不得复用旧提交产物）；
+5. 提交后打标签：`git tag -a v<version> -m "ChainNote <version>"`，并附对应源码归档；
+6. 把压缩包、`SHA256SUMS.txt` 与证据一起归档。
 
 ### 自检
 
@@ -103,3 +123,67 @@ GPLv3/商业双许可，本项目按 GPLv3 使用。
 hicolor 图标；Windows 的图标与版本资源嵌在 exe 内。AppImage 保持精简，只带
 桌面集成，不附 `doc/` 与 `AGENTS.md`。包内二进制来自 release 配置
 （`strip = true`，无符号表）。启动方式、数据位置与平台差异以包内 README 为准。
+
+## 7. 发布说明（0.1.0）
+
+> 状态：0.1.0 发布说明草案。Windows/Linux 便携包已产出；macOS 包、安装程序、
+> 签名/公证与三平台干净环境验收仍按 M9 范围变更暂缓。打 tag 前需把
+> `CHANGELOG.md` 的 `[Unreleased]` 段合并为 `## [0.1.0] — YYYY-MM-DD`，并用同一
+> release commit 重建全部平台包。
+
+当前正式支持：Debian 13 x86_64 / KDE Wayland；Windows 11 x64 为历史验证；
+Ubuntu 22.04/24.04 与 Debian 12 为 best-effort；macOS、glibc < 2.35 与非 x86_64
+不支持。矩阵见第 1 节与 [平台支持策略](README.md#35-跨平台支持策略)。
+
+0.1.0 的主要交付：
+
+- Wysiwyg/Source 每标签切换、软换行、表格网格与单元格内联编辑、只读预览；
+- 多标签、最近文件/文件夹、会话恢复与崩溃草稿恢复；
+- 文件夹侧边栏、右键文件操作、拖拽移动、文件夹笔记、子节点面板与外部修改检测；
+- 本地图片缩略图，以及从文件管理器复制图片后粘贴到 `assets/`；
+- 设置/主题/字体、简体中文与英文界面；
+- 大文件性能与内存加固（1 MB 软换行全量重建 p95 43.10 ms、10 MB 打开 643.6 ms）。
+
+发布产物与校验：
+
+- Windows x64 ZIP：2026-11-15 历史构建，发布前需在 Windows 从同一 commit 重建；
+- Linux x64 tar.gz：2026-11-27 在 Debian 13 构建并解压启动冒烟，SHA-256 见
+  `dist/SHA256SUMS.txt` 与
+  [`evidence/M9-portable-packages/`](evidence/M9-portable-packages/README.md)；
+- AppImage 为可选增强，当前未产出；macOS 包当前不产出。
+
+完整变更见 [`CHANGELOG.md`](../CHANGELOG.md)，已知限制见
+[`known-limitations.md`](known-limitations.md)。
+
+## 8. 升级与回滚
+
+便携包没有安装器、自动更新或数据迁移。升级/回滚都是替换程序目录；文档、
+`config.json`、`session.json` 与恢复草稿在用户目录，不在程序目录内。
+
+### 8.1 升级
+
+1. 关闭 ChainNote（确认没有未保存标签；正常退出会写会话并清理恢复草稿）。
+2. 备份用户数据：Windows `%APPDATA%\ChainNote\`，Linux
+   `${XDG_CONFIG_HOME:-~/.config}/chainnote/`；至少保留 `config.json`、
+   `session.json`，需要保留崩溃草稿时一并备份 recovery 目录。
+3. 解压新包到新目录，先不要覆盖旧目录；用新包打开几个文档确认可用。
+4. 确认后删除旧程序目录（或保留为回滚副本）。Linux 若运行过
+   `install-desktop.sh`，移动/更换目录后重跑新包里的 `install-desktop.sh`。
+5. 设置 schema 向后兼容：旧 `config.json` 缺失字段用默认值；未来版本会回退
+   默认值并在错误条提示，不会静默破坏文件。会话/恢复 DTO 忽略未知字段、
+   缺失字段降级。
+
+### 8.2 回滚
+
+1. 关闭应用；把新程序目录移走，解压上一版压缩包到原路径（或直接启动保留的旧目录）。
+2. 如升级后改过设置/会话，先备份当前用户数据再回滚；旧版本可能不认识新版本写入的
+   字段或更高 schema 的 `config.json`，会回退默认值。文档文件本身不受程序版本影响。
+3. Linux 若已重跑 `install-desktop.sh`，回滚后需对旧目录再跑一次，或运行
+   `uninstall-desktop.sh` 清理用户级入口；卸载脚本不会删除用户数据目录。
+4. 回滚后如需保留升级期间的会话，重新打开相关文件；崩溃恢复草稿只在本地用户目录，
+   不写入文档。
+
+### 8.3 校验下载
+
+`SHA256SUMS.txt` 记录发布包 SHA-256；Windows 用 `Get-FileHash`，Linux 用
+`sha256sum -c` 校验。校验失败不要运行。

@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 进行中（设置/性能/可靠性/可访问性/文档完成；打包、CI、三平台发布验收暂缓） |
+| 状态 | 进行中（设置/性能/可靠性/可访问性/文档完成；Linux 便携包构建与解压冒烟、发布说明/升级回滚已补；当前正式支持 Debian 13；打包三平台、CI、干净环境验收暂缓） |
 | 阶段 | v1.0 |
 | 依赖 | M8.5、W2（WYSIWYG 目标版本由 M5.5 决定） |
 | 验收方式 | 三平台基准 + 干净环境安装 + 发布检查表 |
@@ -283,6 +283,13 @@
 > 状态（2026-11-25）：tar.gz 条目按名称排序并统一为 root 属主/2000-01-01 UTC，
 > 同一提交连续打包 SHA-256 一致；release 二进制启用 `strip = true`。
 >
+> 状态（2026-11-27）：Linux tar.gz 从当前工作树重新构建
+> （SHA-256 见 `doc/evidence/M9-portable-packages/logs/linux-package.txt`）并完成
+> 解压启动冒烟；发布说明、升级/回滚与发布检查进度已补。当前 Debian 13 构建要求
+> 硬性要求
+> glibc 2.35+（`GLIBC_2.39` 仅为弱符号）；Ubuntu 22.04 加载器级验证通过，完整
+> GUI 实跑仍未做。
+>
 > 状态（2026-11-21）：KDE Wayland 下的 fcitx5 输入改由应用内 D-Bus 桥接提供
 > （仅在 KWin 未配置虚拟键盘后端时启用），候选面板在编辑器内绘制；Debian 13 +
 > Plasma 6 + fcitx5 5.1.12 本地烟测通过。Linux 正式 IME 验收仍需在 Ubuntu
@@ -290,7 +297,9 @@
 
 - 主发布包为 Linux x64 tar.gz；AppImage 为可选增强，不阻塞发布；`.deb` 不在当前范围；
 - 提供 `.desktop` 文件、图标、可选 `.md` MIME 关联；
-- glibc 基线 2.35+；若提供 AppImage，至少在 Ubuntu 与一个非 Ubuntu 发行版（如 Fedora）冒烟；
+- glibc 基线 2.35+；2026-11-27 的 Debian 13 产物硬性要求 2.35+，`GLIBC_2.39` 仅为
+  可选弱符号；已用 Ubuntu 22.04 的 glibc 2.35 做加载器级验证，完整 GUI 实跑仍待
+  做；若提供 AppImage，至少在 Ubuntu 与一个非 Ubuntu 发行版（如 Fedora）冒烟；
 - 不要求 root/管理员权限；AppImage 需要可执行权限；
 - 无代码签名机制；发布产物附 SHA-256 校验和；
 - 文档说明 tar.gz 解压运行与可选 AppImage 的桌面集成/依赖限制。
@@ -357,19 +366,35 @@
 
 - [ ] 版本号更新（Cargo.toml/安装包/关于对话框一致）；
 - [ ] `CHANGELOG.md` 完成；
-- [ ] `LICENSE`、`THIRD_PARTY_NOTICES` 完成且与 Slint 许可决策一致；
-- [ ] 全部自动化测试/质量门禁通过；
-- [ ] 性能与内存基准报告归档（口径见 `verification.md` 7.1）；
+- [x] `LICENSE`、`THIRD_PARTY_NOTICES` 完成且与 Slint 许可决策一致；
+- [x] 全部自动化测试/质量门禁通过（Linux 2026-11-27）；
+- [x] 性能与内存基准报告归档（口径见 `verification.md` 7.1）；
 - [ ] 干净 Windows VM 安装/卸载/文件关联测试；
 - [ ] 干净 macOS（Apple Silicon + 可用的 Intel）`.dmg` 安装/Gatekeeper/卸载测试；
 - [ ] 干净 Linux（Ubuntu 22.04/24.04 + 一个非 Ubuntu 发行版）tar.gz 运行/清理测试；可选 AppImage 首次运行测试；
 - [ ] 三平台便携包在无开发环境机器运行；
 - [ ] 恢复/崩溃演练在三平台通过；
 - [ ] 三平台可访问性冒烟；
-- [ ] 用户文档/已知限制/隐私说明/平台安装说明；
+- [x] 用户文档/已知限制/隐私说明/平台安装说明；
 - [ ] 三平台安装包与便携包的 SHA-256；
-- [ ] 发布说明与升级/回滚说明（按平台）；
+- [x] 发布说明与升级/回滚说明（按平台）；
 - [ ] 标记 Git tag 并归档产物。
+
+### 11.1 收尾进度（2026-11-27）
+
+| 检查项 | 状态 | 说明 |
+| --- | --- | --- |
+| 支持范围 | 已收窄 | 正式支持仅 Debian 13 x86_64 / KDE Wayland；Windows 11 x64 历史验证；Ubuntu 22.04/24.04、Debian 12 best-effort；macOS、glibc < 2.35、非 x86_64 不支持；矩阵见 `doc/README.md` 3.5 |
+| 质量门禁 | 完成 | Debian 13 运行 `bash scripts/check.sh`：46 套件 789 passed / 0 failed / 19 ignored，fmt/clippy/release/large_file 均通过；日志见 `doc/evidence/M9-portable-packages/logs/linux-gates.txt` |
+| 性能/内存报告 | 完成 | M9、W2/PERF-phase4 证据已归档；1 MB 软换行 p95 43.10 ms、10 MB 打开 643.6 ms |
+| 许可证/第三方声明 | 完成 | GPL-3.0-only、`LICENSE`、`THIRD_PARTY_NOTICES.md`；`cargo-deny` 随 CI 恢复 |
+| Linux 便携包 | 部分完成 | 2026-11-27 从当前工作树重建，连续打包 SHA-256 一致（见证据日志），解压启动冒烟通过；Debian 13 产物硬性要求 glibc 2.35+（2.39 为弱符号），Ubuntu 22.04 加载器级验证通过；Ubuntu 22.04/24.04 完整 GUI 实跑未做 |
+| 发布说明/升级回滚 | 完成 | `doc/release.md` 第 7、8 节；README 中英文入口已链接升级/回滚说明 |
+| Windows 便携包 | 部分完成 | 2026-11-15 历史构建已冒烟；发布前需从同一 release commit 在 Windows 重建并复核 SHA-256 |
+| macOS 包 | 暂缓 | 按 ADR-0009 当前不产出 |
+| 安装包/签名/公证 | 暂缓 | 不在当前发布形态 |
+| 三平台干净环境/CI | 暂缓 | 见 roadmap 范围变更；Ubuntu 22.04/24.04 与 Windows/macOS 验收未做 |
+| 版本号/CHANGELOG/Git tag | 未完成 | 0.1.0 保持未发布；打 tag 前合并 `[Unreleased]` 并重建全部平台包 |
 
 ## 12. 风险与缓解
 
@@ -421,15 +446,28 @@
 | M9-AC12 | 未完成 | 发布检查表依赖打包收尾 |
 | M9-AC13 | 暂缓 | 包已产出，但 SmartScreen（带 MOTW）/AppImage 权限提示仍需在干净环境实测 |
 
+> 2026-11-27 支持范围收窄：正式支持仅 Debian 13 x86_64 / KDE Wayland；Windows 11 x64 为历史验证，Ubuntu 22.04/24.04 与 Debian 12 为 best-effort，macOS、glibc < 2.35、非 x86_64 不支持。未勾选的三平台/干净环境项按此范围暂缓，不作为当前 Debian 13 支持的前置条件；矩阵见 `doc/README.md` 3.5。
+
+### 15.1 2026-11-27 发布收尾更新
+
+| AC | 当前结果 | 证据/说明 |
+| --- | --- | --- |
+| M9-AC9 | 部分通过 | Windows ZIP 为 2026-11-15 历史构建；Linux tar.gz 于 2026-11-27 从当前工作树重建、连续打包可复现并解压启动冒烟通过（Debian 13；硬性 glibc 2.35+，Ubuntu 22.04 加载器级验证通过）；macOS 包、安装包与签名未做 |
+| M9-AC10 | 通过（文档审查） | 许可证/第三方声明齐全；README 中英文含下载、安装、数据位置、隐私与升级/回滚入口；`doc/release.md` 第 7 节发布说明、第 8 节升级与回滚 |
+| M9-AC12 | 部分完成 | 检查表进度见 11.1；剩余版本号/CHANGELOG/Git tag、三平台干净环境、同 commit 三平台包与 SHA-256 |
+| M9-AC4/AC5 | 通过 | Linux 门禁 46 套件 789 passed/0 failed；性能证据沿用 M9/PERF-phase4 |
+
 ## 16. 发布收尾项（本轮不做）
 
 - Windows 安装包、macOS Universal `.app`/`.dmg`、Linux `.deb`（便携 ZIP/tar.gz/AppImage
-  已按 ADR-0009 收敛实现，Linux 结果待 Linux 环境验证）；
+  已按 ADR-0009 收敛实现；Linux tar.gz 已完成 Debian 13 解压运行验证）；
+- Ubuntu 22.04/24.04 完整 GUI 实跑；当前 Debian 13 产物硬性要求 glibc 2.35+，
+  已做加载器级验证；
 - 三平台干净环境安装/卸载、文件关联、系统拦截提示；
 - 恢复 Windows/macOS/Ubuntu 三平台 CI 或手工/VM 验证矩阵；
 - `cargo-deny` 许可证审计（`LICENSE`、`THIRD_PARTY_NOTICES.md` 与 GPLv3 决策已落地）；
 - macOS/Linux 的 IME、光标映射、200% 缩放与 Narrator/VoiceOver/Orca 冒烟；
-- 最终版本号、Git tag、SHA-256 与发布说明。
+- 最终版本号、Git tag、同 commit 三平台包与 SHA-256。
 
 ## 14. v1.0 之后（不在本路标）
 

@@ -1,0 +1,93 @@
+# Linux portable package smoke test — Debian 13 x86_64 (KDE Wayland) — 2026-11-27
+
+# Artifact: dist/ChainNote-0.1.0-linux-x86_64.tar.gz
+# SHA-256 : 555ac5cf5f68d2a29540f32abd5e85188eb35ee9a56e955b42e6172966f36f6c
+# The archive was built from the current working tree, i.e. HEAD plus the
+# release-closeout docs (see linux-package.txt).
+# Extraction and launch used a fresh temporary directory with isolated
+# XDG/HOME paths, so no user settings or session state were touched.
+
+$ cd dist && sha256sum -c SHA256SUMS.txt
+ChainNote-0.1.0-linux-x86_64.tar.gz: 成功
+
+$ tar -xzf dist/ChainNote-0.1.0-linux-x86_64.tar.gz -C /var/tmp/chainnote-linux-smoke-final6
+$ ls -l /var/tmp/chainnote-linux-smoke-final6/ChainNote-0.1.0-linux-x86_64
+总计 33168
+-rw-r--r-- 1 jiaobohan jiaobohan     9402 2000年 1月 1日 AGENTS.md
+-rwxr-xr-x 1 jiaobohan jiaobohan 33748928 2000年 1月 1日 chainnote
+-rw-r--r-- 1 jiaobohan jiaobohan    88418 2000年 1月 1日 CHANGELOG.md
+drwxr-xr-x 5 jiaobohan jiaobohan     4096 2000年 1月 1日 doc
+-rwxr-xr-x 1 jiaobohan jiaobohan     3698 2000年 1月 1日 install-desktop.sh
+-rw-r--r-- 1 jiaobohan jiaobohan    35149 2000年 1月 1日 LICENSE
+-rw-r--r-- 1 jiaobohan jiaobohan     8045 2000年 1月 1日 README.md
+drwxr-xr-x 4 jiaobohan jiaobohan     4096 2000年 1月 1日 share
+-rw-r--r-- 1 jiaobohan jiaobohan    46137 2000年 1月 1日 THIRD_PARTY_NOTICES.md
+-rwxr-xr-x 1 jiaobohan jiaobohan     1080 2000年 1月 1日 uninstall-desktop.sh
+
+$ file dist/ChainNote-0.1.0-linux-x86_64/chainnote
+ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked,
+interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.2.0,
+BuildID[sha1]=d844f01b30408f21867d421db5ca9073f3568a78, stripped
+
+$ ldd dist/ChainNote-0.1.0-linux-x86_64/chainnote | grep -i "not found" || echo none
+none
+
+$ objdump -T dist/ChainNote-0.1.0-linux-x86_64/chainnote | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -3
+GLIBC_2.34
+GLIBC_2.35
+GLIBC_2.39
+
+# GLIBC_2.39 is a WEAK version need (optional pidfd_spawnp/pidfd_getpid); the
+# highest hard requirement is GLIBC_2.35. The Ubuntu 22.04 glibc 2.35 loader
+# check is in linux-glibc-2.35.txt.
+
+# Launch from the extracted directory. HOME/XDG dirs are isolated; the fixture
+# is the committed kitchen-sink document in the source checkout.
+$ XDG_CONFIG_HOME=/var/tmp/chainnote-linux-smoke-final6/config \
+  XDG_DATA_HOME=/var/tmp/chainnote-linux-smoke-final6/data \
+  XDG_CACHE_HOME=/var/tmp/chainnote-linux-smoke-final6/cache \
+  HOME=/var/tmp/chainnote-linux-smoke-final6/home \
+  ./chainnote /home/jiaobohan/code/chain-note/fixtures/markdown/kitchen-sink.md
+pid=26351
+
+$ ps -p 26351 -o pid,stat,etime,rss,cmd
+    PID STAT     ELAPSED   RSS CMD
+  26351 Sl         00:08 178544 ./chainnote /home/jiaobohan/code/chain-note/fixtures/markdown/kitchen-sink.md
+
+# Active-window capture (scripts/capture-window.sh uses KDE Spectacle).
+$ scripts/capture-window.sh /var/tmp/chainnote-linux-smoke-final6/linux-smoke.png 500
+capturing the active window in 500 ms; focus it now
+saved /var/tmp/chainnote-linux-smoke-final6/linux-smoke.png
+
+# Screenshot: ../linux-smoke.png (2664x1918 PNG, 264,666 B).
+# Window title: kitchen-sink — ChainNote.
+# Visible content: Wysiwyg headings, paragraphs, quote, list; status bar shows
+# "已保存 /home/jiaobohan/code/chain-note/fixtures/markdown/kitchen-sink.md
+# 第 1 行, 第 1 列 248 词 845 字符 UTF-8 LF".
+
+$ kill -TERM 26351
+process exited
+no packaged chainnote process
+
+$ cat /var/tmp/chainnote-linux-smoke-final6/logs/app.err
+(empty)
+
+$ cat /var/tmp/chainnote-linux-smoke-final6/logs/app.out
+(empty)
+
+$ find /var/tmp/chainnote-linux-smoke-final6 -name panic.log
+(no panic.log)
+
+$ find /var/tmp/chainnote-linux-smoke-final6/config /var/tmp/chainnote-linux-smoke-final6/data -type f
+(no settings/session files were written)
+
+# Result: PASS. The archive extracted and ran from a directory outside the
+# repository, loaded the passed Markdown file in Wysiwyg mode, wrote no
+# settings/session state, produced no stderr/stdout output or panic log, and
+# terminated on SIGTERM.
+#
+# Packaging caveat: this binary was built on Debian 13 (glibc 2.41). Its hard
+# glibc floor is 2.35; the GLIBC_2.39 entries are weak pidfd symbols. A
+# loader-level check with Ubuntu 22.04 glibc 2.35 resolved every NEEDED
+# library (only a weak-version warning), so Ubuntu 22.04 is not ruled out;
+# a full GUI run there remains a follow-up. See linux-glibc-2.35.txt.

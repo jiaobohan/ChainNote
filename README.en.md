@@ -72,16 +72,39 @@ After downloading from [Releases](https://gitee.com/jiaobohan/chain-note/release
   Unsigned downloads trigger a SmartScreen prompt on first run
   ("More info → Run anyway").
 - **Linux**: extract and run `./chainnote`, or `chmod +x` the AppImage and run it.
-  File dialogs use xdg-desktop-portal and fail on desktops without a portal. The
-  bundled `install-desktop.sh` installs the desktop entry and icons under the user
-  data directory and points the launcher at the extracted binary, so the dock and
-  task bar can resolve the app icon (`uninstall-desktop.sh` removes them; re-run after
-  moving the folder).
+  The current package is built on Debian 13 and has a hard glibc floor of 2.35
+  (the Ubuntu 22.04 baseline); its `GLIBC_2.39` entries are weak symbols that only
+  produce a warning on glibc 2.35. Ubuntu 22.04/24.04 have not had a full GUI run
+  yet. The package relies on system fontconfig/freetype libraries (normally present
+  on desktop installs). File dialogs use
+  xdg-desktop-portal and fail on desktops without a portal. The bundled
+  `install-desktop.sh` installs the desktop entry and icons under the user data
+  directory and points the launcher at the extracted binary, so the dock and task bar
+  can resolve the app icon (`uninstall-desktop.sh` removes them; re-run after moving
+  the folder).
 
 Settings, session, recovery drafts and `panic.log` live in your user directory (see
 [Settings and data](#settings-and-data)); on Windows uninstalling only means deleting
 the program folder, while Linux requires `./uninstall-desktop.sh` first if the
 desktop entry was installed.
+
+To upgrade, close the app and replace the program folder with the new package while
+keeping the previous folder; back up `config.json` and `session.json` first. To roll
+back, restore the previous program folder. See the [release guide's upgrade and
+rollback section](doc/release.md#8-升级与回滚) (Chinese).
+
+## Supported systems and versions
+
+| Platform | Version | Status |
+| --- | --- | --- |
+| Debian Linux | 13 (trixie) x86_64 / KDE Plasma 6 Wayland | Supported (current development and acceptance platform) |
+| Windows | 11 x64 (Windows 10 not separately verified) | Historically verified; portable ZIP available, not revalidated on the current platform |
+| Ubuntu Linux | 22.04/24.04 x86_64 (glibc >= 2.35) | Best-effort, no full GUI validation |
+| Debian Linux | 12 (bookworm) x86_64 | Best-effort, not tested |
+| macOS | 13+ | Not supported (no package) |
+| Other Linux | glibc < 2.35, non-x86_64 | Not supported |
+
+Formal support follows the current Debian 13 development platform; other platforms are best-effort and do not block releases. See the [platform support strategy](doc/README.md#35-跨平台支持策略).
 
 ## Build from source
 
@@ -123,6 +146,8 @@ message only.
 - No file watcher: external changes are checked on tab switch, reopen and save only.
 - UI language is limited to Simplified Chinese and English; file names, paths and
   document content are never translated.
+- The current Linux package has a hard glibc floor of 2.35; Ubuntu 22.04/24.04 have
+  not had a full GUI run yet.
 - No macOS package yet, and no installer, code signing or notarization.
 
 Full list: [known limitations](doc/known-limitations.md).
@@ -147,7 +172,7 @@ distribution must include the corresponding source and keep
 | Milestones and evidence | [Roadmap](doc/roadmap.md) |
 | Known limitations | [Known limitations](doc/known-limitations.md) |
 | Build environment, commands, layout | [Development guide](doc/development.md) |
-| Packaging, icons and versioning | [Release guide](doc/release.md) |
+| Packaging, release notes, upgrade/rollback and versioning | [Release guide](doc/release.md) |
 | Gates and evidence rules | [Verification](doc/verification.md) |
 
 Portable packages ship the complete `doc/` tree and `AGENTS.md` alongside this

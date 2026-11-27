@@ -1,11 +1,12 @@
 # M9 便携版分发 — 证据
 
-> 日期：2026-11-15
+> 日期：2026-11-15（2026-11-27 更新）
 >
 > 状态：Windows x64 便携包已构建、校验并在解压后的独立目录中启动验证；Linux x64
-> tar.gz 已在 Debian 13 x86_64 执行并验证包内字段与可复现性（2026-11-25），
-> AppImage 为可选增强、未产出；tar.gz 解压后运行冒烟未做；安装包、代码签名、macOS
-> 包与 CI 未做。
+> tar.gz 已在 Debian 13 x86_64 重新构建、验证可复现并完成解压启动冒烟
+> （2026-11-27），当前二进制硬性要求 glibc 2.35+（`GLIBC_2.39` 为弱符号）；
+> Ubuntu 22.04 已完成加载器级验证；AppImage 为可选增强、未产出；Ubuntu
+> 22.04/24.04 完整 GUI 实跑、安装包、代码签名、macOS 包与 CI 未做。
 >
 > 规范：[`doc/milestones/M9-release-hardening.md`](../../milestones/M9-release-hardening.md) §8、
 > 决策：[ADR-0009](../../decisions/ADR-0009-license-and-portable-packages.md)
@@ -23,7 +24,7 @@
 | 图标源 | `ui/icon.svg`（项目所有者维护的墨竹卷轴插画，**原样使用**，脚本不修改/不简化）：sha256 `592ca2d8…`（1,008,354 B 的 LF 提交版本，1933 条路径，`viewBox="0 0 1254 1254"`，透明背景）。`scripts/gen-icon.ps1` 用本机 Chromium 无头渲染，按目标尺寸生成 `packaging/windows/chainnote.ico`（142,645 B，sha256 `bd5aacb5…`）与 `ui/icon.png`（40,495 B，sha256 `35d6e03c…`） |
 | 资源生成 | `scripts/gen-icon.ps1`、`scripts/gen-notices.ps1` |
 
-## 2. 自动化门禁（Windows 11 x64）
+## 2. 自动化门禁（Windows 11 x64，2026-11-15）
 
 | 命令 | 退出码 | 日志 |
 | --- | --- | --- |
@@ -35,7 +36,22 @@
 `cargo test --all-targets` 汇总：**36 个测试套件，591 passed，0 failed，19 ignored**
 （ignored 为既有 release 性能/手工基准）。
 
-## 3. Windows 便携包
+### 2.1 Linux 门禁（2026-11-27）
+
+Debian 13 x86_64 / KDE Wayland，命令 `bash scripts/check.sh`，退出码 0。
+
+| 命令 | 退出码 | 日志 |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | 0 | [`logs/linux-gates.txt`](logs/linux-gates.txt) |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | 同上 |
+| `cargo test --all-targets` | 0 | 同上 |
+| `cargo build --release` | 0 | 同上 |
+| `cargo test --release --test large_file` | 0 | 同上 |
+
+`cargo test --all-targets` 汇总：**46 个测试套件，789 passed，0 failed，19 ignored**
+（ignored 为 release 性能/手工基准）。
+
+## 3. Windows 便携包（2026-11-15）
 
 构建命令（`-SkipChecks` 表示门禁已在上一节单独执行）：
 
@@ -70,7 +86,7 @@ ZIP 内顶层目录为 `ChainNote-0.1.0-win-x64\`，条目与上表一致（5 �
 ZIP 恒为 `f2ca9219…`）。暂存的 4 份文档会统一转成 CRLF，避免 clone 的
 `core.autocrlf` 设置影响压缩包哈希。
 
-## 3.1 Linux 便携包（2026-11-25）
+## 3.1 Linux 便携包（2026-11-27 重新打包）
 
 构建命令（Debian 13 x86_64，`appimagetool` 未安装）：
 
@@ -78,31 +94,82 @@ ZIP 恒为 `f2ca9219…`）。暂存的 4 份文档会统一转成 CRLF，避免
 SKIP_APPIMAGE=1 scripts/package-linux.sh --skip-checks
 ```
 
+日志：[`logs/linux-package.txt`](logs/linux-package.txt)
+
+产物：
+
 | 文件 | 大小 |
 | --- | --- |
-| `dist/ChainNote-0.1.0-linux-x86_64/chainnote` | 33,665,856 B（`file` 标记 `stripped`） |
+| `dist/ChainNote-0.1.0-linux-x86_64/chainnote` | 33,748,928 B（`file` 标记 `stripped`） |
+| `dist/ChainNote-0.1.0-linux-x86_64.tar.gz` | 见 [`logs/linux-package.txt`](logs/linux-package.txt) |
 
-压缩包的 SHA-256 由打包脚本写入 `dist/SHA256SUMS.txt`（该文件不随包分发）。
+SHA-256 记录在 `dist/SHA256SUMS.txt` 与 [`logs/linux-package.txt`](logs/linux-package.txt)。
 
-包内顶层目录为 `ChainNote-0.1.0-linux-x86_64/`，共 585 个文件（其中 `doc/`
-568 个）：`chainnote`、`install-desktop.sh`、`uninstall-desktop.sh`、`AGENTS.md`、
-`README.md`、`LICENSE`、`CHANGELOG.md`、`THIRD_PARTY_NOTICES.md`、完整 `doc/`
-树（含 evidence 截图与日志）、`share/applications/chainnote.desktop`、
-`share/icons/hicolor/scalable/apps/chainnote.svg` 与 16/24/32/48/64/128/256 px 的
-`chainnote.png`。README 不再删除截图行，`doc/` 与源码树逐字节一致。
+> 包内 `doc/` 是构建时的文档快照；包内 evidence 日志可能记录上一轮构建的哈希。
+> 权威校验和以包外 `dist/SHA256SUMS.txt` 和本节日志为准。
+
+包内顶层目录为 `ChainNote-0.1.0-linux-x86_64/`，共 599 个文件（其中 `doc/` 582
+个，tar 条目含目录共 671 个）：`chainnote`、`install-desktop.sh`、
+`uninstall-desktop.sh`、`AGENTS.md`、`README.md`、`LICENSE`、`CHANGELOG.md`、
+`THIRD_PARTY_NOTICES.md`、完整 `doc/` 树（含 evidence 截图与日志）、
+`share/applications/chainnote.desktop`、`share/icons/hicolor/scalable/apps/chainnote.svg`
+与 16/24/32/48/64/128/256 px 的 `chainnote.png`。README 不删除截图行；构建时
+`doc/` 与源码树逐字节一致（打包后新增的 evidence 日志不会回写已构建包）。
 
 可复现性：tar 使用 `--format=gnu --sort=name --mtime='2000-01-01 00:00:00 UTC'
 --owner=0 --group=0 --numeric-owner`，gzip 输入为管道（MTIME=0）；暂存目录用
-`install -d` 固定为 0755，不受 umask 影响。连续两次打包字节级一致；`tar -tvzf`
-的属主均为 `0/0`，时间均为 2000-01-01 UTC。release
-二进制由 `[profile.release] strip = true` 剥离符号表（不存在 `.symtab`/debug 段）。
+`install -d` 固定为 0755，不受 umask 影响。2026-11-27 连续两次打包字节级一致
+（两次哈希相同）；`tar -tvzf` 的属主均为 `0/0`，时间均为 2000-01-01 UTC。
+release 二进制由 `[profile.release] strip = true` 剥离符号表。
+
+**glibc 基线**：当前二进制在 Debian 13（glibc 2.41）上构建。`objdump -T` 会列出
+`GLIBC_2.39`，但 `readelf -V` 显示该版本需求是 `WEAK`，只对应 Rust std 的可选
+`pidfd_spawnp`/`pidfd_getpid`；最高硬性需求是 `GLIBC_2.35`（`hypotf`）。用 Ubuntu
+22.04 的 glibc 2.35 与原生运行库做加载器级检查，只输出 weak version 警告，全部
+NEEDED 库解析成功（退出码 0），详见 §3.3。因此 Ubuntu 22.04 不是被硬性排除；
+完整 GUI 实跑仍未做。glibc < 2.35（Ubuntu 20.04、Debian 11、RHEL/Rocky 9）
+无法运行。
 
 桌面集成脚本已在解压目录含空格与 `$` 的临时路径下实测：生成的 `.desktop` 把
 `Exec` 写成带引号、转义 `$` 的绝对路径，`TryExec` 写成绝对路径；16–256 px PNG
 与 SVG 安装到 `$XDG_DATA_HOME/icons/hicolor` 且与包内字节一致；
 `install-desktop.sh --uninstall` 与独立的 `uninstall-desktop.sh` 都会删除用户级
 desktop 项与全部图标，后者还会打印程序目录与用户数据位置，但不删除它们。
-AppImage 为可选增强，本轮未产出；`tar.gz` 解压后运行冒烟未验证。
+AppImage 为可选增强，本轮未产出。
+
+## 3.2 解压后启动冒烟（2026-11-27）
+
+把 tar.gz 解压到仓库外的临时目录，用隔离的 `XDG_CONFIG_HOME`/`XDG_DATA_HOME`/
+`XDG_CACHE_HOME`/`HOME` 启动包内 `chainnote`，打开源码树里的
+`fixtures/markdown/kitchen-sink.md`。命令与完整输出见
+[`logs/linux-smoke.txt`](logs/linux-smoke.txt)，截图见
+[`linux-smoke.png`](linux-smoke.png)。
+
+窗口标题为 `kitchen-sink — ChainNote`，状态栏显示已保存
+`…/fixtures/markdown/kitchen-sink.md`、第 1 行第 1 列、248 词 / 845 字符、UTF-8 / LF；
+进程 8 秒后仍保持运行（资源占用见日志），窗口已渲染 Wysiwyg。
+stderr/stdout 为空，没有 `panic.log`，未写入设置/会话文件；`SIGTERM` 后正常退出。
+说明包内不依赖仓库或开发环境（无 DLL/`target/` 资源），且启动路径不会污染真实
+用户目录。
+
+## 3.3 glibc 2.35 兼容性检查（2026-11-27）
+
+下载 Ubuntu 22.04 的 libc6 2.35-0ubuntu3.18 及其原生
+libfontconfig1/freetype6/expat1/zlib1g/libbz2/libpng/libbrotli/libgcc-s1/libuuid1
+等库，用 2.35 的 `ld-linux-x86-64.so.2 --list` 检查包内二进制：
+
+```text
+weak version `GLIBC_2.39' not found (required by .../chainnote)
+    ... 全部 NEEDED 库解析到 /tmp/glibc-test/root/...
+EXIT=0
+```
+
+`readelf -V` 显示 `GLIBC_2.39` 为 `WEAK`；`objdump -T` 显示只有
+`pidfd_spawnp`/`pidfd_getpid` 两个弱符号。最高非弱版本需求是 `GLIBC_2.35`。
+完整命令与输出见 [`logs/linux-glibc-2.35.txt`](logs/linux-glibc-2.35.txt)。
+
+未覆盖：真实 Ubuntu 22.04/24.04 桌面上的完整 GUI 启动、输入法、文件对话框与
+桌面集成；这些仍留给干净环境验收。
 
 ## 4. 可执行文件校验
 
@@ -154,27 +221,38 @@ icon/version resources` 且构建成功；打包脚本依赖版本资源，会�
   渲染结果逐像素不变，`chainnote.ico` / `ui/icon.png` 哈希不变，但任何只认
   `viewBox` 的工具现在都能正确缩放。
 
-## 6. Linux 便携包（未验证）
+## 6. Linux 便携包验证范围
 
 `scripts/package-linux.sh` 已提供，内容包括：`cargo build --release --target
 x86_64-unknown-linux-gnu`、暂存 `chainnote` + 文档、`tar.gz`、可选 AppImage（AppDir +
 `.desktop` + 图标 + `AppRun`）与 `sha256sum`。
 
-本机只有 Windows 环境，能做的验证仅限 **`bash -n scripts/package-linux.sh`
-语法检查通过**。以下项目仍待 Linux 机器执行：
+已在 Debian 13 x86_64 验证：
 
-- [ ] Ubuntu 22.04/24.04 上完整构建与运行；
-- [ ] `tar.gz` 解压运行；可选 `AppImage` 首次运行与 `chmod +x` 说明；
-- [ ] xdg-desktop-portal 缺失时的文件对话框降级行为；
-- [ ] `SHA256SUMS.txt` 生成；
-- [ ] 非 Ubuntu 发行版（如 Fedora）冒烟。
+- [x] 完整 release 构建与 tar.gz 打包；
+- [x] `SHA256SUMS.txt` 生成与校验；
+- [x] 连续打包可复现（字节级一致）；
+- [x] tar.gz 解压后启动、加载 Markdown、无错误输出；
+- [x] 桌面集成安装/卸载（2026-11-25，含空格与 `$` 路径）；
+- [x] 非 Ubuntu 发行版（Debian 13）冒烟。
+
+仍未验证：
+
+- [ ] Ubuntu 22.04/24.04 上完整 GUI 运行；
+- [x] Ubuntu 22.04 glibc 2.35 加载器级依赖解析（弱符号警告，全部库解析成功，
+  退出码 0）；
+- [ ] 可选 AppImage 首次运行与 `chmod +x` 说明；
+- [ ] xdg-desktop-portal 缺失时的文件对话框降级行为。
 
 ## 7. 未覆盖项
 
 - 干净环境（无开发工具）VM 安装/运行与 SmartScreen（下载后带 MOTW）实测；
+- Windows ZIP 为 2026-11-15 历史构建，发布前需从同一 release commit 在 Windows
+  重新构建并复核 SHA-256；
 - 代码签名、安装包、文件关联；
 - macOS 包（按 ADR-0009 暂不产出）；
 - 三平台 CI 矩阵（仍暂缓）；
+- Ubuntu 22.04/24.04 完整 GUI 实跑、AppImage、portal 缺失时的降级；
 - Linux 与 macOS 上的 IME/可访问性复核（沿用 M9 既有“待三平台”状态）。
 
 ## 8. 复现
@@ -195,6 +273,18 @@ Get-FileHash dist\ChainNote-0.1.0-win-x64.zip -Algorithm SHA256
 ```
 
 ```bash
-# Linux 便携包（在 Linux 上执行）
-scripts/package-linux.sh
+# Linux 门禁与便携包（在 Linux 上执行）
+bash scripts/check.sh
+SKIP_APPIMAGE=1 scripts/package-linux.sh --skip-checks
+(cd dist && sha256sum -c SHA256SUMS.txt)
+
+# Linux 解压冒烟（需要 GUI 会话；使用隔离的用户目录）
+tmp=$(mktemp -d)
+tar -xzf dist/ChainNote-0.1.0-linux-x86_64.tar.gz -C "$tmp"
+cd "$tmp/ChainNote-0.1.0-linux-x86_64"
+XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" \
+  XDG_CACHE_HOME="$tmp/cache" HOME="$tmp/home" \
+  ./chainnote /path/to/chain-note/fixtures/markdown/kitchen-sink.md
+# 需要证据截图时，在进程仍运行时另开终端执行：
+# scripts/capture-window.sh "$tmp/linux-smoke.png" 500
 ```

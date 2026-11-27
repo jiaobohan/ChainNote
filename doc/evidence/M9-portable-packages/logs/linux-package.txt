@@ -1,0 +1,54 @@
+# Linux portable package build — Debian 13 x86_64 — 2026-11-27
+# command: SKIP_APPIMAGE=1 scripts/package-linux.sh --skip-checks
+
+==> Building ChainNote-0.1.0-linux-x86_64 (x86_64-unknown-linux-gnu)
+    Finished `release` profile [optimized] target(s) in 0.41s
+==> Staging dist/ChainNote-0.1.0-linux-x86_64
+==> Staging desktop entry and icon theme
+==> Creating dist/ChainNote-0.1.0-linux-x86_64.tar.gz
+note: appimagetool not found, skipping AppImage (set APPIMAGETOOL=/path/to/appimagetool)
+==> Writing checksums
+
+Portable package ready:
+  dist/ChainNote-0.1.0-linux-x86_64.tar.gz
+  dist/SHA256SUMS.txt
+555ac5cf5f68d2a29540f32abd5e85188eb35ee9a56e955b42e6172966f36f6c  ChainNote-0.1.0-linux-x86_64.tar.gz
+
+# second run for reproducibility
+
+==> Building ChainNote-0.1.0-linux-x86_64 (x86_64-unknown-linux-gnu)
+    Finished `release` profile [optimized] target(s) in 0.18s
+==> Staging dist/ChainNote-0.1.0-linux-x86_64
+==> Staging desktop entry and icon theme
+==> Creating dist/ChainNote-0.1.0-linux-x86_64.tar.gz
+note: appimagetool not found, skipping AppImage (set APPIMAGETOOL=/path/to/appimagetool)
+==> Writing checksums
+
+Portable package ready:
+  dist/ChainNote-0.1.0-linux-x86_64.tar.gz
+  dist/SHA256SUMS.txt
+555ac5cf5f68d2a29540f32abd5e85188eb35ee9a56e955b42e6172966f36f6c  ChainNote-0.1.0-linux-x86_64.tar.gz
+
+# sha256sum
+555ac5cf5f68d2a29540f32abd5e85188eb35ee9a56e955b42e6172966f36f6c  dist/ChainNote-0.1.0-linux-x86_64.tar.gz
+2ae31d52624c3d1f19352514985ca0f01bd2ab0c451e3361f6fa2db41f35a6f3  dist/ChainNote-0.1.0-linux-x86_64/chainnote
+
+# sizes
+-rwxr-xr-x 1 jiaobohan jiaobohan 33748928 11月27日 17:28 dist/ChainNote-0.1.0-linux-x86_64/chainnote
+-rw-rw-r-- 1 jiaobohan jiaobohan 39463501 11月27日 17:29 dist/ChainNote-0.1.0-linux-x86_64.tar.gz
+
+# counts (tar entries include directories)
+entries: 671
+files: 599
+doc files: 582
+
+# glibc symbols (2.39 is WEAK; hard floor is 2.35)
+GLIBC_2.34
+GLIBC_2.35
+GLIBC_2.39
+
+# glibc compatibility
+# GLIBC_2.39 is WEAK (optional pidfd_spawnp/pidfd_getpid); the highest hard
+# requirement is GLIBC_2.35 (hypotf). Ubuntu 22.04 glibc 2.35 loader-level
+# dependency resolution passed with only the weak-version warning; see
+# linux-glibc-2.35.txt.

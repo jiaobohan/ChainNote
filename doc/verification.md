@@ -1,8 +1,8 @@
 # 验证与验收规范
 
-> 状态：M0–M5 已完成（Windows 本地证据）；M5.5 WYSIWYG 原型、W1 WYSIWYG MVP、W2 软换行、M7 导航与写作辅助、M8 多标签/会话、M8.5 UI 打磨、W3 表格渲染、W4 只读预览、S1 Source 虚拟化、M8.6 标签关闭菜单、M10/M10.5–M10.9 文件夹系列、P7 本地图片（两阶段）、P9 非 Markdown 默认 Source 与 P10 界面多语言均已验收通过（2026-11-22 项目所有者当前平台 GUI/IME 手工验收，无肉眼可见回归，未附截图，证据见 `doc/evidence/`；W2 于 2026-11-26 完成 W2-AC7 复测并关闭）；M9 非发布部分完成，M9 整体进行中（打包与 CI 暂缓）；M6 已取消；CI 门禁暂缓
+> 状态：M0–M5 已完成（Windows 本地证据）；M5.5 WYSIWYG 原型、W1 WYSIWYG MVP、W2 软换行、M7 导航与写作辅助、M8 多标签/会话、M8.5 UI 打磨、W3 表格渲染、W4 只读预览、S1 Source 虚拟化、M8.6 标签关闭菜单、M10/M10.5–M10.9 文件夹系列、P7 本地图片（两阶段）、P9 非 Markdown 默认 Source 与 P10 界面多语言均已验收通过（2026-11-22 项目所有者当前平台 GUI/IME 手工验收，无肉眼可见回归，未附截图，证据见 `doc/evidence/`；W2 于 2026-11-26 完成 W2-AC7 复测并关闭）；M9 非发布部分完成，Linux 便携包已于 2026-11-27 重新构建并解压冒烟，发布说明/升级回滚已补；M9 整体仍进行中（三平台打包/CI/干净环境验收暂缓）；M6 已取消；CI 门禁暂缓
 >
-> 更新日期：2026-11-26
+> 更新日期：2026-11-27
 > 适用：所有路标
 
 本规范定义“怎样才算验证通过”。每个路标的文档只写该路标特有的验收项；通用门禁、证据格式和手工验收方法以本文为准。
@@ -94,13 +94,24 @@ Slint 的测试后端/窗口自动化能力取决于锁定的版本和平台。M
 > 证据；Windows/macOS/Linux 打包、干净环境安装与三平台自动化随发布收尾项继续。
 >
 > 2026-11-15 打包范围收敛（ADR-0009）：只做便携版（Windows x64 ZIP、Linux x64
-> tar.gz，AppImage 可选），Windows 包已冒烟；Linux 需在 Linux 机器复跑证据；安装包、签名/
+> tar.gz，AppImage 可选），Windows 包已冒烟；Linux 包已在 Debian 13 上构建/验证；安装包、签名/
 > 公证、macOS 包与三平台自动化仍随发布收尾项继续。
 >
 > 2026-11-22 平台约定变更：开发期 UI 手工验收改为**当前开发平台**（当前 Debian 13
 > x86_64 / KDE Wayland）；Windows 11 的历史证据保留为历史记录，M9 三平台发布验收
 > 不变。需要截图时（仅肉眼可见回归）Linux/KDE 使用
 > `scripts/capture-window.sh`（Windows 仍可用 `spikes/capture-window.ps1`）。
+>
+> 2026-11-27 发布收尾：Linux tar.gz 从当前 commit 重建（SHA-256 见证据日志），
+> 连续打包可复现，解压启动冒烟通过；当前 Debian 13 产物硬性
+> 要求 glibc 2.35+，`GLIBC_2.39` 仅为弱符号；已用 Ubuntu 22.04 的 glibc 2.35 做
+> 加载器级验证，完整 GUI 实跑待做。发布说明与升级/回滚见
+> `doc/release.md` 第 7、8 节，证据见 `doc/evidence/M9-portable-packages/`。
+>
+> 2026-11-27 支持范围收窄：正式支持仅 Debian 13 x86_64 / KDE Wayland；Windows 11
+> x64 为历史验证，Ubuntu 22.04/24.04 与 Debian 12 为 best-effort，macOS、glibc <
+> 2.35 与非 x86_64 不支持。M9 三平台验收暂缓；矩阵见 `doc/README.md` 3.5。
+>
 
 ## 4. 测试夹具约定
 

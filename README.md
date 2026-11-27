@@ -43,9 +43,24 @@
 从 [Releases](https://gitee.com/jiaobohan/chain-note/releases) 下载后：
 
 - **Windows**：解压运行 `chainnote.exe`，可把任意 `.md` 文件路径作为参数。从网络下载的未签名程序首次运行会触发 SmartScreen 提示（“更多信息 → 仍要运行”）。
-- **Linux**：解压运行 `./chainnote`，或给 AppImage `chmod +x` 后直接执行。文件对话框走 xdg-desktop-portal，缺少 portal 的桌面环境下打开/另存会失败。便携包里的 `install-desktop.sh` 会把桌面项与图标装到用户数据目录，并把启动器指向解压后的二进制；运行后 Dock 与任务栏才能显示应用图标（`uninstall-desktop.sh` 可移除，移动目录后需重跑）。
+- **Linux**：解压运行 `./chainnote`，或给 AppImage `chmod +x` 后直接执行。当前 Linux 包在 Debian 13 构建，硬性要求 glibc 2.35+（Ubuntu 22.04 基线）；产物里的 `GLIBC_2.39` 只是可选弱符号，2.35 加载器会警告后继续。Ubuntu 22.04/24.04 尚未完整 GUI 实跑；便携包依赖系统提供 fontconfig/freetype 等运行库（桌面版通常已预装）。文件对话框走 xdg-desktop-portal，缺少 portal 的桌面环境下打开/另存会失败。便携包里的 `install-desktop.sh` 会把桌面项与图标装到用户数据目录，并把启动器指向解压后的二进制；运行后 Dock 与任务栏才能显示应用图标（`uninstall-desktop.sh` 可移除，移动目录后需重跑）。
 
 配置、会话、恢复草稿与 `panic.log` 写在用户目录（见[设置与数据位置](#设置与数据位置)）；Windows 卸载只需删除程序目录，Linux 若运行过 `install-desktop.sh` 需先执行 `./uninstall-desktop.sh`。
+
+升级时先关闭应用，用新包替换程序目录并保留旧目录；设置/会话在用户目录，升级前建议备份 `config.json` 与 `session.json`。回滚用上一版压缩包覆盖程序目录，详见[发布说明的升级与回滚](doc/release.md#8-升级与回滚)。
+
+## 支持的系统与版本
+
+| 平台 | 版本 | 状态 |
+| --- | --- | --- |
+| Debian Linux | 13 (trixie) x86_64 / KDE Plasma 6 Wayland | 正式支持（当前开发与验收平台） |
+| Windows | 11 x64（Windows 10 未单独验证） | 历史验证；便携 ZIP 可用，当前未持续复验 |
+| Ubuntu Linux | 22.04/24.04 x86_64（glibc ≥ 2.35） | 尽力支持，未完整 GUI 验证 |
+| Debian Linux | 12 (bookworm) x86_64 | 尽力支持，未验证 |
+| macOS | 13+ | 暂不支持（无发布包） |
+| 其他 Linux | glibc < 2.35、非 x86_64 | 不支持 |
+
+正式支持以当前开发平台 Debian 13 为准；其他平台按 best-effort 处理，不阻塞发布。完整矩阵与依据见[平台支持策略](doc/README.md#35-跨平台支持策略)。
 
 ## 从源码运行
 
@@ -77,6 +92,7 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 - 本地图片只支持独立成行的图片，行内图片仍显示原始 Markdown。
 - 没有文件监视：外部改动只在切换标签、重新打开与保存前检查。
 - 界面语言只有简体中文与英文。
+- Linux 当前包硬性要求 glibc 2.35+；Ubuntu 22.04/24.04 尚未完整 GUI 实跑。
 - macOS 暂无发布包；不提供安装程序与代码签名。
 
 完整清单见[已知限制](doc/known-limitations.md)。
@@ -100,7 +116,7 @@ Slint 采用 GPLv3/商业双许可，本项目按 GPLv3 使用。
 | 项目进度与验收证据 | [路标总表](doc/roadmap.md) |
 | 已知限制 | [已知限制](doc/known-limitations.md) |
 | 构建环境、命令与仓库结构 | [开发说明](doc/development.md) |
-| 打包、图标与版本发布 | [发布说明](doc/release.md) |
+| 打包、发布说明、升级/回滚与版本发布 | [发布说明](doc/release.md) |
 | 质量门禁与证据规范 | [验证规范](doc/verification.md) |
 
 便携包附带完整的 `doc/`、`AGENTS.md`、本 README、`LICENSE`、`CHANGELOG.md` 与 `THIRD_PARTY_NOTICES.md`；截图与文档可离线阅读。
