@@ -1,19 +1,23 @@
 # Changelog
 
-All notable changes to ChainNote are recorded here. The project is pre-1.0; the
-version below describes the M9 code-hardening, W2 soft-wrap, W3 table-rendering,
-P7 local-image-display, M8.6 tab-close menu, M10 folder-sidebar, M10.5
-folder-context-menu, M10.6 folder drag-move, M10.7 folder-document and M10.8
-external-change detection scope. Packaging is limited to
-portable Windows x64 and Linux x64 packages; installers, code signing, macOS
-packages and three-platform release acceptance are still deferred
-(2026-11-06 scope change, narrowed 2026-11-15). The P7 local-image work also
-covers pasting image files copied from the OS file manager into `assets/`
-(2026-11-22).
+All notable changes to ChainNote are recorded here. The project is pre-1.0;
+`0.1.0` is the first public release and covers the M0–M10.9 development cycle,
+including W1–W4 Wysiwyg, S1 source virtualization, P7 local images, P9
+non-Markdown defaults and P10 UI localization. Packaging is limited to the
+portable Linux x64 package (built and smoke-tested on Debian 13) and the
+historical Windows x64 package; installers, code signing, macOS packages and
+three-platform release acceptance remain deferred (2026-11-06 scope change,
+narrowed 2026-11-15, support matrix narrowed on 2026-11-27).
 
-## [Unreleased] — 支持范围收窄为当前开发平台（2026-11-27）
+## [0.1.0] — 2026-11-27
 
-### Changed
+First public release. It bundles the M0–M10.9 milestones with W1–W4, S1, P7,
+P9 and P10. The entries below keep the development-time records in reverse
+chronological order; milestone status and evidence live in `doc/roadmap.md`.
+
+### 支持范围收窄为当前开发平台（2026-11-27）
+
+#### Changed
 
 - Formal support is now **Debian 13 x86_64 / KDE Plasma 6 / Wayland**. Windows 11 x64
   remains historically verified; Ubuntu 22.04/24.04 and Debian 12 are best-effort;
@@ -21,9 +25,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   `doc/README.md` 3.5 and is summarized in README, the release guide, known
   limitations, the roadmap and M9.
 
-## [Unreleased] — M9 发布收尾：Linux 包冒烟与升级文档（2026-11-27）
+### M9 发布收尾：Linux 包冒烟与升级文档（2026-11-27）
 
-### Added
+#### Added
 
 - `doc/release.md` now contains the 0.1.0 release-notes section and per-platform
   upgrade/rollback instructions, including where settings, sessions and recovery
@@ -31,7 +35,7 @@ covers pasting image files copied from the OS file manager into `assets/`
 - `doc/evidence/M9-portable-packages/` now has Linux gate/package/smoke logs and a
   screenshot from the extracted package.
 
-### Changed
+#### Changed
 
 - Rebuilt `dist/ChainNote-0.1.0-linux-x86_64.tar.gz` from the current working
   tree, reproducible across two consecutive builds; the exact size and SHA-256
@@ -49,20 +53,20 @@ covers pasting image files copied from the OS file manager into `assets/`
 - README (Chinese and English) links the new upgrade/rollback guidance and calls
   out the glibc floor and the still-pending Ubuntu 22.04/24.04 GUI acceptance.
 
-### Fixed
+#### Fixed
 
 - `scripts/check.sh` and `scripts/package-linux.sh` are executable again, so the
   documented `scripts/package-linux.sh` release command (and its internal
   `scripts/check.sh` call) works without an explicit `bash`.
 
-### Tests
+#### Tests
 
 - Linux release gates: `bash scripts/check.sh` passed with 46 suites, 789 passed,
   0 failed, 19 ignored; logs under `doc/evidence/M9-portable-packages/logs/`.
 
-## [Unreleased] — W2 换行全量重建性能达标（2026-11-26）
+### W2 换行全量重建性能达标（2026-11-26）
 
-### Changed
+#### Changed
 
 - W2 soft-wrap is closed: the 1 MB wrapped full-rebuild p95 dropped from
   66.7 ms to 43.10 ms, and the non-wrapped path from 47.3 ms to 36.96 ms, so
@@ -77,15 +81,15 @@ covers pasting image files copied from the OS file manager into `assets/`
   sample. Reference-implementation tests cross-check the token-based wrap and
   style output against per-character/per-grapheme results.
 
-### Tests
+#### Tests
 
 - Run `tests/wysiwyg_performance.rs` with `--test-threads=1`; parallel runs
   contend for CPU and can push the 1 MB p95 back above 100 ms.
 - Evidence: `doc/evidence/PERF-phase4/` and `doc/evidence/W2/`.
 
-## [Unreleased] — 编辑器滚动条滑块长度稳定（2026-11-25）
+### 编辑器滚动条滑块长度稳定（2026-11-25）
 
-### Fixed
+#### Fixed
 
 - The Wysiwyg/Source overlay scrollbar no longer changes its thumb length
   while it is dragged or while the document scrolls. Slint's `ListView`
@@ -98,9 +102,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   UI-wiring assertions lock the split; `cargo fmt`, `clippy`, `test` and
   `build --release` remain the gate.
 
-## [Unreleased] — 活动栏与文件夹头部按钮优化（2026-11-25）
+### 活动栏与文件夹头部按钮优化（2026-11-25）
 
-### Changed
+#### Changed
 
 - The left activity rail is now grouped and ordered as document commands
   (New, Open, Find), workspace/panels (Open folder, File tree, Outline, Child
@@ -123,16 +127,16 @@ covers pasting image files copied from the OS file manager into `assets/`
 - The outline rail tooltip now includes `Ctrl+Shift+O`; the tab-strip New tab
   tooltip now says `Ctrl+N` (the actual shortcut).
 
-### Added
+#### Added
 
 - `tests/ui_activity_rail.rs` locks the rail order/groups, full-width hit
   target hooks, no-workspace File tree fallback, child-node visibility, and the
   folder-header layout target.
 - Screenshots and scope notes under `doc/evidence/UI-activity-rail/`.
 
-## [Unreleased] — 删除图片行保持滚动位置（2026-11-25）
+### 删除图片行保持滚动位置（2026-11-25）
 
-### Fixed
+#### Fixed
 
 - Deleting a selected line that contains a standalone image no longer makes the
   Wysiwyg viewport jump. Structural edits now capture the first visual row that
@@ -144,9 +148,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   row, heading or table can no longer make the old pixel offset resolve to a
   later source line. Table row/column edits use the same anchored rebuild path.
 
-## [Unreleased] — 打包可复现与 release 裁剪（2026-11-25）
+### 打包可复现与 release 裁剪（2026-11-25）
 
-### Added
+#### Added
 
 - Linux portable packages ship `install-desktop.sh`, which installs the
   user-level `.desktop` entry and hicolor icons under
@@ -160,7 +164,7 @@ covers pasting image files copied from the OS file manager into `assets/`
   screenshots resolve offline. The packaging scripts no longer strip screenshot
   lines from the staged README. AppImage stays lean and does not carry docs.
 
-### Changed
+#### Changed
 
 - Linux portable archives are reproducible: `scripts/package-linux.sh` now sorts
   tar entries, pins timestamps to 2000-01-01 UTC, records root ownership and uses
@@ -169,9 +173,9 @@ covers pasting image files copied from the OS file manager into `assets/`
 - `[profile.release] strip = true` removes the symbol table and debug info from
   packaged executables (Linux x64 package: 46,859,488 → 33,665,856 B).
 
-## [Unreleased] — README 改为应用介绍（2026-11-25）
+### README 改为应用介绍（2026-11-25）
 
-### Changed
+#### Changed
 
 - Root `README.md` / `README.en.md` are now product introductions: positioning,
   screenshots, features, download/run, settings, limitations, feedback and a
@@ -180,9 +184,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   packaging, icons, versioning and release steps moved to `doc/release.md`.
   `AGENTS.md` and `doc/README.md` record the new single-source split.
 
-## [Unreleased] — 界面多语言（英文源 + zh_CN 翻译，2026-11-22）
+### 界面多语言（英文源 + zh_CN 翻译，2026-11-22）
 
-### Added
+#### Added
 
 - Settings now include `language` (`system` / `zh_CN` / `en`, settings schema
   v2). The default follows the operating-system locale; a language change is
@@ -196,7 +200,7 @@ covers pasting image files copied from the OS file manager into `assets/`
 - `doc/decisions/ADR-0014-i18n.md` records the source/target language policy,
   restart behaviour, and non-goals.
 
-### Changed
+#### Changed
 
 - All user-visible `.slint` strings and all `src/app`/`src/ui_bridge` messages
   and error texts are localized. Document text, file names, paths, Markdown
@@ -207,9 +211,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   「源码」/「渲染」, including the toolbar mode button, tooltips, read-only
   placeholder, settings hint, and Rust error messages.
 
-## [Unreleased] — 非 Markdown 默认 Source 与 Auto/Manual 模式（2026-11-22）
+### 非 Markdown 默认 Source 与 Auto/Manual 模式（2026-11-22）
 
-### Added
+#### Added
 
 - Non-Markdown UTF-8 text files (`.txt`, `.json`, files without an extension,
   …) now open in `Source` by default, while `.md`/`.markdown`/`.mdown`
@@ -225,15 +229,15 @@ covers pasting image files copied from the OS file manager into `assets/`
   off makes new opens default to `Wysiwyg`; changing the setting does not
   switch already-open tabs.
 
-### Changed
+#### Changed
 
 - External-change reloads keep both the current view mode and its auto/manual
   origin. Session restore prefers the saved per-tab mode over the current
   file-type default.
 
-## [Unreleased] — 模式切换保持滚动位置（2026-11-22）
+### 模式切换保持滚动位置（2026-11-22）
 
-### Fixed
+#### Fixed
 
 - Switching between `Wysiwyg` and `Source` no longer resets a scrolled
   document to the top. The bridge captures the source line at the viewport top
@@ -243,9 +247,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   the viewport; an off-screen caret also no longer pulls the view back when the
   mode changes.
 
-## [Unreleased] — 正文末尾留白与光标底部余量（2026-11-22）
+### 正文末尾留白与光标底部余量（2026-11-22）
 
-### Added
+#### Added
 
 - Long documents now keep a UI-only tail of about half a viewport below the
   last visual line, so the end of the document can scroll up to the vertical
@@ -257,9 +261,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   below the caret, including after `Primary+End` and search-result jumps. The
   tail rows let that margin remain reachable at the very end of a long document.
 
-## [Unreleased] — 开发期 UI 验收改为当前平台（2026-11-22）
+### 开发期 UI 验收改为当前平台（2026-11-22）
 
-### Changed
+#### Changed
 
 - Development-time UI/IME/screenshot acceptance now runs on the current
   development platform (Debian 13 x86_64 / KDE Wayland as of this date) rather
@@ -269,9 +273,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   ImageMagick fallback) as the Linux counterpart of
   `spikes/capture-window.ps1`; P7 manual scripts choose the tool by platform.
 
-## [Unreleased] — 粘贴图片文件到 `assets/`（2026-11-22）
+### 粘贴图片文件到 `assets/`（2026-11-22）
 
-### Added
+#### Added
 
 - Copying one or more image files in the OS file manager and pasting with
   `Primary+V` now copies each image into `assets/` next to the Markdown file and
@@ -288,20 +292,20 @@ covers pasting image files copied from the OS file manager into `assets/`
 - Non-image files in the clipboard are ignored with a status-bar notice; unsaved
   documents, read-only blocks and table cells are rejected before any copy.
 
-### Changed
+#### Changed
 
 - Raised the `arboard` dependency floor to 3.7 for `Get::file_list` (the lock
   file already resolved 3.7.0). No new crate is added.
 
-### Fixed
+#### Fixed
 
 - Pasting image Markdown into an empty WYSIWYG row now takes the full rebuild
   path, so the new row gets image metadata and renders as a thumbnail instead of
   staying a plain paragraph.
 
-## [Unreleased] — 默认字体缺失时的等宽回退（2026-11-22）
+### 默认字体缺失时的等宽回退（2026-11-22）
 
-### Added
+#### Added
 
 - The Settings dialog now shows the effective editor font below the font field.
   The bridge resolves the requested family through Slint's shared fontique
@@ -309,13 +313,13 @@ covers pasting image files copied from the OS file manager into `assets/`
   fallback instead of echoing the unavailable name; the default-family
   monospace substitution is marked as well.
 
-### Changed
+#### Changed
 
 - Enabled Slint's `unstable-fontique-011` feature to read the renderer's shared
   font collection. No new crate is added, and the UI does not keep a second
   system-font scan.
 
-### Fixed
+#### Fixed
 
 - When the default editor family is not installed, Slint falls back to the
   platform UI font. On Linux that face is proportional, while WYSIWYG
@@ -326,9 +330,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   to a platform monospace face (Consolas on Windows, Menlo on macOS, DejaVu Sans
   Mono on Linux). Explicit non-default font choices keep the existing warning.
 
-## [Unreleased] — Linux Wayland fcitx5 输入桥（2026-11-21）
+### Linux Wayland fcitx5 输入桥（2026-11-21）
 
-### Added
+#### Added
 
 - KDE Wayland sessions where KWin has no virtual-keyboard/input-method backend now
   get a built-in fcitx5 client over the session D-Bus. Preedit, candidate lists and
@@ -340,9 +344,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   KWin's `VirtualKeyboard.available` is false. X11 (XIM), other compositors and
   sessions without fcitx5 keep the platform input path. ibus is not covered.
 
-## [Unreleased] — 光标/行盒跟随实测字体度量（2026-11-21）
+### 光标/行盒跟随实测字体度量（2026-11-21）
 
-### Fixed
+#### Fixed
 
 - The painted caret height and the rich-text text top no longer assume a
   1.2 em / 0.15 em font box. The bridge now measures `descent` together with
@@ -354,16 +358,16 @@ covers pasting image files copied from the OS file manager into `assets/`
   exceeds the 1.25 em pitch (for example Noto Sans CJK at 1.448 em) no longer
   lets descenders and the caret overflow into the next line.
 
-### Changed
+#### Changed
 
 - `EditorFontMetrics` and `FontMetrics` gained `descent` and `line_box`; the
   1.2 em floor keeps the Cascadia/Maple-like Wysiwyg geometry unchanged. Source
   rows now share the caret's top edge at 0.025 em instead of 0 (about 0.35 px
   at the 14 px design size).
 
-## [Unreleased] — 多平台图标构建与 Linux 桌面集成（2026-11-20）
+### 多平台图标构建与 Linux 桌面集成（2026-11-20）
 
-### Added
+#### Added
 
 - `packaging/icons/` holds native renders for 16/24/32/48/64/128/256 px, shared
   by the Windows `.ico`, Slint's window icon and the Linux hicolor theme;
@@ -375,7 +379,7 @@ covers pasting image files copied from the OS file manager into `assets/`
   hicolor icon set so `cargo run` shows the icon in the dock/panel; `--release`
   points at the release binary and `--uninstall` removes the user-level copy.
 
-### Changed
+#### Changed
 
 - `build.rs` now validates the committed icon set: wrong PNG dimensions, missing
   `.ico` sizes or a drifted `ui/icon.png` fail the build instead of shipping a
@@ -388,9 +392,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   are now `cfg`-gated on the platforms that use them, so the documented clippy
   `-D warnings` gate also passes on Linux. No behavior change.
 
-## [Unreleased] — 图片行可直接编辑（2026-11-19）
+### 图片行可直接编辑（2026-11-19）
 
-### Changed
+#### Changed
 
 - Wysiwyg image rows are no longer read-only placeholders. The inactive row keeps
   its thumbnail or missing/remote fallback card; moving the caret onto the row
@@ -401,7 +405,7 @@ covers pasting image files copied from the OS file manager into `assets/`
 - The image fallback card now says “点击此行编辑 Markdown” instead of directing the
   user to Source mode.
 
-### Fixed
+#### Fixed
 
 - Backspace from the line after an image can now delete across the image-line
   boundary, and Enter on an image row creates the expected paragraph break. Both
@@ -413,9 +417,9 @@ covers pasting image files copied from the OS file manager into `assets/`
 - Image-source edits fall back to a full Markdown parse/layout update (P8
   incremental editing is still pending).
 
-## [Unreleased] — front matter 折叠面板（2026-11-18）
+### front matter 折叠面板（2026-11-18）
 
-### Added
+#### Added
 
 - Every YAML front-matter block now starts collapsed as a disclosure panel row:
   `Front Matter · N 行` on the left, a chevron on the right, and a hairline divider
@@ -427,7 +431,7 @@ covers pasting image files copied from the OS file manager into `assets/`
   a restored caret that points into the hidden rows moves to the visible header
   row, so opening/reloading a document never expands the panel by default.
 
-### Changed
+#### Changed
 
 - The panel has no edit action: editing still happens through the existing
   Wysiwyg/Source switch. The read-only preview keeps the display-only toggle.
@@ -444,9 +448,9 @@ covers pasting image files copied from the OS file manager into `assets/`
 - Panel expansion is remembered per document/tab serial and resets to collapsed
   on switch.
 
-## [Unreleased] — front matter 边界修复（2026-11-18）
+### front matter 边界修复（2026-11-18）
 
-### Fixed
+#### Fixed
 
 - Leading YAML front matter is detected by one shared, column-zero rule in
   `core::markdown` (`front_matter_range`, cached on `MarkdownDoc`). Indented
@@ -462,9 +466,9 @@ covers pasting image files copied from the OS file manager into `assets/`
 - New fixture `fixtures/markdown/front-matter.md`; unit and integration tests
   cover fences, block scalars, layout geometry, outline and stats.
 
-## [Unreleased] — 文件结构逐级折叠当前标签目录（2026-11-18）
+### 文件结构逐级折叠当前标签目录（2026-11-18）
 
-### Added
+#### Added
 
 - A chevrons-up button in the file-tree header collapses the directory that holds
   the active tab. Consecutive clicks keep folding parent directories; already
@@ -475,9 +479,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   model. Unit and bridge tests cover nested walks, document mode, already
   collapsed parents, untitled tabs and paths outside the workspace.
 
-## [Unreleased] — 文件树切换标签保持展开状态（2026-11-18）
+### 文件树切换标签保持展开状态（2026-11-18）
 
-### Added
+#### Added
 
 - New setting `workspace.reveal_active_on_tab_switch` (Settings → “切换标签展开”,
   off by default). When enabled, switching tabs reveals the active file's ancestor
@@ -488,7 +492,7 @@ covers pasting image files copied from the OS file manager into `assets/`
   Untitled tabs, paths outside the workspace, and targets without a visible row
   show a one-shot error-strip notice explaining why they cannot be located.
 
-### Changed
+#### Changed
 
 - By default, switching tabs no longer expands the active file's ancestor folders
   in the workspace tree. The tree keeps its current expansion state, visible rows
@@ -499,9 +503,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   `tab_switch_setting_reveals_the_nested_file_when_enabled` bridge regression
   tests and updated the M10/M10.7 acceptance notes, settings UI and README scope.
 
-## [Unreleased] — 打开失败提示与横幅范围（2026-11-18）
+### 打开失败提示与横幅范围（2026-11-18）
 
-### Fixed
+#### Fixed
 
 - 点击无法打开的文件（二进制/非 UTF-8、已删除或无权限）时，“无法打开…”提示
   改为窗口级一次性提示，不再写入当前标签的错误状态；切换标签、关闭标签、加载
@@ -509,9 +513,9 @@ covers pasting image files copied from the OS file manager into `assets/`
 - 错误与字体警告横幅限制在中央编辑区列内，不再压缩活动栏、文件夹树和大纲的
   高度；搜索栏与编辑视口只在编辑区内向下让位。
 
-## [Unreleased] — File-node children (2026-11-17)
+### File-node children (2026-11-17)
 
-### Added
+#### Added
 
 - A Markdown file node can now create its first child. `foo.md` is promoted to
   `foo/.foo.md`, and the child is created at `foo/bar.md`; the logical node
@@ -529,9 +533,9 @@ covers pasting image files copied from the OS file manager into `assets/`
 - The operation is transactional: failed child creation restores the source
   file and removes a newly created empty folder. See ADR-0013.
 
-## [Unreleased] — Hidden folder notes (2026-11-17)
+### Hidden folder notes (2026-11-17)
 
-### Changed
+#### Changed
 
 - Folder-backed documents now use `<folder>/.<folder-name>.md` for every folder,
   including the workspace root. The previous visible `<folder>/<folder-name>.md`
@@ -542,9 +546,9 @@ covers pasting image files copied from the OS file manager into `assets/`
 - Folder rename continues to sync the hidden note path and open-tab/recent-file
   paths. See ADR-0012.
 
-## [Unreleased] — 外部修改检测与保存保护（2026-11-20）
+### 外部修改检测与保存保护（2026-11-20）
 
-### Added
+#### Added
 
 - 切换标签、点击当前标签、再次打开已打开路径时比较磁盘 `mtime + len`；
   干净的文档自动重新加载，保留光标、滚动、`Wysiwyg`/`Source` 与只读状态。
@@ -556,15 +560,15 @@ covers pasting image files copied from the OS file manager into `assets/`
 - 文件被删除或 metadata 不可读时保留缓冲区并显示提示；覆盖保存可重新创建文件。
   重载或丢弃本地修改后会清理该标签的崩溃恢复快照。
 
-### Limits
+#### Limits
 
 - 没有文件监视或后台轮询；停留在当前标签且不点击、不保存时不会自动刷新。
 - 只比较 `mtime + len`，不计算内容哈希；保存检查与原子替换之间仍有极小
   TOCTOU 窗口。
 
-## [Unreleased] — Wysiwyg 鼠标跨行拖选修复（2026-11-19）
+### Wysiwyg 鼠标跨行拖选修复（2026-11-19）
 
-### Fixed
+#### Fixed
 
 - 长按鼠标拖动跨越多行选择文本时，不再在拖选途中卡住。此前拖动经过带
   Markdown 标记的行会让活动行标记换行重置整个 `ListView` 行模型，
@@ -578,9 +582,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   任务复选框、Ctrl+链接等不改变选区的按下不会在释放时触发滚动，保持点击前
   的视口。
 
-## [Unreleased] — Selected-text IME inline preview (2026-11-18)
+### Selected-text IME inline preview (2026-11-18)
 
-### Fixed
+#### Fixed
 
 - 中文输入法在选中文本上开始组合时，拼音现在替换选区的真实布局，而不是浮在
   选区起点上方遮住后面的正文。选中的纯文本会先从临时布局中移除，后续文本
@@ -590,9 +594,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   `apply_local_edit` 拒绝的临时编辑。提交前恢复真实布局和隐藏输入选区的行为
   保持不变，另处理平台从非空 preedit 直接提交的选区路径。
 
-## [Unreleased] — Wysiwyg 斜体与光标附近标记修复（2026-11-17）
+### Wysiwyg 斜体与光标附近标记修复（2026-11-17）
 
-### Fixed
+#### Fixed
 
 - 工具栏在空光标处插入 `**` 斜体占位后，输入第一个字符现在会重新解析行内
   结构，`*文字*` 立即显示为斜体；此前增量布局把新字符并入普通 span，文字会
@@ -606,9 +610,9 @@ covers pasting image files copied from the OS file manager into `assets/`
 - CJK 字体通常没有真正的 italic face，`font-italic` 仍不会让中文倾斜；当前
   继续使用 `text-muted` 色调辅助区分，真正倾斜见 roadmap P6。
 
-## [Unreleased] — Node titles (2026-11-16)
+### Node titles (2026-11-16)
 
-### Changed
+#### Changed
 
 - Tree rows, the child panel, tab labels and the window title now use a derived
   node title. Lowercase `.md`/`.markdown` suffixes are hidden case-sensitively;
@@ -619,18 +623,18 @@ covers pasting image files copied from the OS file manager into `assets/`
   extension is preserved. Folders and attachments still edit the full name.
   Node-title collisions and sorting are case-sensitive.
 
-## [Unreleased] — Tree rows without type icons (2026-11-16)
+### Tree rows without type icons (2026-11-16)
 
-### Changed
+#### Changed
 
 - The file-structure tree no longer draws folder/file glyphs on its rows; names
   start in the former glyph column. Chevrons, row height, indentation, active
   card, context menus and drag targets are unchanged. The drag ghost keeps its
   temporary type icon.
 
-## [Unreleased] — Inline IME composition (2026-11-16)
+### Inline IME composition (2026-11-16)
 
-### Fixed
+#### Fixed
 
 - IME pinyin now occupies a real position in the row layout like body text. A
   temporary incremental layout edit inserts/updates/removes the preedit without
@@ -643,9 +647,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   IME input keeps the original line/cursor while the preview is active and the
   real layout is restored before commit. Source and Wysiwyg share the path.
 
-## [Unreleased] — Activity rail child-panel control (2026-11-16)
+### Activity rail child-panel control (2026-11-16)
 
-### Changed
+#### Changed
 
 - The child-panel toggle moved out of the file-structure sidebar into the left
   activity rail, next to the outline toggle. It uses a dedicated hierarchy icon
@@ -653,18 +657,18 @@ covers pasting image files copied from the OS file manager into `assets/`
   child-panel header reuses the same icon. The toggle stays available when the
   file-structure sidebar is hidden.
 
-## [Unreleased] — Folder sidebar tooltips (2026-11-16)
+### Folder sidebar tooltips (2026-11-16)
 
-### Fixed
+#### Fixed
 
 - Hovering the folder-sidebar header or a tree row no longer shows the absolute
   directory path in a tooltip. The long overlay could cover the tooltip of an
   adjacent header/toolbar button; names are already visible in the tree and the
   context menus still copy paths.
 
-## [Unreleased] — Read-only preview (2026-11-16)
+### Read-only preview (2026-11-16)
 
-### Added
+#### Added
 
 - A per-tab lock button in the breadcrumb action row. Enabling read-only keeps all
   ordinary Wysiwyg rows in their rendered form: clicking or selecting Markdown
@@ -678,9 +682,9 @@ covers pasting image files copied from the OS file manager into `assets/`
 - The status bar shows “只读”。 Turning read-only off restores editing, caret-near
   marker reveal and the pre-existing undo history.
 
-## [Unreleased] — Folder documents (2026-11-16)
+### Folder documents (2026-11-16)
 
-### Added
+#### Added
 
 - Folder-document display mode (Settings → folder display: Tree / Document). The
   tree keeps its hierarchy and chevrons; a main-row click opens the folder's
@@ -701,19 +705,19 @@ covers pasting image files copied from the OS file manager into `assets/`
 - Folder rename in document mode also renames the same-name note, with rollback,
   and updates open-tab/recent paths.
 
-### Changed
+#### Changed
 
 - Folder-note tabs show the folder name as their display title while the status
   bar keeps the real note path.
 
-### Compatibility
+#### Compatibility
 
 - `config.json` gains `workspace.folder_display` with a serde default of `tree`;
   old settings files keep the existing tree behaviour.
 
-## [Unreleased] — Portable distribution (2026-11-15)
+### Portable distribution (2026-11-15)
 
-### Added
+#### Added
 
 - `scripts/bump-version.ps1` keeps `Cargo.toml`, `Cargo.lock` and the CHANGELOG
   heading in sync (`-Check` reports drift) and documents the release steps.
@@ -733,7 +737,7 @@ covers pasting image files copied from the OS file manager into `assets/`
   assets with a headless Chromium browser, and `scripts/gen-notices.ps1`
   regenerates the notices from `Cargo.lock`.
 
-### Changed
+#### Changed
 
 - Local quality gates (`scripts/check.ps1`, `scripts/check.sh`) no longer dump
   every test binary: each command is logged to a temporary file and only a
@@ -772,9 +776,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   accepted: the string fields keep the suffix and `FILEVERSION` uses
   `0,2,0,0`.
 
-## [Unreleased] — Folder drag-to-move (2026-11-15)
+### Folder drag-to-move (2026-11-15)
 
-### Added
+#### Added
 
 - Dragging a file or folder row onto a directory in the workspace tree now opens a
   confirmation dialog before moving it. The source row dims, a floating label follows
@@ -785,9 +789,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   expansion state follow the moved item; document text, history and dirty state
   are preserved.
 
-## [Unreleased] — Wysiwyg incremental-editing plan (2026-11-15)
+### Wysiwyg incremental-editing plan (2026-11-15)
 
-### Docs
+#### Docs
 
 - Recorded the candidate architecture for millisecond-level structured editing
   at 10 MB: block-relative row coordinates with a block index, dirty-block
@@ -796,9 +800,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   W2/W3/S1/M9 acceptance status. See `doc/wysiwyg-incremental-plan.md` and
   roadmap P8.
 
-## [Unreleased] — Performance phase 3 (2026-11-15)
+### Performance phase 3 (2026-11-15)
 
-### Changed
+#### Changed
 
 - 10 MB working-set peak drops from 309.9-318.7 MB to 250.3 MB, meeting the
   M9 <=300 MB target in the headless benchmark. `Row` shrinks from 256 B to
@@ -807,7 +811,7 @@ covers pasting image files copied from the OS file manager into `assets/`
   at a time and drops leaf inline runs when their block ends, instead of holding
   the full parsed document while all block/run spans are collected.
 
-### Added
+#### Added
 
 - Recovery snapshots skip unchanged document revisions and serialize/write on a
   worker thread; delete/clear flushes pending writes first.
@@ -815,15 +819,15 @@ covers pasting image files copied from the OS file manager into `assets/`
   unchanged.
 - A 10 MB rewrap benchmark (about 64 ms p95 on the reference machine).
 
-### Fixed
+#### Fixed
 
 - The image cache now budgets decoded RGBA bytes (128 MB) instead of encoded
   file bytes, preventing several 32 MP images from retaining close to 1 GB.
 - Evidence: `doc/evidence/PERF-phase3/`.
 
-## [Unreleased] — Performance phase 2 (2026-11-15)
+### Performance phase 2 (2026-11-15)
 
-### Added
+#### Added
 
 - Local Wysiwyg layout paths for GFM table cell text, the first plain character
   on a top-level blank line, single-run selection replacement, and plain
@@ -834,16 +838,16 @@ covers pasting image files copied from the OS file manager into `assets/`
   the lazy row model updates scrollbars and wrapped paragraphs without a reset.
 - The controller shifts its cached read-only ranges after local edits.
 
-### Changed
+#### Changed
 
 - Structural edits still fall back to the full parser: Markdown markers,
   list/quote/code/table structure, formatted paragraphs, table chrome/padding,
   reference links/images in table cells, and cross-span selections.
 - Evidence: `doc/evidence/PERF-phase2/`.
 
-## [Unreleased] — Performance phase 1 (2026-11-15)
+### Performance phase 1 (2026-11-15)
 
-### Fixed
+#### Fixed
 
 - Rich Wysiwyg layout no longer scans every inline run on every source line to
   detect image-only rows. `wysiwyg_initial_1mb` drops from 553.9 ms to 50.5 ms
@@ -857,16 +861,16 @@ covers pasting image files copied from the OS file manager into `assets/`
   it updates the existing selection and scrolls to the caret.
 - Rows without soft wrapping allocate their single visual line directly.
 
-### Changed
+#### Changed
 
 - The wrapped 1 MB benchmark now uses a 360 px viewport (dynamic marker wrap
   made 600 px fit without wrapping) and its full-rebuild guard is 100 ms; the
   per-key incremental target is unchanged.
 - Evidence: `doc/evidence/PERF-phase1/`.
 
-## [Unreleased] — Context menu retarget
+### Context menu retarget
 
-### Fixed
+#### Fixed
 
 - Right-clicking another editor row, tree row, tab or menu item while a context
   menu is open now closes the old menu and opens the menu for the new target.
@@ -875,9 +879,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   visibility change, so the target still uses the normal hit-testing path and
   a closing backdrop cannot keep the mouse grab.
 
-## [Unreleased] — Tab close context menu (2026-11-15)
+### Tab close context menu (2026-11-15)
 
-### Added
+#### Added
 
 - Right-clicking a tab or its close button opens a close-only context menu:
   Close, Close Others, Close to the Left, Close to the Right, and Close All.
@@ -892,9 +896,9 @@ covers pasting image files copied from the OS file manager into `assets/`
   last tab with the single Close command still closes the window.
 - Recovery snapshots are removed for tabs closed by a batch close.
 
-## [Unreleased] — Folder context menu and file operations (2026-11-15)
+### Folder context menu and file operations (2026-11-15)
 
-### Added
+#### Added
 
 - Workspace-tree context menus for files, folders and blank space. File rows
   open in the editor or default application, reveal in the system file manager,
@@ -914,9 +918,9 @@ covers pasting image files copied from the OS file manager into `assets/`
 - Context-menu targeting is independent from the active file: right-clicking
   never opens a file or switches tabs.
 
-## [Unreleased] — M9 code hardening + W2 soft wrap (2026-11-06)
+### M9 code hardening + W2 soft wrap (2026-11-06)
 
-### Added
+#### Added
 
 - Row context menu (editor and Source row surface): cut/copy/copy-as-plain-text/
   paste, undo/redo, select-all (table-aware), find selected text, and
@@ -1089,7 +1093,7 @@ covers pasting image files copied from the OS file manager into `assets/`
   location/message only and never document text.
 - Static WCAG AA contrast checks for the light/dark palettes.
 
-### Changed
+#### Changed
 
 - Wysiwyg and Source now use a full-width writing pane with a fixed 28 px
   side margin in both word-wrap modes; the body-text left edge is exactly
@@ -1151,7 +1155,7 @@ covers pasting image files copied from the OS file manager into `assets/`
 - `AppButton` participates in Tab focus navigation for keyboard access.
 - `Primary+,` opens settings in both Wysiwyg and Source modes.
 
-### Fixed
+#### Fixed
 
 - Wysiwyg inline formatting now treats a selection as one complete unit when it
   includes Markdown markers. Boundaries that cut an emphasis marker group (or
@@ -1460,7 +1464,7 @@ covers pasting image files copied from the OS file manager into `assets/`
 - Settings/recovery/session failures degrade to defaults or a warning instead of
   blocking startup.
 
-### Removed
+#### Removed
 
 - The M5 split Markdown preview panel, `PreviewRow` UI model, `preview_model`
   bridge, preview timers/search auto-hide, controller preview cache and
@@ -1468,7 +1472,7 @@ covers pasting image files copied from the OS file manager into `assets/`
   with WYSIWYG and document statistics; link confirmation tests moved to
   `tests/link_confirmation.rs`. Old session JSON preview fields are ignored.
 
-### Known limitations
+#### Known limitations
 
 - The folder sidebar has no file watcher; refresh manually after external changes.
   It lists all visible regular files, skips dotfiles and symlinks, caps one directory

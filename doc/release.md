@@ -126,10 +126,10 @@ hicolor 图标；Windows 的图标与版本资源嵌在 exe 内。AppImage 保�
 
 ## 7. 发布说明（0.1.0）
 
-> 状态：0.1.0 发布说明草案。Windows/Linux 便携包已产出；macOS 包、安装程序、
-> 签名/公证与三平台干净环境验收仍按 M9 范围变更暂缓。打 tag 前需把
-> `CHANGELOG.md` 的 `[Unreleased]` 段合并为 `## [0.1.0] — YYYY-MM-DD`，并用同一
-> release commit 重建全部平台包。
+> 状态：0.1.0 发布说明（2026-11-27）。`CHANGELOG.md` 已合并为
+> `## [0.1.0] — 2026-11-27`，Linux 便携包从该 release commit 重建并在 Debian 13
+> 解压冒烟；Windows 包为 2026-11-15 历史构建。macOS 包、安装程序、签名/公证与
+> 三平台干净环境验收仍按 M9 范围变更暂缓。
 
 当前正式支持：Debian 13 x86_64 / KDE Wayland；Windows 11 x64 为历史验证；
 Ubuntu 22.04/24.04 与 Debian 12 为 best-effort；macOS、glibc < 2.35 与非 x86_64
@@ -147,8 +147,8 @@ Ubuntu 22.04/24.04 与 Debian 12 为 best-effort；macOS、glibc < 2.35 与非 x
 发布产物与校验：
 
 - Windows x64 ZIP：2026-11-15 历史构建，发布前需在 Windows 从同一 commit 重建；
-- Linux x64 tar.gz：2026-11-27 在 Debian 13 构建并解压启动冒烟，SHA-256 见
-  `dist/SHA256SUMS.txt` 与
+- Linux x64 tar.gz：2026-11-27 从 release commit 在 Debian 13 重建、连续两次打包
+  哈希一致并解压启动冒烟，SHA-256 见 `dist/SHA256SUMS.txt` 与
   [`evidence/M9-portable-packages/`](evidence/M9-portable-packages/README.md)；
 - AppImage 为可选增强，当前未产出；macOS 包当前不产出。
 
