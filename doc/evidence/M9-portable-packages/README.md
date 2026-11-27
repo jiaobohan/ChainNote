@@ -2,9 +2,10 @@
 
 > 日期：2026-11-15（2026-11-27 更新）
 >
-> 状态：Windows x64 便携包已构建、校验并在解压后的独立目录中启动验证；Linux x64
-> tar.gz 已在 Debian 13 x86_64 重新构建、验证可复现并完成解压启动冒烟
-> （2026-11-27），当前二进制硬性要求 glibc 2.35+（`GLIBC_2.39` 为弱符号）；
+> 状态：Windows x64 便携包已构建、校验并在解压后的独立目录中启动验证（2026-11-15
+> 历史构建）；Linux x64 tar.gz 已于 2026-11-27 从 0.1.0 release commit 在
+> Debian 13 x86_64 重建、连续两次打包字节级一致并完成解压启动冒烟（SHA-256
+> `e3e11e61…`，见 §3.1），当前二进制硬性要求 glibc 2.35+（`GLIBC_2.39` 为弱符号）；
 > Ubuntu 22.04 已完成加载器级验证；AppImage 为可选增强、未产出；Ubuntu
 > 22.04/24.04 完整 GUI 实跑、安装包、代码签名、macOS 包与 CI 未做。
 >
@@ -49,7 +50,9 @@ Debian 13 x86_64 / KDE Wayland，命令 `bash scripts/check.sh`，退出码 0。
 | `cargo test --release --test large_file` | 0 | 同上 |
 
 `cargo test --all-targets` 汇总：**46 个测试套件，789 passed，0 failed，19 ignored**
-（ignored 为 release 性能/手工基准）。
+（ignored 为 release 性能/手工基准）。2026-11-27 在 0.1.0 release commit 的
+CHANGELOG/发布说明内容上复跑 `bash scripts/check.sh`，汇总相同，日志覆盖至
+[`logs/linux-gates.txt`](logs/linux-gates.txt)。
 
 ## 3. Windows 便携包（2026-11-15）
 
@@ -86,9 +89,10 @@ ZIP 内顶层目录为 `ChainNote-0.1.0-win-x64\`，条目与上表一致（5 �
 ZIP 恒为 `f2ca9219…`）。暂存的 4 份文档会统一转成 CRLF，避免 clone 的
 `core.autocrlf` 设置影响压缩包哈希。
 
-## 3.1 Linux 便携包（2026-11-27 重新打包）
+## 3.1 Linux 便携包（2026-11-27，release commit 重建）
 
-构建命令（Debian 13 x86_64，`appimagetool` 未安装）：
+构建命令（Debian 13 x86_64，`appimagetool` 未安装；release commit
+`928831fb4c395874c1dd191456fd10def2fc2ff1`）：
 
 ```bash
 SKIP_APPIMAGE=1 scripts/package-linux.sh --skip-checks
@@ -101,9 +105,12 @@ SKIP_APPIMAGE=1 scripts/package-linux.sh --skip-checks
 | 文件 | 大小 |
 | --- | --- |
 | `dist/ChainNote-0.1.0-linux-x86_64/chainnote` | 33,748,928 B（`file` 标记 `stripped`） |
-| `dist/ChainNote-0.1.0-linux-x86_64.tar.gz` | 见 [`logs/linux-package.txt`](logs/linux-package.txt) |
+| `dist/ChainNote-0.1.0-linux-x86_64.tar.gz` | 39,463,142 B |
 
-SHA-256 记录在 `dist/SHA256SUMS.txt` 与 [`logs/linux-package.txt`](logs/linux-package.txt)。
+release commit 连续两次构建均得 `e3e11e61…`；二进制 SHA-256 仍为
+`2ae31d52…`，与 pre-release 构建一致（该提交只改 `CHANGELOG.md` 与
+`doc/release.md`，所以只有压缩包哈希变化）。SHA-256 以 `dist/SHA256SUMS.txt` 与
+[`logs/linux-package.txt`](logs/linux-package.txt) 为准。
 
 > 包内 `doc/` 是构建时的文档快照；包内 evidence 日志可能记录上一轮构建的哈希。
 > 权威校验和以包外 `dist/SHA256SUMS.txt` 和本节日志为准。
@@ -137,20 +144,20 @@ NEEDED 库解析成功（退出码 0），详见 §3.3。因此 Ubuntu 22.04 不
 desktop 项与全部图标，后者还会打印程序目录与用户数据位置，但不删除它们。
 AppImage 为可选增强，本轮未产出。
 
-## 3.2 解压后启动冒烟（2026-11-27）
+## 3.2 解压后启动冒烟（2026-11-27，release commit 重建）
 
-把 tar.gz 解压到仓库外的临时目录，用隔离的 `XDG_CONFIG_HOME`/`XDG_DATA_HOME`/
-`XDG_CACHE_HOME`/`HOME` 启动包内 `chainnote`，打开源码树里的
-`fixtures/markdown/kitchen-sink.md`。命令与完整输出见
+把 tar.gz 解压到仓库外的临时目录（`/var/tmp/chainnote-linux-smoke-release`），用
+隔离的 `XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_CACHE_HOME`/`HOME` 启动包内
+`chainnote`，打开源码树里的 `fixtures/markdown/kitchen-sink.md`。命令与完整输出见
 [`logs/linux-smoke.txt`](logs/linux-smoke.txt)，截图见
-[`linux-smoke.png`](linux-smoke.png)。
+[`linux-smoke.png`](linux-smoke.png)（与 pre-release 截图字节一致，无可见 UI 变化）。
 
-窗口标题为 `kitchen-sink — ChainNote`，状态栏显示已保存
-`…/fixtures/markdown/kitchen-sink.md`、第 1 行第 1 列、248 词 / 845 字符、UTF-8 / LF；
-进程 8 秒后仍保持运行（资源占用见日志），窗口已渲染 Wysiwyg。
-stderr/stdout 为空，没有 `panic.log`，未写入设置/会话文件；`SIGTERM` 后正常退出。
-说明包内不依赖仓库或开发环境（无 DLL/`target/` 资源），且启动路径不会污染真实
-用户目录。
+进程 8 秒后仍保持运行（`STAT=Sl`，RSS 162,596 KB），窗口已渲染 Wysiwyg，标题为
+`kitchen-sink — ChainNote`，状态栏显示已保存
+`…/fixtures/markdown/kitchen-sink.md`、第 1 行第 1 列、248 词 / 845 字符、UTF-8 / LF。
+stderr/stdout 为空，没有 `panic.log`，未写入设置/会话文件；SIGTERM 后正常退出
+（状态 143）。说明包内不依赖仓库或开发环境（无 DLL/`target/` 资源），且启动路径
+不会污染真实用户目录。
 
 ## 3.3 glibc 2.35 兼容性检查（2026-11-27）
 

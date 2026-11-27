@@ -44,7 +44,7 @@
 
 | 编号 | 假设 | 若假设不成立的影响 |
 | --- | --- | --- |
-| A1 | WYSIWYG 是主要产品目标，目标 v0.2；源码模式保留为每页可切换模式 | 需要自定义富文本编辑器；v1.0 建立在 v0.2 WYSIWYG 之上 |
+| A1 | WYSIWYG 是主要产品目标，目标 v1.0；源码模式保留为每页可切换模式 | 需要自定义富文本编辑器；v1.0 是唯一发布切片 |
 | A2 | MVP 单窗口单文档，多标签放到 v1.0 | 若必须首发多标签，M8 需前移 |
 | A3 | 只支持 UTF-8，不做编码选择器 | 若需 GBK 等编码，M1 需增加编码检测/转换 |
 | A4 | Windows、macOS、Linux 三平台均为 v1.0 发布目标；Windows 是当前开发环境；开发期手工验收只在当前平台，M9 做三平台完整验收 | 若要求每个开发路标都做三平台手工验收，测试成本和验证范围会显著增加 |
@@ -55,7 +55,10 @@
 
 ## 3. 范围
 
-### 3.1 MVP（v0.1，M0–M5）
+v1.0 是唯一发布版本：M0–M10.9 的全部能力都并入 v1.0 交付（2026-11-27 收敛）。
+以下按能力阶段分组说明。
+
+### 3.1 MVP 范围（M0–M5）
 
 必须可用：
 
@@ -73,11 +76,11 @@
 MVP **不要求**：
 
 - 源码区语法高亮（M6 已取消，降为 P4 实验）；
-- 多标签、会话恢复、最近文件（放到 v1.0）；
-- 大纲、格式化快捷键（放到 v0.2）；
+- 多标签、会话恢复、最近文件（放到后续范围）；
+- 大纲、格式化快捷键（放到后续范围）；
 - 主题/字体设置、安装包（放到 v1.0）。
 
-### 3.2 v0.2（M5.5–W1–M7）
+### 3.2 WYSIWYG 范围（M5.5–W1–M7）
 
 > WYSIWYG 是主要目标（ADR-0005）；自定义富文本、禁止 WebView、每页
 > `Wysiwyg`/`Source` 切换（ADR-0006）。M6 源码高亮取消。
@@ -89,9 +92,9 @@ MVP **不要求**：
   仍为源文本）；
 - 每页模式切换，不并排显示源码和预览；M5 分栏预览面板已移除；
 - 大纲面板与跳转、格式化快捷键、字数统计（M7，按 WYSIWYG 模型）；
-- 源码语法高亮不再作为 v0.2 目标。
+- 源码语法高亮不再作为 v1.0 目标。
 
-### 3.3 v1.0（M8–M10.9，含 M8.5）
+### 3.3 工作区与发布范围（M8–M10.9，含 M8.5）
 
 - 多标签、最近文件、会话恢复、崩溃恢复（M8）；标签页右键关闭/关闭其他/左右/全部（M8.6）；
 - Wysiwyg 表格网格渲染、单元格内联编辑、快速增行/增列与每表独立横向滚动条（W3）；
@@ -103,13 +106,13 @@ MVP **不要求**：
 - 主题、字体、换行等设置；
 - 性能、可靠性、可访问性加固；
 - Windows/macOS/Linux 发布包与发布文档；
-- v1.0 建立在 v0.2 的 WYSIWYG MVP 之上；若 W1 延期，M9 发布切片重新基线化。
+- v1.0 包含 M0–M10.9 的全部已交付能力；若 M9 收尾持续阻塞，按 roadmap 第 6 节重新基线化。
 
 本地/锚点链接见 [roadmap 第 8 节](roadmap.md)。
 
-### 3.4 明确非目标（v0.1 过渡形态）
+### 3.4 明确非目标（不进入 v1.0）
 
-- 本地文件/相对路径链接、文档内锚点跳转（v1.0 前不做；见 P1/P2）；
+- 本地文件/相对路径链接、文档内锚点跳转（不进入当前 v1.0 范围；见 P1/P2，未排期）；
 - 协同编辑、账号、云同步；
 - 插件/扩展市场；
 - 移动端；
@@ -265,10 +268,10 @@ Slint 输入事件
 | [M3](milestones/M3-editor-shell.md) | 单文档编辑器外壳 | 打开/编辑/保存/未保存保护 | MVP |
 | [M4](milestones/M4-editing-commands.md) | 编辑命令层 | 撤销/重做、查找/替换 | MVP |
 | [M5](milestones/M5-markdown-preview.md) | Markdown 解析与实时预览 | 解析模型保留；分栏预览面板 2026-11-07 移除 | MVP |
-| [M5.5](milestones/M5.5-wysiwyg-feasibility.md) | WYSIWYG 架构与可行性 | 自定义富文本原型 + ADR-0006 | v0.2 决策门 |
-| [W1](milestones/W1-wysiwyg-mvp.md) | WYSIWYG MVP | 自定义富文本、每页模式、Markdown 往返 | v0.2 |
+| [M5.5](milestones/M5.5-wysiwyg-feasibility.md) | WYSIWYG 架构与可行性 | 自定义富文本原型 + ADR-0006 | v1.0 决策门 |
+| [W1](milestones/W1-wysiwyg-mvp.md) | WYSIWYG MVP | 自定义富文本、每页模式、Markdown 往返 | v1.0 |
 | [M6](milestones/M6-syntax-highlighting.md) | Markdown 源码语法高亮 | 已取消（保留 G5 记录） | 已取消 |
-| [M7](milestones/M7-navigation-formatting.md) | 导航与写作辅助 | 大纲、跳转、格式化快捷键 | v0.2 |
+| [M7](milestones/M7-navigation-formatting.md) | 导航与写作辅助 | 大纲、跳转、格式化快捷键 | v1.0 |
 | [M8](milestones/M8-tabs-session.md) | 多标签与会话恢复 | 多文档、最近文件、恢复 | v1.0 |
 | [M8.5](milestones/M8.5-ui-polish.md) | UI 打磨与鼠标光标 | 设计 token、组件状态、光标语义 | v1.0 |
 | [M8.6](milestones/M8.6-tab-close-menu.md) | 标签页关闭右键菜单 | 关闭/关闭其他/左侧/右侧/全部；批量未保存保护 | v1.0 |
@@ -279,7 +282,7 @@ Slint 输入事件
 | [M10.7](milestones/M10.7-folder-documents.md) | 文件夹文档与底部子节点面板 | 同名笔记文档、直接子节点只读面板、树形/文档节点模式 | v1.0 |
 | [M10.8](milestones/M10.8-external-change-detection.md) | 外部修改检测与保存保护 | 标签激活/保存前检查、干净重载、脏冲突、覆盖/另存为 | v1.0 |
 | [M10.9](milestones/M10.9-file-node-children.md) | 文件节点与子节点创建 | 文件首次创建子节点时提升为文件夹节点；文件与文件夹共用节点右键菜单 | v1.0 |
-| [P7](milestones/P7-local-images.md) | WYSIWYG 本地图片显示（第一阶段） | 独立本地图片缩略图/可编辑源码行、路径安全、缓存/降级 | v0.3+ 候选 |
+| [P7](milestones/P7-local-images.md) | WYSIWYG 本地图片显示（第一阶段） | 独立本地图片缩略图/可编辑源码行、路径安全、缓存/降级 | v1.0 候选（未排期） |
 
 详细依赖、发布切片和状态见 [roadmap.md](roadmap.md)；具体实施顺序与每步任务见 [implementation-steps.md](implementation-steps.md)。
 

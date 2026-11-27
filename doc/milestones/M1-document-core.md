@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 状态 | 已完成 |
-| 阶段 | v0.1 / MVP |
+| 阶段 | v1.0 / MVP |
 | 依赖 | M0 |
 | 验收方式 | 自动化测试，无 GUI（三平台 CI 暂缓） |
 | 关联决策 | G3 保存策略 |
@@ -128,7 +128,7 @@ is_dirty()      revision != saved_revision
 - 临时文件与目标在同一目录，确保替换在同一文件系统；
 - 失败时删除临时文件，原目标文件保持原字节；
 - 目标目录不存在时返回错误，不自动创建目录；
-- 不跟随/解析符号链接的特殊行为在 v0.1 不保证，文档记录为已知限制；
+- 不跟随/解析符号链接的特殊行为在 v1.0 不保证，文档记录为已知限制；
 - 替换已存在文件必须按三平台分别设计测试（当前执行 Windows；macOS/Linux 暂缓至 M9 前）：
   - Windows：必要时使用 `ReplaceFileW`/`MoveFileExW` 或经验证的原子写 crate；
   - macOS/Linux：同目录 `rename` + 文件/目录同步；确认同一文件系统；
@@ -146,7 +146,7 @@ LineCol { line: usize, column: usize }   // 均从 1 开始
 - `column` 按 Unicode 标量值（Rust `char`）计数，不按字节；
 - 传入非 UTF-8 字符边界的字节偏移时返回 `None`；
 - `byte_offset(line, column)` 越界返回 `None`，由调用方决定 clamp；
-- 组合字符/emoji 在 v0.1 按标量值计数；未来若改为 grapheme，需更新测试和文档。
+- 组合字符/emoji 在 v1.0 按标量值计数；未来若改为 grapheme，需更新测试和文档。
 
 ## 5. 模块与 API 草案
 
@@ -287,7 +287,7 @@ xxd "${TMPDIR:-/tmp}/chainnote-roundtrip-crlf.md" | head
 - 三平台 CI 日志：暂缓（2026-11-02 变更；M9 前可在 macOS/Ubuntu 运行 `scripts/check.sh` 补齐）
 - 1 MB 往返：1,048,600 bytes，release 6.8418 ms（Windows 11/NTFS，SSD）
 - 失败保存场景：原文件字节不变、`Document` 状态不变、目录无临时文件（见本地测试输出）
-- 已知限制：混合换行会被归一化、v0.1 不支持非 UTF-8 编码、只读文件保存被拒绝
+- 已知限制：混合换行会被归一化、v1.0 不支持非 UTF-8 编码、只读文件保存被拒绝
 
 ## 10. 风险与缓解
 

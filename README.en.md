@@ -26,11 +26,9 @@ multiple tabs — no cloud sync, no uploads, no telemetry.
 
 ## Status
 
-| Slice | Scope | Status |
+| Version | Scope | Status |
 | --- | --- | --- |
-| v0.1 | M0–M5: single-document editing, document/file layer, Markdown parsing | Complete |
-| v0.2 | M5.5–M7: WYSIWYG MVP, navigation and writing aids | Complete |
-| v1.0 | M8–M10.9, W2/W3/W4/S1: tabs, folders, tables, read-only, release hardening | In progress |
+| v1.0 | M0–M10.9 (incl. M8.5, W1–W4, S1, P7/P9/P10): single-document editing, Wysiwyg/tables/read-only, tabs/session, folder workspace, settings and release hardening | Features complete; M9 release wrap-up in progress |
 
 Per-milestone status and evidence live in the Chinese [roadmap](doc/roadmap.md).
 

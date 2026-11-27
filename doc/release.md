@@ -80,7 +80,8 @@ README 的截图路径指向 `doc/evidence/`，该目录随 `doc/` 一并打包�
   `VERSIONINFO`（`FileVersion`/`ProductVersion`）、便携包目录名与压缩包名；打包
   脚本还会校验 exe 的 `ProductVersion` 与之一致。
 - **0.x 语义**：1.0 之前不承诺兼容；功能或行为变化升 MINOR，修复升 PATCH。
-  路线图里的 v0.1/v0.2/v1.0 是**切片标签**，与 crate 版本号不是同一概念。
+  路线图里的 v1.0 是**发布切片标签**（M0–M10.9 全部能力并入），与 crate 版本号
+  不是同一概念。
 
 ### 改版本
 
