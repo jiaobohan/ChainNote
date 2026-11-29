@@ -2847,6 +2847,32 @@ impl WysiwygLayout {
         range: Range<usize>,
         replacement: &str,
     ) -> Option<LayoutEdit> {
+        self.apply_local_edit_inner(range, replacement, false)
+    }
+
+    /// Apply one temporary IME-preview edit in place.
+    ///
+    /// This is the same fast path as [`Self::apply_local_edit`] but also
+    /// accepts the empty toolbar formatting placeholders (`****`, `~~~~`,
+    /// `**`, `` `` ``). Their marker-only rows cannot be updated by the real
+    /// edit path because the controller must reparse after commit; the preview
+    /// only needs stable geometry, and keeping it inline lets the closing
+    /// markers move with the composition instead of being covered by the
+    /// overlay fallback.
+    pub fn apply_local_preedit(
+        &mut self,
+        range: Range<usize>,
+        replacement: &str,
+    ) -> Option<LayoutEdit> {
+        self.apply_local_edit_inner(range, replacement, true)
+    }
+
+    fn apply_local_edit_inner(
+        &mut self,
+        range: Range<usize>,
+        replacement: &str,
+        preedit: bool,
+    ) -> Option<LayoutEdit> {
         if self.rows.is_empty() || range.start > range.end || range.end > self.source_len {
             return None;
         }
@@ -2872,6 +2898,29 @@ impl WysiwygLayout {
         if row.kind == RowKind::Table {
             return self.apply_local_table_edit(row_index, range, replacement);
         }
+        let marker_local = range.start.saturating_sub(row.source_start)
+            ..range.end.saturating_sub(row.source_start);
+        // Empty toolbar formatting placeholders (`****`, `~~~~`, `**`, `` `` ``)
+        // are marker-only/plain rows. Previewing an IME composition inside them
+        // must stay inline so the closing markers remain visible instead of
+        // being covered by the fallback overlay.
+        let empty_marker_insert = empty_marker_pair_insert(row, &marker_local, replacement);
+        if !preedit && empty_marker_insert.is_some() {
+            // A real edit inside an empty toolbar placeholder must reparse so
+            // e.g. `- ~~~~` becomes a list item with a strike run instead of
+            // staying a code-block row.
+            return None;
+        }
+        let empty_marker_spans = preedit
+            .then(|| {
+                empty_marker_insert.or_else(|| {
+                    replacement
+                        .is_empty()
+                        .then(|| empty_marker_pair_removal(row, &marker_local))
+                        .flatten()
+                })
+            })
+            .flatten();
         // Rich rows treat Markdown markers as structural. Plain Source rows
         // accept every printable character so typing `#`, `*` or `|` stays on
         // the incremental path instead of rebuilding a large document.
@@ -2880,10 +2929,11 @@ impl WysiwygLayout {
         }
         if row.readonly
             || row.setext_underline
-            || matches!(
-                row.kind,
-                RowKind::Rule | RowKind::Image | RowKind::FrontMatter | RowKind::RawHtml
-            )
+            || (empty_marker_spans.is_none()
+                && matches!(
+                    row.kind,
+                    RowKind::Rule | RowKind::Image | RowKind::FrontMatter | RowKind::RawHtml
+                ))
         {
             return None;
         }
@@ -2956,11 +3006,15 @@ impl WysiwygLayout {
             {
                 return None;
             }
-        } else if !row.plain && !blank_first && block_prefix_changed(&row.text, &new_text, row.kind)
+        } else if empty_marker_spans.is_none()
+            && !row.plain
+            && !blank_first
+            && block_prefix_changed(&row.text, &new_text, row.kind)
         {
             return None;
         }
-        if !row.plain
+        if empty_marker_spans.is_none()
+            && !row.plain
             && !blank_first
             && inline_edit_needs_reparse(row, &local, replacement, &new_text)
         {
@@ -2991,7 +3045,9 @@ impl WysiwygLayout {
         } else {
             row.kind
         };
-        let new_spans = if row.plain
+        let new_spans = if let Some(spans) = empty_marker_spans {
+            spans
+        } else if row.plain
             || blank_first
             || emptied
             || (new_kind == RowKind::Paragraph && whole_plain)
@@ -4133,10 +4189,22 @@ impl WysiwygLayout {
                 self.keep_out_of_hidden_rows(offset, next_grapheme(source, offset))
             }
             CaretMotion::WordLeft => {
-                self.keep_out_of_hidden_rows(offset, word_left(source, offset))
+                let row = &self.rows[row];
+                let local = offset.saturating_sub(row.source_start);
+                let target = visible_word_motion(row, local, true).map_or_else(
+                    || word_left(source, offset),
+                    |local| row.source_start + local,
+                );
+                self.keep_out_of_hidden_rows(offset, target)
             }
             CaretMotion::WordRight => {
-                self.keep_out_of_hidden_rows(offset, word_right(source, offset))
+                let row = &self.rows[row];
+                let local = offset.saturating_sub(row.source_start);
+                let target = visible_word_motion(row, local, false).map_or_else(
+                    || word_right(source, offset),
+                    |local| row.source_start + local,
+                );
+                self.keep_out_of_hidden_rows(offset, target)
             }
             CaretMotion::Up => {
                 let Some(position) = self.caret_position(offset) else {
@@ -7649,6 +7717,256 @@ fn plain_split_spans(text: &str, mark_leading: bool) -> Box<[StyleSpan]> {
     .into_boxed_slice()
 }
 
+/// Spans for inserting into an empty inline style placeholder.
+///
+/// An empty toolbar toggle inserts `****`, `~~~~`, `**` or `` `` `` and leaves
+/// the caret between the two marker groups. The generic local-edit path treats
+/// the marker-only row as structural, so IME preedit would fall back to the
+/// overlay and cover the closing markers. Splitting the marker run around the
+/// inserted text keeps the preview inline; the controller document still only
+/// changes on commit.
+fn empty_marker_pair_insert(
+    row: &Row,
+    range: &Range<usize>,
+    replacement: &str,
+) -> Option<Box<[StyleSpan]>> {
+    if !range.is_empty() || replacement.is_empty() {
+        return None;
+    }
+    let at = range.start;
+    if at == 0 || at >= row.text.len() {
+        return None;
+    }
+
+    // General case: the toggle inserted an inline marker run at the caret in
+    // the middle of a line, after a heading prefix, or inside a list/quote
+    // row. Split the enclosing run around the composition text without
+    // requiring the placeholder to be the whole line.
+    let previous = row.text[..at].chars().next_back()?;
+    let next = row.text[at..].chars().next()?;
+    if previous == next && matches!(previous, '*' | '_' | '~' | '`') {
+        let left_len: usize = row.text[..at]
+            .chars()
+            .rev()
+            .take_while(|character| *character == previous)
+            .map(char::len_utf8)
+            .sum();
+        let right_len: usize = row.text[at..]
+            .chars()
+            .take_while(|character| *character == previous)
+            .map(char::len_utf8)
+            .sum();
+        if left_len > 0 && left_len == right_len {
+            let run_start = at - left_len;
+            let run_end = at + right_len;
+            if let Some(index) = row
+                .spans
+                .iter()
+                .position(|span| span.range.start <= run_start && run_end <= span.range.end)
+            {
+                let span = &row.spans[index];
+                let whole_marker_row = row.spans.len() == 1
+                    && span.marker
+                    && span.range.start == 0
+                    && span.range.end == row.text.len();
+                let allowed = if span.marker {
+                    // A marker-only row may be a fence/rule placeholder, but a
+                    // marker span with trailing non-marker content is a real
+                    // closing run and must not be split.
+                    whole_marker_row && run_end == span.range.end
+                } else {
+                    true
+                };
+                if allowed {
+                    let mut inserted = StyleSpan {
+                        range: at..at + replacement.len(),
+                        bold: false,
+                        italic: false,
+                        strikethrough: false,
+                        code: false,
+                        link: false,
+                        url: None,
+                        marker: false,
+                    };
+                    match previous {
+                        '*' | '_' => {
+                            if left_len >= 2 {
+                                inserted.bold = true;
+                            } else {
+                                inserted.italic = true;
+                            }
+                        }
+                        '~' => {
+                            if left_len >= 2 {
+                                inserted.strikethrough = true;
+                            }
+                        }
+                        '`' => inserted.code = true,
+                        _ => {}
+                    }
+                    if inserted.bold || inserted.italic || inserted.strikethrough || inserted.code {
+                        let mut spans: Vec<StyleSpan> = Vec::with_capacity(row.spans.len() + 2);
+                        for (span_index, span) in row.spans.iter().enumerate() {
+                            if span_index != index {
+                                if span.range.start >= run_end {
+                                    let mut shifted = span.clone();
+                                    shifted.range.start += replacement.len();
+                                    shifted.range.end += replacement.len();
+                                    spans.push(shifted);
+                                } else {
+                                    spans.push(span.clone());
+                                }
+                                continue;
+                            }
+                            if span.range.start < run_start {
+                                let mut prefix = span.clone();
+                                prefix.range.end = run_start;
+                                spans.push(prefix);
+                            }
+                            spans.push(marker_span(run_start..at));
+                            spans.push(inserted.clone());
+                            let closing_start = at + replacement.len();
+                            let closing_end = run_end + replacement.len();
+                            spans.push(marker_span(closing_start..closing_end));
+                            if run_end < span.range.end {
+                                let mut suffix = span.clone();
+                                suffix.range.start = closing_end;
+                                suffix.range.end = span.range.end + replacement.len();
+                                spans.push(suffix);
+                            }
+                        }
+                        merge_spans(&mut spans);
+                        return Some(spans.into_boxed_slice());
+                    }
+                }
+            }
+        }
+    }
+
+    // Whole-line empty marker pairs such as `~~~~`, `****`, `**`, `` `` `` or
+    // a manually spaced `~~ ~~`.
+    if row.spans.len() != 1 {
+        return None;
+    }
+    let span = &row.spans[0];
+    if span.range.start != 0 || span.range.end != row.text.len() {
+        return None;
+    }
+    if at >= span.range.end {
+        return None;
+    }
+    let marker_text = row.text.get(span.range.clone())?;
+    let first = marker_text.chars().next()?;
+    if !matches!(first, '*' | '_' | '~' | '`') {
+        return None;
+    }
+    let open_len = marker_text
+        .char_indices()
+        .take_while(|(_, character)| *character == first)
+        .last()
+        .map_or(0, |(index, character)| index + character.len_utf8());
+    let close_len = marker_text
+        .char_indices()
+        .rev()
+        .take_while(|(_, character)| *character == first)
+        .last()
+        .map_or(0, |(index, _)| marker_text.len() - index);
+    if open_len == 0 || close_len == 0 {
+        return None;
+    }
+    let style_len = if open_len == marker_text.len() {
+        // A bare placeholder such as `****` or `~~~~`: both runs cover the
+        // whole text, so split it into equal halves around the caret.
+        let before = at - span.range.start;
+        if before == 0 || before != span.range.end - at {
+            return None;
+        }
+        before
+    } else {
+        // A manually spaced empty pair such as `~~ ~~`: only the middle
+        // whitespace may receive the composition.
+        let middle_start = span.range.start + open_len;
+        let middle_end = span.range.end.saturating_sub(close_len);
+        if middle_start > middle_end
+            || at < middle_start
+            || at > middle_end
+            || row
+                .text
+                .get(middle_start..middle_end)
+                .is_none_or(|middle| !middle.chars().all(char::is_whitespace))
+        {
+            return None;
+        }
+        open_len
+    };
+    let mut inserted = StyleSpan {
+        range: at..at + replacement.len(),
+        bold: false,
+        italic: false,
+        strikethrough: false,
+        code: false,
+        link: false,
+        url: None,
+        marker: false,
+    };
+    match first {
+        '*' | '_' => {
+            if style_len >= 2 {
+                inserted.bold = true;
+            } else {
+                inserted.italic = true;
+            }
+        }
+        '~' => {
+            if style_len < 2 {
+                return None;
+            }
+            inserted.strikethrough = true;
+        }
+        '`' => inserted.code = true,
+        _ => return None,
+    }
+    Some(
+        vec![
+            marker_span(span.range.start..at),
+            inserted,
+            marker_span(at + replacement.len()..span.range.end + replacement.len()),
+        ]
+        .into_boxed_slice(),
+    )
+}
+
+/// Reverse of [`empty_marker_pair_insert`]: removing the only text run from a
+/// three-span marker/text/marker row collapses it back to one marker run.
+fn empty_marker_pair_removal(row: &Row, range: &Range<usize>) -> Option<Box<[StyleSpan]>> {
+    if range.is_empty() || row.spans.len() != 3 {
+        return None;
+    }
+    let [open, text, close] = row.spans.as_ref() else {
+        return None;
+    };
+    if !open.marker || text.marker || !close.marker {
+        return None;
+    }
+    if open.range.start != 0 || close.range.end != row.text.len() {
+        return None;
+    }
+    if range.start != text.range.start || range.end != text.range.end {
+        return None;
+    }
+    let open_text = row.text.get(open.range.clone())?;
+    let close_text = row.text.get(close.range.clone())?;
+    let first = open_text.chars().next()?;
+    if !matches!(first, '*' | '_' | '~' | '`')
+        || !open_text.chars().all(|character| character == first)
+        || !close_text.chars().all(|character| character == first)
+    {
+        return None;
+    }
+    let len = open.range.len() + close.range.len();
+    Some(vec![marker_span(0..len)].into_boxed_slice())
+}
+
 /// One unstyled span covering `text`, or an empty slice.
 fn plain_spans(text: &str) -> Box<[StyleSpan]> {
     if text.is_empty() {
@@ -7741,6 +8059,28 @@ fn plan_insert_spans(spans: &[StyleSpan], at: usize, len: usize) -> Option<Box<[
         for span in &mut spans[index + 1..] {
             span.range.start += len;
             span.range.end += len;
+        }
+        merge_spans(&mut spans);
+        return Some(spans.into_boxed_slice());
+    }
+
+    // Inserting at the end of a styled run, directly before its closing
+    // marker, extends that run. This is the common IME position just before
+    // `~~`, `**`, a closing backtick or `](...)`; rejecting it would fall back
+    // to the overlay and cover the marker. The closing marker only moves
+    // right, so pairing is unchanged.
+    let run_end = spans.iter().enumerate().position(|(index, span)| {
+        !span.marker
+            && span.range.end == at
+            && spans
+                .get(index + 1)
+                .is_none_or(|next| next.marker && next.range.start == at)
+    });
+    if let Some(index) = run_end {
+        spans[index].range.end += len;
+        for later in &mut spans[index + 1..] {
+            later.range.start += len;
+            later.range.end += len;
         }
         merge_spans(&mut spans);
         return Some(spans.into_boxed_slice());
@@ -8798,6 +9138,151 @@ fn next_grapheme(text: &str, offset: usize) -> usize {
         .graphemes(true)
         .next()
         .map_or(text.len(), |grapheme| offset + grapheme.len())
+}
+
+/// Word range around a row-local offset for double-click selection.
+///
+/// Markdown syntax is never part of the word: double-clicking `**bold**`
+/// selects `bold` only, so typing or an IME composition over the selection
+/// cannot delete the surrounding markers. Plain rows (Source mode) keep the
+/// whole whitespace-delimited range.
+pub fn word_range_excluding_markers(row: &Row, local: usize) -> Range<usize> {
+    let local = clamp_to_char_boundary(&row.text, local);
+    if row.plain || row.spans.iter().all(|span| !span.marker) {
+        let (start, end) = word_range(&row.text, local);
+        return start..end;
+    }
+    // Visible text is the complement of the syntax marker spans. Markers act
+    // as word boundaries, so a range can never swallow one, even when the
+    // caret row currently reveals them.
+    let segments = visible_segments(row);
+    if segments.is_empty() {
+        let (start, end) = word_range(&row.text, local);
+        return start..end;
+    }
+    // Use the segment containing the offset. In syntax the nearest segment on
+    // the right wins; at the row end the last visible segment does.
+    let index = segments
+        .iter()
+        .position(|segment| segment.start <= local && local <= segment.end)
+        .or_else(|| segments.iter().position(|segment| segment.start > local))
+        .unwrap_or(segments.len() - 1);
+    let segment = &segments[index];
+    let local_in_segment = local.clamp(segment.start, segment.end) - segment.start;
+    let (start, end) = word_range(
+        row.text.get(segment.clone()).unwrap_or_default(),
+        local_in_segment,
+    );
+    segment.start + start..segment.start + end
+}
+
+/// Grapheme-safe whitespace-delimited word range around `offset`.
+fn word_range(text: &str, offset: usize) -> (usize, usize) {
+    let offset = clamp_to_char_boundary(text, offset);
+    let mut start = offset;
+    while start > 0 {
+        let previous = previous_grapheme(text, start);
+        if text[previous..start].chars().all(char::is_whitespace) {
+            break;
+        }
+        start = previous;
+    }
+    let mut end = offset;
+    while end < text.len() {
+        let next = next_grapheme(text, end);
+        if text[end..next].chars().all(char::is_whitespace) {
+            break;
+        }
+        end = next;
+    }
+    (start, end)
+}
+
+/// Non-marker byte ranges of a row, in source order.
+fn visible_segments(row: &Row) -> Vec<Range<usize>> {
+    let mut segments: Vec<Range<usize>> = Vec::new();
+    let mut cursor = 0usize;
+    for span in row.spans.iter().filter(|span| span.marker) {
+        let start = span.range.start.min(row.text.len());
+        let end = span.range.end.min(row.text.len()).max(start);
+        if cursor < start {
+            segments.push(cursor..start);
+        }
+        cursor = cursor.max(end);
+    }
+    if cursor < row.text.len() {
+        segments.push(cursor..row.text.len());
+    }
+    segments
+}
+
+/// One word-motion step that stays inside the row's visible text.
+///
+/// Returns `None` for plain rows or rows without syntax markers so callers
+/// keep the raw source word motion (including movement across line breaks).
+/// Within a rich row, a marker boundary is treated as a word boundary, so
+/// Ctrl/Word selection never includes hidden `**`, backticks or link syntax.
+fn visible_word_motion(row: &Row, local: usize, left: bool) -> Option<usize> {
+    if row.plain || row.spans.iter().all(|span| !span.marker) {
+        return None;
+    }
+    let local = clamp_to_char_boundary(&row.text, local);
+    let segments = visible_segments(row);
+    if segments.is_empty() {
+        return None;
+    }
+    if left {
+        let index = segments
+            .iter()
+            .position(|segment| segment.start <= local && local <= segment.end)
+            .or_else(|| segments.iter().rposition(|segment| segment.end <= local))?;
+        let segment = &segments[index];
+        let text = row.text.get(segment.clone())?;
+        let local_in_segment = local.clamp(segment.start, segment.end) - segment.start;
+        let target = word_left(text, local_in_segment);
+        if target > 0 {
+            return Some(segment.start + target);
+        }
+        let at_word_start = text
+            .get(..local_in_segment)
+            .is_some_and(|prefix| prefix.chars().all(char::is_whitespace));
+        if at_word_start {
+            for previous in segments[..index].iter().rev() {
+                let previous_text = row.text.get(previous.clone())?;
+                if previous_text.chars().all(char::is_whitespace) {
+                    continue;
+                }
+                return Some(previous.start + word_left(previous_text, previous_text.len()));
+            }
+        }
+        Some(segment.start)
+    } else {
+        let index = segments
+            .iter()
+            .position(|segment| segment.start <= local && local <= segment.end)
+            .or_else(|| segments.iter().position(|segment| segment.start >= local))
+            .unwrap_or(segments.len() - 1);
+        let segment = &segments[index];
+        let text = row.text.get(segment.clone())?;
+        let local_in_segment = local.clamp(segment.start, segment.end) - segment.start;
+        let target = word_right(text, local_in_segment);
+        if target < text.len() {
+            return Some(segment.start + target);
+        }
+        let at_word_end = text
+            .get(local_in_segment..)
+            .is_some_and(|rest| rest.chars().all(char::is_whitespace));
+        if at_word_end {
+            for next in &segments[index + 1..] {
+                let next_text = row.text.get(next.clone())?;
+                if next_text.chars().all(char::is_whitespace) {
+                    continue;
+                }
+                return Some(next.start + word_right(next_text, 0));
+            }
+        }
+        Some(segment.end)
+    }
 }
 
 fn word_left(text: &str, offset: usize) -> usize {
@@ -11968,21 +12453,72 @@ plain";
     }
 
     #[test]
-    fn typing_into_a_toolbar_italic_placeholder_reparses() {
-        // `Ctrl+I` with no selection inserts `**` and puts the caret between
-        // the markers. Until text arrives the pair is literal, so the first
-        // typed byte must reparse instead of extending a plain local span;
-        // otherwise the finished `*text*` stays upright.
+    fn typing_into_a_toolbar_italic_placeholder_builds_the_styled_run() {
+        // `Primary+I` with no selection inserts `**` and puts the caret between
+        // the markers. The preview edit must split the literal pair into an
+        // italic run immediately, so IME preedit stays inline and the closing
+        // markers move with the composition instead of being covered.
         let mut placeholder = layout("**");
-        assert!(placeholder.apply_local_edit(1..1, "中").is_none());
-
-        let italic = layout("*中*");
-        let run = italic.rows[0]
+        assert!(placeholder.apply_local_preedit(1..1, "中").is_some());
+        let run = placeholder.rows[0]
             .spans
             .iter()
-            .find(|span| &italic.rows[0].text[span.range.clone()] == "中")
+            .find(|span| &placeholder.rows[0].text[span.range.clone()] == "中")
             .expect("typed run");
         assert!(run.italic && !run.marker);
+        assert_eq!(placeholder.rows[0].text, "*中*");
+    }
+
+    #[test]
+    fn empty_toolbar_placeholders_preview_inline_and_reverse() {
+        for (source, at, expected) in [
+            ("~~~~", 2, "~~中~~"),
+            ("****", 2, "**中**"),
+            ("**", 1, "*中*"),
+            ("``", 1, "`中`"),
+        ] {
+            let mut preview = layout(source);
+            assert!(
+                preview.apply_local_preedit(at..at, "中").is_some(),
+                "placeholder preview must stay inline: {source:?}"
+            );
+            assert_eq!(preview.rows[0].text, expected);
+            let run = preview.rows[0]
+                .spans
+                .iter()
+                .find(|span| &preview.rows[0].text[span.range.clone()] == "中")
+                .expect("typed run");
+            assert!(!run.marker);
+            assert!(
+                run.bold || run.italic || run.strikethrough || run.code,
+                "typed run must carry the placeholder style: {source:?}"
+            );
+
+            assert!(
+                preview
+                    .apply_local_preedit(at..at + "中".len(), "")
+                    .is_some(),
+                "placeholder preview must reverse locally: {source:?}"
+            );
+            assert_eq!(preview.rows[0].text, source);
+            assert_eq!(
+                preview.rows[0]
+                    .spans
+                    .iter()
+                    .filter(|span| !span.marker)
+                    .count(),
+                0,
+                "the reversed placeholder is marker-only again: {source:?}"
+            );
+
+            // Real edits still take the full reparse path, so the committed
+            // row gets the parser's kind/style for the final source.
+            let mut committed = layout(source);
+            assert!(
+                committed.apply_local_edit(at..at, "中").is_none(),
+                "real edit must reparse the placeholder: {source:?}"
+            );
+        }
     }
 
     #[test]
@@ -12780,6 +13316,243 @@ plain";
         }
         ranges.push(line_start..text.len());
         ranges
+    }
+
+    #[test]
+    fn word_selection_skips_markdown_markers() {
+        let source = "**粗体** plain [链接](https://example.com) `代码`\n";
+        let rich = layout(source);
+        let row = &rich.rows[0];
+        let cjk = row.text.find("粗体").unwrap();
+        assert_eq!(word_range_excluding_markers(row, cjk + 1), 2..8);
+        // Selecting from either end of the word never absorbs the markers.
+        assert_eq!(word_range_excluding_markers(row, 0), 2..8);
+        assert_eq!(word_range_excluding_markers(row, 8), 2..8);
+        let plain = row.text.find("plain").unwrap();
+        assert_eq!(
+            word_range_excluding_markers(row, plain + 1),
+            plain..plain + "plain".len()
+        );
+        let link = row.text.find("链接").unwrap();
+        assert_eq!(
+            word_range_excluding_markers(row, link + 1),
+            link..link + "链接".len()
+        );
+        let code = row.text.find("代码").unwrap();
+        assert_eq!(
+            word_range_excluding_markers(row, code + 1),
+            code..code + "代码".len()
+        );
+
+        // Table chrome and inline syntax are markers too, so a double-click in
+        // a cell stays inside that cell and inside the clicked run.
+        let table = "| **a** | b |\n| - | - |\n| one | two |\n";
+        let table = layout(table);
+        let header = &table.rows[0];
+        let a = header.text.find('a').unwrap();
+        assert_eq!(word_range_excluding_markers(header, a), a..a + 1);
+        let b = header.text.find('b').unwrap();
+        assert_eq!(word_range_excluding_markers(header, b), b..b + 1);
+        let body = &table.rows[2];
+        let two = body.text.find("two").unwrap();
+        assert_eq!(
+            word_range_excluding_markers(body, two + 1),
+            two..two + "two".len()
+        );
+
+        // Plain prose keeps the old whitespace-delimited range (including
+        // adjacent punctuation) and Source rows keep their raw source bytes.
+        let prose = layout("hello, world\n");
+        let row = &prose.rows[0];
+        assert_eq!(word_range_excluding_markers(row, 1), 0..6);
+        let source = WysiwygLayout::build_source("**bold**\n", 1.0, FontMetrics::default(), None);
+        assert_eq!(word_range_excluding_markers(&source.rows[0], 3), 0..8);
+    }
+
+    #[test]
+    fn word_motion_skips_markdown_markers() {
+        let source = "**bold** tail";
+        let bold = layout(source);
+        assert_eq!(bold.move_caret(source, 2, CaretMotion::WordRight), 6);
+        assert_eq!(bold.move_caret(source, 6, CaretMotion::WordRight), 13);
+        assert_eq!(bold.move_caret(source, 13, CaretMotion::WordLeft), 9);
+        assert_eq!(bold.move_caret(source, 9, CaretMotion::WordLeft), 2);
+        assert_eq!(bold.move_caret(source, 2, CaretMotion::WordLeft), 2);
+
+        let source = "[text](url) after";
+        let link = layout(source);
+        assert_eq!(link.move_caret(source, 1, CaretMotion::WordRight), 5);
+        assert_eq!(link.move_caret(source, 5, CaretMotion::WordRight), 17);
+        assert_eq!(link.move_caret(source, 17, CaretMotion::WordLeft), 12);
+        assert_eq!(link.move_caret(source, 12, CaretMotion::WordLeft), 1);
+    }
+
+    #[test]
+    fn selection_preedit_over_styled_text_keeps_the_closing_marker() {
+        let mut layout = layout("~~文本~~");
+        assert!(
+            layout.apply_local_preedit(2..8, "nihao").is_some(),
+            "selection preview must replace the visible run"
+        );
+        assert_eq!(layout.rows[0].text, "~~nihao~~");
+        assert_eq!(
+            layout.rows[0].spans.last().map(|span| span.range.clone()),
+            Some(7..9),
+            "the closing marker must stay after the replacement run"
+        );
+
+        // Replacing the preview run with the original selection text reverses
+        // the preview without collapsing the row to marker-only.
+        assert!(
+            layout.apply_local_preedit(2..7, "文本").is_some(),
+            "selection preview must reverse locally"
+        );
+        assert_eq!(layout.rows[0].text, "~~文本~~");
+        assert_eq!(
+            layout.rows[0].spans.last().map(|span| span.range.clone()),
+            Some(8..10)
+        );
+    }
+
+    #[test]
+    fn selection_preedit_over_other_inline_styles_keeps_markers() {
+        for (source, selection, expected) in [
+            ("**abc**", 2..5, "**nihao**"),
+            ("*abc*", 1..4, "*nihao*"),
+            ("***abc***", 3..6, "***nihao***"),
+            ("`abc`", 1..4, "`nihao`"),
+            ("[abc](url)", 1..4, "[nihao](url)"),
+            ("# abc #", 2..5, "# nihao #"),
+            ("- **abc**", 4..7, "- **nihao**"),
+            ("> ~~abc~~", 4..7, "> ~~nihao~~"),
+        ] {
+            let mut layout = layout(source);
+            assert!(
+                layout.apply_local_preedit(selection, "nihao").is_some(),
+                "selection preview must stay local: {source:?}"
+            );
+            assert_eq!(layout.rows[0].text, expected);
+            assert!(
+                spans_cover_text(&layout.rows[0].spans, layout.rows[0].text.len()),
+                "preview spans must cover the row: {source:?}"
+            );
+            let marker_end = layout.rows[0]
+                .spans
+                .iter()
+                .rposition(|span| span.marker)
+                .map(|index| layout.rows[0].spans[index].range.end);
+            assert_eq!(
+                marker_end,
+                Some(layout.rows[0].text.len()),
+                "closing marker must stay after the run: {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_marker_preview_works_inside_lines_and_block_prefixes() {
+        for (source, at, expected) in [
+            ("a~~~~b", 3, "a~~中~~b"),
+            ("a****b", 3, "a**中**b"),
+            ("a**b", 2, "a*中*b"),
+            ("a``b", 2, "a`中`b"),
+            ("# ~~~~", 4, "# ~~中~~"),
+            ("- ~~~~", 4, "- ~~中~~"),
+            ("> ~~~~", 4, "> ~~中~~"),
+        ] {
+            let mut preview = layout(source);
+            assert!(
+                preview.apply_local_preedit(at..at, "中").is_some(),
+                "inline placeholder preview must stay local: {source:?}"
+            );
+            assert_eq!(preview.rows[0].text, expected);
+            assert!(
+                spans_cover_text(&preview.rows[0].spans, preview.rows[0].text.len()),
+                "preview spans must cover the row: {source:?}"
+            );
+            let run = preview.rows[0]
+                .spans
+                .iter()
+                .find(|span| &preview.rows[0].text[span.range.clone()] == "中")
+                .expect("typed run");
+            assert!(
+                run.bold || run.italic || run.strikethrough || run.code,
+                "typed run keeps the placeholder style: {source:?}"
+            );
+
+            let mut committed = layout(source);
+            assert!(
+                committed.apply_local_edit(at..at, "中").is_none(),
+                "real edit must reparse the placeholder: {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn spaced_empty_marker_pair_previews_inline() {
+        for (source, at, expected) in [
+            ("~~ ~~", 2, "~~中 ~~"),
+            ("~~ ~~", 3, "~~ 中~~"),
+            ("** **", 2, "**中 **"),
+        ] {
+            let mut preview = layout(source);
+            assert!(
+                preview.apply_local_preedit(at..at, "中").is_some(),
+                "spaced placeholder preview must stay inline: {source:?}"
+            );
+            assert_eq!(preview.rows[0].text, expected);
+            let run = preview.rows[0]
+                .spans
+                .iter()
+                .find(|span| &preview.rows[0].text[span.range.clone()] == "中")
+                .expect("typed run");
+            assert!(!run.marker);
+            assert!(
+                run.bold || run.strikethrough,
+                "typed run keeps the placeholder style: {source:?}"
+            );
+
+            // The controller path still reparses, so a spaced pair that GFM
+            // does not recognize stays literal plain text after commit.
+            let mut committed = layout(source);
+            assert!(
+                committed.apply_local_edit(at..at, "中").is_none(),
+                "real edit must reparse the spaced placeholder: {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn edit_at_the_end_of_an_inline_run_keeps_the_closing_marker() {
+        // The caret can sit at the end of the styled run, directly before
+        // `~~`, `**`, a closing backtick or `](...)`. The local edit must
+        // extend that run instead of falling back to the overlay and covering
+        // the marker.
+        for (source, at, expected) in [
+            ("~~abc~~", 5, "~~abcnihao~~"),
+            ("**abc**", 5, "**abcnihao**"),
+            ("*abc*", 4, "*abcnihao*"),
+            ("***abc***", 6, "***abcnihao***"),
+            ("`abc`", 4, "`abcnihao`"),
+            ("[abc](url)", 4, "[abcnihao](url)"),
+            ("# abc #", 5, "# abcnihao #"),
+            ("- **abc**", 7, "- **abcnihao**"),
+            ("> ~~abc~~", 7, "> ~~abcnihao~~"),
+        ] {
+            let mut layout = layout(source);
+            let edit = layout
+                .apply_local_edit(at..at, "nihao")
+                .unwrap_or_else(|| panic!("run-end edit must stay local: {source:?}"));
+            assert_eq!(layout.rows[0].text, expected);
+            assert!(edit.byte_delta == "nihao".len() as isize);
+            assert!(
+                layout.rows[0]
+                    .spans
+                    .iter()
+                    .any(|span| span.marker && span.range.end == expected.len()),
+                "closing marker must remain the final span: {source:?}"
+            );
+        }
     }
 
     #[test]

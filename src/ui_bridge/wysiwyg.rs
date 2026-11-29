@@ -13,7 +13,6 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker, Timer, VecModel};
-use unicode_segmentation::UnicodeSegmentation;
 
 use chainnote::app::editor_controller::{ViewMode, readonly_block_error};
 use chainnote::app::file_service;
@@ -1624,7 +1623,7 @@ pub(crate) fn rewrap(ui: &AppWindow, shared: &Shared, wrap_width: Option<f32>) {
         let range = preview.start..preview.start + preview.text.len();
         let replacement = preview.replaced_text.clone();
         let removed = Rc::make_mut(&mut layout)
-            .apply_local_edit(range, &replacement)
+            .apply_local_preedit(range, &replacement)
             .is_some();
         if removed {
             if let Some((caret, anchor)) = preview.restore {
@@ -3610,7 +3609,7 @@ fn apply_preedit_layout_edit(
     let mut state = shared.wysiwyg.borrow_mut();
     let mut layout = state.layout.take()?;
     state.rows_model.detach_layout();
-    let Some(edit) = Rc::make_mut(&mut layout).apply_local_edit(range, replacement) else {
+    let Some(edit) = Rc::make_mut(&mut layout).apply_local_preedit(range, replacement) else {
         state.rows_model.update_layout(layout.clone());
         state.layout = Some(layout);
         return None;
@@ -4853,10 +4852,8 @@ pub(crate) fn handle_row_double_click(ui: &AppWindow, shared: &Shared, row: i32,
         return;
     };
     let offset = end_preedit_preview_for_offset(ui, shared, offset);
-    let (start, end) = table_word_range(shared, offset).unwrap_or_else(|| {
-        let controller = shared.tabs.borrow();
-        word_range(controller.document().text(), offset)
-    });
+    let (start, end) =
+        table_word_range(shared, offset).unwrap_or_else(|| word_range_at(shared, offset));
     cancel_ime_replacement(shared);
     shared.tabs.borrow_mut().update_cursor(end, start);
     finish_pointer_selection(ui, shared);
@@ -5037,21 +5034,48 @@ fn row_offset_at(shared: &Shared, visual: usize, x: f32) -> Option<(usize, bool)
     ))
 }
 
+/// Word range for a double-click in WYSIWYG mode, relative to the document.
+///
+/// Markdown markers are skipped so replacing a selected word cannot delete the
+/// surrounding `**`, backticks, link syntax or block prefix. Source rows keep
+/// the plain whitespace-delimited range through the shared core helper.
+fn word_range_at(shared: &Shared, offset: usize) -> (usize, usize) {
+    let state = shared.wysiwyg.borrow();
+    state.layout.as_ref().map_or((offset, offset), |layout| {
+        word_range_for_layout(layout, offset)
+    })
+}
+
+fn word_range_for_layout(layout: &WysiwygLayout, offset: usize) -> (usize, usize) {
+    let row = &layout.rows[layout.row_for_offset(offset)];
+    let local = offset.saturating_sub(row.source_start).min(row.text.len());
+    let range = wysiwyg::word_range_excluding_markers(row, local);
+    (row.source_start + range.start, row.source_start + range.end)
+}
+
 /// Word range inside a table cell, relative to the document.
+///
+/// Marker spans delimit the visible runs, so a double-click inside a bold or
+/// linked cell selects only that run and never the table chrome or syntax.
 fn table_word_range(shared: &Shared, offset: usize) -> Option<(usize, usize)> {
     let state = shared.wysiwyg.borrow();
     let layout = state.layout.as_ref()?;
+    table_word_range_for_layout(layout, offset)
+}
+
+fn table_word_range_for_layout(layout: &WysiwygLayout, offset: usize) -> Option<(usize, usize)> {
     let row = &layout.rows[layout.row_for_offset(offset)];
     let info = row.table.as_ref()?;
     if info.kind() == markdown::TableRowKind::Delimiter {
         return None;
     }
-    let (cell_index, local) = row.table_cell_at_offset(offset)?;
-    let cell = info.grid.rows.get(info.row)?.cells.get(cell_index)?;
-    let raw = row.table_cell_raw_text(cell_index)?;
-    let local = local.min(raw.len());
-    let (start, end) = word_range(raw, local);
-    Some((cell.content.start + start, cell.content.start + end))
+    let (cell_index, _) = row.table_cell_at_offset(offset)?;
+    let content = row.table_cell_content_local(cell_index)?;
+    let local = offset.saturating_sub(row.source_start).min(row.text.len());
+    let range = wysiwyg::word_range_excluding_markers(row, local);
+    let start = range.start.clamp(content.start, content.end);
+    let end = range.end.clamp(content.start, content.end);
+    Some((row.source_start + start, row.source_start + end))
 }
 
 /// Toolbar/shortcut inline formatting.
@@ -7231,43 +7255,6 @@ fn task_state(text: &str) -> Option<bool> {
     }
 }
 
-fn word_range(text: &str, offset: usize) -> (usize, usize) {
-    let offset = clamp_to_char_boundary(text, offset);
-    let mut start = offset;
-    while start > 0 {
-        let previous = previous_boundary(text, start);
-        if !text[previous..start].chars().all(char::is_whitespace) {
-            start = previous;
-        } else {
-            break;
-        }
-    }
-    let mut end = offset;
-    while end < text.len() {
-        let next = next_boundary(text, end);
-        if !text[end..next].chars().all(char::is_whitespace) {
-            end = next;
-        } else {
-            break;
-        }
-    }
-    (start, end)
-}
-
-fn previous_boundary(text: &str, offset: usize) -> usize {
-    text[..offset]
-        .graphemes(true)
-        .next_back()
-        .map_or(0, |grapheme| offset - grapheme.len())
-}
-
-fn next_boundary(text: &str, offset: usize) -> usize {
-    text[offset..]
-        .graphemes(true)
-        .next()
-        .map_or(text.len(), |grapheme| offset + grapheme.len())
-}
-
 fn clamp_to_char_boundary(text: &str, offset: usize) -> usize {
     let mut offset = offset.min(text.len());
     while offset > 0 && !text.is_char_boundary(offset) {
@@ -7279,6 +7266,40 @@ fn clamp_to_char_boundary(text: &str, offset: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn double_click_word_range_skips_markdown_markers() {
+        let source = "**bold** and [text](url) `code`\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let bold = source.find("bold").unwrap();
+        assert_eq!(
+            word_range_for_layout(&layout, bold + 1),
+            (bold, bold + "bold".len())
+        );
+        let text = source.find("text").unwrap();
+        assert_eq!(
+            word_range_for_layout(&layout, text + 1),
+            (text, text + "text".len())
+        );
+        let code = source.find("code").unwrap();
+        assert_eq!(
+            word_range_for_layout(&layout, code + 1),
+            (code, code + "code".len())
+        );
+    }
+
+    #[test]
+    fn double_click_in_a_table_cell_stays_in_the_visible_run() {
+        let source = "| **a** | b |\n| - | - |\n| one | two |\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let a = source.find('a').unwrap();
+        assert_eq!(table_word_range_for_layout(&layout, a), Some((a, a + 1)));
+        let two = source.find("two").unwrap();
+        assert_eq!(
+            table_word_range_for_layout(&layout, two + 1),
+            Some((two, two + "two".len()))
+        );
+    }
     use chainnote::core::document::LineIndex;
 
     #[test]
