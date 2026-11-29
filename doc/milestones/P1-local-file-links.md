@@ -39,6 +39,9 @@
 - `EditorController::apply_link`：插入/编辑链接时接受本地 Markdown 路径，生成
   percent-encoded bare destination；非 Markdown 路径和危险协议继续拒绝。
 - 中英文错误文案（`app::i18n`）；`tests/i18n_catalog.rs` 继续通过。
+- 链接文字使用主题 accent 细下划线：普通行与表格单元格分别计算 `link-segments`，
+  按 visible line/可见 span 拆分；跳过 marker、被拒绝的 destination 和 IME 替换区。
+  下划线偏移按实测 ascent 推导，换字体/缩放不依赖固定像素。
 
 ### 1.2 明确不做
 
@@ -89,13 +92,15 @@ Markdown source
 | P1-AC7 | Wysiwyg 链接命中、hover、右键打开/复制/编辑/移除对本地链接生效；只读预览中仍可跳转；Source 不提供链接命中（记录为限制） | `core::wysiwyg`/`ui_bridge` 测试 + GUI |
 | P1-AC8 | 外部链接确认、P7 图片解析、M10 标签打开/外部修改保护无回归；fmt/clippy/test/release 通过 | 现有测试套件 + 通用门禁 |
 | P1-AC9 | 鼠标中键在链接上打开目标，普通文本上无操作；双击仍选词，不打开链接 | `tests/p1_local_links.rs` 静态接线 + GUI |
+| P1-AC10 | 可打开链接文字下方显示 1 px accent 下划线；普通行与表格单元格均覆盖，跨行链接每行一段；marker、危险协议链接和 IME 替换区不画线；字体/缩放变化不产生明显偏移 | `ui_bridge` 单元测试 + 静态接线 + GUI 浅/深色检查 |
 
 ## 4. 手工验收脚本（当前平台 Debian 13 / KDE Wayland）
 
 准备：打开 `fixtures/markdown/local-links.md`，保持 Wysiwyg 模式。
 
 1. Ctrl+Click “目标”→ 新标签打开 `local-link-target.md`；再次 Ctrl+Click → 激活已有
-   标签，标签数不增加。
+   标签，标签数不增加。确认链接文字下方有 1 px accent 下划线，普通文本没有；
+   跨行链接每行都有下划线。
 2. 在“目标”上单击鼠标中键 → 与 Ctrl+Click 相同打开/激活；在普通文字上中键 → 不粘
    贴、不移动光标。双击链接文字或普通文字 → 仍选择单词，不打开。
 3. Ctrl+Click “上级写法”/“编码写法”→ 打开 `headings.md`（`..` 和 `%2F` 均可用）。
@@ -122,7 +127,11 @@ Markdown source
 - `src/app/link_service.rs`：相对/上级/绝对/编码/片段、缺失/目录/非 Markdown、未保存、
   危险协议、插入编码。
 - `tests/p1_local_links.rs`：分类、标签去重打开、未保存/非 Markdown、插入 destination、
-  词法归一化、中键接线。
+  词法归一化、中键与下划线接线。
+- `ui_bridge::wysiwyg`：`link_segments_cover_only_openable_link_text`、
+  `link_segments_follow_wrapped_visual_lines`、
+  `link_offset_sits_below_the_baseline_inside_the_row`、
+  `table_link_segments_cover_only_link_text`。
 - `tests/wysiwyg_editing.rs`：本地链接在布局中可命中，危险协议仍不可打开。
 - `tests/markdown_model.rs`：fixture 中的相对链接分类为 `Local`，不视为不安全外链。
 

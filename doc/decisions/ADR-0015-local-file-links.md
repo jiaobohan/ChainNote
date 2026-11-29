@@ -31,6 +31,8 @@ P1 需要让相对路径和本地 Markdown 文件链接在应用内跳转，同�
 - `#fragment` 暂时忽略，只打开文件；纯锚点 `#标题` 留给 P2，不分类为可打开链接。
 - 链接插入对话框接受本地 Markdown 路径，并把空格、`%`、括号等按 Markdown
   destination 规则百分号编码。
+- 可打开的链接文字使用主题 accent 细下划线辅助识别；下划线按 visible line 和
+  visible span 绘制，不覆盖 Markdown marker、危险协议或 IME 替换区。
 
 明确不做：
 

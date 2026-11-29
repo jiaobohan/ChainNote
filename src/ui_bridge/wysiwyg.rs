@@ -5674,6 +5674,49 @@ fn strike_offset_for_row(row: &LayoutRow) -> f32 {
     row.font_size * (metrics.ascent - above_baseline)
 }
 
+/// Distance from the text-flow top to the link underline.
+///
+/// The line sits just below the baseline, using the same measured ascent as the
+/// strikeout and caret box so fallback fonts and font scaling stay aligned.
+fn link_offset_for_row(row: &LayoutRow) -> f32 {
+    const UNDERLINE_BELOW_BASELINE_EM: f32 = 0.08;
+    let offset = row.font_size * (row.metrics().ascent + UNDERLINE_BELOW_BASELINE_EM);
+    let max_offset = (row.line_height - 1.0 - text_top_for_row(row)).max(0.0);
+    offset.min(max_offset)
+}
+
+/// Horizontal segments of openable link text on one visual line.
+///
+/// Link text already uses the accent color; the underline is a second
+/// affordance that does not rely on color alone. Markers and rejected
+/// destinations stay undecorated, and the preedit box replaces the text it
+/// covers without painting a line through it.
+fn link_segments_for_line(
+    row: &LayoutRow,
+    line: usize,
+    visible_markers: &[Range<usize>],
+    ime: Option<&Range<usize>>,
+) -> Vec<RichStrike> {
+    let visual = row.visual_line(line);
+    row.spans
+        .iter()
+        .filter(|span| span.link && span.url.is_some() && !span.marker)
+        .filter_map(|span| {
+            let start = span.range.start.max(visual.start);
+            let end = span.range.end.min(visual.end);
+            if start >= end {
+                return None;
+            }
+            if ime.is_some_and(|ime| ime.start < end && ime.end > start) {
+                return None;
+            }
+            let x1 = row.x_at_local_in_line_visible(start, line, visible_markers);
+            let x2 = row.x_at_local_in_line_visible(end, line, visible_markers);
+            (x2 > x1).then_some(RichStrike { x1, x2 })
+        })
+        .collect()
+}
+
 /// Horizontal segments of strikethrough runs on one visual line.
 ///
 /// Slint's `Text` has no strikethrough property, so the UI paints a 1 px line
@@ -5913,6 +5956,11 @@ fn build_row_with_preedit(
     } else {
         strike_segments_for_line(row, line_index, &visible_markers, ime_on_line.as_ref())
     };
+    let link_segments = if table.is_some() || image_info.is_some() || metadata_fence {
+        Vec::new()
+    } else {
+        link_segments_for_line(row, line_index, &visible_markers, ime_on_line.as_ref())
+    };
     let table_cells = table_cells_for_row(
         row,
         index,
@@ -5956,6 +6004,8 @@ fn build_row_with_preedit(
         suffix_spans: ModelRc::new(VecModel::from(suffix_spans)),
         strike_segments: ModelRc::new(VecModel::from(strike_segments)),
         strike_offset: strike_offset_for_row(row),
+        link_segments: ModelRc::new(VecModel::from(link_segments)),
+        link_offset: link_offset_for_row(row),
         kind: row.kind.label().into(),
         level: row.level as i32,
         font_size: row.font_size,
@@ -6019,6 +6069,44 @@ fn build_row_with_preedit(
         image_alt: image_alt.into(),
         image_error: image_error.into(),
     }
+}
+
+/// Link underlines inside one rendered table cell.
+///
+/// Table cells are laid out from their rendered spans (not the row's raw text),
+/// so the segments are measured with the same visible spans and alignment that
+/// Slint paints. This keeps markers, emphasis and IME-split content from
+/// shifting the line.
+fn link_segments_for_table_cell(
+    row: &LayoutRow,
+    alignment: markdown::TableAlignment,
+    width: f32,
+    spans: &[RichSpan],
+) -> Vec<RichStrike> {
+    let metrics = row.metrics();
+    let char_width = row.char_width();
+    let span_width = |text: &str| wysiwyg::columns_of(text, &metrics) * char_width;
+    let text_width: f32 = spans.iter().map(|span| span_width(&span.text)).sum();
+    let inner = (width - wysiwyg::TABLE_CELL_PADDING_X * 2.0).max(0.0);
+    let alignment_offset = match alignment {
+        markdown::TableAlignment::Center => (inner - text_width) * 0.5,
+        markdown::TableAlignment::Right => inner - text_width,
+        markdown::TableAlignment::None | markdown::TableAlignment::Left => 0.0,
+    }
+    .max(0.0);
+    let mut x = wysiwyg::TABLE_CELL_PADDING_X + alignment_offset;
+    let mut segments = Vec::new();
+    for span in spans {
+        let width = span_width(&span.text);
+        if span.link && span.openable && !span.marker && width > 0.0 {
+            segments.push(RichStrike {
+                x1: x,
+                x2: x + width,
+            });
+        }
+        x += width;
+    }
+    segments
 }
 
 fn table_cells_for_row(
@@ -6106,6 +6194,7 @@ fn table_cells_for_row(
                 (Vec::new(), Vec::new())
             };
             let width = info.widths.get(column).copied().unwrap_or(0.0);
+            let link_segments = link_segments_for_table_cell(row, cell.alignment, width, &spans);
             // A selection that starts before or ends after this cell spans more
             // than one cell, so the whole cell is covered even when
             // `cell_selection` returns None because the endpoints leave the
@@ -6161,6 +6250,7 @@ fn table_cells_for_row(
                 spans: ModelRc::new(VecModel::from(spans)),
                 prefix_spans: ModelRc::new(VecModel::from(prefix_spans)),
                 suffix_spans: ModelRc::new(VecModel::from(suffix_spans)),
+                link_segments: ModelRc::new(VecModel::from(link_segments)),
                 width,
                 alignment: match cell.alignment {
                     markdown::TableAlignment::Center => 1,
@@ -6185,6 +6275,7 @@ fn rich_spans_from_runs(runs: &[markdown::StyledRun]) -> Vec<RichSpan> {
             strike: run.strikethrough,
             code: run.code,
             link: run.link_syntax,
+            openable: run.link.is_some(),
             marker: false,
         })
         .collect()
@@ -6305,6 +6396,7 @@ fn ui_spans_for_range(
                 strike: span.strikethrough,
                 code: span.code,
                 link: span.link,
+                openable: span.url.is_some(),
                 marker: span.marker,
             })
         })
@@ -7557,6 +7649,86 @@ second
             },
         );
         assert!((strike_offset_for_row(&no_vertical.rows[0]) - 14.0 * 0.60).abs() < 0.01);
+    }
+
+    #[test]
+    fn link_segments_cover_only_openable_link_text() {
+        let source = "before [link](https://example.com) after [bad](javascript:alert(1)) and local [a](notes/a.md)";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let row = &layout.rows[0];
+        let segments = link_segments_for_line(row, 0, &[], None);
+        assert_eq!(segments.len(), 2, "external and local links only");
+        assert!(segments.iter().all(|segment| segment.x2 > segment.x1));
+        assert!(segments.iter().all(|segment| segment.x1 >= row.content_x));
+
+        let visible = wysiwyg::visible_markers_for_caret(row, source.find("link").unwrap());
+        let active = link_segments_for_line(row, 0, &visible, None);
+        assert_eq!(active.len(), 2);
+        assert!(
+            active.iter().all(|segment| segment.x2 > segment.x1),
+            "revealing markers must not underline them"
+        );
+    }
+
+    #[test]
+    fn link_segments_follow_wrapped_visual_lines() {
+        let source = "[a long link label across lines](https://example.com/very/long/path)";
+        let layout = WysiwygLayout::build_with_font_wrap(
+            source,
+            &markdown::parse(source),
+            1.0,
+            FontMetrics::default(),
+            Some(120.0),
+        );
+        let row = &layout.rows[0];
+        assert!(row.line_count() > 1);
+        let mut segments = Vec::new();
+        for line in 0..row.line_count() {
+            segments.extend(link_segments_for_line(row, line, &[], None));
+        }
+        assert!(
+            segments.len() >= row.line_count(),
+            "each wrapped line carrying link text needs its own segment"
+        );
+        assert!(segments.iter().all(|segment| segment.x2 > segment.x1));
+    }
+
+    #[test]
+    fn link_offset_sits_below_the_baseline_inside_the_row() {
+        let source = "[link](https://example.com)";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let row = &layout.rows[0];
+        let y = text_top_for_row(row) + link_offset_for_row(row);
+        assert!(y > row.font_size * row.metrics().ascent);
+        assert!(y + 1.0 <= row.line_height + 0.01);
+    }
+
+    #[test]
+    fn table_link_segments_cover_only_link_text() {
+        let source =
+            "| [a](https://example.com) | [bad](javascript:alert(1)) |\n| - | - |\n| 1 | 2 |\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let row = build_row(
+            &layout,
+            0,
+            0,
+            &(0..0),
+            0,
+            0,
+            None,
+            &mut ImageCache::default(),
+        );
+        let cells: Vec<_> = row.table_cells.iter().collect();
+        assert_eq!(cells[0].link_segments.iter().count(), 1);
+        assert!(
+            cells[0]
+                .link_segments
+                .iter()
+                .all(|segment| segment.x2 > segment.x1)
+        );
+        assert_eq!(cells[1].link_segments.iter().count(), 0);
+        let y = text_top_for_row(&layout.rows[0]) + link_offset_for_row(&layout.rows[0]);
+        assert!(y + 1.0 <= layout.rows[0].line_height + 0.01);
     }
 
     #[test]

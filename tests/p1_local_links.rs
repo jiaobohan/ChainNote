@@ -148,6 +148,16 @@ fn middle_click_is_wired_to_link_opening() {
 }
 
 #[test]
+fn link_underline_is_drawn_for_rows_and_table_cells() {
+    const WINDOW: &str = include_str!("../ui/app-window.slint");
+    assert!(WINDOW.contains("link-segments: [RichStrike]"));
+    assert!(WINDOW.contains("link-offset: length"));
+    assert!(WINDOW.contains("for link in row.link-segments"));
+    assert!(WINDOW.contains("for link in cell.link-segments"));
+    assert!(WINDOW.contains("row.link-offset"));
+}
+
+#[test]
 fn opened_paths_are_stable_across_relative_spellings() {
     let directory = tempfile::tempdir().expect("tempdir");
     let document = write_file(&directory, "notes/doc.md", "");

@@ -6,7 +6,8 @@
 - 平台：Debian 13 x86_64（linux）
 - 构建：debug（测试）、release（`cargo build --release`）
 - 范围：Wysiwyg 中相对/绝对本地 Markdown 链接的分类、解析、命中、Ctrl/Cmd+Click/
-  右键/中键打开与插入编码；不含 `#` 锚点、非 Markdown 文件打开、缺失文件创建
+  右键/中键打开、插入编码与链接文字下划线；不含 `#` 锚点、非 Markdown 文件打开、
+  缺失文件创建
 - 关联：[ADR-0015](../../decisions/ADR-0015-local-file-links.md)、
   [P1 里程碑](../../milestones/P1-local-file-links.md)
 
@@ -16,7 +17,7 @@
 | --- | --- |
 | `cargo fmt --all -- --check` | 通过 |
 | `cargo clippy --all-targets --all-features -- -D warnings` | 通过 |
-| `cargo test --all-targets` | 通过（813 passed，0 failed；含既有 ignored 用例） |
+| `cargo test --all-targets` | 通过（818 passed，0 failed；含既有 ignored 用例） |
 | `cargo build --release` | 通过 |
 
 完整输出见 [`quality-gate.txt`](quality-gate.txt)。
@@ -56,7 +57,13 @@
   - `only_existing_regular_markdown_files_are_opened`
   - `ui_bridge_routes_local_links_without_the_external_confirmation`
   - `middle_click_is_wired_to_link_opening`
+  - `link_underline_is_drawn_for_rows_and_table_cells`
   - `opened_paths_are_stable_across_relative_spellings`
+- `src/ui_bridge/wysiwyg.rs`
+  - `link_segments_cover_only_openable_link_text`
+  - `link_segments_follow_wrapped_visual_lines`
+  - `link_offset_sits_below_the_baseline_inside_the_row`
+  - `table_link_segments_cover_only_link_text`
 - `tests/wysiwyg_editing.rs`
   - `rejected_links_stay_styled_but_only_classified_targets_are_openable`
 - `tests/markdown_model.rs`

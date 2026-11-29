@@ -55,6 +55,9 @@ export struct RichSpan {
     strike: bool,
     code: bool,
     link: bool,
+    // `link` keeps rejected destinations styled; `openable` gates decoration
+    // that would otherwise imply the link can be opened.
+    openable: bool,
     marker: bool,
 }
 
@@ -68,6 +71,7 @@ export struct RichTableCell {
     spans: [RichSpan],
     prefix-spans: [RichSpan],
     suffix-spans: [RichSpan],
+    link-segments: [RichStrike],
     width: length,
     alignment: int,
     active: bool,
@@ -86,6 +90,10 @@ export struct RichRow {
     // derives it from the measured font ascent and cap height so the line
     // follows the baseline instead of a per-size magic fraction.
     strike-offset: length,
+    link-segments: [RichStrike],
+    // Baseline-relative underline offset; links use a second, low-contrast
+    // affordance in addition to the accent color.
+    link-offset: length,
     kind: string,
     level: int,
     font-size: length,
@@ -2819,6 +2827,14 @@ export component AppWindow inherits Window {
                                         }
                                     }
 
+                                    for link in cell.link-segments : Rectangle {
+                                        x: link.x1;
+                                        y: row.text-top + row.link-offset;
+                                        width: max(0px, link.x2 - link.x1);
+                                        height: Theme.border.width;
+                                        background: Theme.color.accent;
+                                    }
+
                                     if index == 0 : Rectangle {
                                         x: 0px;
                                         y: 0px;
@@ -2991,6 +3007,14 @@ export component AppWindow inherits Window {
                             width: max(0px, strike.x2 - strike.x1);
                             height: Theme.border.width;
                             background: Theme.color.text-disabled;
+                        }
+
+                        for link in row.link-segments : Rectangle {
+                            x: link.x1;
+                            y: row.text-top + row.link-offset;
+                            width: max(0px, link.x2 - link.x1);
+                            height: Theme.border.width;
+                            background: Theme.color.accent;
                         }
 
                         // Fallback IME composition overlay for table cells,

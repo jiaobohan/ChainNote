@@ -217,7 +217,8 @@ v1.0 之后的新能力按第 8 节候选评估，不提前插入 M0–M10.9。
   `app::link_service` 与共享 `app::local_path`（`image_service`/`image_paste` 复用）；
   Wysiwyg 本地链接经 Ctrl/Cmd+Click、右键菜单或鼠标中键经 `open_node_path` 激活
   已有标签或新建标签，外链确认流程不变；双击仍选词，普通文本中键不粘贴；
-  链接插入对话框接受本地 Markdown 路径并做百分号编码。决策见
+  链接插入对话框接受本地 Markdown 路径并做百分号编码；可打开链接文字下方增加
+  accent 细下划线（普通行与表格单元格，跨行逐段绘制，危险协议不画线）。决策见
   [ADR-0015](decisions/ADR-0015-local-file-links.md)，验收项见
   [P1 里程碑](milestones/P1-local-file-links.md)。自动化门禁通过；当前平台 GUI 手工
   验收待项目所有者，状态保持“待验收”。

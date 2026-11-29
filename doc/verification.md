@@ -41,7 +41,7 @@ cargo build --release
 | Wysiwyg 软换行 | `core::wysiwyg` 单元测试、`tests/m9_reliability.rs`、`tests/wysiwyg_editing.rs` | 可视行覆盖/断点、光标/选区/拖选映射、可见标记动态换行、rewrap 可逆、拖选延迟换行/释放接线 | 是（W2 起） |
 | 只读预览 | `core::wysiwyg`、`app::editor_controller`、`ui_bridge::wysiwyg` 单元测试 | 只读清除 active 标记、编辑/撤销守卫、表格/图片渲染不回退源码 | 是（W4 起） |
 | 图片粘贴 | `app::image_paste`、`app::file_service`、`core::wysiwyg` 单元测试，`ui_bridge` 手工/静态检查 | 复制到 `assets/`、重名、百分号编码与 `image_service` 解析、失败回滚、未保存/只读/表格拒绝、非图片忽略、文本粘贴不回归、图片 Markdown 全量重建 | 是（P7 第二阶段起） |
-| 本地 Markdown 链接 | `core::markdown`/`core::wysiwyg`、`app::local_path`、`app::link_service` 单元测试、`tests/p1_local_links.rs` | 外链/本地分类、相对/绝对/`..` 解析、Markdown 扩展名、缺失/目录、未保存、`%XX`/片段、UNC/设备/危险协议、标签去重、插入编码、只读预览可跳转、中键接线与双击边界 | 是（P1 起） |
+| 本地 Markdown 链接 | `core::markdown`/`core::wysiwyg`、`app::local_path`、`app::link_service` 单元测试、`tests/p1_local_links.rs`、`ui_bridge::wysiwyg` | 外链/本地分类、相对/绝对/`..` 解析、Markdown 扩展名、缺失/目录、未保存、`%XX`/片段、UNC/设备/危险协议、标签去重、插入编码、只读预览可跳转、中键/双击边界、普通行与表格链接下划线/跨行/IME 跳过 | 是（P1 起） |
 | front matter 元数据 | `core::markdown::front_matter`、`core::analysis`、`core::wysiwyg`、`ui_bridge::wysiwyg` 单元测试、`tests/wysiwyg_editing.rs` | 列 0 围栏、`...` 闭合、块标量缩进、缩进/未闭合降级、元数据行无列表/引用/表格几何、大纲与字数排除、默认全折叠、折叠高度/整行命中/光标跳过/搜索展开、折叠面板 UI 接线（无编辑按钮）、夹具 `fixtures/markdown/front-matter.md` | 是（2026-11-18 起） |
 | 设置/可靠性属性测试 | `tests/m9_settings.rs`、`tests/m9_reliability.rs` | 设置降级、编辑/撤销/搜索不变量 | 是（M9 起） |
 | 视图模式默认 | `app::node_title`、`app::editor_controller`、`app::tab_manager`、`app::session`、`app::recovery` 单元/集成测试、`tests/p9_non_markdown_source.rs` | 扩展名矩阵、Auto/Manual、另存为/重命名跨类型、会话/恢复、设置关闭、外部重载 | 是（P9 起） |

@@ -52,7 +52,7 @@ pub const CODE_INDENT: f32 = 16.0;
 /// content for every nesting depth.
 const QUOTE_BAR_STEP: f32 = QUOTE_INDENT;
 /// Horizontal padding inside one rendered table cell (design pixels).
-const TABLE_CELL_PADDING_X: f32 = 8.0;
+pub const TABLE_CELL_PADDING_X: f32 = 8.0;
 /// Minimum rendered table column width (design pixels).
 const TABLE_MIN_COLUMN_WIDTH: f32 = 54.0;
 /// Space reserved after a table for the right-edge add-column control.
@@ -8510,7 +8510,11 @@ fn grapheme_columns(grapheme: &str, metrics: &FontMetrics) -> f32 {
     grapheme_em(grapheme, metrics) / metrics.cell
 }
 
-fn columns_of(text: &str, metrics: &FontMetrics) -> f32 {
+/// Display columns for `text` under `metrics`.
+///
+/// Shared by layout and UI decoration DTOs so link underlines and table-cell
+/// alignment use the same advance model as caret/selection geometry.
+pub fn columns_of(text: &str, metrics: &FontMetrics) -> f32 {
     if text.is_ascii() {
         return ascii_columns(text, metrics);
     }

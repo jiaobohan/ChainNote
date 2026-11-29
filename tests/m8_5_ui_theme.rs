@@ -183,8 +183,8 @@ fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
     // top-align their text and offset the layout instead.
     assert_eq!(
         WINDOW.matches("row.text-top").count(),
-        4,
-        "all WYSIWYG row text and inline preedit layouts share the text-top offset"
+        6,
+        "all WYSIWYG row text, inline preedit and link-underline layouts share the text-top offset"
     );
     assert!(
         WINDOW.contains("row.font-size * 0.15 + row.strike-offset"),

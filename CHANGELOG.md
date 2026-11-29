@@ -20,6 +20,8 @@ narrowed 2026-11-15, support matrix narrowed on 2026-11-27).
   标签，否则新建标签。双击仍选词，普通文本上的中键不粘贴。
 - 链接插入/编辑对话框接受本地 Markdown 路径，并把空格、`%`、括号等编码为 bare
   Markdown destination。
+- 可打开的链接文字下方增加 1 px 主题 accent 下划线；普通行与表格单元格、跨行
+  链接均覆盖，marker、危险协议和 IME 替换区不画线。
 - 新增 `app::link_service` 与共享 `app::local_path`；`image_service`/`image_paste`
   复用同一套百分号编解码、UNC/设备/URI scheme 检测与词法归一化。
 
