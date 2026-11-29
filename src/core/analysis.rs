@@ -4,11 +4,28 @@
 //! [`super::markdown`]. They never touch the filesystem or UI, and the outline
 //! keeps source byte ranges so the editor can jump without rewriting text.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::markdown::{Block, MarkdownDoc, StyledRun, plain_text};
+
+/// One generated heading anchor.
+///
+/// IDs follow the GitHub-style slug rule so links keep working when the same
+/// Markdown is viewed in other tools. Duplicate headings get a `-1`, `-2`, …
+/// suffix in document order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadingAnchor {
+    pub id: String,
+    /// Heading text after inline Markdown is removed.
+    pub text: String,
+    /// Heading level 1..=6.
+    pub level: u8,
+    /// Source byte offset of the start of the heading block.
+    pub source_start: usize,
+}
 
 /// One heading in the document outline.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,11 +77,118 @@ pub fn analyze_source(source: &str) -> DocumentAnalysis {
 /// fence into headings, so everything inside the metadata block is skipped.
 pub fn outline(doc: &MarkdownDoc) -> Vec<OutlineItem> {
     let mut items = Vec::new();
-    collect_outline(&doc.blocks, doc.body_start(), &mut items);
+    collect_headings(&doc.blocks, doc.body_start(), false, &mut items);
     items
 }
 
-fn collect_outline(blocks: &[Block], body_start: usize, out: &mut Vec<OutlineItem>) {
+/// Generate GitHub-style heading anchors for the whole document.
+///
+/// Unlike [`outline`], block-quote headings are included: they are rendered as
+/// real headings and other Markdown tools generate IDs for them. IDs are
+/// assigned in document order so duplicate suffixes stay stable when outline
+/// filtering changes later.
+pub fn heading_anchors(doc: &MarkdownDoc) -> Vec<HeadingAnchor> {
+    let mut items = Vec::new();
+    collect_headings(&doc.blocks, doc.body_start(), true, &mut items);
+    let mut used = HashSet::new();
+    items
+        .into_iter()
+        .filter_map(|item| {
+            let base = slugify_heading(&item.text);
+            if base.is_empty() {
+                return None;
+            }
+            let mut id = base.clone();
+            let mut suffix = 1usize;
+            while !used.insert(id.clone()) {
+                id = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+            Some(HeadingAnchor {
+                id,
+                text: item.text,
+                level: item.level,
+                source_start: item.source_range.start,
+            })
+        })
+        .collect()
+}
+
+/// Normalize heading text or a decoded fragment with the shared slug rule.
+///
+/// GitHub-style behavior: lowercase, trim surrounding whitespace, turn every
+/// whitespace character into `-`, keep Unicode letters/numbers plus `_` and
+/// `-`, and drop other punctuation. The result is idempotent, so applying it to
+/// an already-generated ID leaves the ID unchanged.
+pub fn slugify_heading(text: &str) -> String {
+    let mut slug = String::with_capacity(text.len());
+    for character in text.trim().chars() {
+        if character.is_whitespace() {
+            slug.push('-');
+        } else if character == '-' || character == '_' || character.is_alphanumeric() {
+            slug.extend(character.to_lowercase());
+        }
+    }
+    slug
+}
+
+/// Resolve a percent-decoded fragment to a heading source offset.
+///
+/// An empty fragment means the top of the document. A non-empty fragment is
+/// normalized through [`slugify_heading`] before lookup, so `#Hello%20World`
+/// and `#hello-world` match the same heading.
+pub fn resolve_anchor(anchors: &[HeadingAnchor], fragment: &str) -> Option<usize> {
+    if fragment.is_empty() {
+        return Some(0);
+    }
+    let slug = slugify_heading(fragment);
+    if slug.is_empty() {
+        return None;
+    }
+    anchors
+        .iter()
+        .find(|anchor| anchor.id == slug)
+        .map(|anchor| anchor.source_start)
+}
+
+/// Whether a heading should appear in the link dialog's suggestion list.
+///
+/// `query` is already percent-decoded. An empty query matches every heading;
+/// otherwise the heading text, generated ID, and normalized slug are all
+/// considered so users can type either the visible title or the anchor.
+pub fn heading_matches(heading: &HeadingAnchor, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let query = query.to_lowercase();
+    let slug = slugify_heading(query.as_str());
+    heading.text.to_lowercase().contains(&query)
+        || heading.id.to_lowercase().contains(&query)
+        || (!slug.is_empty() && heading.id.contains(&slug))
+}
+
+/// Parse source on demand and resolve a percent-decoded fragment.
+///
+/// Anchor generation is not part of the debounced outline/word-count pass: a
+/// 10 MB document should not pay for slug generation on every typing pause.
+/// The cost is paid only when the user follows an anchor link.
+pub fn anchor_offset(source: &str, fragment: &str) -> Option<usize> {
+    if fragment.is_empty() {
+        return Some(0);
+    }
+    if slugify_heading(fragment).is_empty() {
+        return None;
+    }
+    let doc = super::markdown::parse(source);
+    resolve_anchor(&heading_anchors(&doc), fragment)
+}
+
+fn collect_headings(
+    blocks: &[Block],
+    body_start: usize,
+    include_quotes: bool,
+    out: &mut Vec<OutlineItem>,
+) {
     for block in blocks {
         if block.range().start < body_start {
             continue;
@@ -78,11 +202,14 @@ fn collect_outline(blocks: &[Block], body_start: usize, out: &mut Vec<OutlineIte
                     source_range: range.clone(),
                 });
             }
+            Block::BlockQuote { blocks, .. } if include_quotes => {
+                collect_headings(blocks, body_start, include_quotes, out);
+            }
             // M7 v0.2: quote headings are not part of the outline.
             Block::BlockQuote { .. } => {}
             Block::List { items, .. } => {
                 for item in items {
-                    collect_outline(&item.blocks, body_start, out);
+                    collect_headings(&item.blocks, body_start, include_quotes, out);
                 }
             }
             _ => {}
@@ -282,6 +409,54 @@ List item
         assert_eq!(items[0].text, "");
         assert_eq!(items[1].text, "Same");
         assert_eq!(items[2].text, "Same");
+    }
+
+    #[test]
+    fn heading_anchors_use_github_style_slugs_and_duplicate_suffixes() {
+        assert_eq!(slugify_heading("Hello, World!"), "hello-world");
+        assert_eq!(slugify_heading(" 标题 A "), "标题-a");
+        assert_eq!(slugify_heading("a_b-c"), "a_b-c");
+        assert_eq!(slugify_heading("---"), "---");
+        assert_eq!(slugify_heading("!!!"), "");
+        assert_eq!(slugify_heading("hello-world"), "hello-world");
+
+        let doc = super::super::markdown::parse("# Same\n\n# Same\n\n# Same-1\n");
+        let anchors = heading_anchors(&doc);
+        let ids: Vec<&str> = anchors.iter().map(|anchor| anchor.id.as_str()).collect();
+        assert_eq!(ids, vec!["same", "same-1", "same-1-1"]);
+        assert!(
+            anchors
+                .windows(2)
+                .all(|pair| pair[0].source_start < pair[1].source_start)
+        );
+    }
+
+    #[test]
+    fn heading_anchors_include_quoted_and_nested_headings_but_skip_front_matter() {
+        let source = "---\n# not a heading\n---\n\n# Real\n\n> ## Quoted\n\n- ### Nested\n";
+        let doc = super::super::markdown::parse(source);
+        let anchors = heading_anchors(&doc);
+        let ids: Vec<&str> = anchors.iter().map(|anchor| anchor.id.as_str()).collect();
+        assert_eq!(ids, vec!["real", "quoted", "nested"]);
+        for anchor in &anchors {
+            assert!(anchor.source_start >= doc.body_start());
+            assert!(source[anchor.source_start..].starts_with(['#', '>', '-']));
+        }
+
+        let outline_ids: Vec<String> = outline(&doc).into_iter().map(|item| item.text).collect();
+        assert_eq!(outline_ids, vec!["Real", "Nested"]);
+    }
+
+    #[test]
+    fn resolve_anchor_normalizes_fragments_and_handles_the_top() {
+        let doc = super::super::markdown::parse("# Hello, World!\n\ntext\n");
+        let anchors = heading_anchors(&doc);
+        let hello = anchors[0].source_start;
+        assert_eq!(resolve_anchor(&anchors, ""), Some(0));
+        assert_eq!(resolve_anchor(&anchors, "Hello World"), Some(hello));
+        assert_eq!(resolve_anchor(&anchors, "hello-world"), Some(hello));
+        assert_eq!(resolve_anchor(&anchors, "missing"), None);
+        assert_eq!(resolve_anchor(&anchors, "!!!"), None);
     }
 
     #[test]

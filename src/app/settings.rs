@@ -87,9 +87,9 @@ impl ThemeChoice {
 ///
 /// `Tree` preserves the M10 file/folder browser. `Document` treats a folder as
 /// a document whose content is `<folder>/.<folder>.md`; the tree keeps its
-/// hierarchy/disclosure controls, but a main-row click opens that note. Only
-/// the folder's own reserved note is hidden from the tree; other dot-prefixed
-/// entries remain visible.
+/// hierarchy/disclosure controls, but a main-row click opens that note. The
+/// folder's own reserved note is hidden by default; `show_folder_notes` can
+/// expose it. Other dot-prefixed entries remain visible.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FolderDisplayMode {
     #[default]
@@ -133,6 +133,10 @@ pub struct WorkspaceSettings {
     /// scroll position during tab navigation. Explicit opens always reveal the
     /// target ancestors.
     pub reveal_active_on_tab_switch: bool,
+    /// Show the reserved folder note (`.<folder>.md`) in the workspace tree and
+    /// link-file suggestions. Off by default; document-node mode still opens
+    /// folders through their folder row.
+    pub show_folder_notes: bool,
 }
 
 /// Editor typography and wrapping.
@@ -428,6 +432,7 @@ impl From<&Settings> for SettingsDto {
             workspace: WorkspaceDto {
                 folder_display: settings.workspace.folder_display.as_str().to_owned(),
                 reveal_active_on_tab_switch: settings.workspace.reveal_active_on_tab_switch,
+                show_folder_notes: settings.workspace.show_folder_notes,
             },
             editor: EditorDto {
                 font_family: settings.editor.font_family.clone(),
@@ -482,6 +487,7 @@ impl SettingsDto {
             workspace: WorkspaceSettings {
                 folder_display,
                 reveal_active_on_tab_switch: self.workspace.reveal_active_on_tab_switch,
+                show_folder_notes: self.workspace.show_folder_notes,
             },
             editor: EditorSettings {
                 font_family: self.editor.font_family,
@@ -512,6 +518,7 @@ impl SettingsDto {
 struct WorkspaceDto {
     folder_display: String,
     reveal_active_on_tab_switch: bool,
+    show_folder_notes: bool,
 }
 
 impl Default for WorkspaceDto {
@@ -520,6 +527,7 @@ impl Default for WorkspaceDto {
         Self {
             folder_display: workspace.folder_display.as_str().to_owned(),
             reveal_active_on_tab_switch: workspace.reveal_active_on_tab_switch,
+            show_folder_notes: workspace.show_folder_notes,
         }
     }
 }
@@ -638,6 +646,7 @@ mod tests {
         assert_eq!(settings.theme, ThemeChoice::System);
         assert_eq!(settings.workspace.folder_display, FolderDisplayMode::Tree);
         assert!(!settings.workspace.reveal_active_on_tab_switch);
+        assert!(!settings.workspace.show_folder_notes);
         assert_eq!(settings.editor.font_family, DEFAULT_FONT_FAMILY);
         assert_eq!(settings.editor.font_size, DEFAULT_FONT_SIZE);
         assert!(settings.editor.word_wrap);
@@ -657,6 +666,7 @@ mod tests {
             workspace: WorkspaceSettings {
                 folder_display: FolderDisplayMode::Document,
                 reveal_active_on_tab_switch: true,
+                show_folder_notes: true,
             },
             editor: EditorSettings {
                 font_family: "   ".to_owned(),
@@ -676,6 +686,7 @@ mod tests {
         assert_eq!(settings.language, Language::ZhCn);
         assert_eq!(settings.theme, ThemeChoice::Dark);
         assert!(settings.workspace.reveal_active_on_tab_switch);
+        assert!(settings.workspace.show_folder_notes);
         assert_eq!(settings.editor.font_family, DEFAULT_FONT_FAMILY);
         assert_eq!(settings.editor.font_size, DEFAULT_FONT_SIZE);
         assert!(!settings.editor.word_wrap);
@@ -713,6 +724,7 @@ mod tests {
             workspace: WorkspaceSettings {
                 folder_display: FolderDisplayMode::Document,
                 reveal_active_on_tab_switch: true,
+                show_folder_notes: true,
             },
             editor: EditorSettings {
                 font_family: "Consolas".to_owned(),

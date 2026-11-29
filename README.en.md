@@ -28,7 +28,7 @@ multiple tabs — no cloud sync, no uploads, no telemetry.
 
 | Version | Scope | Status |
 | --- | --- | --- |
-| v1.0 | M0–M10.9 (incl. M8.5, W1–W4, S1, P7/P9/P10): single-document editing, Wysiwyg/tables/read-only, tabs/session, folder workspace, settings and release hardening | Features complete; M9 release wrap-up in progress |
+| v1.0 | M0–M10.9 (incl. M8.5, W1–W4, S1, P7/P9/P10) plus P1/P2 (pending acceptance): single-document editing, Wysiwyg/tables/read-only, tabs/session, folder workspace, settings and release hardening | Features complete; M9 release wrap-up in progress |
 
 Per-milestone status and evidence live in the Chinese [roadmap](doc/roadmap.md).
 
@@ -39,7 +39,8 @@ Per-milestone status and evidence live in the Chinese [roadmap](doc/roadmap.md).
   Tab indent, undo/redo and find/replace.
 - **Markdown**: CommonMark/GFM subset; tables edited as a grid with row/column
   insertion; task checkboxes, strikethrough, folded front matter, read-only HTML
-  placeholders.
+  placeholders. Local links open in-app, including heading anchors and cross-file
+  fragments; typing `#` in the link dialog or an inline `[text]` destination suggests headings from the current document or the target Markdown file (`notes/a.md#`), and local files/directories while typing a path; non-Markdown files are selectable and open in Source; binary or invalid UTF-8 files report an error. A `(folder)` target maps to the hidden folder note, matching `(folder/.folder.md)`; a setting can show `.<folder>.md` files.
 - **Local images**: standalone local images render as thumbnails and can be edited as
   source; pasting image files from the file manager copies them into an `assets/`
   folder next to the document and inserts a relative path.
@@ -141,9 +142,11 @@ message only.
 - Accurate caret/selection geometry requires a monospace font; proportional fonts render
   and edit but click and drag positions are not guaranteed.
 - Only standalone local images render as thumbnails; inline images stay raw Markdown.
-- Local Markdown links open in-app in Wysiwyg; only existing `.md`/`.markdown`/
-  `.mdown` targets are accepted, `#` anchors are ignored for now, and non-Markdown files
-  are never handed to the OS opener.
+- Local links open in-app in Wysiwyg, including GitHub-style heading anchors
+  (`#heading`) and cross-file fragments (`notes/a.md#heading`). Markdown files open in
+  Wysiwyg; other existing files open in Source (binary/invalid UTF-8 reports an error);
+  files are never handed to the OS opener. Explicit `{#id}`/HTML anchors are not
+  supported.
 - No file watcher: external changes are checked on tab switch, reopen and save only.
 - UI language is limited to Simplified Chinese and English; file names, paths and
   document content are never translated.

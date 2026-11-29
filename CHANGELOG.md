@@ -3,13 +3,55 @@
 All notable changes to ChainNote are recorded here. The project is pre-1.0;
 `0.1.0` is the first public release and covers the M0–M10.9 development cycle,
 including W1–W4 Wysiwyg, S1 source virtualization, P7 local images, P9
-non-Markdown defaults and P10 UI localization. Packaging is limited to the
+non-Markdown defaults and P10 UI localization. The Unreleased section adds P1
+local Markdown links and P2 heading anchors. Packaging is limited to the
 portable Linux x64 package (built and smoke-tested on Debian 13) and the
 historical Windows x64 package; installers, code signing, macOS packages and
 three-platform release acceptance remain deferred (2026-11-06 scope change,
 narrowed 2026-11-15, support matrix narrowed on 2026-11-27).
 
 ## [Unreleased]
+
+### P2 文档内标题锚点（2026-11-29）
+
+#### Added
+
+- Wysiwyg 中的 `#标题` 可在当前文档跳转；`notes/a.md#标题` 会先打开/激活目标
+  Markdown 标签，再滚动到对应标题。Ctrl/Cmd+Click、右键“打开链接”和鼠标中键共用
+  同一行为。
+- 标题 ID 采用 GitHub 风格 slug（小写、空白转 `-`、保留 CJK/字母/数字/`_`/`-`、
+  删除其他标点）；重复标题按文档顺序追加 `-1`/`-2`；引用块标题可定位，front matter
+  伪标题不参与；空标题跳过。
+- fragment 支持 percent-decode 与同一 slug 归一化（`#Hello%20World`、`#hello-world`、
+  `#Hello World` 等价）；单独的 `#` 回到文档顶部。
+- 链接插入/编辑对话框接受 `#标题` 与 `notes/a.md#标题`，写入前归一化为 `#slug`；
+  地址框输入 `#` 时列出标题和 `#锚点`，支持点击、`↑`/`↓`、`Enter` 填入，并按
+  标题文字或锚点过滤。`notes/a.md#` 会读取目标 Markdown 文件标题（已打开标签优先
+  使用内存，其次磁盘）。Wysiwyg 正文手动输入 `[文字](` 后输入 `#` 也会在光标附近
+  显示同一标题列表，选择只替换目标 token；代码块/代码 span、只读预览和 Source
+  模式不显示。标题建议列表较长时，`↑`/`↓` 选中项会自动滚入可视区域。本地路径
+  没有 `#` 时提示可选 Markdown 文件，来源为工作区/当前目录、打开标签和最近文件，
+  选择后插入相对路径；目录也会显示，选中后追加 `/` 并刷新内容，目录本身不作为
+  最终链接目标。以 `/` 结尾的目录只提示该目录直接项（`../` 为父目录直接项）。
+- 已存在目录可作为链接目标：`(folder)` 与 `(folder/.folder.md)` 映射到同一隐藏
+  文件夹笔记，支持 `#标题` 跳转；隐藏笔记缺失时两者一致返回目标不存在。
+- 新增核心 `HeadingAnchor`/`slugify_heading`/`resolve_anchor` 与标签级一次性
+  pending anchor；跨文件跳转由 `load_active_tab` 在加载完成后执行，避免被保存滚动
+  位置恢复覆盖。
+
+#### Changed
+
+- Markdown 模型新增 `LinkKind::Anchor` 与 `LinkTarget.fragment`；`#标题` 不再作为
+  普通源文本，`a.md#标题` 的 fragment 不再被忽略。
+- 找不到标题锚点时只在状态栏提示，不改变选区、视口或文档；外部修改冲突时先提示，
+  不跳到旧内容。
+- Source 模式仍不提供链接命中；外部 URL fragment 仍交给系统浏览器。
+
+#### Docs
+
+- 新增 [ADR-0016](doc/decisions/ADR-0016-heading-anchors.md) 与
+  [P2 里程碑](doc/milestones/P2-in-document-anchors.md)；同步用户指南、已知限制、
+  roadmap、验证规范与 P1 片段说明。
 
 ### P1 相对路径 / 本地 Markdown 链接（2026-11-28）
 
@@ -29,7 +71,7 @@ narrowed 2026-11-15, support matrix narrowed on 2026-11-27).
 
 - Markdown 模型将链接分类为 `External`/`Local`；外部 `http`/`https`/`mailto` 链接
   仍需要确认，本地 Markdown 链接直接打开。
-- `#标题` 片段暂时忽略，只打开文件；文档内锚点仍留给 P2。
+- P1 实现时 `#标题` 片段暂时忽略，只打开文件；P2 已补上标题解析与跳转。
 - 非 Markdown 文件、缺失文件、目录和 UNC/设备路径不会交给系统默认程序打开。
 
 #### Docs

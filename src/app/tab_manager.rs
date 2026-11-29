@@ -95,6 +95,9 @@ pub struct Tab {
     id: TabId,
     controller: EditorController,
     view: TabViewState,
+    /// One-shot heading fragment requested by a link. It is consumed by the
+    /// next UI load and never persisted in the session.
+    pending_anchor: Option<String>,
 }
 
 impl Tab {
@@ -103,6 +106,7 @@ impl Tab {
             id: next_tab_id(),
             controller: EditorController::new(),
             view: TabViewState::default(),
+            pending_anchor: None,
         }
     }
 
@@ -111,6 +115,7 @@ impl Tab {
             id: next_tab_id(),
             controller,
             view: view.sanitized(),
+            pending_anchor: None,
         }
     }
 
@@ -128,6 +133,16 @@ impl Tab {
 
     pub fn set_view(&mut self, view: TabViewState) {
         self.view = view.sanitized();
+    }
+
+    /// Record a heading fragment to jump to after the next UI load.
+    pub fn set_pending_anchor(&mut self, fragment: String) {
+        self.pending_anchor = Some(fragment);
+    }
+
+    /// Consume the one-shot heading fragment for this tab.
+    pub fn take_pending_anchor(&mut self) -> Option<String> {
+        self.pending_anchor.take()
     }
 
     /// Tab label without the application suffix.
@@ -334,6 +349,20 @@ impl TabManager {
 
     pub fn update_active_view(&mut self, view: TabViewState) {
         self.tabs[self.active].set_view(view);
+    }
+
+    /// Attach a one-shot heading fragment to the tab that was just opened or
+    /// activated. The next `load_active_tab` consumes it instead of restoring
+    /// the saved scroll position.
+    pub fn set_pending_anchor(&mut self, id: TabId, fragment: String) {
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+            tab.set_pending_anchor(fragment);
+        }
+    }
+
+    /// Take the pending heading fragment for the active tab.
+    pub fn take_active_pending_anchor(&mut self) -> Option<String> {
+        self.tabs[self.active].take_pending_anchor()
     }
 
     /// Activate a tab. Returns `false` for out-of-range indices or while a

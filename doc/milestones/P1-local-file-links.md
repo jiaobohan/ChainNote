@@ -9,8 +9,8 @@
 | 关联决策 | [ADR-0015](../decisions/ADR-0015-local-file-links.md) |
 
 > 目标：让 Wysiwyg 中的 `[其它笔记](notes/a.md)`、`../notes/a.md` 和绝对 Markdown
-> 路径在应用内打开；缺失、非 Markdown、危险协议给出类型化提示。P1 不做锚点、
-> 非 Markdown 文件、目录或缺失文件自动创建。
+> 路径在应用内打开；缺失文件、危险协议给出类型化提示。P1 只覆盖 Markdown；
+> P2 扩展目录映射和其他已有文件 Source 打开，不做锚点或缺失文件自动创建。
 
 ## 1. 范围
 
@@ -25,8 +25,10 @@
 - `app::link_service`：
   - 按文档目录解析相对路径，绝对路径直接使用；
   - 允许 `..` 越出文档目录/工作区；
-  - 只接受已存在的普通 `.md`/`.markdown`/`.mdown`（大小写不敏感）；
-  - 支持 `%20`/CJK/`%23` 解码，`#fragment` 在打开文件时忽略；
+  - 只接受已存在的普通 `.md`/`.markdown`/`.mdown`（大小写不敏感）；P2 起目录
+    映射到隐藏文件夹笔记，见 P2 里程碑；
+  - 支持 `%20`/CJK/`%23` 解码，`#fragment` 在 P1 打开文件时不影响路径；P2 起
+    保留并跳到对应标题；
   - 拒绝 `file:`、其他 scheme、UNC/设备路径、NUL/控制字符；
   - 相对链接要求文档已保存。
 - `app::local_path`：图片与链接共用的 percent 编解码、UNC/设备/URI scheme 检测、
@@ -37,7 +39,8 @@
 - 中键：`row-middle-clicked` 回调与 `handle_row_middle_click` 只在链接上调用
   `open_link`；普通文本上的中键不粘贴、不移动光标。双击仍保持选词。
 - `EditorController::apply_link`：插入/编辑链接时接受本地 Markdown 路径，生成
-  percent-encoded bare destination；非 Markdown 路径和危险协议继续拒绝。
+  percent-encoded bare destination；P1 仍拒绝非 Markdown 和危险协议，P2 扩展
+  已存在文件。
 - 中英文错误文案（`app::i18n`）；`tests/i18n_catalog.rs` 继续通过。
 - 链接文字使用主题 accent 细下划线：普通行与表格单元格分别计算 `link-segments`，
   按 visible line/可见 span 拆分；跳过 marker、被拒绝的 destination 和 IME 替换区。
@@ -45,7 +48,7 @@
 
 ### 1.2 明确不做
 
-- `#标题` 锚点解析、滚动和标题 ID（P2）。
+- `#标题` 锚点解析、滚动和标题 ID（P2）；目录链接映射到隐藏文件夹笔记也由 P2 扩展。
 - 用系统默认程序打开 PDF、图片、脚本或其他非 Markdown 文件。
 - 缺失文件自动创建、目录作为工作区打开。
 - Source 模式的链接命中；Source 保持精确源码编辑。
@@ -61,7 +64,7 @@ Markdown source
        External -> request_link -> 确认对话框 -> opener::open_external
        Local    -> app::link_service::resolve_local_link
                     -> 文档目录 join / 绝对路径
-                    -> #fragment 剥离 + %XX 解码
+                    -> #fragment 与 %XX 解码（P1 只打开文件，P2 继续跳转标题）
                     -> UNC/设备/scheme/控制字符检查
                     -> Markdown 扩展名 + metadata.is_file()
                     -> ui_bridge::open_node_path
@@ -85,10 +88,10 @@ Markdown source
 | --- | --- | --- |
 | P1-AC1 | Wysiwyg 中 Ctrl/Cmd+Click、右键“打开链接”或鼠标中键可打开 `a.md`、`./a.md`、`../notes/a.md`；已打开目标激活已有标签，未打开目标新建标签，不重复标签 | `tests/p1_local_links.rs` + `core::wysiwyg` 单元测试 + GUI |
 | P1-AC2 | 绝对路径和 `..` 越出当前工作区仍可打开；路径词法归一化后用于显示和去重 | `link_service`/`local_path` 单元测试 + GUI |
-| P1-AC3 | 只打开已存在的普通 `.md`/`.markdown`/`.mdown`；缺失、目录、非 Markdown、权限失败给出类型化提示，不创建文件、不调用系统 opener | `link_service` 单元测试 + `tests/p1_local_links.rs` |
+| P1-AC3 | P1 只打开已存在的普通 `.md`/`.markdown`/`.mdown`；缺失、权限失败给出类型化提示，不创建文件、不调用系统 opener；P2 起目录映射隐藏笔记、其他已有文件按 Source 打开，见 P2-AC15/AC17 | `link_service` 单元测试 + `tests/p1_local_links.rs` |
 | P1-AC4 | 未保存文档中的相对链接提示先保存；绝对链接不要求文档已保存 | `link_service` 单元测试 + GUI |
-| P1-AC5 | `%20`/CJK/`%23` 可解析；`#fragment` 打开文件时忽略；`file:`、`javascript:`、`data:`、编码后的 scheme、UNC/设备/NUL 被拒绝 | `link_service`/`local_path` 单元测试 |
-| P1-AC6 | 链接对话框接受本地 Markdown 路径并把空格等编码为 bare destination；外部链接行为不变；非 Markdown/危险协议继续拒绝 | `editor_controller` 测试 + `tests/p1_local_links.rs` + GUI |
+| P1-AC5 | `%20`/CJK/`%23` 可解析；`#fragment` 只影响 P2 的标题跳转，不改变文件目标；`file:`、`javascript:`、`data:`、编码后的 scheme、UNC/设备/NUL 被拒绝 | `link_service`/`local_path` 单元测试 |
+| P1-AC6 | 链接对话框接受本地 Markdown 路径并把空格等编码为 bare destination；外部链接行为不变；危险协议拒绝；P2 起已存在非 Markdown 文件也接受 | `editor_controller` 测试 + `tests/p1_local_links.rs` + GUI |
 | P1-AC7 | Wysiwyg 链接命中、hover、右键打开/复制/编辑/移除对本地链接生效；只读预览中仍可跳转；Source 不提供链接命中（记录为限制） | `core::wysiwyg`/`ui_bridge` 测试 + GUI |
 | P1-AC8 | 外部链接确认、P7 图片解析、M10 标签打开/外部修改保护无回归；fmt/clippy/test/release 通过 | 现有测试套件 + 通用门禁 |
 | P1-AC9 | 鼠标中键在链接上打开目标，普通文本上无操作；双击仍选词，不打开链接 | `tests/p1_local_links.rs` 静态接线 + GUI |
@@ -104,9 +107,10 @@ Markdown source
 2. 在“目标”上单击鼠标中键 → 与 Ctrl+Click 相同打开/激活；在普通文字上中键 → 不粘
    贴、不移动光标。双击链接文字或普通文字 → 仍选择单词，不打开。
 3. Ctrl+Click “上级写法”/“编码写法”→ 打开 `headings.md`（`..` 和 `%2F` 均可用）。
-4. Ctrl+Click “忽略片段”→ 打开 `local-link-target.md`，不滚动到标题；无错误。
+4. Ctrl+Click “片段”→ 打开 `local-link-target.md`；P2 起继续滚动到对应标题。
+   P1 验收只要求文件/标签正确，不要求停在顶部。
 5. Ctrl+Click “不存在”→ 状态栏显示“链接目标不存在”与实际绝对路径，标签数不变。
-6. Ctrl+Click “纯文本”→ 显示“链接只能打开 Markdown 文件”，不启动外部程序。
+6. Ctrl+Click “纯文本”→ 显示“链接只能打开 Markdown 文件或文档文件夹”，不启动外部程序。
 7. 右键本地链接 → 菜单出现打开/复制地址/编辑/移除；“复制地址”得到原始
    Markdown destination；“编辑”预填链接对话框。
 8. 在未保存的 `Untitled` 中输入相对链接并 Ctrl+Click / 中键 → 提示先保存。

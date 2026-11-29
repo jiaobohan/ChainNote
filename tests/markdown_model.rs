@@ -103,6 +103,12 @@ fn fixtures_never_emit_unsafe_links() {
                                 && !link.destination.contains('\0'),
                             "{name}: unsafe local link {link:?}"
                         ),
+                        LinkKind::Anchor => assert!(
+                            link.fragment.is_some()
+                                && !link.destination.contains('\0')
+                                && !link.destination.chars().any(char::is_control),
+                            "{name}: unsafe anchor link {link:?}"
+                        ),
                     }
                 }
             }

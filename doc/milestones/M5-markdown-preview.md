@@ -80,7 +80,8 @@
 - 仅允许 `http:`、`https:`、`mailto:`；
 - 点击链接时先弹出确认（显示目标 URL），确认后交给系统默认程序打开；
 - 不允许 `javascript:`、`file:`、`data:` 等协议；
-- 相对路径链接与文档内锚点 `#...` 在 v1.0 不处理，可显示为普通文本/提示“未启用”；后续见 roadmap P1/P2；
+- 相对路径链接与文档内锚点 `#...` 在 M5 时未处理；P1/P2 已实现（见
+  [P1](../milestones/P1-local-file-links.md)、[P2](../milestones/P2-in-document-anchors.md)）；
 - 打开失败显示非阻塞错误，不影响文档。
 
 ### 3.2 图片策略

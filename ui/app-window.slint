@@ -187,6 +187,105 @@ export struct OutlineEntry {
     collapsed: bool,
 }
 
+// Current-document heading suggestion for the link dialog. `destination`
+// already includes the leading `#`, so selecting a row can assign it directly.
+export struct LinkHeadingEntry {
+    text: string,
+    destination: string,
+    level: int,
+    // True for a directory row: choosing it keeps the list open and refreshes
+    // to that directory instead of completing the link.
+    directory: bool,
+    // False for a visible non-Markdown file: it can be browsed but not chosen
+    // as a link target.
+    linkable: bool,
+}
+
+// Shared title list used by the link dialog and the inline editor completion.
+// Keeping the row layout and keyboard scroll-follow logic in one component
+// prevents the two suggestion surfaces from drifting apart.
+component LinkHeadingList inherits ListView {
+    in property <[LinkHeadingEntry]> entries;
+    in property <int> selected: 0;
+    callback chosen(int);
+
+    private property <int> selected-index: self.selected;
+    private property <int> item-count: self.entries.length;
+
+    for entry[index] in self.entries : Rectangle {
+        height: 42px;
+        background: index == root.selected && entry.linkable
+            ? Theme.color.accent-subtle
+            : transparent;
+        border-radius: Theme.radius.sm;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                if (entry.linkable) {
+                    root.chosen(index);
+                }
+            }
+        }
+
+        Text {
+            x: 8px + (entry.level - 1) * 12px;
+            y: 3px;
+            width: parent.width - 16px - (entry.level - 1) * 12px;
+            height: 20px;
+            text: entry.text;
+            color: entry.linkable ? Theme.color.text : Theme.color.text-muted;
+            font-size: Theme.font.ui-size;
+            vertical-alignment: center;
+            overflow: elide;
+            wrap: TextWrap.no-wrap;
+        }
+        Text {
+            x: 8px + (entry.level - 1) * 12px;
+            y: 21px;
+            width: parent.width - 16px - (entry.level - 1) * 12px;
+            height: 16px;
+            text: entry.destination;
+            color: Theme.color.text-muted;
+            font-size: Theme.font.status-size;
+            vertical-alignment: center;
+            overflow: elide;
+            wrap: TextWrap.no-wrap;
+        }
+    }
+
+    // Keep the selected row fully visible. `content-y` is negative after
+    // scrolling; only adjust when the row is clipped at either edge.
+    changed selected-index => {
+        if (self.selected-index >= 0 && self.selected-index < self.item-count) {
+            let row-height = 42px;
+            let top = self.selected-index * row-height;
+            let bottom = top + row-height;
+            let viewport = self.height;
+            if (top + self.content-y < 0px) {
+                self.content-y = -top;
+            } else if (bottom + self.content-y > viewport) {
+                self.content-y = viewport - bottom;
+            }
+        }
+    }
+    changed item-count => {
+        if (self.selected-index >= 0 && self.selected-index < self.item-count) {
+            let row-height = 42px;
+            let top = self.selected-index * row-height;
+            let bottom = top + row-height;
+            let viewport = self.height;
+            if (top + self.content-y < 0px) {
+                self.content-y = -top;
+            } else if (bottom + self.content-y > viewport) {
+                self.content-y = viewport - bottom;
+            }
+        }
+    }
+}
+
 // M10 folder sidebar entry. `name` is the presentation node title; `file-name`
 // keeps the full physical name for accessibility and collision handling.
 export struct FolderEntry {
@@ -436,6 +535,14 @@ export component AppWindow inherits Window {
     in-out property <bool> link-edit-visible: false;
     in-out property <string> link-edit-text;
     in-out property <string> link-edit-url;
+    in-out property <[LinkHeadingEntry]> link-headings;
+    in-out property <bool> link-heading-visible: false;
+    in-out property <int> link-heading-selected: 0;
+    // Inline `[text](...)` destination suggestions in the editor.
+    in-out property <[LinkHeadingEntry]> inline-link-entries;
+    in-out property <int> inline-link-cursor: 0;
+    private property <length> link-heading-popup-height:
+        min(root.link-headings.length * 42px + 8px, 190px);
     in-out property <[OutlineEntry]> outline-items;
     in-out property <int> outline-active-index: -1;
     in-out property <bool> outline-visible: false;
@@ -564,6 +671,7 @@ export component AppWindow inherits Window {
     in-out property <bool> settings-center-layout: false;
     in-out property <bool> settings-source-for-non-markdown: true;
     in-out property <int> settings-folder-display-mode: 0;
+    in-out property <bool> settings-show-folder-notes: false;
     in-out property <bool> settings-reveal-on-tab-switch: false;
     in-out property <bool> settings-session-restore: true;
     in-out property <bool> settings-recovery-enabled: true;
@@ -720,6 +828,9 @@ export component AppWindow inherits Window {
     callback link-edit-requested();
     callback link-edit-confirm();
     callback link-edit-cancel();
+    callback link-url-edited(string);
+    callback link-heading-chosen(int);
+    callback link-heading-move(int);
     callback row-pointer(int, length, length, bool, bool);
     callback task-toggle-requested(int);
     callback row-drag(int, length, length);
@@ -728,6 +839,7 @@ export component AppWindow inherits Window {
     callback row-release();
     callback row-double-clicked(int, length);
     callback row-middle-clicked(int, length);
+    callback inline-link-suggestion-clicked(int);
     callback row-context-menu-requested(int, length, length, length);
     callback copy-markdown-requested();
     callback copy-plain-text-requested();
@@ -3378,6 +3490,46 @@ export component AppWindow inherits Window {
                 }
             }
 
+            // Inline `[text](...)` link-destination suggestions. The popup is
+            // anchored to the painted caret and opens away from the viewport
+            // edge; rows mirror the link dialog's title + #anchor content.
+            if root.inline-link-entries.length > 0 : Rectangle {
+                private property <length> popup-width: 300px;
+                private property <length> row-height: 42px;
+                private property <length> popup-height:
+                    min(8px + root.inline-link-entries.length * self.row-height, 190px);
+                private property <length> popup-x:
+                    clamp(
+                        editor-view.x + root.painted-caret-x - root.caret-table-offset(),
+                        8px,
+                        max(8px, parent.width - self.popup-width - 8px)
+                    );
+                x: self.popup-x;
+                y: (root.caret-viewport-y + root.hidden-height + 4px + self.popup-height <= parent.height - 8px)
+                    ? root.caret-viewport-y + root.hidden-height + 4px
+                    : max(8px, root.caret-viewport-y - self.popup-height - 4px);
+                width: self.popup-width;
+                height: self.popup-height;
+                background: Theme.color.surface-raised;
+                border-color: Theme.color.border;
+                border-width: Theme.border.width;
+                border-radius: Theme.radius.sm;
+                drop-shadow-color: Theme.color.overlay;
+                drop-shadow-blur: 16px;
+                drop-shadow-offset-y: 4px;
+                clip: true;
+
+                LinkHeadingList {
+                    x: 4px;
+                    y: 4px;
+                    width: parent.width - 8px;
+                    height: parent.height - 8px;
+                    entries: root.inline-link-entries;
+                    selected: root.inline-link-cursor;
+                    chosen(index) => { root.inline-link-suggestion-clicked(index); }
+                }
+            }
+
             // M10.7 bottom child panel. It is a read-only navigation view of the
             // active folder document's direct children; it never becomes part of
             // Document.text or the editor row model.
@@ -5667,7 +5819,20 @@ export component AppWindow inherits Window {
             focus-on-tab-navigation: false;
             key-pressed(event) => {
                 if (event.text == Key.Escape) {
-                    root.link-edit-cancel();
+                    if (root.link-heading-visible) {
+                        root.link-heading-visible = false;
+                    } else {
+                        root.link-edit-cancel();
+                    }
+                    accept
+                } else if (root.link-heading-visible && event.text == Key.DownArrow) {
+                    root.link-heading-move(1);
+                    accept
+                } else if (root.link-heading-visible && event.text == Key.UpArrow) {
+                    root.link-heading-move(-1);
+                    accept
+                } else if (root.link-heading-visible && event.text == Key.Return) {
+                    root.link-heading-chosen(root.link-heading-selected);
                     accept
                 } else {
                     reject
@@ -5676,7 +5841,7 @@ export component AppWindow inherits Window {
 
             link-edit-dialog := Rectangle {
                 width: Theme.metrics.dialog-width-md;
-                height: 232px;
+                height: 232px + (root.link-heading-visible ? root.link-heading-popup-height + Theme.space.lg : 0px);
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 background: Theme.color.surface-raised;
@@ -5705,7 +5870,7 @@ export component AppWindow inherits Window {
                         accessible-label: @tr("Link text");
                     }
                     Text {
-                        text: @tr("Link address (http/https/mailto only)");
+                        text: @tr("Link address (URL, Markdown path, or #heading)");
                         font-size: Theme.font.caption-size;
                         color: Theme.color.text-muted;
                     }
@@ -5713,7 +5878,52 @@ export component AppWindow inherits Window {
                         height: Theme.metrics.input-height;
                         text <=> root.link-edit-url;
                         accessible-label: @tr("Link address");
-                        accepted => { root.link-edit-confirm(); }
+                        edited(text) => { root.link-url-edited(text); }
+                        key-pressed(event) => {
+                            if (root.link-heading-visible && event.text == Key.DownArrow) {
+                                root.link-heading-move(1);
+                                accept
+                            } else if (root.link-heading-visible && event.text == Key.UpArrow) {
+                                root.link-heading-move(-1);
+                                accept
+                            } else if (root.link-heading-visible && event.text == Key.Return) {
+                                root.link-heading-chosen(root.link-heading-selected);
+                                accept
+                            } else {
+                                reject
+                            }
+                        }
+                        accepted => {
+                            if (root.link-heading-visible) {
+                                root.link-heading-chosen(root.link-heading-selected);
+                            } else {
+                                root.link-edit-confirm();
+                            }
+                        }
+                    }
+
+                    // Inline heading suggestions keep the dialog layout
+                    // predictable and avoid clipping/absolute-position issues;
+                    // the dialog height grows only while the list is visible.
+                    if root.link-heading-visible : Rectangle {
+                        horizontal-stretch: 1;
+                        height: root.link-heading-popup-height;
+                        background: Theme.color.surface;
+                        border-radius: Theme.radius.md;
+                        border-width: Theme.border.width;
+                        border-color: Theme.color.border;
+
+                        LinkHeadingList {
+                            x: 4px;
+                            y: 4px;
+                            width: parent.width - 8px;
+                            height: parent.height - 8px;
+                            entries: root.link-headings;
+                            selected: root.link-heading-selected;
+                            chosen(index) => {
+                                root.link-heading-chosen(index);
+                            }
+                        }
                     }
 
                     Rectangle {
@@ -5738,6 +5948,7 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
+
             }
         }
     }
@@ -6186,6 +6397,15 @@ export component AppWindow inherits Window {
                                             clicked => { root.settings-folder-display-mode = 1; }
                                         }
                                     }
+                                }
+                            }
+
+                            SettingRow {
+                                label: @tr("Show folder notes");
+
+                                ToggleSwitch {
+                                    label: @tr("Show hidden folder notes");
+                                    checked <=> root.settings-show-folder-notes;
                                 }
                             }
 

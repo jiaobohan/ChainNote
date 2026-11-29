@@ -5,7 +5,8 @@
 //! Slint bridge maps them to a small DTO. All regular files and directories are
 //! listed, including dot-prefixed names; only the folder's own reserved note
 //! (`.<folder-name>.md`) is hidden. Symlinks are skipped so the tree cannot
-//! follow link cycles.
+//! follow link cycles. The folder's own reserved note is hidden by default;
+//! `show_folder_notes` can expose it for users who need the physical file.
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
@@ -127,6 +128,8 @@ pub struct FolderTree {
     warnings: Vec<String>,
     /// Document mode keeps the tree hierarchy but treats folders as documents.
     document_mode: bool,
+    /// Whether the reserved folder note (`.<folder>.md`) is listed as a child.
+    show_folder_notes: bool,
 }
 
 impl FolderTree {
@@ -134,8 +137,10 @@ impl FolderTree {
     /// successfully. A failed open preserves the previous workspace.
     pub fn open(&mut self, path: &Path) -> Result<(), FolderError> {
         let document_mode = self.document_mode;
+        let show_folder_notes = self.show_folder_notes;
         let mut next = Self {
             document_mode,
+            show_folder_notes,
             ..Self::default()
         };
         next.load(path)?;
@@ -184,6 +189,7 @@ impl FolderTree {
 
         let mut next = Self {
             document_mode: self.document_mode,
+            show_folder_notes: self.show_folder_notes,
             ..Self::default()
         };
         next.load(&root)?;
@@ -227,9 +233,25 @@ impl FolderTree {
         self.document_mode
     }
 
+    /// Whether the reserved folder note is shown as a child node.
+    pub fn show_folder_notes(&self) -> bool {
+        self.show_folder_notes
+    }
+
+    /// Change whether reserved folder notes are listed. The caller must
+    /// refresh the tree to rescan expanded directories.
+    pub fn set_show_folder_notes(&mut self, show: bool) -> bool {
+        if self.show_folder_notes == show {
+            return false;
+        }
+        self.show_folder_notes = show;
+        true
+    }
+
     /// Change the presentation mode. The tree does not rescan here: only the
     /// document-mode sort changes while flattening; each folder's own reserved
-    /// note is already skipped by the directory scanner.
+    /// note is skipped by the directory scanner unless `show_folder_notes` is
+    /// enabled.
     pub fn set_document_mode(&mut self, document_mode: bool) -> bool {
         if self.document_mode == document_mode {
             return false;
@@ -587,7 +609,7 @@ impl FolderTree {
             // nodes, so notes such as `.draft.md` stay reachable from the tree.
             let file_name = entry.file_name();
             let is_folder_note = file_type.is_file() && is_folder_note_name(path, &file_name);
-            if is_folder_note {
+            if is_folder_note && !self.show_folder_notes {
                 continue;
             }
             let name = file_name.to_string_lossy().into_owned();
@@ -716,6 +738,110 @@ fn same_file_name(left: &OsStr, right: &OsStr) -> bool {
     {
         left == right
     }
+}
+
+/// Collect direct Markdown files and directories for path-scoped link
+/// suggestions (`../`, `notes/`, ...). Symlinks and unreadable entries are
+/// skipped; results are sorted for deterministic filtering.
+pub fn collect_link_entries_in_dir(directory: &Path, max_entries: usize) -> Vec<(PathBuf, bool)> {
+    if max_entries == 0 {
+        return Vec::new();
+    }
+    let Ok(entries) = fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut result = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        let hidden_directory =
+            file_type.is_dir() && entry.file_name().to_string_lossy().starts_with('.');
+        if file_type.is_dir() && !hidden_directory {
+            result.push((path, true));
+        } else if file_type.is_file() {
+            result.push((path, false));
+        }
+        if result.len() >= max_entries {
+            break;
+        }
+    }
+    result.sort_by_key(|(path, _)| path.to_string_lossy().to_lowercase());
+    result
+}
+
+/// File-only wrapper used by tests and callers that do not need directories.
+pub fn collect_markdown_files_in_dir(directory: &Path, max_files: usize) -> Vec<PathBuf> {
+    collect_link_entries_in_dir(directory, max_files)
+        .into_iter()
+        .filter_map(|(path, is_dir)| {
+            (!is_dir && node_title::is_markdown_path(&path)).then_some(path)
+        })
+        .collect()
+}
+
+/// Collect Markdown files and directories below `root` for link suggestions.
+///
+/// The walk is bounded by `max_entries` and skips symlinks so a workspace can
+/// never create a cycle. Errors on individual entries are ignored: suggestions
+/// are best-effort and must not surface filesystem noise. Results are sorted by
+/// path for deterministic filtering in the UI.
+pub fn collect_link_entries(root: &Path, max_entries: usize) -> Vec<(PathBuf, bool)> {
+    if max_entries == 0 {
+        return Vec::new();
+    }
+    let max_directories = max_entries.saturating_mul(4).max(64);
+    let mut result = Vec::new();
+    let mut directories = vec![root.to_path_buf()];
+    let mut visited = 0usize;
+    while let Some(directory) = directories.pop() {
+        if visited >= max_directories {
+            break;
+        }
+        visited += 1;
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            let hidden_directory =
+                file_type.is_dir() && entry.file_name().to_string_lossy().starts_with('.');
+            if file_type.is_dir() && !hidden_directory {
+                result.push((path.clone(), true));
+                if directories.len() < max_directories {
+                    directories.push(path);
+                }
+            } else if file_type.is_file() {
+                result.push((path, false));
+            }
+            if result.len() >= max_entries {
+                result.sort_by_key(|(path, _)| path.to_string_lossy().to_lowercase());
+                return result;
+            }
+        }
+    }
+    result.sort_by_key(|(path, _)| path.to_string_lossy().to_lowercase());
+    result
+}
+
+/// File-only wrapper used by tests and callers that do not need directories.
+pub fn collect_markdown_files(root: &Path, max_files: usize) -> Vec<PathBuf> {
+    collect_link_entries(root, max_files)
+        .into_iter()
+        .filter_map(|(path, is_dir)| {
+            (!is_dir && node_title::is_markdown_path(&path)).then_some(path)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1104,6 +1230,22 @@ mod tests {
     }
 
     #[test]
+    fn show_folder_notes_lists_the_reserved_root_note() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let note = root_note_path(directory.path()).expect("root note path");
+        write(&note);
+        let note_name = note.file_name().unwrap().to_string_lossy().into_owned();
+
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).expect("open");
+        assert!(!names(&tree).contains(&note_name));
+
+        assert!(tree.set_show_folder_notes(true));
+        tree.refresh().expect("refresh");
+        assert!(names(&tree).contains(&note_name));
+    }
+
+    #[test]
     fn document_mode_hides_the_folder_note_and_sorts_by_name() {
         let directory = tempfile::tempdir().unwrap();
         let folder = directory.path().join("notes");
@@ -1264,5 +1406,53 @@ mod tests {
             Some(directory.path())
         );
         assert_eq!(names(&tree), ["child.md"]);
+    }
+
+    #[test]
+    fn collect_markdown_files_finds_nested_notes_and_skips_other_files() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let nested = directory.path().join("notes");
+        fs::create_dir_all(&nested).expect("nested");
+        fs::write(directory.path().join("root.md"), "# root\n").expect("root");
+        fs::write(nested.join("a.markdown"), "# a\n").expect("a");
+        fs::write(nested.join("b.txt"), "text").expect("b");
+        fs::write(directory.path().join("image.png"), "png").expect("png");
+
+        let files = collect_markdown_files(directory.path(), 10);
+        let names: Vec<String> = files
+            .iter()
+            .map(|path| {
+                path.strip_prefix(directory.path())
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        assert!(names.contains(&"root.md".to_owned()));
+        assert!(names.contains(&"notes/a.markdown".to_owned()));
+        assert!(!names.iter().any(|name| name.ends_with(".txt")));
+        assert!(!names.iter().any(|name| name.ends_with(".png")));
+    }
+
+    #[test]
+    fn collect_markdown_files_in_dir_lists_only_direct_children() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let nested = directory.path().join("nested");
+        fs::create_dir_all(&nested).expect("nested");
+        fs::write(directory.path().join("a.md"), "# a\n").expect("a");
+        fs::write(directory.path().join("c.txt"), "text").expect("c");
+        fs::write(nested.join("b.md"), "# b\n").expect("b");
+
+        let files = collect_markdown_files_in_dir(directory.path(), 10);
+        let names: Vec<String> = files
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["a.md"]);
+
+        let all = collect_link_entries_in_dir(directory.path(), 10);
+        assert!(all.iter().any(|(path, is_dir)| {
+            !is_dir && path.file_name().is_some_and(|name| name == "c.txt")
+        }));
     }
 }

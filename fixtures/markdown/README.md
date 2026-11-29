@@ -15,6 +15,8 @@
 | `links-images.md` | 行内/引用/自动/裸 URL、图片占位、危险协议、相对链接 |
 | `local-links.md` | P1 GUI 手工验收：同目录/上级/`%2F` 编码/片段/缺失/非 Markdown/危险协议/外部链接 |
 | `local-link-target.md` | P1 本地链接跳转目标，验证标签激活与新标签 |
+| `anchors.md` | P2 GUI 手工验收：同文档/重复标题/编码 fragment/引用块标题/跨文件/缺失锚点 |
+| `anchors-target.md` | P2 跨文件锚点目标与返回链接 |
 | `html-raw.md` | 块级/行内 HTML、script、img onerror、注释、自定义标签 |
 | `cjk-emoji.md` | 中文断行、emoji、ZWJ、组合字符、全角标点、中英混排 |
 | `malformed.md` | 未闭合强调/代码/链接/围栏、坏表格，确认不 panic |

@@ -90,7 +90,8 @@ MVP **不要求**：
   HTML 只读占位，Source 可编辑；表格在 W3 中改为网格渲染并支持单元格内联
   编辑；独立本地图片在 P7 第一阶段改为缩略图，激活后可直接编辑源码（行内图片
   仍为源文本）；
-- 相对路径/本地 Markdown 链接在 Wysiwyg 中打开（P1）；文档内锚点仍为 P2；
+- 相对路径/本地 Markdown 链接在 Wysiwyg 中打开（P1）；文档内标题锚点与跨文件
+  `a.md#标题` 跳转（P2）；
 - 每页模式切换，不并排显示源码和预览；M5 分栏预览面板已移除；
 - 大纲面板与跳转、格式化快捷键、字数统计（M7，按 WYSIWYG 模型）；
 - 源码语法高亮不再作为 v1.0 目标。
@@ -107,14 +108,16 @@ MVP **不要求**：
 - 主题、字体、换行等设置；
 - 性能、可靠性、可访问性加固；
 - Windows/macOS/Linux 发布包与发布文档；
-- v1.0 包含 M0–M10.9 的全部已交付能力；若 M9 收尾持续阻塞，按 roadmap 第 6 节重新基线化。
+- v1.0 包含 M0–M10.9 与已进入待验收的 P1/P2 的全部已交付能力；若 M9 收尾持续阻塞，按 roadmap 第 6 节重新基线化。
 
 本地 Markdown 链接见 [P1 里程碑](milestones/P1-local-file-links.md) 与
-[ADR-0015](decisions/ADR-0015-local-file-links.md)；文档内锚点见 roadmap P2。
+[ADR-0015](decisions/ADR-0015-local-file-links.md)；文档内标题锚点见
+[P2 里程碑](milestones/P2-in-document-anchors.md) 与
+[ADR-0016](decisions/ADR-0016-heading-anchors.md)。
 
 ### 3.4 明确非目标（不进入 v1.0）
 
-- 文档内锚点跳转（P2，未排期）；
+- 显式锚点 ID（`{#custom-id}`）、HTML 锚点、脚注/Wiki 链接；
 - 协同编辑、账号、云同步；
 - 插件/扩展市场；
 - 移动端；

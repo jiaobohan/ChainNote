@@ -41,14 +41,14 @@ use chainnote::app::settings::{self, FolderDisplayMode, Settings, ThemeChoice, W
 use chainnote::app::tab_manager::{
     CloseScope, CloseStep, SaveAsError, TabId, TabManager, TabViewState,
 };
-use chainnote::core::analysis::{self, DocumentAnalysis, OutlineItem};
+use chainnote::core::analysis::{self, DocumentAnalysis, HeadingAnchor, OutlineItem};
 use chainnote::core::wysiwyg::{BlockStyle, FontMetrics, InlineStyle};
 
 #[cfg(target_os = "linux")]
 use crate::ImeCandidate;
 use crate::{
-    AppWindow, ChildEntry, EditorFontMetrics, FolderEntry, MenuHost, OutlineEntry, RecoveryEntry,
-    TabEntry, Theme,
+    AppWindow, ChildEntry, EditorFontMetrics, FolderEntry, LinkHeadingEntry, MenuHost,
+    OutlineEntry, RecoveryEntry, TabEntry, Theme,
 };
 
 mod wysiwyg;
@@ -221,6 +221,18 @@ pub(crate) struct Shared {
     outline: Rc<RefCell<Vec<OutlineItem>>>,
     outline_collapsed: Rc<RefCell<HashSet<usize>>>,
     outline_model: Rc<VecModel<OutlineEntry>>,
+    /// Heading anchors captured when the link dialog opens; the URL field only
+    /// filters this list on each edit instead of re-parsing the document.
+    link_headings: Rc<RefCell<Vec<HeadingAnchor>>>,
+    /// `None` = current document, `Some(path)` = cross-file target.
+    link_heading_target: Rc<RefCell<Option<PathBuf>>>,
+    link_headings_ready: Rc<Cell<bool>>,
+    link_heading_model: Rc<VecModel<LinkHeadingEntry>>,
+    /// Inline `[text](...)` destination suggestions while typing in Wysiwyg.
+    inline_link_model: Rc<VecModel<LinkHeadingEntry>>,
+    /// Cached local Markdown files for the open link dialog. Reset each time
+    /// the dialog opens so newly created notes are visible without a restart.
+    link_file_candidates: Rc<RefCell<Option<Vec<wysiwyg::FileCandidate>>>>,
     folder: Rc<RefCell<FolderTree>>,
     /// Root of the last closed folder, used by the Reopen toolbar action.
     last_folder: Rc<RefCell<Option<PathBuf>>>,
@@ -341,6 +353,12 @@ impl Shared {
             outline: Rc::new(RefCell::new(Vec::new())),
             outline_collapsed: Rc::new(RefCell::new(HashSet::new())),
             outline_model: Rc::new(VecModel::<OutlineEntry>::default()),
+            link_headings: Rc::new(RefCell::new(Vec::new())),
+            link_heading_target: Rc::new(RefCell::new(None)),
+            link_headings_ready: Rc::new(Cell::new(false)),
+            link_heading_model: Rc::new(VecModel::<LinkHeadingEntry>::default()),
+            inline_link_model: Rc::new(VecModel::<LinkHeadingEntry>::default()),
+            link_file_candidates: Rc::new(RefCell::new(None)),
             folder: Rc::new(RefCell::new(folder)),
             last_folder: Rc::new(RefCell::new(last_folder)),
             folder_model: Rc::new(VecModel::<FolderEntry>::default()),
@@ -527,6 +545,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
 
     let mut folder = FolderTree::default();
     folder.set_document_mode(profile.workspace.folder_display == FolderDisplayMode::Document);
+    folder.set_show_folder_notes(profile.workspace.show_folder_notes);
     let mut folder_restore_warning = None;
     if let Some(path) = workspace_folder
         && let Err(error) = folder.open(&path)
@@ -569,6 +588,8 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
 
     ui.set_wysiwyg_rows(ModelRc::new(shared.wysiwyg.borrow().rows_model.clone()));
     ui.set_outline_items(ModelRc::new(shared.outline_model.clone()));
+    ui.set_link_headings(ModelRc::new(shared.link_heading_model.clone()));
+    ui.set_inline_link_entries(ModelRc::new(shared.inline_link_model.clone()));
     ui.set_folder_items(ModelRc::new(shared.folder_model.clone()));
     ui.set_children_items(ModelRc::new(shared.children_model.clone()));
     ui.set_folder_sidebar_visible(folder_open && folder_sidebar_visible);
@@ -1765,6 +1786,46 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         }
     });
 
+    ui.on_link_heading_move({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |delta| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::move_link_heading(&ui, &shared, delta);
+            }
+        }
+    });
+
+    ui.on_link_heading_chosen({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |index| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::choose_link_heading(&ui, &shared, index);
+            }
+        }
+    });
+
+    ui.on_link_url_edited({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |text| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::refresh_link_heading_suggestions(&ui, &shared, text.as_str());
+            }
+        }
+    });
+
+    ui.on_inline_link_suggestion_clicked({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |index| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::apply_inline_link_completion(&ui, &shared, index);
+            }
+        }
+    });
+
     ui.on_row_pointer({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -2813,6 +2874,7 @@ fn apply_settings_to_ui(ui: &AppWindow, settings: &Settings) {
 }
 
 pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
+    wysiwyg::hide_inline_link_completion(ui, shared);
     if shared.tabs.borrow().is_closing() {
         return;
     }
@@ -2826,6 +2888,7 @@ pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
     ui.set_settings_center_layout(settings.editor.center_layout);
     ui.set_settings_source_for_non_markdown(settings.editor.source_for_non_markdown);
     ui.set_settings_folder_display_mode(settings.workspace.folder_display.as_slint_mode());
+    ui.set_settings_show_folder_notes(settings.workspace.show_folder_notes);
     ui.set_settings_reveal_on_tab_switch(settings.workspace.reveal_active_on_tab_switch);
     ui.set_settings_session_restore(settings.session.restore);
     ui.set_settings_recovery_enabled(settings.recovery.enabled);
@@ -2846,6 +2909,7 @@ fn reset_settings_dialog(ui: &AppWindow) {
     ui.set_settings_center_layout(defaults.editor.center_layout);
     ui.set_settings_source_for_non_markdown(defaults.editor.source_for_non_markdown);
     ui.set_settings_folder_display_mode(defaults.workspace.folder_display.as_slint_mode());
+    ui.set_settings_show_folder_notes(defaults.workspace.show_folder_notes);
     ui.set_settings_reveal_on_tab_switch(defaults.workspace.reveal_active_on_tab_switch);
     ui.set_settings_session_restore(defaults.session.restore);
     ui.set_settings_recovery_enabled(defaults.recovery.enabled);
@@ -2901,6 +2965,7 @@ fn apply_settings_from_ui(ui: &AppWindow, shared: &Shared) {
                 _ => FolderDisplayMode::Tree,
             },
             reveal_active_on_tab_switch: ui.get_settings_reveal_on_tab_switch(),
+            show_folder_notes: ui.get_settings_show_folder_notes(),
         },
         editor: chainnote::app::settings::EditorSettings {
             font_family: ui.get_settings_editor_font().to_string(),
@@ -2941,6 +3006,8 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
     let recent_changed = previous.recent.max != settings.recent.max;
     let folder_display_changed =
         previous.workspace.folder_display != settings.workspace.folder_display;
+    let folder_notes_changed =
+        previous.workspace.show_folder_notes != settings.workspace.show_folder_notes;
 
     let recovery_changed = previous.recovery != settings.recovery;
 
@@ -2951,6 +3018,14 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
             .folder
             .borrow_mut()
             .set_document_mode(settings.workspace.folder_display == FolderDisplayMode::Document);
+    }
+    if folder_notes_changed {
+        shared
+            .folder
+            .borrow_mut()
+            .set_show_folder_notes(settings.workspace.show_folder_notes);
+        wysiwyg::hide_inline_link_completion(ui, shared);
+        *shared.link_file_candidates.borrow_mut() = None;
     }
     shared
         .tabs
@@ -3003,7 +3078,7 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
     if recent_changed {
         refresh_recent(shared);
     }
-    if folder_display_changed {
+    if folder_display_changed || folder_notes_changed {
         refresh_folder(ui, shared);
     }
     if !errors.is_empty() {
@@ -3167,6 +3242,7 @@ fn switch_tab(ui: &AppWindow, shared: &Shared, backwards: bool) {
 }
 
 fn load_active_tab(ui: &AppWindow, shared: &Shared) {
+    wysiwyg::hide_inline_link_completion(ui, shared);
     // A notice about a previous open failure belongs to the shell, not to the
     // newly active document. Any document load (switch, close, new, reload)
     // ends its lifetime.
@@ -3187,20 +3263,38 @@ fn load_active_tab(ui: &AppWindow, shared: &Shared) {
     }
     refresh_children_panel(ui, shared);
     load_window(ui, shared, ScrollTarget::Top);
+    let pending_anchor = shared.tabs.borrow_mut().take_active_pending_anchor();
     let weak = ui.as_weak();
-    let scroll = if view.wysiwyg_scroll.abs() > 0.5 {
-        view.wysiwyg_scroll
+    if let Some(fragment) = pending_anchor {
+        // The pending anchor replaces the saved-scroll restore. Running the
+        // jump after the same 0 ms tick lets the fresh ListView model settle;
+        // a synchronous jump before the timer would be overwritten.
+        let tab_id = shared.tabs.borrow().active_id();
+        let shared_for_timer = shared.clone();
+        Timer::single_shot(Duration::from_millis(0), move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if shared_for_timer.tabs.borrow().active_id() != tab_id {
+                return;
+            }
+            jump_to_anchor(&ui, &shared_for_timer, &fragment);
+        });
     } else {
-        // Sessions written before Source used the virtual row model only
-        // stored `editor_scroll`.
-        view.editor_scroll
-    };
-    Timer::single_shot(Duration::from_millis(0), move || {
-        let Some(ui) = weak.upgrade() else {
-            return;
+        let scroll = if view.wysiwyg_scroll.abs() > 0.5 {
+            view.wysiwyg_scroll
+        } else {
+            // Sessions written before Source used the virtual row model only
+            // stored `editor_scroll`.
+            view.editor_scroll
         };
-        ui.set_wysiwyg_scroll_y(scroll);
-    });
+        Timer::single_shot(Duration::from_millis(0), move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            ui.set_wysiwyg_scroll_y(scroll);
+        });
+    }
     refresh_tabs(ui, shared);
     refresh_ui_status(ui, shared);
 }
@@ -3834,6 +3928,7 @@ fn redo(ui: &AppWindow, shared: &Shared) {
 }
 
 pub(crate) fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {
+    wysiwyg::hide_inline_link_completion(ui, shared);
     let was_visible = ui.get_search_visible();
     if !was_visible {
         let selected = wysiwyg::selected_display_text(shared);
@@ -4256,11 +4351,42 @@ pub(crate) fn jump_to_outline(ui: &AppWindow, shared: &Shared, index: i32) {
     let Some(item) = shared.outline.borrow().get(index.max(0) as usize).cloned() else {
         return;
     };
+    jump_to_source_offset(ui, shared, item.source_range.start);
+}
+
+/// Jump to a percent-decoded heading fragment in the active document.
+///
+/// A missing anchor is a status-bar notice, not a modal: the caret, selection,
+/// viewport and document bytes stay unchanged.
+fn jump_to_anchor(ui: &AppWindow, shared: &Shared, fragment: &str) {
+    let offset = {
+        let controller = shared.tabs.borrow();
+        analysis::anchor_offset(controller.document().text(), fragment)
+    };
+    let Some(offset) = offset else {
+        set_transient_error(
+            ui,
+            shared,
+            i18n::trf(
+                "The document has no heading anchor: {anchor}",
+                &[("anchor", fragment.to_owned())],
+            ),
+        );
+        ui.invoke_focus_editor();
+        return;
+    };
+    jump_to_source_offset(ui, shared, offset);
+}
+
+/// Shared outline/anchor navigation: move the caret, reveal the row and keep
+/// the existing Source-mode caret scrolling path.
+fn jump_to_source_offset(ui: &AppWindow, shared: &Shared, offset: usize) {
+    wysiwyg::hide_inline_link_completion(ui, shared);
     // Cancel a top-scroll animation from a previous click before moving.
     shared
         .top_scroll_generation
         .set(shared.top_scroll_generation.get().wrapping_add(1));
-    shared.tabs.borrow_mut().jump_to(item.source_range.start);
+    shared.tabs.borrow_mut().jump_to(offset);
     if shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
         ui.set_suppress_caret_scroll(true);
         // Jumping changes only the cursor. Rebuilding every row would reset
@@ -4275,7 +4401,7 @@ pub(crate) fn jump_to_outline(ui: &AppWindow, shared: &Shared, index: i32) {
         let scroll = {
             let state = shared.wysiwyg.borrow();
             state.layout.as_ref().map(|layout| {
-                let target_row = layout.row_for_offset(item.source_range.start);
+                let target_row = layout.row_for_offset(offset);
                 (
                     target_row,
                     wysiwyg::scroll_top_for_row(ui, layout, target_row, 120.0),
@@ -4891,6 +5017,23 @@ fn open_folder_file(ui: &AppWindow, shared: &Shared, path: &Path) {
 /// A confirmed `NotFound` becomes a clean path-bound empty document; every
 /// other open error still leaves the current document untouched.
 fn open_node_path(ui: &AppWindow, shared: &Shared, path: &Path, allow_missing: bool) {
+    open_node_path_at(ui, shared, path, allow_missing, None, false);
+}
+
+/// Open or activate a Markdown target and, when `fragment` is present, jump to
+/// the matching heading after the tab has loaded.
+///
+/// The fragment is stored on the tab and consumed by `load_active_tab`, which
+/// replaces the deferred saved-scroll restore. This avoids the old scroll
+/// timer overwriting a jump performed immediately after opening.
+fn open_node_path_at(
+    ui: &AppWindow,
+    shared: &Shared,
+    path: &Path,
+    allow_missing: bool,
+    fragment: Option<&str>,
+    force_source: bool,
+) {
     if shared.tabs.borrow().is_closing() {
         return;
     }
@@ -4901,8 +5044,24 @@ fn open_node_path(ui: &AppWindow, shared: &Shared, path: &Path, allow_missing: b
         .path()
         .is_some_and(|active| paths::path_key(active) == paths::path_key(path));
     if already_active {
+        let id = shared.tabs.borrow().active_id();
         capture_view(ui, shared);
+        if force_source {
+            shared
+                .tabs
+                .borrow_mut()
+                .active_mut()
+                .set_view_mode(ViewMode::Source);
+        }
         let conflict = prepare_active_disk(shared);
+        if conflict.is_none()
+            && let Some(fragment) = fragment
+        {
+            shared
+                .tabs
+                .borrow_mut()
+                .set_pending_anchor(id, fragment.to_owned());
+        }
         reset_search_ui(ui, shared);
         reveal_active_file(shared);
         load_active_tab_keep_layout(ui, shared);
@@ -4918,8 +5077,23 @@ fn open_node_path(ui: &AppWindow, shared: &Shared, path: &Path, allow_missing: b
         .borrow_mut()
         .open_node_in_new_tab(path, allow_missing);
     match result {
-        Ok(_) => {
+        Ok(id) => {
+            if force_source {
+                shared
+                    .tabs
+                    .borrow_mut()
+                    .active_mut()
+                    .set_view_mode(ViewMode::Source);
+            }
             let conflict = prepare_active_disk(shared);
+            if conflict.is_none()
+                && let Some(fragment) = fragment
+            {
+                shared
+                    .tabs
+                    .borrow_mut()
+                    .set_pending_anchor(id, fragment.to_owned());
+            }
             reset_search_ui(ui, shared);
             reveal_active_file(shared);
             load_active_tab_keep_layout(ui, shared);
@@ -6965,6 +7139,7 @@ pub(crate) fn refresh_status(
 }
 
 pub(crate) fn toggle_mode(ui: &AppWindow, shared: &Shared) {
+    wysiwyg::hide_inline_link_completion(ui, shared);
     let mode = shared.tabs.borrow_mut().toggle_view_mode();
     ui.set_source_mode(mode == ViewMode::Source);
     // Both modes share the virtualized row surface. Switching only swaps the
@@ -6986,6 +7161,7 @@ fn load_window_with_focus(
     target: ScrollTarget,
     focus_editor: bool,
 ) {
+    wysiwyg::hide_inline_link_completion(ui, shared);
     let mode = shared.tabs.borrow().view_mode();
     ui.set_source_mode(mode == ViewMode::Source);
     wysiwyg::rebuild(ui, shared);

@@ -158,6 +158,7 @@ fn document_mode_roundtrips_through_settings_without_changing_defaults() {
         FolderDisplayMode::Tree
     );
     assert!(!loaded.settings.workspace.reveal_active_on_tab_switch);
+    assert!(!loaded.settings.workspace.show_folder_notes);
 }
 
 #[test]
@@ -200,6 +201,7 @@ fn folder_note_ui_hooks_are_wired() {
         "folder-row-toggle-requested",
         "folder-root-open-requested",
         "settings-folder-display-mode",
+        "settings-show-folder-notes",
         "text: @tr(\"Document node\");",
         "text: @tr(\"This file has no child nodes\");",
         "icon: Icons.child-nodes;",

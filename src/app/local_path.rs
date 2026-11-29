@@ -87,6 +87,58 @@ pub fn normalize_lexical(path: &Path) -> PathBuf {
     normalized
 }
 
+/// Slash-separated path of `target` relative to `from_dir`.
+///
+/// Returns `..` components when the target is above the base directory. Paths
+/// on different Windows roots/prefixes return `None`; callers can fall back to
+/// an absolute destination. Symlinks are not resolved.
+pub fn relative_path_text(from_dir: &Path, target: &Path) -> Option<String> {
+    let from: Vec<Component<'_>> = from_dir.components().collect();
+    let target: Vec<Component<'_>> = target.components().collect();
+    if from.is_empty() || target.is_empty() {
+        return None;
+    }
+    let absolute = from
+        .first()
+        .is_some_and(|component| matches!(component, Component::Prefix(_) | Component::RootDir));
+    if absolute
+        && target
+            .first()
+            .is_some_and(|component| matches!(component, Component::Prefix(_) | Component::RootDir))
+        && !component_eq(from[0], target[0])
+    {
+        return None;
+    }
+    let mut common = 0usize;
+    while common < from.len() && common < target.len() && component_eq(from[common], target[common])
+    {
+        common += 1;
+    }
+    if absolute && common == 0 {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for _ in common..from.len() {
+        parts.push("..".to_owned());
+    }
+    for component in &target[common..] {
+        parts.push(component.as_os_str().to_string_lossy().into_owned());
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+#[cfg(windows)]
+fn component_eq(left: Component<'_>, right: Component<'_>) -> bool {
+    left.as_os_str()
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&right.as_os_str().to_string_lossy())
+}
+
+#[cfg(not(windows))]
+fn component_eq(left: Component<'_>, right: Component<'_>) -> bool {
+    left == right
+}
+
 /// Whether a destination is an absolute Windows drive path.
 pub fn is_windows_drive_path(value: &str) -> bool {
     let bytes = value.as_bytes();
@@ -187,5 +239,27 @@ mod tests {
         assert!(looks_like_uri_scheme("javascript:alert(1)"));
         assert!(is_unc_or_device_path("//server/share/a.md"));
         assert!(is_unc_or_device_path(r"\\server\share\a.md"));
+    }
+
+    #[test]
+    fn relative_path_text_handles_same_parent_and_above() {
+        assert_eq!(
+            relative_path_text(
+                Path::new("/workspace/notes"),
+                Path::new("/workspace/notes/a.md")
+            ),
+            Some("a.md".to_owned())
+        );
+        assert_eq!(
+            relative_path_text(
+                Path::new("/workspace/notes"),
+                Path::new("/workspace/shared/a.md")
+            ),
+            Some("../shared/a.md".to_owned())
+        );
+        assert_eq!(
+            relative_path_text(Path::new("/workspace"), Path::new("/workspace/notes/a.md")),
+            Some("notes/a.md".to_owned())
+        );
     }
 }

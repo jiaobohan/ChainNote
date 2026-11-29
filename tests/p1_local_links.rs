@@ -29,7 +29,9 @@ fn parser_classifies_relative_paths_as_local_targets() {
         "the parser keeps the fragment for P2"
     );
     assert!(classify_link("javascript:alert(1)").is_none());
-    assert!(classify_link("#heading").is_none(), "anchor-only is P2");
+    let anchor = classify_link("#heading").expect("anchor target");
+    assert_eq!(anchor.kind, LinkKind::Anchor);
+    assert_eq!(anchor.fragment.as_deref(), Some("heading"));
     assert!(classify_link("file:///C:/a.md").is_none());
 }
 
@@ -45,14 +47,16 @@ fn relative_links_open_the_markdown_target_once() {
     assert_eq!(manager.tab_count(), 2);
 
     let resolved = resolve_local_link(Some(&second), "first.md").expect("resolve");
-    manager.open_in_new_tab(&resolved).expect("activate first");
+    manager
+        .open_in_new_tab(&resolved.path)
+        .expect("activate first");
 
     assert_eq!(manager.tab_count(), 2, "existing target is not duplicated");
     assert_eq!(manager.path(), Some(first.as_path()));
 }
 
 #[test]
-fn unsaved_documents_and_non_markdown_targets_are_rejected() {
+fn unsaved_documents_and_existing_non_markdown_targets_are_handled() {
     let directory = tempfile::tempdir().expect("tempdir");
     let document = write_file(&directory, "doc.md", "");
     let text = write_file(&directory, "notes.txt", "text");
@@ -61,14 +65,18 @@ fn unsaved_documents_and_non_markdown_targets_are_rejected() {
         resolve_local_link(None, "other.md"),
         Err(LinkError::NoDocumentPath)
     ));
-    assert!(matches!(
-        resolve_local_link(Some(&document), "notes.txt"),
-        Err(LinkError::UnsupportedType)
-    ));
-    assert!(matches!(
-        resolve_local_link(Some(&document), text.to_string_lossy().as_ref()),
-        Err(LinkError::UnsupportedType)
-    ));
+    assert_eq!(
+        resolve_local_link(Some(&document), "notes.txt")
+            .expect("text file")
+            .path,
+        chainnote::app::platform::paths::storage_path(&text)
+    );
+    assert_eq!(
+        resolve_local_link(Some(&document), text.to_string_lossy().as_ref())
+            .expect("absolute text file")
+            .path,
+        chainnote::app::platform::paths::storage_path(&text)
+    );
 }
 
 #[test]
@@ -85,7 +93,7 @@ fn controller_inserts_local_links_as_bare_destinations() {
     assert!(
         controller
             .error_message()
-            .is_some_and(|message| message.contains("Markdown"))
+            .is_some_and(|message| message.contains("file") || message.contains("文件"))
     );
 }
 
@@ -113,7 +121,7 @@ fn only_existing_regular_markdown_files_are_opened() {
     ));
     assert!(matches!(
         resolve_local_link(Some(&document), "folder.md"),
-        Err(LinkError::NotAFile(_))
+        Err(LinkError::Missing(path)) if path.ends_with(".folder.md.md")
     ));
     assert!(matches!(
         resolve_local_link(Some(&document), "file:///C:/a.md"),
@@ -127,8 +135,9 @@ fn ui_bridge_routes_local_links_without_the_external_confirmation() {
     assert!(BRIDGE.contains("LinkKind::External =>"));
     assert!(BRIDGE.contains("request_link(&target.destination)"));
     assert!(BRIDGE.contains("LinkKind::Local =>"));
+    assert!(BRIDGE.contains("LinkKind::Anchor =>"));
     assert!(BRIDGE.contains("link_service::resolve_target"));
-    assert!(BRIDGE.contains("super::open_node_path"));
+    assert!(BRIDGE.contains("super::open_node_path_at"));
 }
 
 #[test]
@@ -165,12 +174,12 @@ fn opened_paths_are_stable_across_relative_spellings() {
 
     let resolved = resolve_local_link(Some(&document), "../shared.md").expect("resolve");
     assert_eq!(
-        resolved,
+        resolved.path,
         chainnote::app::platform::paths::storage_path(&target)
     );
     assert!(
-        !resolved.to_string_lossy().contains(".."),
+        !resolved.path.to_string_lossy().contains(".."),
         "lexical normalization keeps display paths clean: {}",
-        resolved.display()
+        resolved.path.display()
     );
 }

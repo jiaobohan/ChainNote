@@ -41,7 +41,7 @@
 - `src/app/link_service.rs`
   - `relative_and_parent_links_resolve_against_the_document`
   - `absolute_and_percent_encoded_links_are_supported`
-  - `fragments_are_ignored_when_opening_the_file`
+  - `fragments_are_decoded_and_opening_the_file_keeps_them_for_the_jump`（P2 起保留 fragment）
   - `relative_links_need_a_saved_document`
   - `missing_directories_and_non_markdown_files_are_typed_errors`
   - `unsafe_schemes_unc_and_control_bytes_are_rejected`
@@ -51,7 +51,7 @@
 - `tests/p1_local_links.rs`
   - `parser_classifies_relative_paths_as_local_targets`
   - `relative_links_open_the_markdown_target_once`
-  - `unsaved_documents_and_non_markdown_targets_are_rejected`
+  - `unsaved_documents_and_existing_non_markdown_targets_are_handled`
   - `controller_inserts_local_links_as_bare_destinations`
   - `link_dialog_destinations_are_bare_markdown_paths`
   - `only_existing_regular_markdown_files_are_opened`

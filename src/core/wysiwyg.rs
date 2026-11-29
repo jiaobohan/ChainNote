@@ -330,8 +330,8 @@ pub struct StyleSpan {
     pub strikethrough: bool,
     pub code: bool,
     /// Whether this span is rendered as a link. This includes rejected
-    /// destinations (unsafe schemes, anchor-only links) so link syntax stays
-    /// visually distinct from plain text; local paths are now openable.
+    /// destinations (unsafe schemes) so link syntax stays visually distinct
+    /// from plain text; local paths and heading anchors are openable.
     pub link: bool,
     /// Classified destination of an openable link, if any. The app layer
     /// resolves local targets; rejected links keep `None`.

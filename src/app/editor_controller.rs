@@ -808,7 +808,8 @@ impl EditorController {
     ///
     /// External links use the same http/https/mailto whitelist as rendering;
     /// local links are limited to Markdown file paths and are normalized to a
-    /// bare Markdown destination.
+    /// bare Markdown destination. Anchor-only links are normalized to the
+    /// shared GitHub-style heading slug.
     pub fn apply_link(&mut self, text: &str, url: &str) -> bool {
         if !self.wysiwyg_selection_editable() {
             return false;
@@ -822,12 +823,30 @@ impl EditorController {
                 target.destination.to_string()
             }
             Some(target) if target.kind == markdown::LinkKind::Local => {
-                match link_service::prepare_local_link_destination(&target.destination) {
+                match link_service::prepare_local_link_destination_at(
+                    self.document.path(),
+                    &target.destination,
+                ) {
                     Ok(destination) => destination,
                     Err(_) => {
                         self.error = Some(
                             i18n::tr(
-                                "Cannot insert link: only http, https, mailto, and Markdown file paths are supported.",
+                                "Cannot insert link: only http, https, mailto, existing file or folder paths, and heading anchors are supported.",
+                            )
+                            .to_owned(),
+                        );
+                        return false;
+                    }
+                }
+            }
+            Some(target) if target.kind == markdown::LinkKind::Anchor => {
+                let fragment = target.fragment.as_deref().unwrap_or_default();
+                match link_service::prepare_anchor_destination(fragment) {
+                    Ok(destination) => destination,
+                    Err(_) => {
+                        self.error = Some(
+                            i18n::tr(
+                                "Cannot insert link: only http, https, mailto, existing file or folder paths, and heading anchors are supported.",
                             )
                             .to_owned(),
                         );
@@ -838,7 +857,7 @@ impl EditorController {
             _ => {
                 self.error = Some(
                     i18n::tr(
-                        "Cannot insert link: only http, https, mailto, and Markdown file paths are supported.",
+                        "Cannot insert link: only http, https, mailto, existing file or folder paths, and heading anchors are supported.",
                     )
                     .to_owned(),
                 );

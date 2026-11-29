@@ -131,18 +131,27 @@ pub enum LinkKind {
     External,
     /// Local path; resolved by the app layer against the document directory.
     Local,
+    /// In-document heading anchor (`#heading`); resolved by the UI against the
+    /// active document's generated heading anchors.
+    Anchor,
 }
 
 /// A classified Markdown link destination.
 ///
 /// The core model never resolves local paths or touches the filesystem. It only
 /// records enough information for the app layer to choose between the external
-/// opener and an in-app Markdown tab.
+/// opener, an in-app Markdown tab, and an in-document heading anchor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkTarget {
-    /// Destination exactly as the parser decoded it.
+    /// Destination exactly as the parser decoded it, including any fragment.
     pub destination: Arc<str>,
     pub kind: LinkKind,
+    /// Raw fragment after the first literal `#`, before percent-decoding.
+    ///
+    /// External links keep their fragment in `destination`; this field is used
+    /// by local links and anchor-only links. An empty fragment (`#`) means the
+    /// top of the target document.
+    pub fragment: Option<Arc<str>>,
 }
 
 impl LinkTarget {
@@ -150,15 +159,139 @@ impl LinkTarget {
         Self {
             destination: Arc::from(destination),
             kind: LinkKind::External,
+            fragment: None,
         }
     }
 
-    pub fn local(destination: &str) -> Self {
+    pub fn local(destination: &str, fragment: Option<&str>) -> Self {
         Self {
             destination: Arc::from(destination),
             kind: LinkKind::Local,
+            fragment: fragment.map(Arc::from),
         }
     }
+
+    pub fn anchor(fragment: &str) -> Self {
+        Self {
+            destination: Arc::from(format!("#{fragment}")),
+            kind: LinkKind::Anchor,
+            fragment: Some(Arc::from(fragment)),
+        }
+    }
+}
+
+/// Split a Markdown destination at the first literal `#`.
+///
+/// Percent-encoded `%23` stays part of the path. The fragment is returned raw;
+/// callers that need a heading ID percent-decode it and apply the shared anchor
+/// slug rule from [`super::super::analysis`].
+pub fn split_fragment(destination: &str) -> (&str, Option<&str>) {
+    match destination.split_once('#') {
+        Some((path, fragment)) => (path, Some(fragment)),
+        None => (destination, None),
+    }
+}
+
+/// The destination token of the inline Markdown link around `cursor`.
+///
+/// This is a source-only helper for editor completions: it recognizes an
+/// incomplete `[text](destination` while the user is typing, including nested
+/// brackets in the link text and escaped parentheses in the destination. It
+/// returns only the destination token (without surrounding whitespace, title,
+/// or the closing `)`), and only when `cursor` is inside that token.
+///
+/// It intentionally does not parse Markdown or inspect code spans/blocks; the
+/// UI layer can reject read-only/code rows before showing completions. Images
+/// (`![alt](...)`) return `None`.
+pub fn link_destination_at(source: &str, cursor: usize) -> Option<Range<usize>> {
+    if cursor > source.len() || !source.is_char_boundary(cursor) {
+        return None;
+    }
+    let line_start = source[..cursor].rfind('\n').map_or(0, |index| index + 1);
+    let line_end = source[cursor..]
+        .find('\n')
+        .map_or(source.len(), |index| cursor + index);
+
+    let bytes = source.as_bytes();
+    let is_escaped = |index: usize| {
+        let mut backslashes = 0usize;
+        let mut probe = index;
+        while probe > line_start && bytes[probe - 1] == b'\\' {
+            backslashes += 1;
+            probe -= 1;
+        }
+        backslashes % 2 == 1
+    };
+
+    // Nearest unescaped "](" before the caret.
+    let mut destination_open = None;
+    let mut index = line_start;
+    while index + 1 < line_end && index + 1 < cursor {
+        if bytes[index] == b']' && bytes[index + 1] == b'(' && !is_escaped(index) {
+            destination_open = Some(index);
+        }
+        index += 1;
+    }
+    let close_text = destination_open?;
+
+    // Find the matching "[" for the link text. Nested brackets are allowed.
+    let mut depth = 1usize;
+    let mut probe = close_text;
+    let mut text_start = None;
+    while probe > line_start {
+        probe -= 1;
+        if is_escaped(probe) {
+            continue;
+        }
+        match bytes[probe] {
+            b']' => depth += 1,
+            b'[' => {
+                depth -= 1;
+                if depth == 0 {
+                    text_start = Some(probe);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let text_start = text_start?;
+    if text_start > line_start && bytes[text_start - 1] == b'!' && !is_escaped(text_start - 1) {
+        return None;
+    }
+
+    let mut start = close_text + 2;
+    while start < line_end && matches!(bytes[start], b' ' | b'\t') {
+        start += 1;
+    }
+    if start >= line_end || bytes[start] == b'<' {
+        return None;
+    }
+
+    let mut end = start;
+    let mut paren_depth = 0usize;
+    while end < line_end {
+        let character = source[end..].chars().next()?;
+        if character == '\\' {
+            end += character.len_utf8();
+            if end < line_end {
+                end += source[end..].chars().next()?.len_utf8();
+            }
+            continue;
+        }
+        if character == '(' {
+            paren_depth += 1;
+        } else if character == ')' {
+            if paren_depth == 0 {
+                break;
+            }
+            paren_depth -= 1;
+        } else if character.is_whitespace() {
+            break;
+        }
+        end += character.len_utf8();
+    }
+    (cursor >= start && cursor <= end).then_some(start..end)
 }
 
 /// A flattened inline run with the styles that apply to it.
@@ -175,8 +308,8 @@ pub struct StyledRun {
     /// `None` while [`Self::link_syntax`] stays true.
     pub link: Option<Arc<LinkTarget>>,
     /// Whether this run belongs to Markdown link syntax, even when [`Self::link`]
-    /// is `None` because the destination was rejected (unsafe scheme or
-    /// anchor-only link).
+    /// is `None` because the destination was rejected (unsafe scheme or invalid
+    /// destination).
     ///
     /// Wysiwyg uses this to show the complete `[text](url)` source without
     /// treating an unsafe destination as a clickable link.
@@ -528,23 +661,30 @@ pub fn has_uri_scheme(value: &str) -> bool {
 /// Classify a Markdown link destination without touching the filesystem.
 ///
 /// * `http`/`https`/`mailto` become [`LinkKind::External`].
+/// * Anchor-only destinations (`#heading`, `#`) become [`LinkKind::Anchor`].
 /// * Other destinations without a URI scheme become [`LinkKind::Local`]. The app
 ///   layer still validates the path and only opens Markdown files.
-/// * Anchor-only links (`#heading`, P2), protocol-relative/UNC paths, unsafe
-///   schemes and empty destinations are rejected with `None`.
+/// * Protocol-relative/UNC paths, unsafe schemes and empty destinations are
+///   rejected with `None`.
 ///
 /// A single drive letter followed by a separator (`C:/notes/a.md`) is a local
-/// path, not a scheme.
+/// path, not a scheme. Local destinations keep the fragment in both
+/// `destination` and `fragment` so copying/editing preserves the original
+/// spelling while the app layer can resolve the heading separately.
 pub fn classify_link(url: &str) -> Option<LinkTarget> {
     let url = url.trim();
     if url.is_empty() || url.chars().any(char::is_control) {
         return None;
     }
-    if url.starts_with('#') || url.starts_with("//") || url.starts_with(r"\\") {
+    let (path, fragment) = split_fragment(url);
+    if path.is_empty() {
+        return fragment.map(LinkTarget::anchor);
+    }
+    if path.starts_with("//") || path.starts_with(r"\\") {
         return None;
     }
-    let Some((scheme, rest)) = uri_scheme(url) else {
-        return Some(LinkTarget::local(url));
+    let Some((scheme, rest)) = uri_scheme(path) else {
+        return Some(LinkTarget::local(url, fragment));
     };
     let allowed = if matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
         let rest = rest.trim();
@@ -656,16 +796,25 @@ mod tests {
             "C:/notes/a.md",
             r"C:\notes\a.md",
             "a.md#heading",
+            "a.md#http://example.com",
+            "a.md#C:/tmp",
         ] {
             let target = classify_link(url).expect(url);
             assert_eq!(target.kind, LinkKind::Local, "{url}");
             assert_eq!(target.destination.as_ref(), url);
+            let (_, fragment) = split_fragment(url);
+            assert_eq!(target.fragment.as_deref(), fragment, "{url}");
+        }
+        for url in ["#heading", "#", "#Hello%20World"] {
+            let target = classify_link(url).expect(url);
+            assert_eq!(target.kind, LinkKind::Anchor, "{url}");
+            assert_eq!(target.destination.as_ref(), url);
+            assert_eq!(target.fragment.as_deref(), url.strip_prefix('#'));
         }
         for url in [
             "javascript:alert(1)",
             "file:///C:/x",
             "data:text/html,x",
-            "#heading",
             "//server/share",
             r"\\server\share",
             "https://",
@@ -675,5 +824,39 @@ mod tests {
         ] {
             assert!(classify_link(url).is_none(), "{url}");
         }
+    }
+
+    #[test]
+    fn link_destination_at_recognizes_incomplete_and_complete_anchor_links() {
+        let source = "[title](#hello";
+        assert_eq!(
+            link_destination_at(source, source.len()),
+            Some(8..14),
+            "incomplete destination"
+        );
+        let source = "before [a [nested] title]( #hello ) after";
+        let cursor = source.find("#hello").unwrap() + "#hell".len();
+        assert_eq!(
+            link_destination_at(source, cursor),
+            Some(source.find('#').unwrap()..source.find(" )").unwrap())
+        );
+        let source = "[x](#hello)";
+        let cursor = source.find('#').unwrap() + 2;
+        assert_eq!(link_destination_at(source, cursor), Some(4..10));
+        assert_eq!(link_destination_at(source, source.len()), None);
+        assert_eq!(link_destination_at(source, 0), None);
+    }
+
+    #[test]
+    fn link_destination_at_handles_escapes_images_and_plain_text() {
+        let escaped = "[x](a\\)#hello";
+        let cursor = escaped.find("#hello").unwrap();
+        assert_eq!(link_destination_at(escaped, cursor), Some(4..escaped.len()));
+        let image = "![x](#hello";
+        assert_eq!(link_destination_at(image, image.len()), None);
+        let plain = "just text";
+        assert_eq!(link_destination_at(plain, plain.len()), None);
+        let closed = "[x](#hello) tail";
+        assert_eq!(link_destination_at(closed, closed.len()), None);
     }
 }

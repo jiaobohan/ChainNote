@@ -2,8 +2,9 @@
 //!
 //! `pulldown-cmark` is configured once in [`options`]; parsing is infallible and
 //! never performs I/O. Raw HTML is kept as literal text, images never load
-//! remote resources. Links are classified as external (`http`/`https`/`mailto`)
-//! or local paths; unsafe schemes are rejected and stay plain source text.
+//! remote resources. Links are classified as external (`http`/`https`/`mailto`),
+//! local paths, or in-document heading anchors; unsafe schemes are rejected and
+//! stay plain source text.
 
 mod front_matter;
 mod model;
@@ -13,7 +14,8 @@ mod table;
 pub use front_matter::front_matter_range;
 pub use model::{
     Block, ImageInfo, LinkKind, LinkTarget, ListItem, MarkdownDoc, StyledRun, TableAlignment,
-    TableCell, classify_link, has_uri_scheme, is_allowed_link, plain_text, styled_markdown,
+    TableCell, classify_link, has_uri_scheme, is_allowed_link, link_destination_at, plain_text,
+    split_fragment, styled_markdown,
 };
 pub use parse::parse;
 pub use table::{

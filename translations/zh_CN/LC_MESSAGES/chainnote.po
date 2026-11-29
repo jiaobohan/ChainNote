@@ -696,8 +696,8 @@ msgid "Link text"
 msgstr "链接文字"
 
 #: ui/app-window.slint
-msgid "Link address (http/https/mailto only)"
-msgstr "链接地址（仅 http/https/mailto）"
+msgid "Link address (URL, Markdown path, or #heading)"
+msgstr "链接地址（URL、Markdown 路径或 #标题）"
 
 #: ui/app-window.slint
 msgid "Link address"
@@ -866,3 +866,11 @@ msgstr "恢复默认"
 #: ui/app-window.slint
 msgid "Apply"
 msgstr "应用"
+
+#: ui/app-window.slint
+msgid "Show folder notes"
+msgstr "显示文件夹笔记"
+
+#: ui/app-window.slint
+msgid "Show hidden folder notes"
+msgstr "显示隐藏文件夹笔记"

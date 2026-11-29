@@ -6,7 +6,7 @@
 
 编码写法：[编码写法](..%2Fmarkdown%2Fheadings.md)
 
-片段：[忽略片段](local-link-target.md#本地链接目标)
+片段：[片段](local-link-target.md#本地链接目标)
 
 缺失：[不存在](missing.md)
 

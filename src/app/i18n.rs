@@ -178,8 +178,8 @@ fn zh_cn(source: &'static str) -> &'static str {
         "Cannot indent inside a table cell; use Tab to move between cells." => {
             "表格单元格内不能缩进；请用 Tab 在单元格间移动。"
         }
-        "Cannot insert link: only http, https, mailto, and Markdown file paths are supported." => {
-            "无法插入链接：仅支持 http、https、mailto 和 Markdown 文件路径。"
+        "Cannot insert link: only http, https, mailto, existing file or folder paths, and heading anchors are supported." => {
+            "无法插入链接：仅支持 http、https、mailto、已存在的文件或文件夹路径和标题锚点。"
         }
         "Cannot insert link: select text or enter link text first." => {
             "无法插入链接：请先选择文字或输入链接文字。"
@@ -296,7 +296,9 @@ fn zh_cn(source: &'static str) -> &'static str {
             "图片像素尺寸过大，已跳过显示"
         }
         "Invalid path: {path}" => "路径无效：{path}",
+        "Invalid link anchor: {anchor}" => "链接锚点无效：{anchor}",
         "Keep local changes" => "保留本地修改",
+        "The document has no heading anchor: {anchor}" => "文档中找不到标题锚点：{anchor}",
         "Link protocol is not allowed" => "链接协议不在允许列表中",
         "Link target does not exist: {path}" => "链接目标不存在：{path}",
         "Link target is not a file: {path}" => "链接目标不是文件：{path}",
@@ -333,7 +335,9 @@ fn zh_cn(source: &'static str) -> &'static str {
         }
         "Node title" => "节点标题",
         "Not a regular file: {path}" => "不是普通文件：{path}",
-        "Only Markdown files can be opened from links" => "链接只能打开 Markdown 文件",
+        "Only existing files or document folders can be opened from links" => {
+            "链接只能打开已存在的文件或文档文件夹"
+        }
         "Only Markdown notes can have child nodes: {path}" => {
             "只有 Markdown 笔记可以创建子节点：{path}"
         }
