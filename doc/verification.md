@@ -1,8 +1,8 @@
 # 验证与验收规范
 
-> 状态：M0–M5 已完成（Windows 本地证据）；M5.5 WYSIWYG 原型、W1 WYSIWYG MVP、W2 软换行、M7 导航与写作辅助、M8 多标签/会话、M8.5 UI 打磨、W3 表格渲染、W4 只读预览、S1 Source 虚拟化、M8.6 标签关闭菜单、M10/M10.5–M10.9 文件夹系列、P7 本地图片（两阶段）、P9 非 Markdown 默认 Source 与 P10 界面多语言均已验收通过（2026-11-22 项目所有者当前平台 GUI/IME 手工验收，无肉眼可见回归，未附截图，证据见 `doc/evidence/`；W2 于 2026-11-26 完成 W2-AC7 复测并关闭）；M9 非发布部分完成，Linux 便携包已于 2026-11-27 重新构建并解压冒烟，发布说明/升级回滚已补；M9 整体仍进行中（三平台打包/CI/干净环境验收暂缓）；M6 已取消；CI 门禁暂缓
+> 状态：M0–M5 已完成（Windows 本地证据）；M5.5 WYSIWYG 原型、W1 WYSIWYG MVP、W2 软换行、M7 导航与写作辅助、M8 多标签/会话、M8.5 UI 打磨、W3 表格渲染、W4 只读预览、S1 Source 虚拟化、M8.6 标签关闭菜单、M10/M10.5–M10.9 文件夹系列、P7 本地图片（两阶段）、P9 非 Markdown 默认 Source 与 P10 界面多语言均已验收通过（2026-11-22 项目所有者当前平台 GUI/IME 手工验收，无肉眼可见回归，未附截图，证据见 `doc/evidence/`；W2 于 2026-11-26 完成 W2-AC7 复测并关闭）；P1 本地 Markdown 链接已实现并通过自动化验证（2026-11-28），待当前平台 GUI 验收；M9 非发布部分完成，Linux 便携包已于 2026-11-27 重新构建并解压冒烟，发布说明/升级回滚已补；M9 整体仍进行中（三平台打包/CI/干净环境验收暂缓）；M6 已取消；CI 门禁暂缓
 >
-> 更新日期：2026-11-27
+> 更新日期：2026-11-28
 > 适用：所有路标
 
 本规范定义“怎样才算验证通过”。每个路标的文档只写该路标特有的验收项；通用门禁、证据格式和手工验收方法以本文为准。
@@ -41,6 +41,7 @@ cargo build --release
 | Wysiwyg 软换行 | `core::wysiwyg` 单元测试、`tests/m9_reliability.rs`、`tests/wysiwyg_editing.rs` | 可视行覆盖/断点、光标/选区/拖选映射、可见标记动态换行、rewrap 可逆、拖选延迟换行/释放接线 | 是（W2 起） |
 | 只读预览 | `core::wysiwyg`、`app::editor_controller`、`ui_bridge::wysiwyg` 单元测试 | 只读清除 active 标记、编辑/撤销守卫、表格/图片渲染不回退源码 | 是（W4 起） |
 | 图片粘贴 | `app::image_paste`、`app::file_service`、`core::wysiwyg` 单元测试，`ui_bridge` 手工/静态检查 | 复制到 `assets/`、重名、百分号编码与 `image_service` 解析、失败回滚、未保存/只读/表格拒绝、非图片忽略、文本粘贴不回归、图片 Markdown 全量重建 | 是（P7 第二阶段起） |
+| 本地 Markdown 链接 | `core::markdown`/`core::wysiwyg`、`app::local_path`、`app::link_service` 单元测试、`tests/p1_local_links.rs` | 外链/本地分类、相对/绝对/`..` 解析、Markdown 扩展名、缺失/目录、未保存、`%XX`/片段、UNC/设备/危险协议、标签去重、插入编码、只读预览可跳转、中键接线与双击边界 | 是（P1 起） |
 | front matter 元数据 | `core::markdown::front_matter`、`core::analysis`、`core::wysiwyg`、`ui_bridge::wysiwyg` 单元测试、`tests/wysiwyg_editing.rs` | 列 0 围栏、`...` 闭合、块标量缩进、缩进/未闭合降级、元数据行无列表/引用/表格几何、大纲与字数排除、默认全折叠、折叠高度/整行命中/光标跳过/搜索展开、折叠面板 UI 接线（无编辑按钮）、夹具 `fixtures/markdown/front-matter.md` | 是（2026-11-18 起） |
 | 设置/可靠性属性测试 | `tests/m9_settings.rs`、`tests/m9_reliability.rs` | 设置降级、编辑/撤销/搜索不变量 | 是（M9 起） |
 | 视图模式默认 | `app::node_title`、`app::editor_controller`、`app::tab_manager`、`app::session`、`app::recovery` 单元/集成测试、`tests/p9_non_markdown_source.rs` | 扩展名矩阵、Auto/Manual、另存为/重命名跨类型、会话/恢复、设置关闭、外部重载 | 是（P9 起） |
@@ -136,6 +137,7 @@ fixtures/
 │  ├─ tables.md
 │  ├─ code.md
 │  ├─ links-images.md
+│  ├─ local-links.md / local-link-target.md（P1 GUI 手工验收）
 │  ├─ html-raw.md
 │  ├─ cjk-emoji.md
 │  ├─ malformed.md

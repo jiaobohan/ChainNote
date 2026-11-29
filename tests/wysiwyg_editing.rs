@@ -498,14 +498,14 @@ fn nested_image_runs_stay_editable_prose() {
 }
 
 #[test]
-fn rejected_and_relative_links_render_with_link_style_but_do_not_open() {
+fn rejected_links_stay_styled_but_only_classified_targets_are_openable() {
     use chainnote::core::markdown;
     use chainnote::core::wysiwyg::WysiwygLayout;
 
     let source = "[rel](./picture.jpg) [bad](javascript:alert(1)) [ok](https://example.com)\n";
     let layout = WysiwygLayout::build(source, &markdown::parse(source));
     let row = &layout.rows[0];
-    for (needle, openable) in [("rel", false), ("bad", false), ("ok", true)] {
+    for (needle, openable) in [("rel", true), ("bad", false), ("ok", true)] {
         let offset = row.text.find(needle).unwrap();
         let span = row
             .spans
@@ -516,14 +516,17 @@ fn rejected_and_relative_links_render_with_link_style_but_do_not_open() {
         assert_eq!(
             span.url.is_some(),
             openable,
-            "{needle:?} keeps an openable destination only when whitelisted"
+            "{needle:?} keeps a classified destination"
         );
         assert_eq!(
             layout.link_at(offset).is_some(),
             openable,
-            "{needle:?} openability follows the protocol whitelist"
+            "{needle:?} openability follows link classification"
         );
     }
+    let rel = layout.link_at(row.text.find("rel").unwrap()).unwrap();
+    assert_eq!(rel.kind, markdown::LinkKind::Local);
+    assert_eq!(rel.destination.as_ref(), "./picture.jpg");
 }
 
 #[test]

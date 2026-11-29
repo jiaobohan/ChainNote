@@ -719,6 +719,7 @@ export component AppWindow inherits Window {
     callback row-hover-exit(int);
     callback row-release();
     callback row-double-clicked(int, length);
+    callback row-middle-clicked(int, length);
     callback row-context-menu-requested(int, length, length, length);
     callback copy-markdown-requested();
     callback copy-plain-text-requested();
@@ -3113,6 +3114,10 @@ export component AppWindow inherits Window {
                                         self.absolute-position.x + self.mouse-x,
                                         self.absolute-position.y + self.mouse-y
                                     );
+                                } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.middle) {
+                                    // Middle-click only opens links; ordinary text keeps
+                                    // its selection and does not trigger paste.
+                                    root.row-middle-clicked(index, content-x);
                                 } else if (event.kind == PointerEventKind.move) {
                                     if (self.pressed) {
                                         // The press stays on this row; raw x lets

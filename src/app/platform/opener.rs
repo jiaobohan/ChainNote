@@ -1,9 +1,10 @@
 //! Cross-platform external link and local-path opener.
 //!
-//! The controller decides whether a link may be opened; this module rechecks
-//! the same whitelist before handing the URL to the operating system. Local
-//! paths are only opened after an explicit user action in the file tree and are
-//! never routed through a shell.
+//! The controller decides whether an external link may be opened; this module
+//! rechecks the same whitelist before handing the URL to the operating system.
+//! Local paths are only handed to the OS after an explicit file-tree action
+//! and are never routed through a shell; local Markdown links open in-app via
+//! `link_service` instead.
 
 use std::path::Path;
 

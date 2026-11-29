@@ -19,8 +19,9 @@ use chainnote::app::editor_controller::{ViewMode, readonly_block_error};
 use chainnote::app::i18n;
 use chainnote::app::image_paste;
 use chainnote::app::image_service;
+use chainnote::app::link_service;
 use chainnote::app::settings as app_settings;
-use chainnote::core::markdown;
+use chainnote::core::markdown::{self, LinkKind, LinkTarget};
 use chainnote::core::wysiwyg::{
     self, CaretMotion, FontMetrics, InlineStyle, LayoutEdit, Row as LayoutRow, RowKind,
     WysiwygLayout,
@@ -815,7 +816,7 @@ struct PreeditPreview {
 struct ContextMenuTarget {
     offset: usize,
     visual: usize,
-    link: Option<String>,
+    link: Option<LinkTarget>,
     /// `Some(checked)` only on the first visual line of a task row.
     task: Option<bool>,
     table: Option<TableMenuTarget>,
@@ -3527,16 +3528,16 @@ pub(crate) fn handle_row_pointer(
     let offset = end_preedit_preview_for_offset(ui, shared, offset);
 
     if control
-        && let Some(url) = {
+        && let Some(target) = {
             let state = shared.wysiwyg.borrow();
             state
                 .layout
                 .as_ref()
                 .and_then(|layout| layout.link_at(offset))
-                .map(str::to_owned)
+                .cloned()
         }
     {
-        open_link(ui, shared, &url);
+        open_link(ui, shared, &target);
         return;
     }
 
@@ -4172,19 +4173,59 @@ pub(crate) fn handle_row_release(ui: &AppWindow, shared: &Shared) {
     }
 }
 
-/// Queue/confirm an external link through the controller. Shared by
-/// Ctrl+click and the context menu so the protocol whitelist and confirmation
-/// dialog cannot diverge.
-fn open_link(ui: &AppWindow, shared: &Shared, url: &str) {
-    match shared.tabs.borrow_mut().request_link(url) {
-        chainnote::app::editor_controller::LinkDecision::Confirm => {
-            ui.set_link_url(url.into());
-            ui.set_link_visible(true);
-            ui.invoke_focus_link();
+/// Open a classified link. External links keep the protocol whitelist and
+/// confirmation dialog; local Markdown links are resolved by the app layer and
+/// opened as a tab without a confirmation prompt.
+fn open_link(ui: &AppWindow, shared: &Shared, target: &LinkTarget) {
+    match target.kind {
+        LinkKind::External => match shared.tabs.borrow_mut().request_link(&target.destination) {
+            chainnote::app::editor_controller::LinkDecision::Confirm => {
+                ui.set_link_url(target.destination.as_ref().into());
+                ui.set_link_visible(true);
+                ui.invoke_focus_link();
+            }
+            chainnote::app::editor_controller::LinkDecision::Rejected => {
+                super::refresh_ui_status(ui, shared);
+            }
+        },
+        LinkKind::Local => {
+            let document_path = shared.tabs.borrow().path().map(Path::to_path_buf);
+            match link_service::resolve_target(document_path.as_deref(), target) {
+                Ok(path) => super::open_node_path(ui, shared, &path, false),
+                Err(error) => {
+                    super::set_transient_error(ui, shared, error.user_message());
+                    ui.invoke_focus_editor();
+                }
+            }
         }
-        chainnote::app::editor_controller::LinkDecision::Rejected => {
-            super::refresh_ui_status(ui, shared);
-        }
+    }
+}
+
+/// Middle-click opens the link under the pointer.
+///
+/// A middle click on ordinary text is intentionally ignored: this gesture only
+/// adds link navigation, not middle-click paste, and it must not move the
+/// caret or selection.
+pub(crate) fn handle_row_middle_click(ui: &AppWindow, shared: &Shared, row: i32, x: f32) {
+    let row = row.max(0) as usize;
+    let Some((offset, _)) = row_offset_at(shared, row, x) else {
+        return;
+    };
+    let link_at = |offset: usize| {
+        let state = shared.wysiwyg.borrow();
+        state
+            .layout
+            .as_ref()
+            .and_then(|layout| layout.link_at(offset))
+            .cloned()
+    };
+    // Do not commit an IME preview when the middle click misses a link.
+    if link_at(offset).is_none() {
+        return;
+    }
+    let offset = end_preedit_preview_for_offset(ui, shared, offset);
+    if let Some(target) = link_at(offset) {
+        open_link(ui, shared, &target);
     }
 }
 
@@ -4217,7 +4258,7 @@ fn context_target_for_layout(
 ) -> Option<ContextMenuTarget> {
     let row_index = layout.row_for_offset(offset);
     let row = layout.rows.get(row_index)?;
-    let link = layout.link_at(offset).map(str::to_owned);
+    let link = layout.link_at(offset).cloned();
     let (visual_row, line) = layout.row_for_visual(visual).unwrap_or((row_index, 0));
     let task = (visual_row == row_index && line == 0)
         .then(|| task_state_for_row(row))
@@ -4451,7 +4492,7 @@ pub(crate) fn prepare_link_edit(ui: &AppWindow, shared: &Shared) {
                 .layout
                 .as_ref()
                 .and_then(|layout| layout.link_at(cursor))
-                .map(str::to_owned)
+                .map(|target| target.destination.to_string())
         }
     {
         url = link;
@@ -5400,19 +5441,19 @@ pub(crate) fn paste_from_menu(ui: &AppWindow, shared: &Shared) {
 
 /// Open the link captured by the right-click, not the caret's link.
 pub(crate) fn open_link_from_menu(ui: &AppWindow, shared: &Shared) {
-    let url = current_context_target(shared).and_then(|target| target.link);
+    let link = current_context_target(shared).and_then(|target| target.link);
     close_context_menu(ui);
-    if let Some(url) = url {
-        open_link(ui, shared, &url);
+    if let Some(link) = link {
+        open_link(ui, shared, &link);
     }
 }
 
 /// Copy the destination of the link captured by the right-click.
 pub(crate) fn copy_link_from_menu(ui: &AppWindow, shared: &Shared) {
-    let url = current_context_target(shared).and_then(|target| target.link);
+    let destination = current_context_target(shared).and_then(|target| target.link);
     close_context_menu(ui);
-    if let Some(url) = url {
-        set_clipboard_text(&url);
+    if let Some(target) = destination {
+        set_clipboard_text(&target.destination);
     }
     sync_caret(ui, shared);
     super::refresh_ui_status(ui, shared);
@@ -6704,7 +6745,10 @@ second
         let link =
             context_target_for_layout(&layout, link_offset, layout.visual_for_offset(link_offset))
                 .expect("link target");
-        assert_eq!(link.link.as_deref(), Some("https://example.com"));
+        assert_eq!(
+            link.link.as_ref().map(|target| target.destination.as_ref()),
+            Some("https://example.com")
+        );
         assert!(link.table.is_none());
         assert!(link.task.is_none());
 

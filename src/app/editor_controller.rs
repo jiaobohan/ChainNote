@@ -11,6 +11,7 @@ use std::time::Instant;
 use crate::app::file_service::{self, FileError, SaveError};
 use crate::app::folder_tree::folder_node_for_document;
 use crate::app::i18n;
+use crate::app::link_service;
 use crate::app::node_title;
 use crate::app::platform::paths;
 use crate::core::analysis::{self as doc_analysis, DocumentAnalysis};
@@ -805,7 +806,9 @@ impl EditorController {
 
     /// Insert or update a link in Markdown syntax as one undoable edit.
     ///
-    /// Only the same http/https/mailto whitelist as rendering is accepted.
+    /// External links use the same http/https/mailto whitelist as rendering;
+    /// local links are limited to Markdown file paths and are normalized to a
+    /// bare Markdown destination.
     pub fn apply_link(&mut self, text: &str, url: &str) -> bool {
         if !self.wysiwyg_selection_editable() {
             return false;
@@ -814,16 +817,37 @@ impl EditorController {
         if url.is_empty() {
             return false;
         }
-        if !markdown::is_allowed_link(url) {
-            self.error = Some(
-                i18n::tr("Cannot insert link: only http, https, and mailto are supported.")
+        let destination = match markdown::classify_link(url) {
+            Some(target) if target.kind == markdown::LinkKind::External => {
+                target.destination.to_string()
+            }
+            Some(target) if target.kind == markdown::LinkKind::Local => {
+                match link_service::prepare_local_link_destination(&target.destination) {
+                    Ok(destination) => destination,
+                    Err(_) => {
+                        self.error = Some(
+                            i18n::tr(
+                                "Cannot insert link: only http, https, mailto, and Markdown file paths are supported.",
+                            )
+                            .to_owned(),
+                        );
+                        return false;
+                    }
+                }
+            }
+            _ => {
+                self.error = Some(
+                    i18n::tr(
+                        "Cannot insert link: only http, https, mailto, and Markdown file paths are supported.",
+                    )
                     .to_owned(),
-            );
-            return false;
-        }
+                );
+                return false;
+            }
+        };
         let source = self.document.text();
         let selection = self.selection();
-        let Some(edit) = wysiwyg::link_edit(source, selection, text, url) else {
+        let Some(edit) = wysiwyg::link_edit(source, selection, text, &destination) else {
             self.error = Some(
                 i18n::tr("Cannot insert link: select text or enter link text first.").to_owned(),
             );
@@ -1610,6 +1634,9 @@ impl EditorController {
 
     /// Ask to open an external link. Safe protocols are queued for the UI
     /// confirmation dialog; other protocols are rejected with an error.
+    ///
+    /// Local links never reach this method: the bridge resolves them through
+    /// [`link_service`] and opens a Markdown tab directly.
     pub fn request_link(&mut self, url: &str) -> LinkDecision {
         let url = url.trim();
         if markdown::is_allowed_link(url) {

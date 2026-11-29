@@ -9,6 +9,33 @@ historical Windows x64 package; installers, code signing, macOS packages and
 three-platform release acceptance remain deferred (2026-11-06 scope change,
 narrowed 2026-11-15, support matrix narrowed on 2026-11-27).
 
+## [Unreleased]
+
+### P1 相对路径 / 本地 Markdown 链接（2026-11-28）
+
+#### Added
+
+- Wysiwyg 中的相对路径、`..` 和绝对路径本地 Markdown 链接（`.md`/`.markdown`/
+  `.mdown`）可 Ctrl/Cmd+Click、通过右键菜单或鼠标中键打开；目标已打开时激活已有
+  标签，否则新建标签。双击仍选词，普通文本上的中键不粘贴。
+- 链接插入/编辑对话框接受本地 Markdown 路径，并把空格、`%`、括号等编码为 bare
+  Markdown destination。
+- 新增 `app::link_service` 与共享 `app::local_path`；`image_service`/`image_paste`
+  复用同一套百分号编解码、UNC/设备/URI scheme 检测与词法归一化。
+
+#### Changed
+
+- Markdown 模型将链接分类为 `External`/`Local`；外部 `http`/`https`/`mailto` 链接
+  仍需要确认，本地 Markdown 链接直接打开。
+- `#标题` 片段暂时忽略，只打开文件；文档内锚点仍留给 P2。
+- 非 Markdown 文件、缺失文件、目录和 UNC/设备路径不会交给系统默认程序打开。
+
+#### Docs
+
+- 新增 [ADR-0015](doc/decisions/ADR-0015-local-file-links.md) 与
+  [P1 里程碑](doc/milestones/P1-local-file-links.md)；同步用户指南、已知限制、
+  roadmap 与验收规范。
+
 ## [0.1.0] — 2026-11-27
 
 First public release. It bundles the M0–M10.9 milestones with W1–W4, S1, P7,

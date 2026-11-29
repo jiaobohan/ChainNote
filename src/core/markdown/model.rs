@@ -123,6 +123,44 @@ pub struct ImageInfo {
     pub raw_destination: Option<String>,
 }
 
+/// Where a Markdown link destination can be opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkKind {
+    /// `http`, `https` and `mailto`; handed to the system opener after
+    /// confirmation.
+    External,
+    /// Local path; resolved by the app layer against the document directory.
+    Local,
+}
+
+/// A classified Markdown link destination.
+///
+/// The core model never resolves local paths or touches the filesystem. It only
+/// records enough information for the app layer to choose between the external
+/// opener and an in-app Markdown tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkTarget {
+    /// Destination exactly as the parser decoded it.
+    pub destination: Arc<str>,
+    pub kind: LinkKind,
+}
+
+impl LinkTarget {
+    pub fn external(destination: &str) -> Self {
+        Self {
+            destination: Arc::from(destination),
+            kind: LinkKind::External,
+        }
+    }
+
+    pub fn local(destination: &str) -> Self {
+        Self {
+            destination: Arc::from(destination),
+            kind: LinkKind::Local,
+        }
+    }
+}
+
 /// A flattened inline run with the styles that apply to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StyledRun {
@@ -131,13 +169,17 @@ pub struct StyledRun {
     pub italic: bool,
     pub strikethrough: bool,
     pub code: bool,
-    /// URL that already passed the protocol whitelist.
-    pub link: Option<Arc<str>>,
+    /// Classified destination of an openable link.
+    ///
+    /// Local targets are resolved by the app layer; rejected destinations keep
+    /// `None` while [`Self::link_syntax`] stays true.
+    pub link: Option<Arc<LinkTarget>>,
     /// Whether this run belongs to Markdown link syntax, even when [`Self::link`]
-    /// is `None` because the destination failed the opener whitelist.
+    /// is `None` because the destination was rejected (unsafe scheme or
+    /// anchor-only link).
     ///
     /// Wysiwyg uses this to show the complete `[text](url)` source without
-    /// treating a relative or unsafe destination as a clickable link.
+    /// treating an unsafe destination as a clickable link.
     pub link_syntax: bool,
     /// Image metadata when this run is an inline `![alt](url)` placeholder.
     /// Standalone image blocks are stored as [`Block::Image`]; inline images
@@ -331,7 +373,10 @@ fn write_runs(out: &mut String, runs: &[StyledRun], depth: usize) {
             run.italic,
             run.strikethrough,
             run.code,
-            run.link.as_deref().unwrap_or("-"),
+            run.link
+                .as_ref()
+                .map(|link| link.destination.as_ref())
+                .unwrap_or("-"),
             run.range.start,
             run.range.end
         );
@@ -388,9 +433,9 @@ pub fn styled_markdown(runs: &[StyledRun]) -> String {
         if run.strikethrough {
             out.push_str("~~");
         }
-        if let Some(url) = &run.link {
+        if let Some(link) = &run.link {
             out.push_str("](");
-            out.push_str(&escape_link_destination(url));
+            out.push_str(&escape_link_destination(link.destination.as_ref()));
             out.push(')');
         }
     }
@@ -412,8 +457,17 @@ fn escape_markdown_text(text: &str) -> String {
 
 fn escape_link_destination(url: &str) -> String {
     let mut escaped = String::with_capacity(url.len());
-    for ch in url.chars() {
+    for (index, ch) in url.char_indices() {
         match ch {
+            // Keep already percent-encoded bytes (`%20`, `%23`, ...) intact;
+            // only a bare or invalid `%` needs escaping. Otherwise copying an
+            // encoded local path would turn `%20` into `%2520`.
+            '%' if url
+                .get(index + 1..index + 3)
+                .is_some_and(|hex| hex.bytes().all(|byte| byte.is_ascii_hexdigit())) =>
+            {
+                escaped.push('%');
+            }
             '%' => escaped.push_str("%25"),
             ' ' => escaped.push_str("%20"),
             '(' => escaped.push_str("%28"),
@@ -443,37 +497,73 @@ fn code_span(text: &str) -> String {
     }
 }
 
-/// Whether a link may be opened by the application.
+/// Split a URI scheme from its remainder, treating Windows drive paths as
+/// local paths instead of one-letter schemes.
+fn uri_scheme(value: &str) -> Option<(&str, &str)> {
+    let (scheme, rest) = value.split_once(':')?;
+    if scheme.is_empty() {
+        return None;
+    }
+    let mut chars = scheme.chars();
+    let first = chars.next()?;
+    if !first.is_ascii_alphabetic()
+        || !chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
+    {
+        return None;
+    }
+    if scheme.len() == 1 && (rest.starts_with('/') || rest.starts_with('\\')) {
+        return None;
+    }
+    Some((scheme, rest))
+}
+
+/// Whether `value` starts with a URI scheme.
 ///
-/// Only `http`, `https` and `mailto` are allowed. Relative links and script,
-/// file or data URLs are rejected.
-pub fn is_allowed_link(url: &str) -> bool {
+/// Windows drive paths such as `C:/notes/a.md` return `false`; the shared
+/// path-safety checks use this to reject `file:`/`data:` after percent decoding.
+pub fn has_uri_scheme(value: &str) -> bool {
+    uri_scheme(value).is_some()
+}
+
+/// Classify a Markdown link destination without touching the filesystem.
+///
+/// * `http`/`https`/`mailto` become [`LinkKind::External`].
+/// * Other destinations without a URI scheme become [`LinkKind::Local`]. The app
+///   layer still validates the path and only opens Markdown files.
+/// * Anchor-only links (`#heading`, P2), protocol-relative/UNC paths, unsafe
+///   schemes and empty destinations are rejected with `None`.
+///
+/// A single drive letter followed by a separator (`C:/notes/a.md`) is a local
+/// path, not a scheme.
+pub fn classify_link(url: &str) -> Option<LinkTarget> {
     let url = url.trim();
     if url.is_empty() || url.chars().any(char::is_control) {
-        return false;
+        return None;
     }
-    let Some((scheme, rest)) = url.split_once(':') else {
-        return false;
+    if url.starts_with('#') || url.starts_with("//") || url.starts_with(r"\\") {
+        return None;
+    }
+    let Some((scheme, rest)) = uri_scheme(url) else {
+        return Some(LinkTarget::local(url));
     };
-    if scheme.is_empty()
-        || !scheme
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
-    {
-        return false;
-    }
-    if matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
+    let allowed = if matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
         let rest = rest.trim();
-        let Some(host) = rest.strip_prefix("//") else {
-            return false;
-        };
-        let host = host.trim();
+        let host = rest.strip_prefix("//")?.trim();
         !host.is_empty() && !host.starts_with('/')
     } else if scheme.eq_ignore_ascii_case("mailto") {
         !rest.trim().is_empty()
     } else {
         false
-    }
+    };
+    allowed.then(|| LinkTarget::external(url))
+}
+
+/// Whether a link may be opened by the system opener.
+///
+/// Only `http`, `https` and `mailto` are allowed. Local paths are classified by
+/// [`classify_link`] and resolved by `app::link_service` instead.
+pub fn is_allowed_link(url: &str) -> bool {
+    classify_link(url).is_some_and(|target| target.kind == LinkKind::External)
 }
 
 #[cfg(test)]
@@ -487,7 +577,7 @@ mod tests {
             italic: false,
             strikethrough: false,
             code: false,
-            link: link.map(Arc::from),
+            link: link.map(|url| Arc::new(LinkTarget::external(url))),
             link_syntax: link.is_some(),
             image: None,
             range: 0..text.len(),
@@ -517,6 +607,14 @@ mod tests {
     }
 
     #[test]
+    fn styled_markdown_preserves_existing_percent_escapes() {
+        let local = run("本地", Some("notes/a%20b.md"));
+        assert_eq!(styled_markdown(&[local]), "[本地](notes/a%20b.md)");
+        let literal = run("percent", Some("notes/100%.md"));
+        assert_eq!(styled_markdown(&[literal]), "[percent](notes/100%25.md)");
+    }
+
+    #[test]
     fn code_span_picks_a_longer_fence() {
         let mut code = run("a ` b `` c", None);
         code.code = true;
@@ -537,5 +635,45 @@ mod tests {
         assert!(!is_allowed_link("https://"));
         assert!(!is_allowed_link(""));
         assert!(!is_allowed_link("https://example.com/\u{0}"));
+    }
+
+    #[test]
+    fn link_classification_separates_external_local_and_unsafe() {
+        for url in [
+            "https://example.com/a",
+            "HTTP://example.com",
+            "mailto:a@example.com",
+        ] {
+            let target = classify_link(url).expect(url);
+            assert_eq!(target.kind, LinkKind::External, "{url}");
+            assert_eq!(target.destination.as_ref(), url);
+        }
+        for url in [
+            "docs/a.md",
+            "./a.md",
+            "../notes/a.md",
+            "/abs/a.md",
+            "C:/notes/a.md",
+            r"C:\notes\a.md",
+            "a.md#heading",
+        ] {
+            let target = classify_link(url).expect(url);
+            assert_eq!(target.kind, LinkKind::Local, "{url}");
+            assert_eq!(target.destination.as_ref(), url);
+        }
+        for url in [
+            "javascript:alert(1)",
+            "file:///C:/x",
+            "data:text/html,x",
+            "#heading",
+            "//server/share",
+            r"\\server\share",
+            "https://",
+            "mailto:",
+            "",
+            "\u{0}",
+        ] {
+            assert!(classify_link(url).is_none(), "{url}");
+        }
     }
 }

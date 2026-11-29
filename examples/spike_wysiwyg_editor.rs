@@ -846,7 +846,12 @@ fn install_callbacks(ui: &WysiwygSpike, state: &Rc<RefCell<State>>) {
             let row = row.max(0) as usize;
             let content_y = state.layout.rows.get(row).map_or(0.0, |info| info.top + y);
             let offset = state.layout.hit_test(x, content_y);
-            if control && let Some(url) = state.layout.link_at(offset).map(str::to_owned) {
+            if control
+                && let Some(url) = state
+                    .layout
+                    .link_at(offset)
+                    .map(|target| target.destination.to_string())
+            {
                 ui.set_link_url(url.into());
                 ui.set_link_visible(true);
                 return;

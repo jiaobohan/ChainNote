@@ -141,6 +141,9 @@ message only.
 - Accurate caret/selection geometry requires a monospace font; proportional fonts render
   and edit but click and drag positions are not guaranteed.
 - Only standalone local images render as thumbnails; inline images stay raw Markdown.
+- Local Markdown links open in-app in Wysiwyg; only existing `.md`/`.markdown`/
+  `.mdown` targets are accepted, `#` anchors are ignored for now, and non-Markdown files
+  are never handed to the OS opener.
 - No file watcher: external changes are checked on tab switch, reopen and save only.
 - UI language is limited to Simplified Chinese and English; file names, paths and
   document content are never translated.

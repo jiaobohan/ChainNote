@@ -6,7 +6,8 @@ use std::sync::Arc;
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Parser, Tag, TagEnd};
 
 use super::model::{
-    Block, ImageInfo, ListItem, MarkdownDoc, StyledRun, TableAlignment, TableCell, is_allowed_link,
+    Block, ImageInfo, LinkTarget, ListItem, MarkdownDoc, StyledRun, TableAlignment, TableCell,
+    classify_link,
 };
 
 /// Parse Markdown with the v0.1 CommonMark + GFM subset.
@@ -81,7 +82,7 @@ struct Inline {
     bold: usize,
     italic: usize,
     strikethrough: usize,
-    links: Vec<Option<Arc<str>>>,
+    links: Vec<Option<Arc<LinkTarget>>>,
     image_alt: Option<String>,
     image_destination: Option<String>,
     image_title: Option<String>,
@@ -111,12 +112,12 @@ impl Inline {
         }
     }
 
-    fn current_link(&self) -> Option<Arc<str>> {
+    fn current_link(&self) -> Option<Arc<LinkTarget>> {
         self.links.last().and_then(Clone::clone)
     }
 
     /// Whether the current run is inside link syntax, including destinations
-    /// that failed the opener whitelist.
+    /// that were rejected (unsafe scheme or anchor-only link).
     fn in_link(&self) -> bool {
         !self.links.is_empty()
     }
@@ -345,10 +346,7 @@ impl<'a> Builder<'a> {
             Tag::Link { dest_url, .. } => {
                 self.ensure_inline(range.start);
                 if let Some(inline) = self.inline.as_mut() {
-                    let url = dest_url.to_string();
-                    inline
-                        .links
-                        .push(is_allowed_link(&url).then(|| Arc::from(url.as_str())));
+                    inline.links.push(classify_link(&dest_url).map(Arc::new));
                 }
             }
             Tag::Image {

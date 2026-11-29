@@ -178,8 +178,8 @@ fn zh_cn(source: &'static str) -> &'static str {
         "Cannot indent inside a table cell; use Tab to move between cells." => {
             "表格单元格内不能缩进；请用 Tab 在单元格间移动。"
         }
-        "Cannot insert link: only http, https, and mailto are supported." => {
-            "无法插入链接：仅支持 http、https 和 mailto 协议。"
+        "Cannot insert link: only http, https, mailto, and Markdown file paths are supported." => {
+            "无法插入链接：仅支持 http、https、mailto 和 Markdown 文件路径。"
         }
         "Cannot insert link: select text or enter link text first." => {
             "无法插入链接：请先选择文字或输入链接文字。"
@@ -225,6 +225,7 @@ fn zh_cn(source: &'static str) -> &'static str {
         "Could not read folder {path}: {source}" => "无法读取文件夹 {path}：{source}",
         "Could not read image file {path}: {source}" => "无法读取图片文件 {path}：{source}",
         "Could not read image file: {error}" => "无法读取图片文件：{error}",
+        "Could not read link target {path}: {source}" => "无法读取链接目标 {path}：{source}",
         "Could not read or write settings: {error}" => "无法读取或写入设置：{error}",
         "Could not read the previous session; started with an empty document: {error}" => {
             "无法读取上次会话，已从空文档启动：{error}"
@@ -297,6 +298,8 @@ fn zh_cn(source: &'static str) -> &'static str {
         "Invalid path: {path}" => "路径无效：{path}",
         "Keep local changes" => "保留本地修改",
         "Link protocol is not allowed" => "链接协议不在允许列表中",
+        "Link target does not exist: {path}" => "链接目标不存在：{path}",
+        "Link target is not a file: {path}" => "链接目标不是文件：{path}",
         "Link text" => "链接文字",
         "Ln {line}, Col {column}" => "第 {line} 行，第 {column} 列",
         "Modified" => "已修改",
@@ -330,6 +333,7 @@ fn zh_cn(source: &'static str) -> &'static str {
         }
         "Node title" => "节点标题",
         "Not a regular file: {path}" => "不是普通文件：{path}",
+        "Only Markdown files can be opened from links" => "链接只能打开 Markdown 文件",
         "Only Markdown notes can have child nodes: {path}" => {
             "只有 Markdown 笔记可以创建子节点：{path}"
         }
@@ -423,6 +427,9 @@ fn zh_cn(source: &'static str) -> &'static str {
         "The document has not been saved; cannot resolve a relative image path" => {
             "文档尚未保存，无法解析相对图片路径"
         }
+        "The document has not been saved; save it before opening a relative link" => {
+            "文档尚未保存，请先保存再打开相对链接"
+        }
         "The file changed on disk" => "文件已在磁盘上修改",
         "The file changed on disk; save cancelled: {path}" => {
             "磁盘文件已被外部修改，保存已取消：{path}"
@@ -456,6 +463,9 @@ fn zh_cn(source: &'static str) -> &'static str {
         "This platform does not support trash deletion" => "当前平台不支持回收站删除",
         "UNC, device, and invalid image paths are not supported" => {
             "不支持 UNC、设备或无效的图片路径"
+        }
+        "UNC, device, and invalid link paths are not supported" => {
+            "不支持 UNC、设备或无效的链接路径"
         }
         "unknown" => "未知",
         "Unsupported image format: {path}" => "不支持的图片格式：{path}",

@@ -6,6 +6,8 @@ pub mod folder_tree;
 pub mod i18n;
 pub mod image_paste;
 pub mod image_service;
+pub mod link_service;
+pub mod local_path;
 pub mod node_title;
 pub mod platform;
 pub mod preview;

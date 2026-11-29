@@ -1,8 +1,8 @@
 //! Local image resolution for WYSIWYG image blocks.
 //!
 //! Markdown image destinations are literal strings. This module is the only
-//! place that turns a destination into a local filesystem path; the core model
-//! and WYSIWYG layout never touch the filesystem. Decoding and caching of
+//! place that turns an image destination into a local filesystem path; the core
+//! model and WYSIWYG layout never touch the filesystem. Decoding and caching of
 //! `slint::Image` values stay in `ui_bridge`, so the app layer does not expose
 //! Slint types.
 //!
@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use crate::app::i18n;
+use crate::app::local_path;
 use crate::app::platform::paths;
 
 /// Upper bound for a single local image file.
@@ -108,7 +109,9 @@ pub fn resolve_local_image_with_raw(
 ) -> Result<ResolvedImage, ImageError> {
     let resolved = resolve_local_image_candidate(document_path, destination);
     let Some(raw) = raw_destination.filter(|raw| {
-        !raw.trim().is_empty() && *raw != destination && is_windows_drive_path(raw.trim())
+        !raw.trim().is_empty()
+            && *raw != destination
+            && local_path::is_windows_drive_path(raw.trim())
     }) else {
         return resolved;
     };
@@ -129,11 +132,11 @@ fn resolve_local_image_candidate(
     // Markdown destinations are URL-like, so percent-encoded spaces and CJK
     // bytes are common. Decode before validation so an encoded UNC/device path
     // cannot bypass the checks below.
-    let destination = percent_decode(destination).ok_or(ImageError::UnsupportedPath)?;
-    if destination.contains('\0') || is_unc_or_device_path(&destination) {
+    let destination = local_path::percent_decode(destination).ok_or(ImageError::UnsupportedPath)?;
+    if destination.contains('\0') || local_path::is_unc_or_device_path(&destination) {
         return Err(ImageError::UnsupportedPath);
     }
-    if looks_like_uri_scheme(&destination) {
+    if local_path::looks_like_uri_scheme(&destination) {
         return Err(ImageError::UnsupportedScheme);
     }
 
@@ -164,112 +167,6 @@ fn resolve_local_image_candidate(
         path: candidate,
         bytes: metadata.len(),
     })
-}
-
-/// Whether a source destination is an absolute Windows drive path.
-fn is_windows_drive_path(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'\\' | b'/')
-}
-
-/// Decode `%XX` bytes as UTF-8, leaving invalid escapes literal.
-/// Non-UTF-8 decoded bytes are rejected by the caller as an unsafe path.
-fn percent_decode(value: &str) -> Option<String> {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            let high = (bytes[index + 1] as char).to_digit(16);
-            let low = (bytes[index + 2] as char).to_digit(16);
-            if let (Some(high), Some(low)) = (high, low) {
-                out.push((high * 16 + low) as u8);
-                index += 3;
-                continue;
-            }
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8(out).ok()
-}
-
-/// Reject `//server/share`, `\\server\share` and device/verbatim prefixes.
-fn is_unc_or_device_path(value: &str) -> bool {
-    value.starts_with("//") || value.starts_with(r"\\") || is_windows_device_name(value)
-}
-
-/// Detect URI schemes while allowing a Windows drive absolute path.
-///
-/// `C:\tmp\.hidden\a.png` reaches the parser model as
-/// `C:\tmp\.hidden\a.png` reaches the parser model as
-/// `file:` and any other scheme. On non-Windows targets a drive path simply
-/// fails the subsequent filesystem lookup.
-fn looks_like_uri_scheme(value: &str) -> bool {
-    let Some((scheme, rest)) = value.split_once(':') else {
-        return false;
-    };
-    if scheme.is_empty() {
-        return false;
-    }
-    let mut chars = scheme.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !first.is_ascii_alphabetic()
-        || !chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
-    {
-        return false;
-    }
-    // A single drive letter followed by a separator is an absolute local path.
-    if scheme.len() == 1 && (rest.starts_with('/') || rest.starts_with('\\')) {
-        return false;
-    }
-    true
-}
-
-#[cfg(windows)]
-fn is_windows_device_name(value: &str) -> bool {
-    value.split(['\\', '/']).any(|component| {
-        let stem = component
-            .split('.')
-            .next()
-            .unwrap_or(component)
-            .trim_end_matches([' ', '.']);
-        matches!(
-            stem.to_ascii_uppercase().as_str(),
-            "CON"
-                | "PRN"
-                | "AUX"
-                | "NUL"
-                | "COM1"
-                | "COM2"
-                | "COM3"
-                | "COM4"
-                | "COM5"
-                | "COM6"
-                | "COM7"
-                | "COM8"
-                | "COM9"
-                | "LPT1"
-                | "LPT2"
-                | "LPT3"
-                | "LPT4"
-                | "LPT5"
-                | "LPT6"
-                | "LPT7"
-                | "LPT8"
-                | "LPT9"
-        )
-    })
-}
-
-#[cfg(not(windows))]
-fn is_windows_device_name(_value: &str) -> bool {
-    false
 }
 
 #[cfg(test)]

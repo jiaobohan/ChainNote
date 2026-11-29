@@ -19,7 +19,9 @@ use unicode_width::UnicodeWidthChar;
 
 use super::document::LineIndex;
 pub use super::markdown::ImageInfo;
-use super::markdown::{Block, MarkdownDoc, StyledRun, TableAlignment, TableGrid, TableRowKind};
+use super::markdown::{
+    Block, LinkTarget, MarkdownDoc, StyledRun, TableAlignment, TableGrid, TableRowKind,
+};
 
 /// Horizontal padding inside the editor content area.
 pub const PADDING_X: f32 = 18.0;
@@ -327,13 +329,13 @@ pub struct StyleSpan {
     pub italic: bool,
     pub strikethrough: bool,
     pub code: bool,
-    /// Whether this span is rendered as a link. This includes destinations
-    /// rejected by the opener whitelist (relative paths, unsafe schemes) so
-    /// link syntax stays visually distinct from plain text.
+    /// Whether this span is rendered as a link. This includes rejected
+    /// destinations (unsafe schemes, anchor-only links) so link syntax stays
+    /// visually distinct from plain text; local paths are now openable.
     pub link: bool,
-    /// Destination of an openable link, if any. Shared so per-character span
-    /// construction never clones the URL string. Rejected links keep `None`.
-    pub url: Option<Arc<str>>,
+    /// Classified destination of an openable link, if any. The app layer
+    /// resolves local targets; rejected links keep `None`.
+    pub url: Option<Arc<LinkTarget>>,
     /// Syntax marker (`#`, `**`, list prefix, quote prefix, ...).
     pub marker: bool,
 }
@@ -4066,8 +4068,9 @@ impl WysiwygLayout {
         row.readonly
     }
 
-    /// Link destination at a source offset, if that offset is inside a link run.
-    pub fn link_at(&self, offset: usize) -> Option<&str> {
+    /// Classified link target at a source offset, if that offset is inside a
+    /// link run. Local targets are resolved by the app layer.
+    pub fn link_at(&self, offset: usize) -> Option<&LinkTarget> {
         let row = self.rows.get(self.row_for_offset(offset))?;
         let local = offset.clamp(row.source_start, row.source_end) - row.source_start;
         row.spans
@@ -6945,11 +6948,11 @@ pub fn line_diff(old: &str, new: &str) -> Option<(Range<usize>, String)> {
     Some((prefix_bytes..local_end, replacement))
 }
 
-/// Remove the Markdown link syntax around the whitelisted link at `offset`,
+/// Remove the Markdown link syntax around the openable link at `offset`,
 /// keeping its text as ordinary Markdown.
 ///
 /// The returned edit is one undoable source-range replacement. It returns
-/// `None` when `offset` is not inside a whitelisted link, so callers cannot
+/// `None` when `offset` is not inside a classified link, so callers cannot
 /// accidentally turn an invalid/rejected destination into an edit.
 pub fn remove_link(source: &str, offset: usize) -> Option<FormatEdit> {
     let range = link_source_range(source, offset)?;
@@ -6966,7 +6969,7 @@ pub fn remove_link(source: &str, offset: usize) -> Option<FormatEdit> {
     })
 }
 
-/// Full source range of the whitelisted link containing `offset`.
+/// Full source range of the openable link containing `offset`.
 pub fn link_source_range(source: &str, offset: usize) -> Option<Range<usize>> {
     let doc = super::markdown::parse(source);
     let runs = styled_runs(&doc);
@@ -7048,7 +7051,7 @@ struct LayoutInline {
     strikethrough: bool,
     code: bool,
     /// Destination of an openable link.
-    link: Option<Arc<str>>,
+    link: Option<Arc<LinkTarget>>,
     /// Whether the run is inside link syntax (also for rejected destinations).
     link_syntax: bool,
     /// Inline image metadata (`![alt](url)`); `None` for ordinary runs.
@@ -9509,12 +9512,27 @@ mod tests {
     }
 
     #[test]
-    fn link_offsets_expose_the_whitelisted_destination() {
+    fn link_offsets_expose_the_classified_destination() {
         let source = "前 [示例](https://example.com/a) 后";
         let layout = layout(source);
         let link_start = source.find("示例").unwrap();
-        assert_eq!(layout.link_at(link_start), Some("https://example.com/a"));
+        assert_eq!(
+            layout
+                .link_at(link_start)
+                .map(|link| link.destination.as_ref()),
+            Some("https://example.com/a")
+        );
         assert_eq!(layout.link_at(0), None);
+    }
+
+    #[test]
+    fn link_offsets_expose_local_targets_too() {
+        let source = "前 [本地](notes/a.md) 后";
+        let layout = layout(source);
+        let link_start = source.find("本地").unwrap();
+        let target = layout.link_at(link_start).expect("local target");
+        assert_eq!(target.destination.as_ref(), "notes/a.md");
+        assert_eq!(target.kind, crate::core::markdown::LinkKind::Local);
     }
 
     #[test]
@@ -10229,7 +10247,12 @@ body
             "| **a** | `b` |"
         );
         let link = source.find("link").unwrap();
-        assert_eq!(layout.link_at(link), Some("https://example.com"));
+        assert_eq!(
+            layout
+                .link_at(link)
+                .map(|target| target.destination.as_ref()),
+            Some("https://example.com")
+        );
         assert!(layout.is_editable_range(&(link..link + "link".len())));
     }
 
@@ -10387,6 +10410,10 @@ body
         assert_eq!(edit.replacement, "**text**");
         assert_eq!(edit.cursor_after, edit.range.start + edit.replacement.len());
         assert_eq!(edit.anchor_after, edit.cursor_after);
+
+        let local = "see [text](notes/a.md) here";
+        let edit = remove_link(local, local.find("text").unwrap()).unwrap();
+        assert_eq!(edit.replacement, "text");
 
         let rejected = "see [text](javascript:alert(1)) here";
         let offset = rejected.find("text").unwrap();
@@ -12558,7 +12585,7 @@ plain";
             italic,
             strikethrough: false,
             code,
-            link: url.map(Arc::from),
+            link: url.map(|url| Arc::new(LinkTarget::external(url))),
             link_syntax,
             image: None,
         };

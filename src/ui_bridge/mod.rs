@@ -1834,6 +1834,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         }
     });
 
+    ui.on_row_middle_clicked({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |row, x| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::handle_row_middle_click(&ui, &shared, row, x);
+            }
+        }
+    });
+
     ui.on_row_context_menu_requested({
         let weak = ui.as_weak();
         let shared = shared.clone();

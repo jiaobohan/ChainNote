@@ -3,7 +3,7 @@
 use std::fs;
 
 use chainnote::core::markdown::{
-    Block, MarkdownDoc, is_allowed_link, parse, plain_text, styled_markdown,
+    Block, LinkKind, MarkdownDoc, is_allowed_link, parse, plain_text, styled_markdown,
 };
 
 const FIXTURES: &[&str] = &[
@@ -91,7 +91,19 @@ fn fixtures_never_emit_unsafe_links() {
         walk_inline_blocks(&doc, |runs| {
             for run in runs {
                 if let Some(link) = &run.link {
-                    assert!(is_allowed_link(link), "{name}: unsafe link {link}");
+                    match link.kind {
+                        LinkKind::External => assert!(
+                            is_allowed_link(link.destination.as_ref()),
+                            "{name}: unsafe external link {link:?}"
+                        ),
+                        LinkKind::Local => assert!(
+                            !link.destination.starts_with('#')
+                                && !link.destination.starts_with("//")
+                                && !link.destination.starts_with(r"\\")
+                                && !link.destination.contains('\0'),
+                            "{name}: unsafe local link {link:?}"
+                        ),
+                    }
                 }
             }
         });

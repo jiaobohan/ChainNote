@@ -2,7 +2,8 @@
 //!
 //! `pulldown-cmark` is configured once in [`options`]; parsing is infallible and
 //! never performs I/O. Raw HTML is kept as literal text, images never load
-//! remote resources, and only `http`/`https`/`mailto` links survive parsing.
+//! remote resources. Links are classified as external (`http`/`https`/`mailto`)
+//! or local paths; unsafe schemes are rejected and stay plain source text.
 
 mod front_matter;
 mod model;
@@ -11,8 +12,8 @@ mod table;
 
 pub use front_matter::front_matter_range;
 pub use model::{
-    Block, ImageInfo, ListItem, MarkdownDoc, StyledRun, TableAlignment, TableCell, is_allowed_link,
-    plain_text, styled_markdown,
+    Block, ImageInfo, LinkKind, LinkTarget, ListItem, MarkdownDoc, StyledRun, TableAlignment,
+    TableCell, classify_link, has_uri_scheme, is_allowed_link, plain_text, styled_markdown,
 };
 pub use parse::parse;
 pub use table::{
@@ -151,20 +152,34 @@ mod tests {
     }
 
     #[test]
-    fn links_are_whitelisted_and_invalid_links_are_plain_text() {
+    fn links_are_classified_and_invalid_links_are_plain_text() {
         let doc = parse("[ok](https://example.com) [bad](javascript:alert(1)) [rel](docs/a.md)\n");
         let Block::Paragraph { runs, .. } = first_block(&doc) else {
             panic!("expected paragraph");
         };
         let ok = runs.iter().find(|run| run.text == "ok").expect("ok run");
-        assert_eq!(ok.link.as_deref(), Some("https://example.com"));
-        assert!(ok.link_syntax);
+        let ok = ok.link.as_ref().expect("external link");
+        assert_eq!(ok.kind, LinkKind::External);
+        assert_eq!(ok.destination.as_ref(), "https://example.com");
+        assert!(
+            runs.iter()
+                .find(|run| run.text == "ok")
+                .unwrap()
+                .link_syntax
+        );
         let bad = runs.iter().find(|run| run.text == "bad").expect("bad run");
         assert!(bad.link.is_none());
         assert!(bad.link_syntax, "rejected link syntax stays identifiable");
         let rel = runs.iter().find(|run| run.text == "rel").expect("rel run");
-        assert!(rel.link.is_none());
-        assert!(rel.link_syntax, "relative link syntax stays identifiable");
+        let rel = rel.link.as_ref().expect("relative link is local");
+        assert_eq!(rel.kind, LinkKind::Local);
+        assert_eq!(rel.destination.as_ref(), "docs/a.md");
+        assert!(
+            runs.iter()
+                .find(|run| run.text == "rel")
+                .unwrap()
+                .link_syntax
+        );
     }
 
     #[test]

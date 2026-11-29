@@ -21,6 +21,7 @@ use thiserror::Error;
 use crate::app::file_service::{self, FileError};
 use crate::app::i18n;
 use crate::app::image_service::MAX_IMAGE_FILE_BYTES;
+use crate::app::local_path;
 
 /// Folder (relative to the Markdown file) that receives pasted images.
 pub const ASSETS_DIR: &str = "assets";
@@ -255,7 +256,7 @@ pub fn paste_images(
             name
         };
 
-        let destination = encode_destination(&format!("{ASSETS_DIR}/{name}"));
+        let destination = local_path::encode_destination(&format!("{ASSETS_DIR}/{name}"));
         let alt = escape_alt_text(alt_text(&name));
         blocks.push(format!("![{alt}]({destination})"));
         destinations.push(destination);
@@ -391,28 +392,6 @@ fn escape_alt_text(text: &str) -> String {
         escaped.push(ch);
     }
     escaped
-}
-
-/// Percent-encode ASCII characters that are unsafe in a bare destination.
-///
-/// Non-ASCII file name text stays readable; `image_service::percent_decode`
-/// turns the escapes back into the exact path bytes. `assets/` relative paths
-/// never contain a URI scheme and are not absolute.
-fn encode_destination(destination: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut encoded = String::with_capacity(destination.len());
-    for ch in destination.chars() {
-        if !ch.is_ascii() || ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '~' | '/')
-        {
-            encoded.push(ch);
-        } else {
-            let byte = u8::try_from(ch).unwrap_or(b'?');
-            encoded.push('%');
-            encoded.push(HEX[usize::from(byte >> 4)] as char);
-            encoded.push(HEX[usize::from(byte & 0x0f)] as char);
-        }
-    }
-    encoded
 }
 
 #[cfg(test)]
@@ -712,7 +691,7 @@ mod tests {
     #[test]
     fn destination_encoding_round_trips_through_percent_decode() {
         for name in ["a b.png", "100%.png", "a#b.png", "a(b).png", "a[b].png"] {
-            let encoded = encode_destination(&format!("assets/{name}"));
+            let encoded = local_path::encode_destination(&format!("assets/{name}"));
             let (directory, document) = temp_document();
             let source = directory.path().join(name);
             write_image(&source, b"png");

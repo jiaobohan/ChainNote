@@ -1,5 +1,6 @@
 ---
 source: tests/markdown_model.rs
+assertion_line: 63
 expression: doc.debug_text()
 ---
 source_len=688
@@ -45,7 +46,7 @@ paragraph range=494..606
   run text="。" bold=false italic=false strike=false code=false link=- range=602..605
 paragraph range=607..649
   run text="相对链接：" bold=false italic=false strike=false code=false link=- range=607..622
-  run text="本地" bold=false italic=false strike=false code=false link=- range=623..629
+  run text="本地" bold=false italic=false strike=false code=false link=docs/local.md range=623..629
   run text="。" bold=false italic=false strike=false code=false link=- range=645..648
 paragraph range=650..688
   run text="邮件：" bold=false italic=false strike=false code=false link=- range=650..659
