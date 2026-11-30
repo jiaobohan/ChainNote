@@ -92,8 +92,9 @@ impl ThemeChoice {
 /// expose it. Other dot-prefixed entries remain visible.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FolderDisplayMode {
-    #[default]
     Tree,
+    /// Default since 2026-11-30: a folder row opens its folder note.
+    #[default]
     Document,
 }
 
@@ -102,14 +103,6 @@ impl FolderDisplayMode {
         match self {
             Self::Tree => "tree",
             Self::Document => "document",
-        }
-    }
-
-    /// Numeric value consumed by the Slint settings dialog.
-    pub const fn as_slint_mode(self) -> i32 {
-        match self {
-            Self::Tree => 0,
-            Self::Document => 1,
         }
     }
 
@@ -476,7 +469,7 @@ impl SettingsDto {
         let folder_display = FolderDisplayMode::parse(&self.workspace.folder_display)
             .unwrap_or_else(|| {
                 warnings.push(i18n::trf(
-                    "Settings field workspace.folder_display is not recognized ({value}); restored default tree",
+                    "Settings field workspace.folder_display is not recognized ({value}); restored default document",
                     &[("value", printable(&self.workspace.folder_display))],
                 ));
                 defaults.workspace.folder_display
@@ -644,7 +637,10 @@ mod tests {
     fn defaults_are_sane() {
         let settings = Settings::default();
         assert_eq!(settings.theme, ThemeChoice::System);
-        assert_eq!(settings.workspace.folder_display, FolderDisplayMode::Tree);
+        assert_eq!(
+            settings.workspace.folder_display,
+            FolderDisplayMode::Document
+        );
         assert!(!settings.workspace.reveal_active_on_tab_switch);
         assert!(!settings.workspace.show_folder_notes);
         assert_eq!(settings.editor.font_family, DEFAULT_FONT_FAMILY);
@@ -755,7 +751,7 @@ mod tests {
         assert_eq!(loaded.settings.theme, ThemeChoice::System);
         assert_eq!(
             loaded.settings.workspace.folder_display,
-            FolderDisplayMode::Tree
+            FolderDisplayMode::Document
         );
         assert!(
             loaded

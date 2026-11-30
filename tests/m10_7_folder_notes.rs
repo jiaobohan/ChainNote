@@ -135,7 +135,7 @@ fn folder_without_a_note_opens_a_virtual_document_and_save_creates_it() {
 }
 
 #[test]
-fn document_mode_roundtrips_through_settings_without_changing_defaults() {
+fn document_mode_roundtrips_through_settings_and_is_the_default() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("config.json");
     let settings = Settings {
@@ -155,7 +155,7 @@ fn document_mode_roundtrips_through_settings_without_changing_defaults() {
     let loaded = settings::load_from(&old).unwrap().unwrap();
     assert_eq!(
         loaded.settings.workspace.folder_display,
-        FolderDisplayMode::Tree
+        FolderDisplayMode::Document
     );
     assert!(!loaded.settings.workspace.reveal_active_on_tab_switch);
     assert!(!loaded.settings.workspace.show_folder_notes);
@@ -200,9 +200,11 @@ fn folder_note_ui_hooks_are_wired() {
         "folder-document-mode",
         "folder-row-toggle-requested",
         "folder-root-open-requested",
-        "settings-folder-display-mode",
+        "settings-node-mode",
+        "in-out property <bool> settings-node-mode: true;",
+        "label: @tr(\"Node mode\");",
+        "checked <=> root.settings-node-mode;",
         "settings-show-folder-notes",
-        "text: @tr(\"Document node\");",
         "text: @tr(\"This file has no child nodes\");",
         "icon: Icons.child-nodes;",
     ] {

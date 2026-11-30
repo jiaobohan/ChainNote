@@ -397,8 +397,8 @@ fn zh_cn(source: &'static str) -> &'static str {
         "Settings field theme is not recognized ({value}); restored default system" => {
             "设置项 theme 无法识别（{value}），已恢复默认值 system"
         }
-        "Settings field workspace.folder_display is not recognized ({value}); restored default tree" => {
-            "设置项 workspace.folder_display 无法识别（{value}），已恢复默认值 tree"
+        "Settings field workspace.folder_display is not recognized ({value}); restored default document" => {
+            "设置项 workspace.folder_display 无法识别（{value}），已恢复默认值 document"
         }
         "Settings version {version} is newer than this app; defaults are in use." => {
             "设置文件版本 {version} 高于当前应用版本，已使用默认设置。"

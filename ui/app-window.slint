@@ -670,7 +670,7 @@ export component AppWindow inherits Window {
     in-out property <bool> settings-word-wrap: true;
     in-out property <bool> settings-center-layout: false;
     in-out property <bool> settings-source-for-non-markdown: true;
-    in-out property <int> settings-folder-display-mode: 0;
+    in-out property <bool> settings-node-mode: true;
     in-out property <bool> settings-show-folder-notes: false;
     in-out property <bool> settings-reveal-on-tab-switch: false;
     in-out property <bool> settings-session-restore: true;
@@ -6363,40 +6363,12 @@ export component AppWindow inherits Window {
                             }
 
                             SettingRow {
-                                label: @tr("Folder display");
-                                hint: @tr("Tree / folder notes");
+                                label: @tr("Node mode");
+                                hint: @tr("On: every file and folder is a unified node");
 
-                                Rectangle {
-                                    width: 274px;
-                                    height: Theme.metrics.control-height + 4px;
-                                    background: Theme.color.surface;
-                                    border-radius: Theme.radius.md;
-                                    border-width: Theme.border.width;
-                                    border-color: Theme.color.border;
-
-                                    HorizontalLayout {
-                                        padding: 2px;
-                                        spacing: 2px;
-
-                                        AppButton {
-                                            text: @tr("Tree");
-                                            width: 132px;
-                                            button-height: Theme.metrics.control-height;
-                                            checkable: true;
-                                            toggle-on-click: false;
-                                            checked: root.settings-folder-display-mode == 0;
-                                            clicked => { root.settings-folder-display-mode = 0; }
-                                        }
-                                        AppButton {
-                                            text: @tr("Document node");
-                                            width: 132px;
-                                            button-height: Theme.metrics.control-height;
-                                            checkable: true;
-                                            toggle-on-click: false;
-                                            checked: root.settings-folder-display-mode == 1;
-                                            clicked => { root.settings-folder-display-mode = 1; }
-                                        }
-                                    }
+                                ToggleSwitch {
+                                    label: @tr("Node mode");
+                                    checked <=> root.settings-node-mode;
                                 }
                             }
 

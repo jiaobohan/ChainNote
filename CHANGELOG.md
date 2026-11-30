@@ -11,6 +11,24 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### 设置改为“节点模式”开关（2026-11-30）
+
+#### Changed
+
+- “文件夹显示：树形 / 文档节点”二选一改为“节点模式”开关，默认开启（对应原
+  “文档节点”）。关闭时与系统文件结构一致，文件夹只用于展开；开启后所有文件和
+  文件夹都视为统一节点，文件夹也能打开自己的笔记。`workspace.folder_display`
+  字段及 `tree`/`document` 取值不变。
+
+### 文件夹默认显示为文档节点（2026-11-30）
+
+#### Changed
+
+- 新安装、缺失字段或非法 `folder_display` 的配置现在默认使用“文档节点”模式：
+  文件夹主行打开 `<文件夹>/.<文件夹名>.md`，树层级和 chevron 保留。已有配置中
+  显式写入的 `tree` 不受影响，仍保持树形；未知值回退提示改为 `document`。
+- 同步更新用户指南、M10.7 里程碑说明与设置默认值回归测试。
+
 ### 支持平台收窄（2026-11-30）
 
 #### Changed

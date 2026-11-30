@@ -2887,7 +2887,7 @@ pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
     ui.set_settings_word_wrap(settings.editor.word_wrap);
     ui.set_settings_center_layout(settings.editor.center_layout);
     ui.set_settings_source_for_non_markdown(settings.editor.source_for_non_markdown);
-    ui.set_settings_folder_display_mode(settings.workspace.folder_display.as_slint_mode());
+    ui.set_settings_node_mode(settings.workspace.folder_display == FolderDisplayMode::Document);
     ui.set_settings_show_folder_notes(settings.workspace.show_folder_notes);
     ui.set_settings_reveal_on_tab_switch(settings.workspace.reveal_active_on_tab_switch);
     ui.set_settings_session_restore(settings.session.restore);
@@ -2908,7 +2908,7 @@ fn reset_settings_dialog(ui: &AppWindow) {
     ui.set_settings_word_wrap(defaults.editor.word_wrap);
     ui.set_settings_center_layout(defaults.editor.center_layout);
     ui.set_settings_source_for_non_markdown(defaults.editor.source_for_non_markdown);
-    ui.set_settings_folder_display_mode(defaults.workspace.folder_display.as_slint_mode());
+    ui.set_settings_node_mode(defaults.workspace.folder_display == FolderDisplayMode::Document);
     ui.set_settings_show_folder_notes(defaults.workspace.show_folder_notes);
     ui.set_settings_reveal_on_tab_switch(defaults.workspace.reveal_active_on_tab_switch);
     ui.set_settings_session_restore(defaults.session.restore);
@@ -2960,9 +2960,10 @@ fn apply_settings_from_ui(ui: &AppWindow, shared: &Shared) {
             _ => ThemeChoice::System,
         },
         workspace: WorkspaceSettings {
-            folder_display: match ui.get_settings_folder_display_mode() {
-                1 => FolderDisplayMode::Document,
-                _ => FolderDisplayMode::Tree,
+            folder_display: if ui.get_settings_node_mode() {
+                FolderDisplayMode::Document
+            } else {
+                FolderDisplayMode::Tree
             },
             reveal_active_on_tab_switch: ui.get_settings_reveal_on_tab_switch(),
             show_folder_notes: ui.get_settings_show_folder_notes(),

@@ -216,6 +216,12 @@ v1.0 之后的新能力按第 8 节候选评估，不提前插入 M0–M10.9。
 
 ### 变更记录
 
+- 2026-11-30：**默认文件夹显示改为文档节点**。`FolderDisplayMode::default()` 从
+  `Tree` 改为 `Document`；新安装、旧配置缺失 `workspace.folder_display` 或值非法时
+  默认打开文件夹笔记，显式 `tree` 的配置保持不变。未知值的回退提示从 `tree` 改为
+  `document`；用户指南、M10.7 里程碑说明与设置默认值/旧配置回归测试同步。该变更
+  不改变 P1/P2、平台范围或 M9 发布收尾状态。
+
 - 2026-11-30：**支持平台收窄为 Windows 11 amd64 与 Debian 13 amd64**。项目所有者
   确认 v1.0 只支持这两个平台，决策见
   [ADR-0017](decisions/ADR-0017-supported-platforms.md)。macOS、Windows 10、
