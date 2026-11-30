@@ -35,8 +35,8 @@
   （主字体 natural line height，1.2 em 下限），换字体或换平台时跟随行盒。Slint 1.18
   对回退字体的 run 仍套用请求字体的行高比例，因此 CJK 回退的可见墨迹仍可能超出
   行盒；本项只保证光标/文本顶部与行盒、基线一致，回退墨迹边界属于 P5。
-- 默认字体缺失或解析为比例字体时，编辑器自动回退到系统等宽字体（Windows
-  Consolas / macOS Menlo / Linux DejaVu Sans Mono）；设置面板字体输入下方显示
+- 默认字体缺失或解析为比例字体时，编辑器自动回退到系统等宽字体（Windows 11
+  Consolas / Debian 13 DejaVu Sans Mono）；设置面板字体输入下方显示
   当前实际生效的字体，请求族不存在时按 Slint 的 SansSerif/SystemUi 顺序显示
   实际回退族，默认字体回退到平台等宽字体时也会标注。手动选择的非默认字体不会被
   强制替换。手动选择非等宽字体时会显示可关闭警告，但交互位置仍不保证，见上一条。
@@ -161,27 +161,27 @@
 
 ## 6. 平台与发布
 
-- 当前正式支持仅 **Debian 13 x86_64 / KDE Wayland**；Windows 11 x64 为历史验证，
-  Ubuntu 22.04/24.04 与 Debian 12 为 best-effort，macOS、glibc < 2.35 与非 x86_64
-  不支持。矩阵见[平台支持策略](README.md#35-跨平台支持策略)。
-- 开发期 UI 手工验收在当前开发平台进行（2026-11-22 起 Debian 13 x86_64 / KDE
-  Wayland）；Windows 证据为历史记录；Debian 13 已验收，其他 Linux 与 macOS 的
-  完整 GUI 验收尚未完成。
-- 三平台 CI 门禁已暂缓（2026-11-02 范围变更）；2026-11-06 起 M9 打包/CI 也暂缓。
-- Windows x64 便携 ZIP 已构建、校验与冒烟（2026-11-15 历史构建）；Linux x64
-  tar.gz 已在 Debian 13 验证打包、可复现性并与 2026-11-27 完成解压启动冒烟；
-  当前 Linux 二进制硬性要求 glibc 2.35+；`GLIBC_2.39` 只是 Rust std 的可选
-  弱符号，2.35 加载器会警告后继续。Ubuntu 22.04/24.04 的完整 GUI 实跑尚未完成；
-  Ubuntu 20.04、Debian 11、RHEL/Rocky 9 等 glibc < 2.35 的系统无法运行；
+- v1.0 正式支持仅 **Windows 11 x86_64（amd64）** 与 **Debian 13 x86_64（amd64）/
+  KDE Wayland**（ADR-0017）；macOS、Windows 10、Ubuntu/其他 Linux 发行版、
+  Debian 12、glibc < 2.35 与非 x86_64 均不支持，不产出发布包。矩阵见
+  [平台支持策略](README.md#35-跨平台支持策略)。
+- 开发期 UI 手工验收在当前开发平台进行（Debian 13 amd64 / KDE Wayland）；
+  Windows 11 amd64 的历史证据保留，但 M9 前需从 release commit 重建复验。
+- 双平台 CI 门禁已暂缓（2026-11-02 范围变更）；2026-11-06 起 M9 打包/CI 也暂缓。
+- Windows 11 amd64 便携 ZIP 已构建、校验与冒烟（2026-11-15 历史构建，M9 前需
+  重建）；Debian 13 amd64 tar.gz 已验证打包、可复现性并于 2026-11-27 完成解压
+  启动冒烟；Debian 二进制硬性要求 glibc 2.35+；`GLIBC_2.39` 只是 Rust std 的
+  可选弱符号，2.35 加载器会警告后继续。Ubuntu 20.04、Debian 11、RHEL/Rocky 9 等
+  glibc < 2.35 的系统无法运行，其他 glibc ≥ 2.35 的发行版也不在支持范围；
   便携包不是 AppImage，依赖系统提供 fontconfig/freetype/expat 等运行库，
-  最小化安装需自行补齐；AppImage 为可选增强，未产出；macOS 包暂不产出。
-- 不提供安装程序、文件关联、自动更新和代码签名；安装包、签名/公证、macOS 包与
-  三平台验收仍暂缓。
+  最小化安装需自行补齐；AppImage 为可选增强，未产出。
+- 不提供安装程序、文件关联、自动更新和代码签名；安装包、签名与双平台验收仍暂缓。
 - 升级/回滚只能手动替换程序目录；设置/会话在用户目录，回滚到旧版本时更高
   schema 的 `config.json` 会回退默认值。详见[发布说明](release.md)第 8 节。
-- Windows 使用 `MoveFileExW` 原子替换；Unix 使用同目录 `rename` 并同步父目录。
-- Linux 文件对话框走 xdg-desktop-portal；缺少 portal 的桌面环境下打开/另存对话框
-  会失败。
+- Windows 使用 `MoveFileExW` 原子替换；Unix（Debian 13）使用同目录 `rename`
+  并同步父目录。
+- Debian 13 文件对话框走 xdg-desktop-portal；缺少 portal 的桌面环境下打开/另存
+  对话框会失败。
 - KDE Wayland 未配置 KWin“虚拟键盘”后端时，ChainNote 用内置 D-Bus 桥接直接驱动
   fcitx5（不要求用户改系统设置）；候选词面板由编辑器绘制。该桥接只覆盖正文
   编辑区，查找/替换、链接、文件夹命名/新建和设置等输入框仍走平台 text-input，
@@ -189,11 +189,10 @@
   fcitx5，ibus 用户仍需在 KWin 中选择输入法后端，或让应用经 XWayland/XIM 运行。
   fcitx5 需要提供 `/org/freedesktop/portal/inputmethod`（5.1.x）；缺失时退回
   平台/合成器输入路径，行为与旧版本相同。
-- Linux 面板/Dock 图标由桌面环境按 `chainnote.desktop` 与图标主题解析；直接运行
-  二进制且未运行包内的 `install-desktop.sh`（开发时可跑
+- Debian 13 面板/Dock 图标由桌面环境按 `chainnote.desktop` 与图标主题解析；直接
+  运行二进制且未运行包内的 `install-desktop.sh`（开发时可跑
   `scripts/install-linux-dev.sh`）时可能显示通用图标。Wayland 没有窗口图标协议，
   `Window.icon` 只影响 X11；AppImage 仍需桌面集成才能让面板解析 `Icon=chainnote`。
-- macOS 不显示窗口图标；Dock 图标由 `.app` 包提供，当前不产出 macOS 包。
 
 ## 7. 界面语言
 

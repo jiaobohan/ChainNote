@@ -5,18 +5,19 @@
 
 ## 1. 发布形态
 
-当前发布形态是**无需安装的便携包**：Windows x64 的 ZIP 与 Linux x64 的 tar.gz
-（Linux 另外可选 AppImage）。没有安装程序、文件关联、自动更新和代码签名；
-macOS 包暂不产出（见 [M9 发布收尾](milestones/M9-release-hardening.md)）。
+当前发布形态是**无需安装的便携包**：Windows 11 x86_64（amd64）的 ZIP 与
+Debian 13 x86_64（amd64）的 tar.gz（Debian 另外可选 AppImage）。没有安装程序、
+文件关联、自动更新和代码签名。
 
-当前正式支持的系统与版本：**Debian 13 x86_64 / KDE Wayland**（当前构建、GUI/IME
-与便携包冒烟平台）；Windows 11 x64 为历史验证；Ubuntu 22.04/24.04 与 Debian 12
-为 best-effort；macOS、glibc < 2.35 与非 x86_64 不支持。完整矩阵见
+当前正式支持的系统与版本（ADR-0017）：**Windows 11 amd64** 与
+**Debian 13 amd64 / KDE Wayland**（当前构建、GUI/IME 与便携包冒烟平台）。
+macOS、Windows 10、Ubuntu 与其他 Linux 发行版、glibc < 2.35 与非 x86_64 均不在
+v1.0 范围，不产出发布包。完整矩阵见
 [平台支持策略](README.md#35-跨平台支持策略)。
 
-Linux 包当前在 Debian 13 x86_64 上构建，硬性要求 glibc 2.35+（Ubuntu 22.04
-基线）；产物中的 `GLIBC_2.39` 是可选弱符号，2.35 加载器只报警告。Ubuntu
-22.04/24.04 的完整 GUI 实跑仍待验收，见第 2 节与 M9 证据。
+Debian 13 包在 Debian 13 x86_64 上构建，二进制硬性要求 glibc 2.35+；产物中的
+`GLIBC_2.39` 是可选弱符号，2.35 加载器只报警告。这个 glibc 下限不表示支持
+Ubuntu 或其他发行版，详见第 2 节与 M9 证据。
 
 ## 2. 生成发布包
 
@@ -27,18 +28,15 @@ powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -SkipChecks
 ```
 
 ```bash
-# Linux（硬性 glibc 下限 2.35+；Debian 13 产物同样满足，但会带
-# GLIBC_2.39 弱符号警告。若要在 22.04 上完整验收，建议在 22.04 构建）
+# Debian 13（硬性 glibc 下限 2.35+；产物会带 GLIBC_2.39 弱符号警告）
 scripts/package-linux.sh              # 需要 appimagetool 才会额外产出 AppImage
 SKIP_APPIMAGE=1 scripts/package-linux.sh
 ```
 
-2026-11-27 的 Linux 包在 Debian 13 上重新构建并解压启动冒烟通过，SHA-256 见
+2026-11-27 的 Debian 13 包已在当前平台重新构建并解压启动冒烟通过，SHA-256 见
 `evidence/M9-portable-packages/logs/linux-package.txt`；硬性要求 glibc 2.35+，
-`GLIBC_2.39` 只是弱符号。已用 Ubuntu 22.04 的 glibc 2.35 与原生运行库做
-加载器级验证（只报警告，全部 NEEDED 库解析成功），完整 GUI 实跑仍待做。
-Windows ZIP 是 2026-11-15 的历史构建，
-发布前必须从同一 release commit 在 Windows 上重建。详细证据见
+`GLIBC_2.39` 只是弱符号。Windows 11 amd64 ZIP 是 2026-11-15 的历史构建，
+发布前必须从同一 release commit 在 Windows 11 amd64 上重建。详细证据见
 [`evidence/M9-portable-packages/`](evidence/M9-portable-packages/README.md)。
 
 两个脚本都会先跑 `scripts/check.*`，再把 `chainnote(.exe)`、`README.md`、`LICENSE`、
@@ -57,7 +55,7 @@ Windows ZIP 是 2026-11-15 的历史构建，
 ## 3. 图标与桌面集成
 
 图标源是 `ui/icon.svg`：`scripts/gen-icon.ps1`（Windows）或 `scripts/gen-icon.sh`
-（Linux/macOS）按 16/24/32/48/64/128/256 逐尺寸渲染到 `packaging/icons/`，PS1
+（Linux）按 16/24/32/48/64/128/256 逐尺寸渲染到 `packaging/icons/`，PS1
 再把同一批位图打包成 `chainnote.ico`；`ui/icon.png` 与 256 档必须字节一致。
 
 - Windows 图标与版本资源由 `build.rs` 通过 `packaging/windows/chainnote.rc` 嵌入。
@@ -112,14 +110,14 @@ powershell -ExecutionPolicy Bypass -File scripts/bump-version.ps1 <version>
 
 ChainNote 以 **GPL-3.0-only** 发布（见 `LICENSE`）。分发二进制时必须同时提供对应
 源码，并保留 `THIRD_PARTY_NOTICES.md`；该文件由 `scripts/gen-notices.ps1` 从
-`Cargo.lock` 生成，覆盖 Windows x64 与 Linux x64 的构建输入。Slint 采用
+`Cargo.lock` 生成，覆盖 Windows 11 amd64 与 Debian 13 amd64 的构建输入。Slint 采用
 GPLv3/商业双许可，本项目按 GPLv3 使用。
 
 ## 6. 包内附带内容
 
 便携包附带 `chainnote(.exe)`、`README.md`、`LICENSE`、`CHANGELOG.md`、
 `THIRD_PARTY_NOTICES.md`、`AGENTS.md` 与完整 `doc/` 树（包括 evidence 截图和
-日志），因此 README 的相对链接可离线打开。Linux 包另带 `install-desktop.sh`、
+日志），因此 README 的相对链接可离线打开。Debian 13 包另带 `install-desktop.sh`、
 `uninstall-desktop.sh`、`share/applications/chainnote.desktop` 与 16–256 px
 hicolor 图标；Windows 的图标与版本资源嵌在 exe 内。AppImage 保持精简，只带
 桌面集成，不附 `doc/` 与 `AGENTS.md`。包内二进制来自 release 配置
@@ -127,14 +125,15 @@ hicolor 图标；Windows 的图标与版本资源嵌在 exe 内。AppImage 保�
 
 ## 7. 发布说明（0.1.0）
 
-> 状态：0.1.0 发布说明（2026-11-27）。`CHANGELOG.md` 已合并为
-> `## [0.1.0] — 2026-11-27`，Linux 便携包从该 release commit 重建并在 Debian 13
-> 解压冒烟；Windows 包为 2026-11-15 历史构建。macOS 包、安装程序、签名/公证与
-> 三平台干净环境验收仍按 M9 范围变更暂缓。
+> 状态：0.1.0 发布说明（2026-11-27；2026-11-30 按 ADR-0017 收窄支持平台）。
+> `CHANGELOG.md` 已合并为 `## [0.1.0] — 2026-11-27`，Debian 13 便携包从该
+> release commit 重建并在 Debian 13 解压冒烟；Windows 11 amd64 包为 2026-11-15
+> 历史构建，发布前需重建。安装程序、签名与双平台干净环境验收仍按 M9
+> 范围变更暂缓。
 
-当前正式支持：Debian 13 x86_64 / KDE Wayland；Windows 11 x64 为历史验证；
-Ubuntu 22.04/24.04 与 Debian 12 为 best-effort；macOS、glibc < 2.35 与非 x86_64
-不支持。矩阵见第 1 节与 [平台支持策略](README.md#35-跨平台支持策略)。
+当前正式支持：Windows 11 amd64 与 Debian 13 amd64 / KDE Wayland（ADR-0017）；
+macOS、Windows 10、Ubuntu 与其他 Linux 发行版、glibc < 2.35 与非 x86_64 不支持。
+矩阵见第 1 节与 [平台支持策略](README.md#35-跨平台支持策略)。
 
 0.1.0 的主要交付：
 
@@ -147,11 +146,12 @@ Ubuntu 22.04/24.04 与 Debian 12 为 best-effort；macOS、glibc < 2.35 与非 x
 
 发布产物与校验：
 
-- Windows x64 ZIP：2026-11-15 历史构建，发布前需在 Windows 从同一 commit 重建；
-- Linux x64 tar.gz：2026-11-27 从 release commit 在 Debian 13 重建、连续两次打包
-  哈希一致并解压启动冒烟，SHA-256 见 `dist/SHA256SUMS.txt` 与
+- Windows 11 amd64 ZIP：2026-11-15 历史构建，发布前需在 Windows 11 从同一 commit
+  重建；
+- Debian 13 amd64 tar.gz：2026-11-27 从 release commit 在 Debian 13 重建、连续两次
+  打包哈希一致并解压启动冒烟，SHA-256 见 `dist/SHA256SUMS.txt` 与
   [`evidence/M9-portable-packages/`](evidence/M9-portable-packages/README.md)；
-- AppImage 为可选增强，当前未产出；macOS 包当前不产出。
+- AppImage 为可选增强，当前未产出。
 
 完整变更见 [`CHANGELOG.md`](../CHANGELOG.md)，已知限制见
 [`known-limitations.md`](known-limitations.md)。
@@ -164,11 +164,11 @@ Ubuntu 22.04/24.04 与 Debian 12 为 best-effort；macOS、glibc < 2.35 与非 x
 ### 8.1 升级
 
 1. 关闭 ChainNote（确认没有未保存标签；正常退出会写会话并清理恢复草稿）。
-2. 备份用户数据：Windows `%APPDATA%\ChainNote\`，Linux
+2. 备份用户数据：Windows 11 `%APPDATA%\ChainNote\`，Debian 13
    `${XDG_CONFIG_HOME:-~/.config}/chainnote/`；至少保留 `config.json`、
    `session.json`，需要保留崩溃草稿时一并备份 recovery 目录。
 3. 解压新包到新目录，先不要覆盖旧目录；用新包打开几个文档确认可用。
-4. 确认后删除旧程序目录（或保留为回滚副本）。Linux 若运行过
+4. 确认后删除旧程序目录（或保留为回滚副本）。Debian 13 若运行过
    `install-desktop.sh`，移动/更换目录后重跑新包里的 `install-desktop.sh`。
 5. 设置 schema 向后兼容：旧 `config.json` 缺失字段用默认值；未来版本会回退
    默认值并在错误条提示，不会静默破坏文件。会话/恢复 DTO 忽略未知字段、

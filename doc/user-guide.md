@@ -147,7 +147,7 @@
 
 ## 4. 快捷键
 
-`Primary` 在 Windows/Linux 上为 `Ctrl`，在 macOS 上为 `Command`。
+`Primary` 在 Windows 11 与 Debian 13 上均为 `Ctrl`。
 
 ### 文件与工作区
 
@@ -297,9 +297,8 @@
 
 | 平台 | 路径 |
 | --- | --- |
-| Windows | `%APPDATA%\ChainNote\config.json` |
-| macOS | `~/Library/Application Support/ChainNote/config.json` |
-| Linux | `$XDG_CONFIG_HOME/chainnote/config.json`（未设置时为 `~/.config/chainnote/config.json`） |
+| Windows 11 | `%APPDATA%\ChainNote\config.json` |
+| Debian 13 | `$XDG_CONFIG_HOME/chainnote/config.json`（未设置时为 `~/.config/chainnote/config.json`） |
 
 点击工具栏“设置”或 `Primary+,` 打开设置界面。支持：
 
@@ -309,7 +308,7 @@
 - 编辑器字体与字号（10–32，默认 Maple Mono Normal NL NF CN 16）。当前版本要求
   字体基本等宽（Latin 字符共用 cell，CJK/emoji 按整格近似），否则鼠标点击、拖选
   和选区高亮可能与光标相差数个字符。默认字体未安装或解析为比例字体时，编辑器
-  自动改用系统等宽字体（Windows Consolas / macOS Menlo / Linux DejaVu Sans Mono）；
+  自动改用系统等宽字体（Windows 11 Consolas / Debian 13 DejaVu Sans Mono）；
   字体输入下方显示当前实际生效的字体，请求族不存在时显示渲染器实际回退的字体，
   自动回退时会标注。手动选择非等宽字体时会显示可关闭警告，但只保证显示和使用，
   不保证交互位置。
@@ -340,7 +339,7 @@ cargo run --release --example spike_wysiwyg_editor -- fixtures/markdown/kitchen-
 cargo run --release -- fixtures/markdown/kitchen-sink.md
 ```
 
-## 12. Linux 桌面集成
+## 12. Debian 13 桌面集成
 
 Wayland 没有窗口图标协议，Dock/任务栏图标来自 `chainnote.desktop` 和图标主题。
 便携包提供 `install-desktop.sh`，把 `.desktop` 与 16–256 px/缩放入口安装到
@@ -374,5 +373,3 @@ fcitx5 比 ChainNote 晚启动，在编辑区按一次键会自动重试连接�
 
 从源码开发时可先运行 `scripts/install-linux-dev.sh`（`--release` 指向 release
 二进制，`--uninstall` 移除），之后 `cargo run` 也会使用这套图标。
-
-macOS 的 Dock 图标由 `.app` 包提供，当前不产出 macOS 包。

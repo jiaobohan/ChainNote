@@ -15,8 +15,9 @@
 #
 #   scripts/package-linux.sh [--skip-checks]
 #
-# Build on the oldest supported distribution (Ubuntu 22.04 baseline) so the
-# glibc requirement matches what the packages advertise. Install appimagetool
+# Build on Debian 13 x86_64, the only supported Linux platform. The binary
+# advertises a glibc 2.35+ floor; other distributions are not supported even
+# when the loader accepts the binary. Install appimagetool
 # from https://github.com/AppImage/appimagetool/releases and put it on PATH to
 # get the AppImage; set SKIP_APPIMAGE=1 to skip it explicitly.
 
@@ -75,7 +76,8 @@ for document in README.md LICENSE CHANGELOG.md THIRD_PARTY_NOTICES.md; do
     fi
     install -m 0644 "$document" "$stage/$document"
     # Normalise line endings so the archive does not depend on clone settings.
-    sed -i 's/$//' "$stage/$document"
+    sed -i 's/
+$//' "$stage/$document"
 done
 
 # Ship the complete documentation tree so README links and screenshots work

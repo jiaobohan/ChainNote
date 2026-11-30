@@ -2,8 +2,8 @@
 
 > 状态与更新日期以 [roadmap.md](roadmap.md) 的状态表和变更记录为准。
 >
-> 目标平台：Windows 10/11 x64、macOS 13+（Intel/Apple Silicon）、Linux x86_64（Tier 1，见 3.5）
-> 当前正式支持：Debian 13 x86_64 / KDE Wayland（2026-11-27 起；见 3.5）
+> 目标平台：Windows 11 x86_64（amd64）与 Debian 13 x86_64（amd64），见 3.5
+> 当前正式支持：Windows 11 amd64 与 Debian 13 amd64（2026-11-30 起；见 3.5）
 >
 > 技术栈：Rust + Slint
 
@@ -47,11 +47,11 @@
 | A1 | WYSIWYG 是主要产品目标，目标 v1.0；源码模式保留为每页可切换模式 | 需要自定义富文本编辑器；v1.0 是唯一发布切片 |
 | A2 | MVP 单窗口单文档，多标签放到 v1.0 | 若必须首发多标签，M8 需前移 |
 | A3 | 只支持 UTF-8，不做编码选择器 | 若需 GBK 等编码，M1 需增加编码检测/转换 |
-| A4 | Windows、macOS、Linux 三平台均为 v1.0 发布目标；Windows 是当前开发环境；开发期手工验收只在当前平台，M9 做三平台完整验收 | 若要求每个开发路标都做三平台手工验收，测试成本和验证范围会显著增加 |
+| A4 | Windows 11 amd64 与 Debian 13 amd64 双平台是 v1.0 发布目标；Debian 13 是当前开发环境；开发期手工验收只在当前平台，M9 做双平台完整验收（ADR-0017） | 若要求每个开发路标都做双平台手工验收，测试成本和验证范围会显著增加 |
 | A5 | 禁止 WebView；WYSIWYG 使用自定义富文本编辑器 | 实现成本高；不得以 WebView 或网页内核绕过 |
 | A6 | 不实现协同编辑、插件系统、云同步 | 这些会改变架构与发布节奏 |
-| A7 | 平台差异通过 `app::platform` 抽象；三平台构建与 headless 测试在 M9 前补齐（CI 暂缓） | 若把平台适配拖到 M9，发布风险会显著上升 |
-| A8 | 开发期（M0–M8）只在当前平台做功能/UI/IME/性能验证；M9 做三平台完整发布验收 | 若要求开发期多平台手工验收，需增加测试机器和人工验收 |
+| A7 | 平台差异通过 `app::platform` 抽象；Windows 11 amd64 与 Debian 13 amd64 构建及 headless 测试在 M9 前补齐（CI 暂缓） | 若把平台适配拖到 M9，发布风险会显著上升 |
+| A8 | 开发期（M0–M8）只在当前平台做功能/UI/IME/性能验证；M9 做 Windows 11 amd64 与 Debian 13 amd64 完整发布验收 | 若要求开发期多平台手工验收，需增加测试机器和人工验收 |
 
 ## 3. 范围
 
@@ -66,7 +66,7 @@ v1.0 是唯一发布版本：M0–M10.9 的全部能力都并入 v1.0 交付（2
 - 单文档编辑，UTF-8，保留 LF/CRLF 与 BOM 策略；
 - 未保存修改保护（关闭/打开/新建时提示）；
 - 撤销/重做、查找/替换；
-- 当前平台（Windows）完成 UI/功能验证；三平台构建与验证在 M9 前补齐（CI 暂缓）；
+- 当前平台（Debian 13）完成 UI/功能验证；Windows 11 amd64 与 Debian 13 amd64 双平台构建与验证在 M9 前补齐（CI 暂缓）；
 - 内存目标：空载/≤256 KB 预览 ≤100 MB，1 MB/10k–20k 行 ≤200 MB，10 MB ≤300 MB
   （测量口径见 [`verification.md` 7.1](verification.md)）；
 - Markdown 解析模型（CommonMark + 选定 GFM 子集，用于 WYSIWYG/统计；M5 分栏预览面板已移除）；
@@ -107,8 +107,8 @@ MVP **不要求**：
 - UI 设计 token、统一组件状态与鼠标光标（M8.5，已完成）；
 - 主题、字体、换行等设置；
 - 性能、可靠性、可访问性加固；
-- Windows/macOS/Linux 发布包与发布文档；
-- v1.0 包含 M0–M10.9 与已进入待验收的 P1/P2 的全部已交付能力；若 M9 收尾持续阻塞，按 roadmap 第 6 节重新基线化。
+- Windows 11 amd64 ZIP 与 Debian 13 amd64 tar.gz 便携包及发布文档；
+- v1.0 包含 M0–M10.9 与已验收通过的 P1/P2 的全部已交付能力；若 M9 收尾持续阻塞，按 roadmap 第 6 节重新基线化。
 
 本地 Markdown 链接见 [P1 里程碑](milestones/P1-local-file-links.md) 与
 [ADR-0015](decisions/ADR-0015-local-file-links.md)；文档内标题锚点见
@@ -130,46 +130,44 @@ MVP **不要求**：
 
 ### 3.5 跨平台支持策略
 
-**当前支持状态（2026-11-27）**
+**当前支持状态（2026-11-30，[ADR-0017](decisions/ADR-0017-supported-platforms.md)）**
 
 | 平台 | 版本/架构 | 状态 | 说明 |
 | --- | --- | --- | --- |
-| Debian Linux | 13 (trixie) x86_64；KDE Plasma 6 / Wayland / fcitx5 | 正式支持 | 当前构建、门禁、GUI/IME 与便携包冒烟均在此平台完成 |
-| Windows | 11 x64（Windows 10 未单独验证） | 历史验证 | 2026-11-15/22 有便携 ZIP、GUI/IME 证据；当前未随 Debian 13 持续复验 |
-| Ubuntu Linux | 22.04/24.04 x86_64，glibc ≥ 2.35 | 尽力支持，未验证 | 加载器级兼容检查通过；完整 GUI/IME/portal 未实跑 |
-| Debian Linux | 12 (bookworm) x86_64，glibc 2.36 | 尽力支持，未验证 | 满足硬性 glibc 下限；未实跑 |
-| macOS | 13+ | 不支持 | 当前不产出 `.app`/`.dmg` |
-| 其他 Linux | glibc < 2.35、非 x86_64、其他桌面/输入法组合 | 不支持 | 不承诺；glibc < 2.35 无法运行 |
+| Windows | 11 x86_64（amd64） | 正式支持 | 便携 ZIP；需从同一 release commit 重建并在干净 Windows 11 amd64 环境复验 |
+| Debian Linux | 13 (trixie) x86_64（amd64）；KDE Plasma 6 / Wayland / fcitx5 | 正式支持 | 当前构建、门禁、GUI/IME 与便携包冒烟均在此平台完成 |
+| 其他平台 | macOS 所有版本、Windows 10、Ubuntu/其他 Linux 发行版、Debian 12、glibc < 2.35、非 x86_64 | 不支持 | 不产出发布包，不作为 v1.0 发布阻塞项 |
 
-说明：**正式支持**是当前发布承诺与验收范围；**历史验证**是有证据但未随当前平台复验；**尽力支持**不阻塞发布，问题按 best-effort 处理。下表 Tier 1 是 v1.0 的目标平台，不等于当前支持承诺。
+说明：v1.0 只承诺 **Windows 11 amd64** 与 **Debian 13 amd64**。macOS、Windows 10、
+Ubuntu 与其他 Linux 发行版曾经出现在早期目标或 best-effort 说明中，现均被本表
+取代；历史证据保留在 `doc/evidence/`，不代表当前支持承诺。
 
-**Tier 1（v1.0 发布目标，功能验收必须全部通过）**
+**发布与验收范围**
 
-| 平台 | 版本/架构 | 发布产物 |
-| --- | --- | --- |
-| Windows | Windows 10 22H2+ / 11，x86_64 | 便携 ZIP + 安装包 |
-| macOS | macOS 13+，x86_64 + Apple Silicon（Universal） | `.app` + `.dmg` |
-| Linux | Ubuntu 22.04/24.04 LTS，x86_64，glibc 2.35+ | tar.gz（可选 AppImage） |
-
-**Tier 2（尽力支持，不作为 v1.0 阻塞项）**
-
-- Windows ARM64；
-- Linux ARM64；
-- 其他 Linux 发行版（优先通过 AppImage）；
-- 其他 macOS 版本。
+- Windows 11 amd64：`ChainNote-<version>-win-x64.zip`，干净环境解压/启动与恢复
+  演练；
+- Debian 13 amd64：`ChainNote-<version>-linux-x86_64.tar.gz`；AppImage 为可选
+  增强，不改变支持范围；
+- 两个平台都需通过功能、IME、可访问性、恢复演练与 SHA-256 校验；macOS/Ubuntu
+  不再作为发布目标。
 
 跨平台规则：
 
-- 三平台 CI 门禁已于 2026-11-02 暂缓：开发期只在本机运行门禁，M9 前重新评估是否恢复 CI 或改为手工/VM 流程；
+- 双平台 CI 门禁已于 2026-11-02 暂缓：开发期只在本机运行门禁，M9 前重新评估是否
+  恢复 CI 或改为手工/VM 流程；
 - 平台相关代码集中在 `app::platform`，禁止在 UI 层直接调用 Windows-only API；
-- 快捷键统一写作 `Primary`：macOS 为 `Cmd`，Windows/Linux 为 `Ctrl`；
+- 快捷键统一写作 `Primary`：Windows 11 与 Debian 13 均为 `Ctrl`；
 - 配置/数据/恢复目录使用 `directories` 或等价抽象，不硬编码 `%APPDATA%`；
-- 路径一律使用 `PathBuf`；Windows/macOS 的大小写不敏感与 macOS Unicode 规范化、Linux 非 UTF-8 路径都要有明确策略；
-- 文件对话框使用 `rfd`，外链使用跨平台 opener，字体使用系统字体并验证 CJK/emoji 回退；
+- 路径一律使用 `PathBuf`；Windows 大小写不敏感与 Linux 非 UTF-8 路径都要有明确
+  策略；
+- 文件对话框使用 `rfd`，外链使用跨平台 opener，字体使用系统字体并验证 CJK/emoji
+  回退；
 - 内部换行统一 LF，保留原文件风格；新文件默认 LF（M9 可配置）；
-- **验证节奏**：开发期只在当前平台（2026-11-22 起 Debian 13 x86_64 / KDE Wayland）做门禁、手工/UI/IME/性能验收；三平台构建与 headless 测试暂缓，M9 三平台验收按 2026-11-27 支持范围收窄暂缓；
-- 原子保存等 headless 行为由 M1 的自动化测试覆盖（本机）；三平台复跑与关闭行为、IME、字体、渲染等 UI 行为仍属 M9 暂缓项；
-- v1.0 的 Tier 1 目标仍要求三平台产物与干净环境验收；当前支持承诺按上表，不因目标平台自动生效。
+- **验证节奏**：开发期只在当前平台（2026-11-22 起 Debian 13 amd64 / KDE Wayland）
+  做门禁、手工/UI/IME/性能验收；Windows 11 amd64 验收在 M9 收尾完成；
+- 原子保存等 headless 行为由 M1 的自动化测试覆盖（本机）；Windows 11 amd64 复跑
+  与关闭行为、IME、字体、渲染等 UI 行为属 M9 收尾项；
+- v1.0 只要求两个平台的产物与干净环境验收；不再以 macOS/Ubuntu 作为发布目标。
 
 ## 4. 架构约束
 
@@ -343,12 +341,11 @@ M1 与 M2 可以在 M0 完成后并行。M2 是决策门：M3/M5 的具体实现
 | Slint 文本编辑/富文本能力不确定 | 语法高亮或 Markdown 预览可能无法按预期实现 | M2 先做原型与 ADR；明确降级/替代方案 |
 | 自定义编辑器复杂度高 | 光标、选择、IME、剪贴板、滚动、可访问性都要自己实现 | 优先复用 Slint `TextEdit`；M2 评估后再决定 |
 | 大文件性能 | 1–10 MB 文档卡顿 | 先设基准，M9 优化；必要时引入 rope/增量解析/虚拟化 |
-| 三平台原子保存差异 | 保存失败可能损坏原文件 | M1 做临时文件 + 替换测试，保留原文件；三平台复跑暂缓，M9 前补齐 |
-| macOS 路径规范化/大小写 | 最近文件、会话、重复打开判断错误 | 使用 `PathBuf` + 平台感知比较；M8 测试 |
-| Linux 非 UTF-8 路径/桌面依赖 | 文件打不开或会话无法恢复 | 路径使用 `OsStr`；非 UTF-8 路径记录为已知限制；AppImage 降低依赖差异 |
-| 三平台快捷键/IME/字体差异 | 交互不一致或输入异常 | `Primary` 抽象；开发期当前平台冒烟；M9 三平台完整验收 |
-| 三平台打包/签名/公证 | 发布包无法安装或被系统拦截 | M9 分别验证安装包、Gatekeeper、AppImage；签名/公证可选并文档化 |
-| Tier 1 平台功能缺口 | 某平台在 M9 才发现不可用 | 开发期当前平台 + M9 三平台完整验收；三平台构建/headless 测试须在 M9 前补齐 |
+| 双平台原子保存差异 | 保存失败可能损坏原文件 | M1 做临时文件 + 替换测试，保留原文件；Windows 11 amd64 复跑暂缓，M9 前补齐 |
+| Linux 非 UTF-8 路径/桌面依赖 | 文件打不开或会话无法恢复 | 路径使用 `OsStr`；非 UTF-8 路径记录为已知限制；Debian 13 桌面依赖写入文档 |
+| 双平台快捷键/IME/字体差异 | 交互不一致或输入异常 | `Primary` 抽象；开发期 Debian 13 冒烟；M9 双平台完整验收 |
+| 双平台打包/签名 | 发布包无法启动或被系统拦截 | M9 分别验证 Windows SmartScreen 与 Debian tar.gz；签名可选并文档化 |
+| 支持平台功能缺口 | 某平台在 M9 才发现不可用 | 开发期 Debian 13 + M9 双平台完整验收；双平台构建/headless 测试须在 M9 前补齐 |
 | 中文输入法/emoji/组合字符 | 光标、选择、搜索偏移错误 | M1 定义字节/字符列语义；M3 手工 IME 验收 |
 | Markdown 规范范围膨胀 | 预览实现无限扩张 | 明确 CommonMark + GFM 子集，非目标写死 |
 | 关闭/恢复流程复杂 | 丢失未保存内容 | M3 未保存保护；M8 恢复文件；M9 故障测试 |

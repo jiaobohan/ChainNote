@@ -12,14 +12,11 @@
 - `rustfmt` 与 `clippy` 组件（`rustup component add rustfmt clippy`）
 - 可访问 crates.io 的网络，或已配置的 Cargo 镜像/vendor 目录
 
-**Windows 10/11 x64**：安装 Visual Studio Build Tools 2019/2022 的
+**Windows 11 x86_64（amd64）**：安装 Visual Studio Build Tools 2019/2022 的
 “使用 C++ 的桌面开发”工作负载（MSVC 工具链与 Windows SDK）；目标三元组为
 `x86_64-pc-windows-msvc`。
 
-**macOS 13+**：安装 Xcode Command Line Tools（`xcode-select --install`）；
-Intel 或 Apple Silicon 使用对应 Rust 目标三元组。
-
-**Ubuntu 22.04/24.04**：安装 Slint 后端需要的系统库：
+**Debian 13 x86_64（amd64）**：安装 Slint 后端需要的系统库：
 
 ```bash
 sudo apt-get update
@@ -31,6 +28,9 @@ sudo apt-get install -y \
   libgl1-mesa-dev libegl1-mesa-dev libwayland-dev \
   pkg-config
 ```
+
+> macOS、Windows 10、Ubuntu/其他 Linux 发行版与非 amd64 架构不在 v1.0 支持
+> 范围（ADR-0017）；它们可能仍能构建，但不在验收与发布承诺内。
 
 ## 2. 构建与运行
 

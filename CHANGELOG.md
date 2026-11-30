@@ -4,13 +4,23 @@ All notable changes to ChainNote are recorded here. The project is pre-1.0;
 `0.1.0` is the first public release and covers the M0–M10.9 development cycle,
 including W1–W4 Wysiwyg, S1 source virtualization, P7 local images, P9
 non-Markdown defaults and P10 UI localization. The Unreleased section adds P1
-local Markdown links and P2 heading anchors. Packaging is limited to the
-portable Linux x64 package (built and smoke-tested on Debian 13) and the
-historical Windows x64 package; installers, code signing, macOS packages and
-three-platform release acceptance remain deferred (2026-11-06 scope change,
-narrowed 2026-11-15, support matrix narrowed on 2026-11-27).
+local Markdown links and P2 heading anchors. Packaging is limited to the portable
+Windows 11 amd64 ZIP and Debian 13 amd64 tar.gz; installers, code signing, macOS
+and other platforms remain out of scope, and M9 acceptance is two-platform only
+(2026-11-30 platform scope, ADR-0017).
 
 ## [Unreleased]
+
+### 支持平台收窄（2026-11-30）
+
+#### Changed
+
+- v1.0 正式支持范围收窄为 **Windows 11 x86_64（amd64）** 与 **Debian 13 x86_64
+  （amd64，KDE Plasma 6 / Wayland）**；macOS、Windows 10、Ubuntu/其他 Linux
+  发行版、Debian 12、glibc < 2.35 与非 x86_64 不再产出发布包，也不参与 M9 验收。
+  决策见 [ADR-0017](doc/decisions/ADR-0017-supported-platforms.md)。
+- M9 验收标准、发布检查表、平台支持矩阵、发布说明与验证规范同步改为双平台口径；
+  历史证据与已完成路标中的“三平台”保留为历史记录。
 
 ### Wysiwyg 空标题保持可见（2026-11-30）
 

@@ -36,10 +36,12 @@ WYSIWYG 为主、每个标签可切换 `Wysiwyg`/`Source`；不依赖云服务�
 
 - 禁止 WebView；WYSIWYG 使用自定义富文本，预览/编辑优先使用 Slint 原生元素
   （ADR-0006）。
-- 目标平台：Windows 10/11 x64、macOS 13+、Linux x86_64；开发期 UI 手工验收在
-  当前开发平台进行（2026-11-22 起为 Debian 13 x86_64 / KDE Wayland），M9 做三平台
-  完整验收。当前正式支持范围见 `doc/README.md` 3.5；目标平台是 v1.0 目标，不等于
-  当前支持承诺。
+- 目标平台（v1.0 发布与验收范围）：Windows 11 x86_64（amd64）与 Debian 13
+  x86_64（amd64，KDE Plasma 6 / Wayland）；macOS、Windows 10、Ubuntu/其他 Linux
+  发行版与非 amd64 架构不在 v1.0 范围。开发期 UI 手工验收在当前开发平台进行
+  （2026-11-22 起为 Debian 13 x86_64 / KDE Wayland），M9 做 Windows 11 amd64 与
+  Debian 13 amd64 双平台完整验收（ADR-0017）。当前正式支持范围见
+  `doc/README.md` 3.5。
 
 技术栈（版本以清单文件为准）：
 
@@ -173,7 +175,7 @@ SQLite 等存储，表结构和外键只属于 repository 层，必须映射为�
 1. 先写/更新失败测试，再实现；
 2. 只改与当前路标相关的文件，保持提交聚焦；
 3. 新增依赖必须说明理由，并更新 `Cargo.lock`；
-4. 不把 `.github/` 或其他 CI 配置重新加入，除非用户明确要求（三平台 CI 门禁
+4. 不把 `.github/` 或其他 CI 配置重新加入，除非用户明确要求（双平台 CI 门禁
    当前已暂缓）。
 
 修改后：
@@ -198,7 +200,8 @@ cargo build --release
 - WebView、远程图片、HTML 脚本；WYSIWYG 使用自定义富文本（ADR-0006）；
 - 多窗口、移动端、PDF/Word 导出；
 - 文件监视或后台轮询；外部修改只在交互节点检查；
-- 三平台 CI 流水线与 M9 打包/验收暂缓，除非用户明确要求恢复；
+- Windows 11 amd64 / Debian 13 amd64 双平台 CI 流水线与 M9 打包/验收暂缓，除非
+  用户明确要求恢复；
 - 用 UI 占位控件伪造后续路标验收。
 
 如需求与上述约束冲突，先更新文档并说明范围变化，再改代码。
