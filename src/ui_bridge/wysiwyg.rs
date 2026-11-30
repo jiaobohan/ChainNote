@@ -9674,6 +9674,29 @@ next
     }
 
     #[test]
+    fn inactive_empty_heading_renders_its_marker() {
+        let source = "#\n\nbody\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let mut cache = ImageCache::default();
+        let row = build_row(&layout, 0, 0, &(0..0), 2, 0, None, &mut cache);
+        let visible: String = row.spans.iter().map(|span| span.text.to_string()).collect();
+        assert_eq!(visible, "#", "an empty heading must not paint a blank row");
+    }
+
+    #[test]
+    fn inactive_heading_hides_its_marker_after_text_is_added() {
+        let source = "# 标题\n\nbody\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let mut cache = ImageCache::default();
+        let row = build_row(&layout, 0, 0, &(0..0), 2, 0, None, &mut cache);
+        let visible: String = row.spans.iter().map(|span| span.text.to_string()).collect();
+        assert_eq!(
+            visible, "标题",
+            "once the heading has content its marker must hide again"
+        );
+    }
+
+    #[test]
     fn read_only_rows_hide_active_markers_and_keep_media_rendered() {
         let source = "# 标题 **粗体**\n\n![x](missing.png)\n";
         let mut layout = WysiwygLayout::build(source, &markdown::parse(source));

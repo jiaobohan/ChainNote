@@ -2985,6 +2985,17 @@ impl WysiwygLayout {
 
         let mut new_text = row.text.clone();
         new_text.replace_range(local.clone(), replacement);
+        // An empty ATX heading reveals its `#` markers (see
+        // `unmark_empty_heading_markers`). Adding or removing all visible
+        // content flips that marker visibility, so let the full parser rebuild
+        // the span classes instead of leaking a visible `#` into a rendered
+        // heading (or hiding the only content when it becomes empty again).
+        if !row.plain
+            && is_empty_atx_heading(&row.text, row.kind)
+                != is_empty_atx_heading(&new_text, row.kind)
+        {
+            return None;
+        }
         let whole_plain = single_plain_span_covers(row);
         let replaced = !local.is_empty() && !replacement.is_empty();
         let emptied = !row.plain && new_text.is_empty();
@@ -8394,8 +8405,44 @@ fn style_line(
     }
     let mut spans = split_inline_code_markers(spans, text, kind);
     unmark_trailing_whitespace_markers(&mut spans, text);
+    unmark_empty_heading_markers(&mut spans, text, kind);
     unmark_footnote_reference_markers(&mut spans, text);
     spans.into_boxed_slice()
+}
+
+/// Whether a row is an empty top-level ATX heading.
+///
+/// A line that contains only `#` (or an empty closing sequence such as
+/// `## ##`) has no non-marker content. Quote/list prefixes are excluded: their
+/// decorative bar/bullet would otherwise be painted together with the revealed
+/// source prefix.
+fn is_empty_atx_heading(text: &str, kind: RowKind) -> bool {
+    if !matches!(kind, RowKind::Heading(_)) {
+        return false;
+    }
+    if !text.trim_start_matches([' ', '\t']).starts_with('#') {
+        return false;
+    }
+    let Some(rest) = text.get(block_prefix_end(text)..) else {
+        return false;
+    };
+    rest.chars()
+        .all(|character| matches!(character, '#' | ' ' | '\t'))
+}
+
+/// Keep an empty ATX heading's `#` markers visible on inactive rows.
+///
+/// Inactive Wysiwyg rows hide Markdown markers, so a line that contains only
+/// `#` (or an empty closing sequence such as `## ##`) would paint nothing at
+/// all. The source is the only content on that line, so reveal it just like an
+/// unmatched footnote reference.
+fn unmark_empty_heading_markers(spans: &mut [StyleSpan], text: &str, kind: RowKind) {
+    if !is_empty_atx_heading(text, kind) {
+        return;
+    }
+    for span in spans.iter_mut().filter(|span| span.marker) {
+        span.marker = false;
+    }
 }
 
 /// Keep footnote reference syntax visible instead of treating unmatched `[`/`]`
@@ -9516,6 +9563,67 @@ mod tests {
                 .any(|span| span.marker && row.text[span.range.clone()].contains("##")),
             "closing ## must remain a hidden marker: {:?}",
             row.spans
+        );
+    }
+
+    #[test]
+    fn empty_atx_heading_keeps_its_marker_visible() {
+        for source in ["#\n", "# \n", "  ##\n", "# #\n", "# ###\t\n"] {
+            let layout = layout(source);
+            let row = &layout.rows[0];
+            assert!(matches!(row.kind, RowKind::Heading(_)), "source {source:?}");
+            assert!(
+                !row.spans.iter().any(|span| span.marker),
+                "an empty heading must not hide its only content: {:?} from {source:?}",
+                row.spans
+            );
+            let visible: String = row
+                .spans
+                .iter()
+                .map(|span| &row.text[span.range.clone()])
+                .collect();
+            assert_eq!(visible, row.text, "source {source:?}");
+        }
+    }
+
+    #[test]
+    fn empty_heading_content_transitions_require_reparse() {
+        let mut empty = layout("#");
+        assert!(
+            empty.apply_local_edit(1..1, " ").is_some(),
+            "adding the separating space keeps the heading empty"
+        );
+        assert!(
+            empty.apply_local_edit(2..2, "标题").is_none(),
+            "the first heading text must hide the source marker again"
+        );
+        assert!(
+            empty.apply_local_edit(2..2, "\t").is_some(),
+            "whitespace keeps the heading empty"
+        );
+
+        let mut filled = layout("# title");
+        assert!(
+            filled.apply_local_edit(3..3, "x").is_some(),
+            "edits inside existing heading text stay local"
+        );
+
+        let mut deleted = layout("# title");
+        assert!(
+            deleted.apply_local_edit(2..7, "").is_none(),
+            "deleting all heading text must reveal the marker again"
+        );
+    }
+
+    #[test]
+    fn setext_underline_markers_stay_hidden() {
+        let layout = layout("Title\n===\n");
+        let underline = &layout.rows[1];
+        assert!(underline.setext_underline);
+        assert!(
+            underline.spans.iter().all(|span| span.marker),
+            "setext underline markers must not be revealed: {:?}",
+            underline.spans
         );
     }
 
@@ -13070,6 +13178,7 @@ plain";
         }
         let mut spans = split_inline_code_markers(spans, text, kind);
         unmark_trailing_whitespace_markers(&mut spans, text);
+        unmark_empty_heading_markers(&mut spans, text, kind);
         unmark_footnote_reference_markers(&mut spans, text);
         spans.into_boxed_slice()
     }
