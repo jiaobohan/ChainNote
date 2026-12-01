@@ -1399,7 +1399,7 @@ export component AppWindow inherits Window {
                     icon: root.read-only ? Icons.lock : Icons.unlock;
                     tooltip: root.read-only
                         ? @tr("Turn off read-only mode (restore editing and show markers near the cursor)")
-                        : @tr("Turn on read-only mode (Markdown markers stay hidden when clicked)");
+                        : @tr("Turn on read-only mode");
                     checkable: true;
                     checked <=> root.read-only;
                     clicked => { root.read-only-toggled(); }
@@ -1891,25 +1891,6 @@ export component AppWindow inherits Window {
                         tooltip-placement: TooltipPlacement.right;
                         clicked => { root.open-requested(); }
                     }
-                    IconButton {
-                        button-size: Theme.metrics.rail-button-height;
-                        button-width: Theme.metrics.rail-width;
-                        visual-size: Theme.metrics.icon-button-size;
-                        icon-size: Theme.metrics.rail-icon-size;
-                        icon: Icons.search;
-                        checked: root.search-visible;
-                        show-active-indicator: true;
-                        active-indicator-x: Theme.space.xs;
-                        tooltip: root.search-visible ? @tr("Close find") : @tr("Find (Ctrl+F)");
-                        tooltip-placement: TooltipPlacement.right;
-                        clicked => {
-                            if (root.search-visible) {
-                                root.search-close-requested();
-                            } else {
-                                root.find-requested(false);
-                            }
-                        }
-                    }
 
                     Rectangle {
                         width: Theme.metrics.rail-width;
@@ -1972,18 +1953,24 @@ export component AppWindow inherits Window {
                         tooltip-placement: TooltipPlacement.right;
                         clicked => { root.outline-visible = !root.outline-visible; }
                     }
-                    if root.folder-document-mode && root.children-panel-available : IconButton {
+                    // The toggle stays in the rail for the whole document-node
+                    // workspace: a new untitled document has no path yet, so it
+                    // disables the button instead of making it disappear.
+                    if root.folder-visible && root.folder-document-mode : IconButton {
                         button-size: Theme.metrics.rail-button-height;
                         button-width: Theme.metrics.rail-width;
                         visual-size: Theme.metrics.icon-button-size;
                         icon-size: Theme.metrics.rail-icon-size;
                         icon: Icons.child-nodes;
+                        enabled: root.children-panel-available;
                         checked: root.children-panel-visible;
                         show-active-indicator: true;
                         active-indicator-x: Theme.space.xs;
-                        tooltip: root.children-panel-visible
-                            ? @tr("Hide child nodes panel")
-                            : @tr("Show child nodes panel");
+                        tooltip: !root.children-panel-available
+                            ? @tr("Save the document to see its child nodes")
+                            : (root.children-panel-visible
+                                ? @tr("Hide child nodes panel")
+                                : @tr("Show child nodes panel"));
                         tooltip-placement: TooltipPlacement.right;
                         clicked => { root.children-panel-toggle-requested(); }
                     }

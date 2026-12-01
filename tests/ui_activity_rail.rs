@@ -23,7 +23,6 @@ fn activity_rail_groups_document_workspace_and_utility_actions() {
     let order = [
         "icon: Icons.new-file;",
         "icon: Icons.open-file;",
-        "icon: Icons.search;",
         "icon: Icons.folder-open;",
         "icon: Icons.file-tree;",
         "icon: Icons.outline;",
@@ -44,6 +43,10 @@ fn activity_rail_groups_document_workspace_and_utility_actions() {
         previous = position;
     }
 
+    assert!(
+        !rail.contains("icon: Icons.search;"),
+        "find is reached from Ctrl+F, the more menu and the search bar close button instead"
+    );
     assert!(rail.contains("button-width: Theme.metrics.rail-width;"));
     assert!(rail.contains("show-active-indicator: true;"));
     assert!(rail.contains("padding-top: Theme.space.xxs;"));
@@ -63,12 +66,20 @@ fn file_tree_without_a_workspace_opens_the_folder_picker() {
 }
 
 #[test]
-fn child_nodes_toggle_is_only_rendered_when_available() {
+fn child_nodes_toggle_stays_visible_but_disabled_without_a_document_path() {
     let rail = rail_source();
     assert!(
-        rail.contains("if root.folder-document-mode && root.children-panel-available : IconButton")
+        rail.contains("if root.folder-visible && root.folder-document-mode : IconButton"),
+        "the child-nodes toggle must stay in the rail while a document-node workspace is open"
     );
-    assert!(!rail.contains("enabled: root.folder-document-mode && root.children-panel-available"));
+    assert!(
+        rail.contains("enabled: root.children-panel-available;"),
+        "a new untitled document must disable the toggle instead of hiding it"
+    );
+    assert!(
+        rail.contains("Save the document to see its child nodes"),
+        "the disabled toggle keeps an explanatory tooltip"
+    );
 }
 
 #[test]

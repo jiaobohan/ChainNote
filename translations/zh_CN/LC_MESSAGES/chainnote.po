@@ -116,8 +116,8 @@ msgid "Turn off read-only mode (restore editing and show markers near the cursor
 msgstr "关闭只读模式（恢复编辑并显示光标附近标记）"
 
 #: ui/app-window.slint
-msgid "Turn on read-only mode (Markdown markers stay hidden when clicked)"
-msgstr "开启只读模式（点击 Markdown 符号不再显示原文）"
+msgid "Turn on read-only mode"
+msgstr "开启只读模式"
 
 #: ui/app-window.slint
 msgid "Switch to Wysiwyg editing"
@@ -280,10 +280,6 @@ msgid "Show file tree (Ctrl+Shift+B)"
 msgstr "显示文件结构 (Ctrl+Shift+B)"
 
 #: ui/app-window.slint
-msgid "Find (Ctrl+F)"
-msgstr "查找 (Ctrl+F)"
-
-#: ui/app-window.slint
 msgid "Hide outline (Ctrl+Shift+O)"
 msgstr "隐藏大纲 (Ctrl+Shift+O)"
 
@@ -306,6 +302,10 @@ msgstr "切换到文档节点后可在页面底部查看子节点"
 #: ui/app-window.slint
 msgid "Open a file to see its child nodes"
 msgstr "打开文件后可查看子节点"
+
+#: ui/app-window.slint
+msgid "Save the document to see its child nodes"
+msgstr "保存文档后可查看子节点"
 
 #: ui/app-window.slint
 msgid "Hide child nodes panel"
