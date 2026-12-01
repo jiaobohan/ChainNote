@@ -11,6 +11,22 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### “居中布局”改为“写作栏居中”（2026-11-30）
+
+#### Changed
+
+- 设置项“居中布局”改为“写作栏居中”，提示改为“关闭时铺满编辑区；开启后居中
+  并限制行宽（需自动换行）”；无障碍标签改为“居中显示写作栏”。860 px 具体宽度
+  只保留在用户指南，行为与 `editor.center_layout` 取值不变。
+
+### “非.md文件默认源码打开”设置改名（2026-11-30）
+
+#### Changed
+
+- 设置项“非 MD 默认源码”改为“非.md文件默认源码打开”，提示改为“仅影响之后打开的
+  文件”；标题以 `.md` 指代 Markdown，`.markdown`/`.mdown` 仍按 Markdown 处理。
+  开关行为与 `editor.source_for_non_markdown` 取值不变。
+
 ### 设置改为“节点模式”开关（2026-11-30）
 
 #### Changed

@@ -78,7 +78,7 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 | Windows | `%APPDATA%\ChainNote\config.json` |
 | Debian 13 | `$XDG_CONFIG_HOME/chainnote/config.json`（默认 `~/.config/chainnote/config.json`） |
 
-点击工具栏“设置”或 `Primary+,` 可配置主题、字体/字号、自动换行、按原边距居中、切换标签展开、会话恢复、崩溃草稿恢复与界面语言。非法值、损坏 JSON 或未来版本会回退默认值并在错误条提示；设置写入失败不会阻塞编辑。应用不发送遥测，也不自动发起网络请求；崩溃时写入 `panic.log`（只含 panic 位置和消息）。
+点击工具栏“设置”或 `Primary+,` 可配置主题、字体/字号、自动换行、写作栏居中、切换标签展开、会话恢复、崩溃草稿恢复与界面语言。非法值、损坏 JSON 或未来版本会回退默认值并在错误条提示；设置写入失败不会阻塞编辑。应用不发送遥测，也不自动发起网络请求；崩溃时写入 `panic.log`（只含 panic 位置和消息）。
 
 ## 已知限制
 

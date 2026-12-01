@@ -788,28 +788,28 @@ msgid "Off: horizontal scroll"
 msgstr "关闭后长行横向滚动"
 
 #: ui/app-window.slint
-msgid "Center layout"
-msgstr "居中布局"
+msgid "Center writing column"
+msgstr "写作栏居中"
 
 #: ui/app-window.slint
-msgid "860 px with wrap"
-msgstr "自动换行开启时 860 px"
+msgid "Full width off; centered with capped line width when wrap is on"
+msgstr "关闭时铺满编辑区；开启后居中并限制行宽（需自动换行）"
 
 #: ui/app-window.slint
-msgid "Keep original margins"
-msgstr "按原边距居中"
+msgid "Center the writing column"
+msgstr "居中显示写作栏"
 
 #: ui/app-window.slint
-msgid "Non-MD default source"
-msgstr "非 MD 默认源码"
+msgid "Non-.md files use Source"
+msgstr "非.md文件默认源码打开"
 
 #: ui/app-window.slint
 msgid "Future opens only"
 msgstr "仅影响之后打开的文件"
 
 #: ui/app-window.slint
-msgid "Open non-MD files in Source"
-msgstr "非 Markdown 文件默认使用源码"
+msgid "Open non-.md files in Source by default"
+msgstr "非.md文件默认用源码模式打开"
 
 #: ui/app-window.slint
 msgid "Node mode"

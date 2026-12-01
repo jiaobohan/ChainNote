@@ -6343,21 +6343,21 @@ export component AppWindow inherits Window {
                             }
 
                             SettingRow {
-                                label: @tr("Center layout");
-                                hint: @tr("860 px with wrap");
+                                label: @tr("Center writing column");
+                                hint: @tr("Full width off; centered with capped line width when wrap is on");
 
                                 ToggleSwitch {
-                                    label: @tr("Keep original margins");
+                                    label: @tr("Center the writing column");
                                     checked <=> root.settings-center-layout;
                                 }
                             }
 
                             SettingRow {
-                                label: @tr("Non-MD default source");
+                                label: @tr("Non-.md files use Source");
                                 hint: @tr("Future opens only");
 
                                 ToggleSwitch {
-                                    label: @tr("Open non-MD files in Source");
+                                    label: @tr("Open non-.md files in Source by default");
                                     checked <=> root.settings-source-for-non-markdown;
                                 }
                             }
