@@ -2,9 +2,11 @@
 //! Windows/MSVC embed the icon and version metadata into the executable.
 //!
 //! The icon checks keep every platform on the same renders: the Windows `.ico`
-//! and `packaging/icons/*.png` must contain exactly 16/24/32/48/64/128/256, and
-//! `ui/icon.png` (Slint's window icon) must stay byte-identical to the 256
-//! entry. Missing files only warn; wrong sizes and drift fail the build.
+//! and `packaging/icons/*.png` must contain exactly the sizes listed in
+//! `packaging/icons/sizes.txt` (one shared manifest for `scripts/gen-icon.*`,
+//! the packaging scripts and `tests/m9_icons.rs`), and `ui/icon.png` (Slint's
+//! window icon) must stay byte-identical to the 256 entry. Missing renders only
+//! warn; wrong sizes, stray renders and drift fail the build.
 //!
 //! Resource embedding is best effort: if `rc.exe` (Windows SDK) is missing or
 //! fails, the build continues with a warning instead of breaking. Portable
@@ -21,9 +23,13 @@ const RESOURCE_SCRIPT: &str = "packaging/windows/chainnote.rc";
 const ICON_FILE: &str = "packaging/windows/chainnote.ico";
 const ICON_DIR: &str = "packaging/icons";
 const WINDOW_ICON: &str = "ui/icon.png";
-/// Rendered once per size by `scripts/gen-icon.ps1`/`scripts/gen-icon.sh` and
-/// reused by the Windows `.ico`, the Slint window icon and the Linux theme.
-const ICON_SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
+/// Committed size manifest shared by `scripts/gen-icon.*`,
+/// `scripts/package-linux.sh`, `scripts/install-linux-dev.sh` and
+/// `tests/m9_icons.rs`. Rendered once per listed size and reused by the Windows
+/// `.ico`, the Slint window icon and the Linux hicolor theme.
+const ICON_SIZES_FILE: &str = "packaging/icons/sizes.txt";
+/// `ui/icon.png` mirrors this entry; Slint has no per-size window icon.
+const WINDOW_ICON_SIZE: u32 = 256;
 
 fn main() {
     verify_icon_assets();
@@ -46,9 +52,12 @@ fn main() {
 /// compiles; `tests/m9_icons.rs` makes them a hard test failure.
 fn verify_icon_assets() {
     println!("cargo:rerun-if-changed={ICON_DIR}");
+    println!("cargo:rerun-if-changed={ICON_SIZES_FILE}");
     println!("cargo:rerun-if-changed={WINDOW_ICON}");
 
-    for size in ICON_SIZES {
+    let sizes = icon_sizes();
+
+    for &size in &sizes {
         let path = format!("{ICON_DIR}/{size}.png");
         let Ok(bytes) = std::fs::read(&path) else {
             println!(
@@ -64,14 +73,18 @@ fn verify_icon_assets() {
             None => panic!("{path}: not a PNG file"),
         }
     }
+    verify_no_stray_renders(&sizes);
 
+    if !sizes.contains(&WINDOW_ICON_SIZE) {
+        panic!("{ICON_SIZES_FILE} must list {WINDOW_ICON_SIZE}: {WINDOW_ICON} mirrors that render");
+    }
     if let (Ok(window_icon), Ok(packaged)) = (
         std::fs::read(WINDOW_ICON),
-        std::fs::read(format!("{ICON_DIR}/256.png")),
+        std::fs::read(format!("{ICON_DIR}/{WINDOW_ICON_SIZE}.png")),
     ) && window_icon != packaged
     {
         panic!(
-            "{WINDOW_ICON} differs from {ICON_DIR}/256.png: rerun scripts/gen-icon.ps1 or scripts/gen-icon.sh"
+            "{WINDOW_ICON} differs from {ICON_DIR}/{WINDOW_ICON_SIZE}.png: rerun scripts/gen-icon.ps1 or scripts/gen-icon.sh"
         );
     }
 
@@ -79,12 +92,66 @@ fn verify_icon_assets() {
         println!("cargo:warning={ICON_FILE} missing: Windows builds lose the executable icon");
         return;
     };
-    match ico_sizes(&icon) {
-        Some(sizes) if sizes == ICON_SIZES => {}
-        Some(sizes) => panic!(
-            "{ICON_FILE}: expected sizes {ICON_SIZES:?}, found {sizes:?}; rerun scripts/gen-icon.ps1"
-        ),
-        None => panic!("{ICON_FILE}: not a valid icon file"),
+    let Some(mut found) = ico_sizes(&icon) else {
+        panic!("{ICON_FILE}: not a valid icon file");
+    };
+    found.sort_unstable();
+    if found != sizes {
+        panic!(
+            "{ICON_FILE}: expected sizes {sizes:?}, found {found:?}; rerun scripts/gen-icon.ps1"
+        );
+    }
+}
+
+/// Icon sizes from the committed manifest, ascending.
+///
+/// Unlike the binary renders, the manifest is a hard build input: a silently
+/// shortened list would ship packages whose installer and theme disagree about
+/// which sizes exist.
+fn icon_sizes() -> Vec<u32> {
+    let text = std::fs::read_to_string(ICON_SIZES_FILE)
+        .unwrap_or_else(|error| panic!("{ICON_SIZES_FILE}: {error}"));
+    let sizes: Vec<u32> = text
+        .split_whitespace()
+        .map(|value| {
+            value
+                .parse::<u32>()
+                .ok()
+                .filter(|size| *size > 0)
+                .unwrap_or_else(|| panic!("{ICON_SIZES_FILE}: '{value}' is not a positive size"))
+        })
+        .collect();
+    if sizes.is_empty() {
+        panic!("{ICON_SIZES_FILE} lists no icon sizes");
+    }
+    if sizes.windows(2).any(|pair| pair[0] >= pair[1]) {
+        panic!("{ICON_SIZES_FILE}: sizes must be unique and ascending");
+    }
+    sizes
+}
+
+/// Reject `packaging/icons/<n>.png` renders that the manifest does not list, so
+/// a stale 512px render cannot sneak into packaged themes.
+fn verify_no_stray_renders(sizes: &[u32]) {
+    let Ok(entries) = std::fs::read_dir(ICON_DIR) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|extension| extension.to_str()) != Some("png") {
+            continue;
+        }
+        let listed = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .and_then(|stem| stem.parse::<u32>().ok())
+            .is_some_and(|size| sizes.contains(&size));
+        if !listed {
+            panic!(
+                "{}: not listed in {ICON_SIZES_FILE}; add the size and rerun scripts/gen-icon.sh",
+                path.display()
+            );
+        }
     }
 }
 

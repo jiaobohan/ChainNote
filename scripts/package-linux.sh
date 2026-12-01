@@ -13,6 +13,15 @@
 # `AGENTS.md` and the complete `doc/` tree so README links work offline. The
 # AppImage already carries the same desktop tree plus `.DirIcon`, but not docs.
 #
+# Icon sizes come from `packaging/icons/sizes.txt` (the manifest shared with
+# build.rs, `scripts/gen-icon.*` and `tests/m9_icons.rs`); the installer mirrors
+# whatever ships in `share/`, so nothing needs a second size list.
+#
+# Staging happens in a temporary directory and the archive is content-checked
+# before anything is published to `dist/`: an interrupted run never leaves a
+# half-populated folder next to an older archive and checksum file that still
+# verifies.
+#
 #   scripts/package-linux.sh [--skip-checks]
 #
 # Build on Debian 13 x86_64, the only supported Linux platform. The binary
@@ -44,9 +53,7 @@ fi
 target=x86_64-unknown-linux-gnu
 package="ChainNote-$version-linux-x86_64"
 out=dist
-stage="$out/$package"
-# Must match build.rs `ICON_SIZES` and packaging/icons/*.png.
-icon_sizes=(16 24 32 48 64 128 256)
+manifest=packaging/icons/sizes.txt
 
 if [ "$skip_checks" -eq 0 ]; then
     scripts/check.sh
@@ -61,10 +68,68 @@ if [ ! -x "$binary" ]; then
     exit 1
 fi
 
+if [ ! -f "$manifest" ]; then
+    echo "missing icon size manifest: $manifest" >&2
+    exit 1
+fi
+mapfile -t icon_sizes < "$manifest"
+if [ "${#icon_sizes[@]}" -eq 0 ]; then
+    echo "$manifest lists no icon sizes" >&2
+    exit 1
+fi
+for size in "${icon_sizes[@]}"; do
+    case "$size" in
+        '' | *[!0-9]*)
+            echo "$manifest: '$size' is not a size" >&2
+            exit 1
+            ;;
+    esac
+done
+
+# Copies the PNG renders listed in the manifest plus the scalable SVG into
+# `<dest>/<size>x<size>/apps`, so the portable folder and the AppImage share one
+# staging loop and can never disagree about the shipped sizes.
+install_hicolor_icons() {
+    local dest=$1 size directory
+    for size in "${icon_sizes[@]}"; do
+        directory="$dest/${size}x${size}/apps"
+        install -d "$directory"
+        install -m 0644 "packaging/icons/$size.png" "$directory/chainnote.png"
+    done
+    install -d "$dest/scalable/apps"
+    install -m 0644 ui/icon.svg "$dest/scalable/apps/chainnote.svg"
+}
+
+# Old artifacts go away only after the build succeeded, so a compile error keeps
+# the previous release intact; a broken staging run must not leave a usable
+# looking folder or a checksum file that no longer matches it.
+mkdir -p "$out"
+rm -rf -- "$out/$package"
+rm -f -- "$out/$package.tar.gz" "$out/ChainNote-$version-x86_64.AppImage" \
+    "$out/SHA256SUMS.txt"
+
+work=""
+appimage_work=""
+published=0
+cleanup() {
+    if [ -n "$work" ]; then
+        rm -rf -- "$work"
+    fi
+    if [ -n "$appimage_work" ]; then
+        rm -rf -- "$appimage_work"
+    fi
+    if [ "$published" -eq 0 ]; then
+        rm -rf -- "$out/$package"
+        rm -f -- "$out/$package.tar.gz" "$out/ChainNote-$version-x86_64.AppImage" \
+            "$out/SHA256SUMS.txt"
+    fi
+}
+trap cleanup EXIT
+
+work=$(mktemp -d "$out/.staging.XXXXXX")
+stage="$work/$package"
+
 echo "==> Staging $stage"
-rm -rf "$stage"
-# `install -d` pins the mode to 0755; `mkdir` would inherit umask and leak it
-# into the archive.
 install -d "$stage"
 install -m 0755 "$binary" "$stage/chainnote"
 install -m 0755 packaging/linux/install-desktop.sh "$stage/install-desktop.sh"
@@ -76,8 +141,7 @@ for document in README.md LICENSE CHANGELOG.md THIRD_PARTY_NOTICES.md; do
     fi
     install -m 0644 "$document" "$stage/$document"
     # Normalise line endings so the archive does not depend on clone settings.
-    sed -i 's/
-$//' "$stage/$document"
+    sed -i 's/\r$//' "$stage/$document"
 done
 
 # Ship the complete documentation tree so README links and screenshots work
@@ -95,14 +159,9 @@ install -m 0644 AGENTS.md "$stage/AGENTS.md"
 # Desktop integration: without this tree a Wayland/X11 panel cannot resolve
 # `Icon=chainnote` and falls back to a generic icon.
 echo "==> Staging desktop entry and icon theme"
-install -d "$stage/share/applications" "$stage/share/icons/hicolor/scalable/apps"
+install -d "$stage/share/applications"
 install -m 0644 packaging/linux/chainnote.desktop "$stage/share/applications/chainnote.desktop"
-install -m 0644 ui/icon.svg "$stage/share/icons/hicolor/scalable/apps/chainnote.svg"
-for size in "${icon_sizes[@]}"; do
-    icon_dir="$stage/share/icons/hicolor/${size}x${size}/apps"
-    install -d "$icon_dir"
-    install -m 0644 "packaging/icons/$size.png" "$icon_dir/chainnote.png"
-done
+install_hicolor_icons "$stage/share/icons/hicolor"
 
 archive="$out/$package.tar.gz"
 echo "==> Creating $archive"
@@ -111,12 +170,48 @@ rm -f "$archive"
 # pin timestamps (matching the Windows script), and record root ownership
 # instead of the build user. `--format=gnu` keeps the header layout stable and
 # avoids PAX atime/ctime records; gzip stores no mtime for stdin input.
-tar -C "$out" \
+tar -C "$work" \
     --format=gnu \
     --sort=name \
     --mtime='2000-01-01 00:00:00 UTC' \
     --owner=0 --group=0 --numeric-owner \
     -czf "$archive" "$package"
+
+# The unpacked folder used to be shipped without this check, so a staging bug
+# only surfaced later as "missing desktop integration files" from the installer.
+echo "==> Verifying $archive"
+required=(
+    "$package/chainnote"
+    "$package/README.md"
+    "$package/LICENSE"
+    "$package/CHANGELOG.md"
+    "$package/THIRD_PARTY_NOTICES.md"
+    "$package/AGENTS.md"
+    "$package/doc/README.md"
+    "$package/doc/release.md"
+    "$package/doc/roadmap.md"
+    "$package/install-desktop.sh"
+    "$package/uninstall-desktop.sh"
+    "$package/share/applications/chainnote.desktop"
+    "$package/share/icons/hicolor/scalable/apps/chainnote.svg"
+)
+for size in "${icon_sizes[@]}"; do
+    required+=("$package/share/icons/hicolor/${size}x${size}/apps/chainnote.png")
+done
+listing=$(tar tzf "$archive")
+missing=0
+for path in "${required[@]}"; do
+    if ! grep -qxF -- "$path" <<<"$listing"; then
+        echo "missing from $archive: $path" >&2
+        missing=1
+    fi
+done
+if [ "$missing" -ne 0 ]; then
+    exit 1
+fi
+echo "    ${#required[@]} required entries present"
+
+mv -- "$stage" "$out/$package"
 
 artifacts=("$package.tar.gz")
 
@@ -128,23 +223,16 @@ fi
 if [ -n "$appimagetool_path" ] && [ "${SKIP_APPIMAGE:-0}" != "1" ]; then
     echo "==> Building AppImage with $appimagetool_path"
     appimage="$out/ChainNote-$version-x86_64.AppImage"
-    workdir=$(mktemp -d)
-    trap 'rm -rf "$workdir"' EXIT
-    appdir="$workdir/ChainNote.AppDir"
-    install -d "$appdir/usr/bin" "$appdir/usr/share/applications" \
-        "$appdir/usr/share/icons/hicolor"
+    appimage_work=$(mktemp -d)
+    appdir="$appimage_work/ChainNote.AppDir"
+    install -d "$appdir/usr/bin" "$appdir/usr/share/applications"
     install -m 0755 "$binary" "$appdir/usr/bin/chainnote"
     install -m 0644 packaging/linux/chainnote.desktop "$appdir/chainnote.desktop"
-    install -m 0644 packaging/linux/chainnote.desktop "$appdir/usr/share/applications/chainnote.desktop"
+    install -m 0644 packaging/linux/chainnote.desktop \
+        "$appdir/usr/share/applications/chainnote.desktop"
     install -m 0644 packaging/icons/256.png "$appdir/chainnote.png"
     ln -sf chainnote.png "$appdir/.DirIcon"
-    for size in "${icon_sizes[@]}"; do
-        icon_dir="$appdir/usr/share/icons/hicolor/${size}x${size}/apps"
-        install -d "$icon_dir"
-        install -m 0644 "packaging/icons/$size.png" "$icon_dir/chainnote.png"
-    done
-    install -d "$appdir/usr/share/icons/hicolor/scalable/apps"
-    install -m 0644 ui/icon.svg "$appdir/usr/share/icons/hicolor/scalable/apps/chainnote.svg"
+    install_hicolor_icons "$appdir/usr/share/icons/hicolor"
     cat > "$appdir/AppRun" <<'APPRUN'
 #!/bin/sh
 HERE=$(dirname "$(readlink -f "$0")")
@@ -164,6 +252,8 @@ echo "==> Writing checksums"
     cd "$out"
     sha256sum "${artifacts[@]}" > SHA256SUMS.txt
 )
+
+published=1
 
 echo ""
 echo "Portable package ready:"

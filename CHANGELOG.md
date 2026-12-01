@@ -11,6 +11,31 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### 打包脚本加固（2026-12-01）
+
+#### Changed
+
+- 图标尺寸清单收敛到 `packaging/icons/sizes.txt`：`build.rs`、`tests/m9_icons.rs`、
+  `scripts/gen-icon.sh`、`scripts/gen-icon.ps1`、`scripts/package-linux.sh` 与
+  `scripts/install-linux-dev.sh` 共用这一份清单，`build.rs` 还会拒绝清单外的多余
+  `packaging/icons/<n>.png`。此前同一份 16–256 列表硬编码在 6 处，新增尺寸漏改
+  一处就会让包内图标与安装脚本不一致。
+- `install-desktop.sh` 改为镜像包内 `share/icons/hicolor` 的实际文件：包里有什么
+  就装什么，`--uninstall` 清理用户目录下所有 `chainnote.png`/`chainnote.svg`，
+  不再因硬编码尺寸表漏装或漏删。包内缺少 `share/` 时提示“这是残缺副本，请用
+  `scripts/package-linux.sh` 重新打包”，不再只报一句 missing。
+- `scripts/package-linux.sh` 改为在 `dist/.staging.*` 暂存，tar 后逐项校验归档
+  内容（二进制、发布文档、`AGENTS.md`、`doc/` 关键文档、两个安装脚本、`.desktop`
+  与每个尺寸的图标）才移入 `dist/`；任何一步失败都会删除本次产物，不会留下
+  “半成品目录 + 旧压缩包 + 旧校验和同时可校验”的混合状态。
+  `scripts/package-windows.ps1` 同样先删旧 zip 与 `SHA256SUMS.txt`、压缩后校验
+  归档，失败时删除 zip 与暂存目录。
+- `scripts/install-linux-dev.sh` 改为基于 `packaging/linux/chainnote.desktop` 模板
+  生成开发桌面项（只改写 `Name`/`Comment`/`Exec`/`TryExec`），不再内嵌第二份
+  Desktop Entry。
+- `scripts/check.sh` 增加 `scripts/*.sh`、`packaging/linux/*.sh` 的 `bash -n`
+  语法检查；`scripts/check.ps1` 增加 `scripts/*.ps1` 的语法解析。
+
 ### 简化“开启只读模式”提示（2026-12-01）
 
 #### Changed

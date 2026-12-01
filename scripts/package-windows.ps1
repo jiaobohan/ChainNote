@@ -11,7 +11,10 @@
 # clean Windows 10/11 machine without the Visual C++ redistributable. Icon and
 # version metadata come from packaging/windows (see build.rs); the script fails
 # when either is missing from the produced executable. The package also ships
-# `AGENTS.md` and the complete `doc/` tree so README links work offline.
+# `AGENTS.md` and the complete `doc/` tree so README links work offline. A failed
+# run leaves no zip and no checksum behind, and the zip is content-checked
+# before the checksum is written, so a partial folder can never sit next to an
+# archive that still verifies.
 
 [CmdletBinding()]
 param(
@@ -35,6 +38,7 @@ $version = $package.version
 $packageName = "ChainNote-$version-win-x64"
 $stageDir = Join-Path $repoRoot (Join-Path $OutputDirectory $packageName)
 $zipPath = Join-Path $repoRoot (Join-Path $OutputDirectory "$packageName.zip")
+$sumsPath = Join-Path $repoRoot (Join-Path $OutputDirectory "SHA256SUMS.txt")
 $exePath = Join-Path $stageDir "chainnote.exe"
 
 if (-not $SkipChecks) {
@@ -91,55 +95,102 @@ if ($running.Count -gt 0) {
     $detail = if ($paths) { ":`n  " + ($paths -join "`n  ") } else { "" }
     throw "ChainNote is running$detail`nClose it (and any copy started from $stageDir) before packaging."
 }
-if (Test-Path $stageDir) {
-    Remove-Item -Recurse -Force $stageDir
-}
-New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
-Copy-Item $builtExe (Join-Path $stageDir "chainnote.exe")
-foreach ($document in @("README.md", "LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md")) {
-    $source = Join-Path $repoRoot $document
-    if (-not (Test-Path $source)) {
-        throw "missing release document: $document"
+try {
+    if (Test-Path $stageDir) {
+        Remove-Item -Recurse -Force $stageDir
     }
-    Copy-Item $source (Join-Path $stageDir $document)
-}
-# Ship the complete documentation tree so README links and screenshots work
-# offline.
-$docs = Join-Path $repoRoot "doc"
-if (-not (Test-Path $docs)) {
-    throw "missing documentation directory: doc"
-}
-Copy-Item -Recurse -Path $docs -Destination (Join-Path $stageDir "doc")
-$agents = Join-Path $repoRoot "AGENTS.md"
-if (-not (Test-Path $agents)) {
-    throw "missing release document: AGENTS.md"
-}
-Copy-Item $agents (Join-Path $stageDir "AGENTS.md")
+    # Stale archives go away before staging, so an interrupted run cannot leave a
+    # folder next to an older zip and checksum file that still verifies.
+    foreach ($stale in @($zipPath, $sumsPath)) {
+        if (Test-Path $stale) {
+            Remove-Item -Force $stale
+        }
+    }
+    New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+    Copy-Item $builtExe (Join-Path $stageDir "chainnote.exe")
+    foreach ($document in @("README.md", "LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md")) {
+        $source = Join-Path $repoRoot $document
+        if (-not (Test-Path $source)) {
+            throw "missing release document: $document"
+        }
+        Copy-Item $source (Join-Path $stageDir $document)
+    }
+    # Ship the complete documentation tree so README links and screenshots work
+    # offline.
+    $docs = Join-Path $repoRoot "doc"
+    if (-not (Test-Path $docs)) {
+        throw "missing documentation directory: doc"
+    }
+    Copy-Item -Recurse -Path $docs -Destination (Join-Path $stageDir "doc")
+    $agents = Join-Path $repoRoot "AGENTS.md"
+    if (-not (Test-Path $agents)) {
+        throw "missing release document: AGENTS.md"
+    }
+    Copy-Item $agents (Join-Path $stageDir "AGENTS.md")
 
-# Normalise the staged text files (clone settings decide LF vs CRLF) and their
-# timestamps, so repeated runs of the same commit produce the same archive and
-# the same SHA-256.
-$archiveTime = [datetime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
-foreach ($document in @("README.md", "LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md")) {
-    $path = Join-Path $stageDir $document
-    $text = [System.IO.File]::ReadAllText($path)
-    $text = $text.Replace("`r`n", "`n").Replace("`n", "`r`n")
-    [System.IO.File]::WriteAllText($path, $text, [System.Text.UTF8Encoding]::new($false))
-}
-Get-ChildItem -LiteralPath $stageDir -Recurse -File | ForEach-Object {
-    $_.LastWriteTimeUtc = $archiveTime
-}
+    # Normalise the staged text files (clone settings decide LF vs CRLF) and their
+    # timestamps, so repeated runs of the same commit produce the same archive and
+    # the same SHA-256.
+    $archiveTime = [datetime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    foreach ($document in @("README.md", "LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md")) {
+        $path = Join-Path $stageDir $document
+        $text = [System.IO.File]::ReadAllText($path)
+        $text = $text.Replace("`r`n", "`n").Replace("`n", "`r`n")
+        [System.IO.File]::WriteAllText($path, $text, [System.Text.UTF8Encoding]::new($false))
+    }
+    Get-ChildItem -LiteralPath $stageDir -Recurse -File | ForEach-Object {
+        $_.LastWriteTimeUtc = $archiveTime
+    }
 
-Write-Host "==> Compressing $zipPath"
-if (Test-Path $zipPath) {
-    Remove-Item $zipPath -Force
-}
-Compress-Archive -Path $stageDir -DestinationPath $zipPath -CompressionLevel Optimal
+    Write-Host "==> Compressing $zipPath"
+    if (Test-Path $zipPath) {
+        Remove-Item $zipPath -Force
+    }
+    Compress-Archive -Path $stageDir -DestinationPath $zipPath -CompressionLevel Optimal
 
-$hash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-$sumsPath = Join-Path $repoRoot (Join-Path $OutputDirectory "SHA256SUMS.txt")
-$line = "$hash  $packageName.zip"
-[System.IO.File]::WriteAllText($sumsPath, "$line`n", [System.Text.UTF8Encoding]::new($false))
+    # The folder used to be published without a content check, so a staging bug only
+    # surfaced when a user opened the package.
+    Write-Host "==> Verifying $zipPath"
+    $required = @(
+        "$packageName/chainnote.exe",
+        "$packageName/README.md",
+        "$packageName/LICENSE",
+        "$packageName/CHANGELOG.md",
+        "$packageName/THIRD_PARTY_NOTICES.md",
+        "$packageName/AGENTS.md",
+        "$packageName/doc/README.md",
+        "$packageName/doc/release.md",
+        "$packageName/doc/roadmap.md"
+    )
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zipArchive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+    try {
+        $entries = @($zipArchive.Entries | ForEach-Object { $_.FullName })
+    } finally {
+        $zipArchive.Dispose()
+    }
+    $missing = @($required | Where-Object { $entries -notcontains $_ })
+    if ($missing.Count -gt 0) {
+        throw "archive is missing: $($missing -join ', ')"
+    }
+    Write-Host "    $($required.Count) required entries present"
+
+    $hash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $line = "$hash  $packageName.zip"
+    [System.IO.File]::WriteAllText($sumsPath, "$line`n", [System.Text.UTF8Encoding]::new($false))
+} catch {
+    # A failed run must not publish a partial folder or an archive that does not
+    # match it: leave dist/ without a zip or checksum instead.
+    foreach ($path in @($zipPath, $sumsPath)) {
+        if (Test-Path $path) {
+            Remove-Item -Force $path -ErrorAction SilentlyContinue
+        }
+    }
+    if (Test-Path $stageDir) {
+        Remove-Item -Recurse -Force $stageDir -ErrorAction SilentlyContinue
+    }
+    throw
+}
 
 $size = [math]::Round((Get-Item $zipPath).Length / 1MB, 1)
 Write-Host ""

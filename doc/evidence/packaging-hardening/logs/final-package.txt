@@ -1,0 +1,27 @@
+命令：scripts/package-linux.sh --skip-checks（门禁已在 logs/gates.txt 单独执行）
+
+==> Building ChainNote-0.1.0-linux-x86_64 (x86_64-unknown-linux-gnu)
+    Finished `release` profile [optimized] target(s) in 0.22s
+==> Staging dist/.staging.3NwpJr/ChainNote-0.1.0-linux-x86_64
+==> Staging desktop entry and icon theme
+==> Creating dist/ChainNote-0.1.0-linux-x86_64.tar.gz
+==> Verifying dist/ChainNote-0.1.0-linux-x86_64.tar.gz
+    20 required entries present
+note: appimagetool not found, skipping AppImage (set APPIMAGETOOL=/path/to/appimagetool)
+==> Writing checksums
+
+Portable package ready:
+  dist/ChainNote-0.1.0-linux-x86_64.tar.gz
+  dist/SHA256SUMS.txt
+6a47abba79ee0f2ce65faa0c0c0ea3fcdac53cbf608b5d404cb64843597199be  ChainNote-0.1.0-linux-x86_64.tar.gz
+
+=== sha256sum -c SHA256SUMS.txt ===
+ChainNote-0.1.0-linux-x86_64.tar.gz: 成功
+
+=== 归档条目 ===
+required: 20
+entries : 693
+
+sha256 = 6a47abba79ee0f2ce65faa0c0c0ea3fcdac53cbf608b5d404cb64843597199be
+
+注：本文件在打包之后写入；包内副本对应上一轮产物，仓库副本对应 dist/ 当前产物。

@@ -8,7 +8,23 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
+const SIZES_MANIFEST: &str = "packaging/icons/sizes.txt";
+
+/// Independent reference for the manifest (AGENTS.md §4 allows a deliberately
+/// small test-only reimplementation): a typo that drops a size from
+/// `sizes.txt` must fail here instead of silently shrinking the shipped set.
+const EXPECTED_SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
+
+fn manifest_sizes() -> Vec<u32> {
+    read_text(SIZES_MANIFEST)
+        .split_whitespace()
+        .map(|value| {
+            value
+                .parse::<u32>()
+                .unwrap_or_else(|_| panic!("{SIZES_MANIFEST}: '{value}' is not a size"))
+        })
+        .collect()
+}
 
 fn repo_path(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
@@ -51,8 +67,13 @@ fn ico_sizes(bytes: &[u8]) -> Vec<u32> {
 }
 
 #[test]
+fn icon_size_manifest_is_the_expected_set() {
+    assert_eq!(manifest_sizes(), EXPECTED_SIZES);
+}
+
+#[test]
 fn theme_pngs_are_rendered_at_their_own_size() {
-    for size in SIZES {
+    for size in manifest_sizes() {
         let path = format!("packaging/icons/{size}.png");
         let (width, height) = png_size(&read(&path));
         assert_eq!((width, height), (size, size), "{path} has the wrong size");
@@ -61,7 +82,10 @@ fn theme_pngs_are_rendered_at_their_own_size() {
 
 #[test]
 fn windows_icon_contains_every_size() {
-    assert_eq!(ico_sizes(&read("packaging/windows/chainnote.ico")), SIZES);
+    assert_eq!(
+        ico_sizes(&read("packaging/windows/chainnote.ico")),
+        manifest_sizes()
+    );
 }
 
 #[test]
@@ -106,40 +130,82 @@ fn desktop_entry_resolves_the_theme_icon() {
     assert!(desktop.contains("\nExec=chainnote %F\n"));
 }
 
-fn declared_sizes(relative: &str, key: &str) -> Vec<u32> {
-    let script = read_text(relative);
-    let prefix = format!("{key}=(");
-    let line = script
-        .lines()
-        .find_map(|line| line.trim().strip_prefix(prefix.as_str()))
-        .and_then(|line| line.strip_suffix(')'))
-        .unwrap_or_else(|| panic!("{relative} must declare {key}"));
-    line.split_whitespace()
-        .map(|value| value.parse().unwrap())
-        .collect()
-}
-
 #[test]
-fn linux_packages_install_every_icon_size() {
-    assert_eq!(
-        declared_sizes("scripts/package-linux.sh", "icon_sizes"),
-        SIZES,
-        "icon_sizes must match build.rs"
+fn linux_package_reads_the_icon_size_manifest() {
+    let script = read_text("scripts/package-linux.sh");
+    assert!(
+        script.contains("packaging/icons/sizes.txt"),
+        "package-linux.sh must read the shared icon size manifest"
     );
     assert!(
-        read_text("scripts/package-linux.sh").contains("hicolor/${size}x${size}/apps"),
+        !script.contains("icon_sizes=("),
+        "icon sizes must come from packaging/icons/sizes.txt, not a second literal list"
+    );
+    assert!(
+        script.contains("hicolor/${size}x${size}/apps"),
         "the staging loop must use a per-size hicolor directory"
     );
 }
 
 #[test]
-fn packaged_installer_rewrites_exec_and_installs_every_size() {
-    assert_eq!(
-        declared_sizes("packaging/linux/install-desktop.sh", "sizes"),
-        SIZES,
-        "the packaged installer must install every size"
+fn linux_package_verifies_the_archive_before_publishing() {
+    let script = read_text("scripts/package-linux.sh");
+    for path in [
+        "chainnote",
+        "README.md",
+        "LICENSE",
+        "CHANGELOG.md",
+        "THIRD_PARTY_NOTICES.md",
+        "AGENTS.md",
+        "doc/README.md",
+        "install-desktop.sh",
+        "uninstall-desktop.sh",
+        "share/applications/chainnote.desktop",
+        "share/icons/hicolor/scalable/apps/chainnote.svg",
+    ] {
+        assert!(
+            script.contains(&format!("\"$package/{path}\"")),
+            "the archive self-check must require {path}"
+        );
+    }
+    assert!(
+        script.contains("\"$package/share/icons/hicolor/${size}x${size}/apps/chainnote.png\""),
+        "the archive self-check must require every manifest size"
     );
+    assert!(
+        script.contains("tar tzf \"$archive\""),
+        "the archive self-check must read the produced archive"
+    );
+}
+
+#[test]
+fn linux_package_stages_into_a_temporary_directory() {
+    let script = read_text("scripts/package-linux.sh");
+    assert!(
+        script.contains("mktemp -d \"$out/.staging."),
+        "staging must happen in a temporary directory so a failed run cannot publish a partial folder"
+    );
+    assert!(
+        script.contains("trap cleanup EXIT"),
+        "the temporary staging directory must be removed on failure"
+    );
+    assert!(
+        !script.contains("rm -rf \"$stage\"\n"),
+        "the release folder must not be deleted in place any more"
+    );
+}
+
+#[test]
+fn packaged_installer_mirrors_the_shipped_icon_tree() {
     let installer = read_text("packaging/linux/install-desktop.sh");
+    assert!(
+        !installer.contains("sizes=("),
+        "the installer must mirror the shipped tree, not a second literal list"
+    );
+    assert!(
+        installer.contains("find \"$source_icons\""),
+        "the installer must walk the icons shipped in the package"
+    );
     assert!(
         installer.contains("Exec=\"%s\" %%F"),
         "the packaged installer must rewrite Exec to an absolute path"
@@ -173,13 +239,15 @@ fn packaged_uninstaller_delegates_to_installer() {
 }
 
 #[test]
-fn dev_installer_uses_the_same_sizes() {
-    assert_eq!(
-        declared_sizes("scripts/install-linux-dev.sh", "sizes"),
-        SIZES,
-        "the dev installer must install every size"
-    );
+fn dev_installer_uses_the_same_icons_and_desktop_template() {
     let script = read_text("scripts/install-linux-dev.sh");
+    assert!(
+        script.contains("packaging/icons/sizes.txt"),
+        "the dev installer must read the shared icon size manifest"
+    );
     assert!(script.contains("packaging/icons/$size.png"));
-    assert!(script.contains("StartupWMClass=chainnote"));
+    assert!(
+        script.contains("packaging/linux/chainnote.desktop"),
+        "the dev entry must derive from the packaged desktop file"
+    );
 }

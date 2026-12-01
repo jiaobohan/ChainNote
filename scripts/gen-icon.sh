@@ -2,7 +2,8 @@
 # Regenerates the per-size PNGs used by the Linux icon theme and by Slint's
 # window icon on Linux/macOS:
 #
-#   packaging/icons/<size>.png   16/24/32/48/64/128/256, rendered natively
+#   packaging/icons/<size>.png   one native render per size listed in
+#                                packaging/icons/sizes.txt (16-256 today)
 #   ui/icon.png                  byte copy of packaging/icons/256.png
 #
 #   scripts/gen-icon.sh
@@ -13,13 +14,24 @@
 #
 # Requires rsvg-convert (librsvg2-bin) or Inkscape. Every size is rendered from
 # ui/icon.svg at its own resolution instead of downscaling one large bitmap, so
-# the set matches what gen-icon.ps1 packs into the .ico.
+# the set matches what gen-icon.ps1 packs into the .ico. Starting a new size is
+# one edit to packaging/icons/sizes.txt: build.rs, the packaging scripts and
+# tests/m9_icons.rs all read that manifest.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-sizes=(16 24 32 48 64 128 256)
 icon_dir=packaging/icons
+manifest="$icon_dir/sizes.txt"
+if [ ! -f "$manifest" ]; then
+    echo "missing icon size manifest: $manifest" >&2
+    exit 1
+fi
+mapfile -t sizes < "$manifest"
+if [ "${#sizes[@]}" -eq 0 ]; then
+    echo "$manifest lists no icon sizes" >&2
+    exit 1
+fi
 
 if command -v rsvg-convert >/dev/null 2>&1; then
     render() { rsvg-convert --width "$1" --height "$1" --output "$2" ui/icon.svg; }

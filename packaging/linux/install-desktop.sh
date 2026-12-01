@@ -11,10 +11,14 @@
 # path, so launching from the app grid does not require `chainnote` on PATH.
 # Re-run after moving the extracted folder; --uninstall removes only the
 # user-level copy and leaves a system-wide installation untouched.
+#
+# The icon theme is mirrored from this package's `share/icons/hicolor` instead
+# of a size list baked into this script: every render the package ships is
+# installed, and --uninstall removes exactly the files that belong to
+# `chainnote`, so adding or dropping a size never needs a second edit here.
 
 set -euo pipefail
 
-sizes=(16 24 32 48 64 128 256)
 uninstall=0
 for argument in "$@"; do
     case "$argument" in
@@ -51,11 +55,12 @@ refresh_caches() {
 }
 
 if [ "$uninstall" -eq 1 ]; then
-    rm -f "$entry"
-    for size in "${sizes[@]}"; do
-        rm -f "$icon_theme/${size}x${size}/apps/chainnote.png"
-    done
-    rm -f "$icon_theme/scalable/apps/chainnote.svg"
+    rm -f -- "$entry"
+    if [ -d "$icon_theme" ]; then
+        while IFS= read -r path; do
+            rm -f -- "$path"
+        done < <(find "$icon_theme" -type f \( -name 'chainnote.png' -o -name 'chainnote.svg' \))
+    fi
     refresh_caches
     echo "removed the user-level ChainNote desktop entry and icons"
     exit 0
@@ -68,6 +73,13 @@ if [ ! -x "$binary" ]; then
 fi
 if [ ! -f "$source_entry" ] || [ ! -d "$source_icons" ]; then
     echo "missing desktop integration files under $package_dir/share" >&2
+    echo "this folder looks like a partial copy; rebuild it with scripts/package-linux.sh" >&2
+    exit 1
+fi
+icon_files=$(find "$source_icons" -type f)
+if [ -z "$icon_files" ]; then
+    echo "no icons under $source_icons" >&2
+    echo "this package has no hicolor renders; rebuild it with scripts/package-linux.sh" >&2
     exit 1
 fi
 
@@ -90,20 +102,20 @@ while IFS= read -r line || [ -n "$line" ]; do
 done < "$source_entry" > "$entry"
 chmod 0644 "$entry"
 
-for size in "${sizes[@]}"; do
-    directory="$icon_theme/${size}x${size}/apps"
-    mkdir -p "$directory"
-    install -m 0644 "$source_icons/${size}x${size}/apps/chainnote.png" \
-        "$directory/chainnote.png"
-done
-mkdir -p "$icon_theme/scalable/apps"
-install -m 0644 "$source_icons/scalable/apps/chainnote.svg" \
-    "$icon_theme/scalable/apps/chainnote.svg"
+installed=0
+while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    relative=${file#"$source_icons"/}
+    destination="$icon_theme/$relative"
+    mkdir -p -- "$(dirname -- "$destination")"
+    install -m 0644 -- "$file" "$destination"
+    installed=$((installed + 1))
+done <<<"$icon_files"
 
 refresh_caches
 
 echo "Installed the user-level ChainNote desktop entry and icons:"
 echo "  entry : $entry"
-echo "  icons : $icon_theme"
+echo "  icons : $icon_theme ($installed files)"
 echo "  binary: $binary"
 echo "Re-run this script after moving the package; --uninstall removes them."

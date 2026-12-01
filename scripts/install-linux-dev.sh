@@ -14,11 +14,14 @@
 # Re-run after moving the checkout. The entry lives in the user data directory,
 # so it shadows a system-wide installation without touching it; --uninstall
 # removes only the user-level copy.
+#
+# The entry is derived from `packaging/linux/chainnote.desktop` (the file that
+# portable packages ship) and the icons from `packaging/icons/sizes.txt`, so the
+# dev install cannot drift from the packaged one.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-sizes=(16 24 32 48 64 128 256)
 profile=debug
 uninstall=0
 for argument in "$@"; do
@@ -32,6 +35,17 @@ for argument in "$@"; do
             ;;
     esac
 done
+
+manifest=packaging/icons/sizes.txt
+if [ ! -f "$manifest" ]; then
+    echo "missing icon size manifest: $manifest" >&2
+    exit 1
+fi
+mapfile -t sizes < "$manifest"
+if [ "${#sizes[@]}" -eq 0 ]; then
+    echo "$manifest lists no icon sizes" >&2
+    exit 1
+fi
 
 data_home=${XDG_DATA_HOME:-$HOME/.local/share}
 applications="$data_home/applications"
@@ -48,11 +62,12 @@ refresh_caches() {
 }
 
 if [ "$uninstall" -eq 1 ]; then
-    rm -f "$entry"
-    for size in "${sizes[@]}"; do
-        rm -f "$icons/${size}x${size}/apps/chainnote.png"
-    done
-    rm -f "$icons/scalable/apps/chainnote.svg"
+    rm -f -- "$entry"
+    if [ -d "$icons" ]; then
+        while IFS= read -r path; do
+            rm -f -- "$path"
+        done < <(find "$icons" -type f \( -name 'chainnote.png' -o -name 'chainnote.svg' \))
+    fi
     refresh_caches
     echo "removed the ChainNote development desktop entry and icons"
     exit 0
@@ -69,23 +84,20 @@ if [ ! -x "$binary" ]; then
     exit 1
 fi
 
+# Escape the characters that are special in a sed replacement.
+escape_for_sed() {
+    printf '%s' "$1" | sed -e 's/[\\|&]/\\&/g'
+}
+
 echo "==> Installing desktop entry for $binary"
 mkdir -p "$applications"
-cat > "$entry" <<EOF
-[Desktop Entry]
-Type=Application
-Name=ChainNote (dev)
-GenericName=Markdown Editor
-Comment=Local-first Markdown editor (development build)
-Exec="$binary" %F
-Icon=chainnote
-StartupWMClass=chainnote
-Terminal=false
-Categories=Office;TextEditor;
-Keywords=markdown;editor;notes;
-MimeType=text/markdown;
-StartupNotify=true
-EOF
+exec_path=$(escape_for_sed "$binary")
+sed -e 's|^Name=.*|Name=ChainNote (dev)|' \
+    -e 's|^Comment=.*|Comment=Local-first Markdown editor (development build)|' \
+    -e "s|^Exec=.*|Exec=\"$exec_path\" %F|" \
+    -e "s|^TryExec=.*|TryExec=$exec_path|" \
+    packaging/linux/chainnote.desktop > "$entry"
+chmod 0644 "$entry"
 
 echo "==> Installing hicolor icons under $icons"
 for size in "${sizes[@]}"; do

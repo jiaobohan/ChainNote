@@ -81,4 +81,19 @@ Invoke-Gate "cargo build --release" @("build", "--release")
 # Only the large-file test binary, so no suite reports "0 passed ... filtered out".
 Invoke-Gate "cargo test --release --test large_file" @("test", "--release", "--test", "large_file") -ReportTests
 
+# Packaging helpers are not compiled by cargo, so parse them explicitly. Mirrors
+# the `bash -n` pass in scripts/check.sh.
+Write-Host "==> PowerShell syntax check (scripts/*.ps1)"
+foreach ($script in Get-ChildItem -Path $PSScriptRoot -Filter "*.ps1") {
+    $tokens = $null
+    $parseErrors = $null
+    [System.Management.Automation.Language.Parser]::ParseFile(
+        $script.FullName, [ref]$tokens, [ref]$parseErrors
+    ) | Out-Null
+    if ($parseErrors.Count -gt 0) {
+        throw "syntax error in $($script.Name): $($parseErrors[0].Message)"
+    }
+}
+Write-Host "    ok"
+
 Write-Host "All quality gates passed."

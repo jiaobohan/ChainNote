@@ -216,6 +216,19 @@ v1.0 之后的新能力按第 8 节候选评估，不提前插入 M0–M10.9。
 
 ### 变更记录
 
+- 2026-12-01：**打包脚本加固（修复用户报告的 `install-desktop.sh` 缺 `share/`）**。
+  一次未跑完的 `scripts/package-linux.sh` 留下半成品 `dist/` 目录，同时上一版
+  `tar.gz` 与 `SHA256SUMS.txt` 仍在且校验通过，于是从残缺目录运行安装脚本时报
+  “missing desktop integration files under …/share”。现在：图标尺寸清单收敛到
+  `packaging/icons/sizes.txt`（`build.rs`、`tests/m9_icons.rs`、`scripts/gen-icon.*`、
+  打包与开发安装脚本共用，`build.rs` 拒绝清单外 PNG）；`install-desktop.sh` 镜像
+  包内实际图标并对称卸载；Linux 打包改为临时目录暂存 + 归档逐项自检后才发布，
+  失败清理本次产物；Windows 打包先删旧 zip/校验和并在压缩后自检；开发安装脚本
+  复用 `.desktop` 模板；`check.sh`/`check.ps1` 增加脚本语法检查。证据见
+  `doc/evidence/packaging-hardening/`；fmt/clippy/test/release 与打包、安装、卸载、
+  失败清理冒烟通过；Windows 打包脚本未在本机执行，发布前需在 Windows 11 amd64
+  冒烟。该变更不改变应用功能、平台范围与 M9 状态。
+
 - 2026-12-01：**简化“开启只读模式”提示**。工具栏只读按钮的悬停提示从
   “开启只读模式（点击 Markdown 符号不再显示原文）”改为“开启只读模式”，关闭
   提示保持“关闭只读模式（恢复编辑并显示光标附近标记）”。同步 zh_CN 翻译目录

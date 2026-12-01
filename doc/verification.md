@@ -18,6 +18,12 @@ cargo test --all-targets
 cargo build --release
 ```
 
+`scripts/check.sh` / `scripts/check.ps1` 串起上述四项：Linux 额外跑
+`cargo test --release --test large_file` 与 `bash -n`（`scripts/*.sh`、
+`packaging/linux/*.sh`），Windows 额外跑 `large_file` 与 `scripts/*.ps1` 的
+PowerShell 语法解析。两个打包脚本默认调用同一个检查脚本，只有显式传
+`--skip-checks`（Windows 为 `-SkipChecks`）才跳过。
+
 要求：
 
 - 门禁在开发机（当前平台；2026-11-22 起为 Debian 13 x86_64）执行；双平台门禁已按 2026-11-02 变更暂缓，M9 前重新评估是否恢复 CI 或改为手工/VM 流程；

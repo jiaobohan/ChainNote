@@ -1,7 +1,8 @@
 # Regenerates the packaged icon assets from ui/icon.svg:
 #
-#   packaging/icons/<size>.png       native render per size (16-256); consumed by
-#                                    the Linux hicolor theme and build.rs checks
+#   packaging/icons/<size>.png       native render per size listed in
+#                                    packaging/icons/sizes.txt (16-256); consumed
+#                                    by the Linux hicolor theme and build.rs
 #   ui/icon.png                      byte copy of packaging/icons/256.png, the
 #                                    window/taskbar icon used by Slint
 #   packaging/windows/chainnote.ico  multi-size (16-256) Windows icon
@@ -29,7 +30,21 @@ Set-Location (Split-Path -Parent $PSScriptRoot)
 
 Add-Type -AssemblyName System.Drawing
 
-$iconSizes = @(16, 24, 32, 48, 64, 128, 256)
+# Sizes come from the committed manifest shared with build.rs,
+# scripts/gen-icon.sh, the packaging scripts and tests/m9_icons.rs.
+$sizesFile = Join-Path $IconDir "sizes.txt"
+if (-not (Test-Path $sizesFile)) {
+    throw "missing icon size manifest: $sizesFile"
+}
+$iconSizes = @(
+    Get-Content -LiteralPath $sizesFile |
+        ForEach-Object { $_.Trim() } |
+        Where-Object { $_ } |
+        ForEach-Object { [int]$_ }
+)
+if ($iconSizes.Count -eq 0) {
+    throw "$sizesFile lists no icon sizes"
+}
 
 function Find-Browser {
     if ($env:CHROME_PATH -and (Test-Path $env:CHROME_PATH)) {

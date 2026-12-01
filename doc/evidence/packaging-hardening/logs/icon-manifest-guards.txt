@@ -1,0 +1,13 @@
+=== 1) 清单里多一个尺寸（512），.ico 未同步 → 构建失败 ===
+error: failed to run custom build command for `chainnote v0.1.0 (/home/jiaobohan/code/chain-note)`
+  thread 'main' (86935) panicked at build.rs:100:9:
+  packaging/windows/chainnote.ico: expected sizes [16, 24, 32, 48, 64, 128, 256, 512], found [16, 24, 32, 48, 64, 128, 256]; rerun scripts/gen-icon.ps1
+
+=== 2) 清单外的多余 PNG → 构建失败 ===
+error: failed to run custom build command for `chainnote v0.1.0 (/home/jiaobohan/code/chain-note)`
+  thread 'main' (86981) panicked at build.rs:150:13:
+  packaging/icons/512.png: not listed in packaging/icons/sizes.txt; add the size and rerun scripts/gen-icon.sh
+
+=== 3) 恢复 → 构建成功 ===
+   Compiling chainnote v0.1.0 (/home/jiaobohan/code/chain-note)
+    Finished `release` profile [optimized] target(s) in 1m 03s

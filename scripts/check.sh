@@ -18,4 +18,9 @@ cargo build --release
 echo "==> cargo test --release --test large_file"
 cargo test --release --test large_file
 
+echo "==> bash -n (packaging and helper scripts)"
+while IFS= read -r script; do
+    bash -n "$script"
+done < <(find scripts packaging/linux -type f -name '*.sh' | sort)
+
 echo "All quality gates passed."

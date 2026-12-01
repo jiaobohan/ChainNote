@@ -43,6 +43,17 @@ SKIP_APPIMAGE=1 scripts/package-linux.sh
 `CHANGELOG.md`、`THIRD_PARTY_NOTICES.md`、`AGENTS.md` 与完整 `doc/` 树放进按版本
 命名的目录，压缩后输出 SHA-256。Windows 包使用静态 MSVC CRT，不需要安装 Visual C++ 运行库。
 
+暂存与归档自检：
+
+- Linux 在 `dist/.staging.XXXXXX` 里暂存整棵树，tar 完成后逐项校验归档内容
+  （二进制、发布文档、`AGENTS.md`、`doc/` 关键文档、`install-desktop.sh`/
+  `uninstall-desktop.sh`、`.desktop`、每个尺寸的 PNG 与 scalable SVG）才把目录
+  移入 `dist/`；任何一步失败都会删除本次产物，`dist/` 里不会出现“半成品目录 +
+  旧压缩包 + 旧校验和”同时可用的状态。
+- Windows 在暂存前删除旧 zip 与 `SHA256SUMS.txt`，压缩后同样校验归档内容，失败
+  时删除 zip 与暂存目录。判断打包是否成功只看两点：`dist/` 里有没有压缩包和
+  `SHA256SUMS.txt`；缺任何一个说明本次打包未完成，不可发布。
+
 两个脚本都把压缩包内条目的时间戳固定为 2000-01-01 UTC；Linux 另外对 tar 条目排序、
 把属主写成 `0/0`（`--sort=name --mtime=... --owner=0 --group=0 --numeric-owner`），
 并让 gzip 头不写 mtime。因此同一提交重复打包得到相同的 SHA-256，压缩包也不会
@@ -54,13 +65,17 @@ SKIP_APPIMAGE=1 scripts/package-linux.sh
 
 ## 3. 图标与桌面集成
 
-图标源是 `ui/icon.svg`：`scripts/gen-icon.ps1`（Windows）或 `scripts/gen-icon.sh`
-（Linux）按 16/24/32/48/64/128/256 逐尺寸渲染到 `packaging/icons/`，PS1
+图标源是 `ui/icon.svg`，尺寸清单的唯一来源是 `packaging/icons/sizes.txt`
+（当前 16/24/32/48/64/128/256，一行一个、升序）：`scripts/gen-icon.ps1`（Windows）
+或 `scripts/gen-icon.sh`（Linux）按清单逐尺寸渲染到 `packaging/icons/`，PS1
 再把同一批位图打包成 `chainnote.ico`；`ui/icon.png` 与 256 档必须字节一致。
+新增或删除尺寸只需改这个清单并重跑生成脚本，`build.rs`、`tests/m9_icons.rs`、
+`scripts/package-linux.sh`、`scripts/install-linux-dev.sh` 都读同一份清单。
 
 - Windows 图标与版本资源由 `build.rs` 通过 `packaging/windows/chainnote.rc` 嵌入。
-- `build.rs` 会校验各档尺寸、`.ico` 条目和这两个 256 文件；缺少 Windows SDK 的
-  `rc.exe` 时构建降级为无图标并警告，打包脚本则把它当作错误。
+- `build.rs` 会校验各档尺寸、`.ico` 条目、这两个 256 文件，并拒绝清单外的多余
+  `packaging/icons/<n>.png`；缺少 Windows SDK 的 `rc.exe` 时构建降级为无图标并
+  警告，打包脚本则把它当作错误。
 - Linux 包在 `share/applications` 与 `share/icons/hicolor` 下携带完整尺寸，并附带
   `install-desktop.sh` 与 `uninstall-desktop.sh`：安装脚本按自身位置找到解压后的
   `chainnote`，把两者安装到 `${XDG_DATA_HOME:-~/.local/share}`，再把 `.desktop`
@@ -68,6 +83,11 @@ SKIP_APPIMAGE=1 scripts/package-linux.sh
   `Icon=chainnote`，不要求二进制在 `PATH` 中；卸载脚本等价于
   `install-desktop.sh --uninstall`，只移除用户级入口与图标。移动解压目录后需重跑
   安装脚本。
+- 安装脚本镜像包内 `share/icons/hicolor` 的实际文件，不再内嵌尺寸表：包里有什么
+  就装什么，`--uninstall` 会清理用户目录下所有 `chainnote.png`/`chainnote.svg`，
+  因此新增尺寸或残留旧尺寸都不会漏装/漏删。`scripts/install-linux-dev.sh` 同样读
+  尺寸清单，并用 `packaging/linux/chainnote.desktop` 模板改写 `Name`/`Exec`，
+  开发安装与便携包不再各写一份 Desktop Entry。
 
 README 的截图路径指向 `doc/evidence/`，该目录随 `doc/` 一并打包，因此截图和
 文档可离线查看；包内附带内容见第 6 节。

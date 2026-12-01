@@ -1,0 +1,21 @@
+场景：打包最后一步故意失败（APPIMAGETOOL=/bin/false），确认本次产物被清理
+
+运行前 dist/:
+ChainNote-0.1.0-linux-x86_64
+ChainNote-0.1.0-linux-x86_64.tar.gz
+SHA256SUMS.txt
+
+$ APPIMAGETOOL=/bin/false scripts/package-linux.sh --skip-checks
+==> Building ChainNote-0.1.0-linux-x86_64 (x86_64-unknown-linux-gnu)
+   Compiling chainnote v0.1.0 (/home/jiaobohan/code/chain-note)
+    Finished `release` profile [optimized] target(s) in 1m 05s
+==> Staging dist/.staging.JI5Ah9/ChainNote-0.1.0-linux-x86_64
+==> Staging desktop entry and icon theme
+==> Creating dist/ChainNote-0.1.0-linux-x86_64.tar.gz
+==> Verifying dist/ChainNote-0.1.0-linux-x86_64.tar.gz
+    20 required entries present
+==> Building AppImage with /bin/false
+exit=1
+
+运行后 dist/:
+（无 ChainNote-* 目录/压缩包，也无 SHA256SUMS.txt：不会留下可校验的旧包）

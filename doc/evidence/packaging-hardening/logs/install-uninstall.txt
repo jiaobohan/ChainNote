@@ -1,0 +1,43 @@
+包目录: dist/ChainNote-0.1.0-linux-x86_64
+临时 HOME: /tmp/tmp.jTEaHdP0DA
+
+=== ./install-desktop.sh ===
+Installed the user-level ChainNote desktop entry and icons:
+  entry : /tmp/tmp.jTEaHdP0DA/.local/share/applications/chainnote.desktop
+  icons : /tmp/tmp.jTEaHdP0DA/.local/share/icons/hicolor (8 files)
+  binary: /home/jiaobohan/code/chain-note/dist/ChainNote-0.1.0-linux-x86_64/chainnote
+Re-run this script after moving the package; --uninstall removes them.
+
+=== 安装后的文件 ===
+/.local/share/applications/chainnote.desktop
+/.local/share/applications/mimeinfo.cache
+/.local/share/icons/hicolor/128x128/apps/chainnote.png
+/.local/share/icons/hicolor/16x16/apps/chainnote.png
+/.local/share/icons/hicolor/24x24/apps/chainnote.png
+/.local/share/icons/hicolor/256x256/apps/chainnote.png
+/.local/share/icons/hicolor/32x32/apps/chainnote.png
+/.local/share/icons/hicolor/48x48/apps/chainnote.png
+/.local/share/icons/hicolor/64x64/apps/chainnote.png
+/.local/share/icons/hicolor/icon-theme.cache
+/.local/share/icons/hicolor/scalable/apps/chainnote.svg
+
+=== 生成的 entry 关键字段 ===
+Name=ChainNote
+Exec="/home/jiaobohan/code/chain-note/dist/ChainNote-0.1.0-linux-x86_64/chainnote" %F
+TryExec=/home/jiaobohan/code/chain-note/dist/ChainNote-0.1.0-linux-x86_64/chainnote
+Icon=chainnote
+
+=== 预置一个 512x512/chainnote.png（模拟旧版本残留） ===
+
+=== ./uninstall-desktop.sh ===
+removed the user-level ChainNote desktop entry and icons
+
+The program folder and user data are unchanged:
+  folder: /home/jiaobohan/code/chain-note/dist/ChainNote-0.1.0-linux-x86_64
+  data  : /tmp/tmp.jTEaHdP0DA/.config/chainnote
+          /tmp/tmp.jTEaHdP0DA/.local/share/chainnote
+Delete the folder to finish uninstalling; remove the data directories only
+if you also want to drop settings, sessions and recovery snapshots.
+
+=== 卸载后仍存在的 chainnote 图标 ===
+无（连 512x512 残留也清掉了）
