@@ -11,6 +11,21 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### 按钮提示语移开鼠标后不消失（2026-12-02）
+
+#### Fixed
+
+- 点击按钮后提示语不再残留：此前 tooltip 的归属用“文案 + 锚点几何”反推，
+  点击会立刻改写这些值（格式栏开关、Wysiwyg/Source、只读开关在点击后换文案，
+  布局重排改锚点，表格新增行/列的锚点随鼠标移动），归属一旦丢失，悬停结束
+  就不会隐藏 tooltip；点击直接销毁控件（对话框/菜单按钮、重建的表格条带）时
+  更是连 hover 退出事件都没有。现在每个 tooltip 在创建时分配稳定 id，归属只
+  按 id 判断，文案变化由当前主人直接更新；离开控件一定隐藏，共享按钮（含
+  表格边缘条带）点击时也先隐藏。`tests/ui_tooltip.rs` 新增静态断言。
+- 点击后仍停留在按钮上超过 500 ms 时，提示语会用新文案重新出现（例如格式栏
+  开关从“Hide formatting toolbar”换成“Show formatting toolbar”），移开鼠标
+  即消失。
+
 ### 桌面集成安装脚本串行化（2026-12-02）
 
 #### Changed

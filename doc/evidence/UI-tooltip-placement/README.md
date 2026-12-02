@@ -60,3 +60,53 @@ cargo build --release
 ```
 
 本次修改只涉及 `ui/controls.slint` 与 `ui/app-window.slint`，上述门禁均通过。
+
+## 6. 归属与消失修复（2026-12-02 follow-up）
+
+> 状态：**实现完成，待当前平台 GUI 复核**（项目所有者验收前不改变第 1 节验收结论）。
+
+问题（用户报告）：点击按钮后移开鼠标，提示语有时仍留在屏幕上，直到悬停
+另一个带 tooltip 的控件才消失。
+
+根因：`TooltipSource` 用“文案 + 四个锚点”的相等性反推自己是不是 tooltip 的
+主人，而点击会立刻改写这些值——格式栏开关、Wysiwyg/Source、只读开关在点击后
+换文案，布局重排改锚点，表格新增行/列的 pointer 锚点随鼠标移动就变。归属丢失
+后，悬停结束时 `changed hovered` 里的 `!hovered && owns-tooltip` 分支不成立，
+tooltip 再没有人隐藏；若点击直接销毁控件（对话框/菜单按钮、重建的表格条带），
+连 hover 退出事件都不会到达。
+
+修复：
+
+- `TooltipHost` 新增 `owner` 与 `next-owner`；每个 `TooltipSource` 在 `init` 里
+  领一个稳定 id，归属只比较 `TooltipHost.owner == root.id`，与文案、几何无关。
+- 文案与 placement 变化时，仍持有归属的 source 直接更新宿主，不再重新发布。
+  保留 tooltip 定位与边缘 clamp 行为（锚点在发布时捕获）。
+- 离开控件且仍持有归属时调用 `TooltipHost.dismiss()`（同时清 `owner` 与
+  `text`）；新控件进入 hover 仍会先清掉别人的遗留 tooltip。
+- `AppButton`、`IconButton`、`ToggleSwitch`、`SelectButton`、`HoverAction` 在
+  `clicked` 里先 dismiss：点击可能关闭对话框/菜单或重建条带，等不到 hover 退出。
+- 发布前额外要求 `TooltipHost.owner == 0`：键盘焦点让某个按钮的 `hovered` 长期
+  为 true，不能让它每 500 ms 从鼠标下的控件手里抢回 tooltip（修复前两个定时器
+  会无限交替发布）。owner 清空后该控件仍会在下一次 tick 恢复自己的 tooltip。
+- 点击后在控件上继续悬停超过 500 ms，会用新文案重新显示——与点击前一致的
+  “悬停即显示”语义。
+
+手工复核脚本（Debian 13 x86_64 / KDE Wayland，窗口 1000×700，
+`fixtures/markdown/tables.md`）：
+
+1. 悬停工具栏“格式栏”图标 ≥1 s，等 tooltip 出现；点击后立刻移开鼠标：
+   tooltip 必须立即消失（旧实现会留下 “Hide formatting toolbar”）。
+2. 同样步骤测 Wysiwyg/Source 按钮（`Switch to Markdown source`）与只读模式
+   按钮；点击并停留 >1 s 时 tooltip 应更新为新文案，再移开必须消失。
+3. 打开设置对话框，悬停“取消/保存”≥1 s 后点击关闭对话框：tooltip 不得残留
+   在编辑器上（对话框按钮被销毁）。
+4. 打开“更多操作”菜单，悬停任一菜单入口后点击打开子菜单或关闭菜单：
+   不得残留。
+5. 悬停表格右侧/下方 `+` 条带 ≥1 s 后移开（不点击）：tooltip 必须消失；
+   点击新增行/列后条带重建，tooltip 不得残留。
+6. 活动栏用 Tab 聚焦按钮仍显示 tooltip（键盘焦点路径不变），焦点移走后消失。
+
+自动化：`tests/ui_tooltip.rs` 静态断言主人 id、悬停退出与点击 dismiss 接线；
+`cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D
+warnings`、`cargo test --all-targets`、`cargo build --release` 均通过
+（2026-12-02，Debian 13 x86_64）。

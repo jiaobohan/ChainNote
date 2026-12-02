@@ -24,11 +24,34 @@ export global TooltipHost {
     in-out property <length> anchor-y: 0px;
     in-out property <length> anchor-width: 0px;
     in-out property <length> anchor-height: 0px;
+    // Identity of the `TooltipSource` that owns the visible tooltip. It is
+    // allocated once per source instance and never derived from the text or
+    // the anchor geometry: clicking a toggle swaps the text and the layout
+    // can reflow under a resting pointer, and a derived identity made the
+    // source lose the right to hide the tooltip it had just published.
+    in-out property <int> owner: 0;
+    private property <int> next-owner: 0;
+
+    public function new-owner() -> int {
+        self.next-owner += 1;
+        return self.next-owner;
+    }
+
+    // Drop the visible tooltip and release ownership. Hover exits call this,
+    // and so does every shared control on click: a click can destroy the
+    // source (dialog/menu button, rebuilt table strip) before it ever
+    // receives a hover exit, which used to leave the tooltip on screen.
+    public function dismiss() {
+        self.owner = 0;
+        self.visible = false;
+        self.text = "";
+    }
 }
 
 // Invisible hover bridge. It fills its parent and publishes the tooltip after
-// the same delay as Slint's built-in tooltip. The anchor identity is used to
-// avoid one control hiding a tooltip that another control already owns.
+// the same delay as Slint's built-in tooltip. Ownership is by a stable per
+// instance id so a visible tooltip still belongs to the control under the
+// pointer after its text or anchor changes.
 export component TooltipSource {
     in property <string> text: "";
     in property <bool> hovered: false;
@@ -38,25 +61,48 @@ export component TooltipSource {
     in property <length> anchor-width: self.width;
     in property <length> anchor-height: self.height;
 
+    // Allocated in `init` (not a binding) so creating other sources cannot
+    // change it and comparing it stays cheap.
+    private property <int> id: 0;
+
+    init => { root.id = TooltipHost.new-owner(); }
+
     private property <bool> owns-tooltip:
-        TooltipHost.visible
-        && TooltipHost.text == root.text
-        && TooltipHost.anchor-x == root.anchor-x
-        && TooltipHost.anchor-y == root.anchor-y
-        && TooltipHost.anchor-width == root.anchor-width
-        && TooltipHost.anchor-height == root.anchor-height;
+        TooltipHost.visible && TooltipHost.owner == root.id;
 
     timer := Timer {
         interval: 500ms;
         running: root.hovered && root.text != "" && !root.owns-tooltip;
         triggered => {
+            // Only publish when nobody else owns the tooltip. A focused
+            // control whose `hovered` never ends (keyboard focus keeps the
+            // rail tooltip visible) must not steal the tooltip the pointer
+            // is resting on, which made two timers alternate every 500 ms.
+            if (TooltipHost.owner == 0) {
+                TooltipHost.text = root.text;
+                TooltipHost.placement = root.placement;
+                TooltipHost.anchor-x = root.anchor-x;
+                TooltipHost.anchor-y = root.anchor-y;
+                TooltipHost.anchor-width = root.anchor-width;
+                TooltipHost.anchor-height = root.anchor-height;
+                TooltipHost.owner = root.id;
+                TooltipHost.visible = true;
+            }
+        }
+    }
+
+    // Keep the visible tooltip in sync while this source owns it: toggle
+    // buttons rename themselves right after the click and the placement can
+    // follow a layout change. Updating the host preserves ownership instead
+    // of re-publishing with a new identity.
+    changed text => {
+        if (TooltipHost.owner == root.id) {
             TooltipHost.text = root.text;
+        }
+    }
+    changed placement => {
+        if (TooltipHost.owner == root.id) {
             TooltipHost.placement = root.placement;
-            TooltipHost.anchor-x = root.anchor-x;
-            TooltipHost.anchor-y = root.anchor-y;
-            TooltipHost.anchor-width = root.anchor-width;
-            TooltipHost.anchor-height = root.anchor-height;
-            TooltipHost.visible = true;
         }
     }
 
@@ -64,10 +110,14 @@ export component TooltipSource {
         // A new hovered control immediately clears a stale tooltip left by
         // another control (for example after the pointer left the window),
         // then its own delay starts from a clean state.
-        if (root.hovered && TooltipHost.visible && !root.owns-tooltip) {
-            TooltipHost.visible = false;
-        } else if (!root.hovered && root.owns-tooltip) {
-            TooltipHost.visible = false;
+        if (root.hovered) {
+            if (TooltipHost.visible && TooltipHost.owner != root.id) {
+                TooltipHost.dismiss();
+            }
+        } else if (TooltipHost.owner == root.id) {
+            // Leaving the control always drops the tooltip, even when the
+            // text or the anchor changed while it was displayed.
+            TooltipHost.dismiss();
         }
     }
 }
@@ -330,6 +380,10 @@ export component AppButton {
         enabled: root.enabled;
         mouse-cursor: MouseCursor.default;
         clicked => {
+            // Dismiss first: the click can close a dialog or rebuild the
+            // surface that hosts this button, destroying this source before
+            // it receives a hover exit. The tooltip must not outlive it.
+            TooltipHost.dismiss();
             if (root.checkable && root.toggle-on-click) {
                 root.checked = !root.checked;
             }
@@ -453,6 +507,9 @@ export component IconButton {
         enabled: root.enabled;
         mouse-cursor: MouseCursor.default;
         clicked => {
+            // See AppButton: a toolbar/dialog action may remove this button
+            // before a hover exit arrives.
+            TooltipHost.dismiss();
             if (root.checkable) {
                 root.checked = !root.checked;
             }
@@ -553,6 +610,7 @@ export component ToggleSwitch {
         enabled: root.enabled;
         mouse-cursor: MouseCursor.default;
         clicked => {
+            TooltipHost.dismiss();
             root.checked = !root.checked;
             root.toggled();
         }
@@ -654,6 +712,7 @@ export component SelectButton {
         mouse-cursor: MouseCursor.default;
         clicked => {
             i-focus.focus();
+            TooltipHost.dismiss();
             root.clicked();
         }
     }
@@ -733,7 +792,7 @@ export component HoverAction {
         clicked => {
             // The strip is usually rebuilt after add-row/add-column, so do
             // not leave the old tooltip behind until the next hover.
-            TooltipHost.visible = false;
+            TooltipHost.dismiss();
             root.clicked();
         }
     }

@@ -216,6 +216,21 @@ v1.0 之后的新能力按第 8 节候选评估，不提前插入 M0–M10.9。
 
 ### 变更记录
 
+- 2026-12-02：**修复点击按钮后提示语不消失（UI follow-up）**。此前 tooltip 的归属
+  由“文案 + 锚点几何”推导（`TooltipHost.text == root.text` 且四个 anchor 全等）：
+  格式栏开关、Wysiwyg/Source、只读开关在点击后立刻换文案，布局重排会改锚点，
+  表格新增行/列的指针锚点甚至鼠标一动就变。归属一旦丢失，悬停结束时的
+  `changed hovered` 就不再执行隐藏，tooltip 只能等下一个带 tooltip 的控件进入
+  hover 才被清掉；若点击直接销毁控件（对话框/菜单按钮、重建的表格条带），连
+  hover 退出事件都不会到达。现在每个 `TooltipSource` 在 `init` 分配稳定的 owner
+  id，归属只按 id 判定；文案/placement 变化由 owner 直接更新宿主，不再重新发布
+  并丢掉归属。离开控件一定调用 `TooltipHost.dismiss()`；
+  `AppButton`/`IconButton`/`ToggleSwitch`/`SelectButton`/`HoverAction` 点击时也先
+  dismiss，覆盖“点击即销毁控件”的场景。新增 `tests/ui_tooltip.rs` 静态断言；
+  fmt/clippy/test/release 通过；当前平台 GUI 手工复核待项目所有者（脚本见
+  `doc/evidence/UI-tooltip-placement/README.md` 第 6 节）。该变更不改变路标状态、
+  平台范围或 M9 发布收尾。
+
 - 2026-12-02：**桌面集成安装脚本串行化（重复 / 并发执行）**。
   `install-desktop.sh`、`uninstall-desktop.sh` 与 `scripts/install-linux-dev.sh`
   现在共用 `packaging/linux/desktop-integration.sh`（随便携包发布）：写任何文件前对

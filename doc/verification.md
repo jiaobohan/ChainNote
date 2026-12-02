@@ -44,6 +44,7 @@ PowerShell 语法解析。两个打包脚本默认调用同一个检查脚本，
 | 性能基准 | `benches/` 或带标记的测试 | 大文件、解析、高亮、搜索 | M9 起作为发布门禁；各里程碑的局部性能 AC 仍阻塞该路标 |
 | UI 手工脚本 | 路标文档 | 真实窗口、IME、对话框、视觉 | 是 |
 | UI token 静态检查 | `tests/m8_5_ui_theme.rs`、`tests/m9_theme.rs` | 颜色/字号集中、光标矩阵、浅/深色 token 与 WCAG 对比度 | 是（M8.5/M9 起） |
+| UI tooltip 静态检查 | `tests/ui_tooltip.rs` | 归属按稳定 owner id、悬停退出与点击 dismiss 接线、文案跟随 owner | 是（2026-12-02 起） |
 | Wysiwyg 软换行 | `core::wysiwyg` 单元测试、`tests/m9_reliability.rs`、`tests/wysiwyg_editing.rs` | 可视行覆盖/断点、光标/选区/拖选映射、可见标记动态换行、rewrap 可逆、拖选延迟换行/释放接线 | 是（W2 起） |
 | 只读预览 | `core::wysiwyg`、`app::editor_controller`、`ui_bridge::wysiwyg` 单元测试 | 只读清除 active 标记、编辑/撤销守卫、表格/图片渲染不回退源码 | 是（W4 起） |
 | 图片粘贴 | `app::image_paste`、`app::file_service`、`core::wysiwyg` 单元测试，`ui_bridge` 手工/静态检查 | 复制到 `assets/`、重名、百分号编码与 `image_service` 解析、失败回滚、未保存/只读/表格拒绝、非图片忽略、文本粘贴不回归、图片 Markdown 全量重建 | 是（P7 第二阶段起） |
