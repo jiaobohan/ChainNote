@@ -10,6 +10,10 @@
 //! 3. Write, preserve permissions and `sync_all` the temporary file.
 //! 4. Atomically replace the target (platform-specific implementation).
 //! 5. On any failure, delete the temporary file and leave the target intact.
+//!
+//! Reserved folder notes (`<folder>/.<folder>.md`) are removed instead of
+//! written when their document text has no content, so a folder document stays
+//! virtual until it actually has something to keep.
 
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -21,6 +25,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 
+use crate::app::folder_tree::folder_node_for_document;
 use crate::app::i18n;
 use crate::app::platform::fs as platform_fs;
 use crate::core::document::{Document, LineEnding};
@@ -151,25 +156,78 @@ pub enum SaveError {
     File(#[from] FileError),
 }
 
+/// Whether text has no content worth keeping in a folder note.
+///
+/// Whitespace-only text counts as empty: a note containing just a newline or
+/// indentation has nothing visible for the user.
+pub(crate) fn is_blank_text(text: &str) -> bool {
+    text.trim().is_empty()
+}
+
 /// Save a document at its current path.
 ///
 /// A document without a path returns [`SaveError::NoPath`]. The document is
 /// marked saved only after the atomic replacement succeeds; on failure its
-/// text, path and revision metadata are unchanged.
+/// text, path and revision metadata are unchanged. A reserved folder note
+/// whose text is blank is removed instead of written.
 pub fn save_document(document: &mut Document) -> Result<(), SaveError> {
     let path = document.path().ok_or(SaveError::NoPath)?.to_path_buf();
-    write_atomic(&path, document.save_content())?;
+    if is_empty_folder_note(document, &path) {
+        remove_if_present(&path)?;
+    } else {
+        write_atomic(&path, document.save_content())?;
+    }
     document.mark_saved();
     Ok(())
 }
 
 /// Save a document under a new path, updating its path only on success.
 ///
-/// The original file is never modified by this operation.
+/// The original file is never modified by this operation. Saving blank text
+/// to a reserved folder note removes an existing target (or leaves it absent).
 pub fn save_document_as(document: &mut Document, path: &Path) -> Result<(), SaveError> {
-    write_atomic(path, document.save_content())?;
+    if is_empty_folder_note(document, path) {
+        remove_if_present(path)?;
+    } else {
+        write_atomic(path, document.save_content())?;
+    }
     document.mark_saved_as(path.to_path_buf());
     Ok(())
+}
+
+fn is_empty_folder_note(document: &Document, path: &Path) -> bool {
+    folder_node_for_document(path).is_some() && is_blank_text(document.text())
+}
+
+/// Remove a file when it exists. A missing file inside an existing directory
+/// already has the desired state, which is how an empty folder note remains
+/// virtual; a missing parent is reported like [`write_atomic`].
+///
+/// The preflight mirrors [`write_atomic`]: a directory or read-only target is
+/// reported instead of being deleted.
+fn remove_if_present(path: &Path) -> Result<(), FileError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if metadata.is_dir() {
+                return Err(FileError::IsDirectory(path.to_path_buf()));
+            }
+            if metadata.permissions().readonly() {
+                return Err(FileError::ReadOnly(path.to_path_buf()));
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            // A virtual folder note may stay absent, but only inside an
+            // existing directory; Save As into a missing folder must fail like
+            // the normal atomic write path instead of reporting success.
+            return if path.parent().is_some_and(Path::is_dir) {
+                Ok(())
+            } else {
+                Err(FileError::NotFound(path.to_path_buf()))
+            };
+        }
+        Err(error) => return Err(FileError::from_io(path, error)),
+    }
+    fs::remove_file(path).map_err(|error| FileError::from_io(path, error))
 }
 
 /// Cheap on-disk identity used to detect edits made by another program.

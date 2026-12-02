@@ -17,7 +17,7 @@ fn type_text(manager: &mut TabManager, text: &str) {
 }
 
 #[test]
-fn missing_folder_note_opens_a_clean_virtual_document_and_saves_on_demand() {
+fn missing_folder_note_stays_virtual_when_saved_without_content() {
     let directory = tempfile::tempdir().unwrap();
     let folder = directory.path().join("notes");
     fs::create_dir_all(&folder).unwrap();
@@ -34,8 +34,14 @@ fn missing_folder_note_opens_a_clean_virtual_document_and_saves_on_demand() {
     assert!(manager.recent_files().is_empty());
 
     manager.save_active().unwrap();
-    assert!(note.is_file());
-    assert_eq!(fs::read(&note).unwrap(), b"");
+    assert!(!note.exists(), "saving empty text must not create the note");
+    assert!(!manager.is_dirty());
+    assert_eq!(manager.path(), Some(note.as_path()));
+    assert!(manager.recent_files().is_empty());
+
+    type_text(&mut manager, "content\n");
+    manager.save_active().unwrap();
+    assert_eq!(fs::read(&note).unwrap(), b"content\n");
     assert_eq!(manager.recent_files(), std::slice::from_ref(&note));
 }
 

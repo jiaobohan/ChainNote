@@ -267,7 +267,9 @@ impl Document {
     ///
     /// This is used for folder nodes whose same-name Markdown note does not
     /// exist yet. Closing the document without editing does not create the
-    /// file; the first save writes it through the normal atomic save path.
+    /// file; the first save writes it through the normal atomic save path only
+    /// when the text has content. Saving blank text to a folder note removes
+    /// an existing note instead of writing an empty file.
     pub fn empty_at(path: PathBuf) -> Self {
         let text = String::new();
         let line_index = LineIndex::new(&text);

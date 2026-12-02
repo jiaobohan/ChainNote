@@ -3588,9 +3588,9 @@ fn keep_local_active(shared: &Shared) {
 /// true on success so pending-action callers can continue.
 fn save_active_force_with_ui(ui: &AppWindow, shared: &Shared) -> bool {
     let path = shared.tabs.borrow().path().map(Path::to_path_buf);
-    let missing_folder_note = path
+    let presence_before = path
         .as_deref()
-        .is_some_and(|path| !path.is_file() && is_workspace_folder_note(shared, path));
+        .and_then(|path| folder_note_presence(shared, path));
     let id = shared.tabs.borrow().active_id();
     let result = shared.tabs.borrow_mut().save_active_force();
     match result {
@@ -3600,8 +3600,13 @@ fn save_active_force_with_ui(ui: &AppWindow, shared: &Shared) -> bool {
             ui.invoke_focus_editor();
             refresh_ui_status(ui, shared);
             refresh_recent(shared);
-            if missing_folder_note {
-                refresh_workspace_folder(ui, shared);
+            if let Some(path) = path.as_deref() {
+                refresh_workspace_if_folder_note_presence_changed(
+                    ui,
+                    shared,
+                    path,
+                    presence_before,
+                );
             }
             true
         }
@@ -3621,6 +3626,7 @@ fn save_pending_as(ui: &AppWindow, shared: &Shared) {
         refresh_ui_status(ui, shared);
         return;
     };
+    let presence_before = folder_note_presence(shared, &path);
     let result = shared.tabs.borrow_mut().save_active_as(&path);
     if matches!(
         &result,
@@ -3633,6 +3639,7 @@ fn save_pending_as(ui: &AppWindow, shared: &Shared) {
         let id = shared.tabs.borrow().active_id();
         forget_recovery_for(shared, id);
         shared.preview_cache.borrow_mut().clear();
+        refresh_workspace_if_folder_note_presence_changed(ui, shared, &path, presence_before);
         let action = shared.tabs.borrow_mut().take_pending_action();
         if let Some(action) = action {
             perform_action(ui, shared, action);
@@ -3728,7 +3735,7 @@ pub(crate) fn save_current(ui: &AppWindow, shared: &Shared) {
         save_as_current(ui, shared);
         return;
     };
-    let missing_folder_note = !path.is_file() && is_workspace_folder_note(shared, &path);
+    let presence_before = folder_note_presence(shared, &path);
     let id = shared.tabs.borrow().active_id();
     let result = shared.tabs.borrow_mut().save_active();
     if matches!(&result, Err(SaveError::ExternalChange { .. })) {
@@ -3749,10 +3756,10 @@ pub(crate) fn save_current(ui: &AppWindow, shared: &Shared) {
     ui.invoke_focus_editor();
     refresh_ui_status(ui, shared);
     refresh_recent(shared);
-    if result.is_ok() && missing_folder_note {
-        // The note was just created. Rescan expanded folders so a later
-        // Tree-mode switch sees it (and Document mode keeps it hidden).
-        refresh_workspace_folder(ui, shared);
+    if result.is_ok() {
+        // Creating or deleting a folder note changes whether the optional
+        // hidden-note row exists; a regular save needs no workspace rescan.
+        refresh_workspace_if_folder_note_presence_changed(ui, shared, &path, presence_before);
     }
 }
 
@@ -3767,6 +3774,26 @@ fn is_workspace_folder_note(shared: &Shared, path: &Path) -> bool {
         .is_some_and(|root| paths::is_within(path, root))
 }
 
+/// Physical presence of a workspace folder note before a save.
+///
+/// `None` means the path is not a workspace folder note. Comparing the value
+/// with `path.is_file()` after a successful save tells the caller whether the
+/// workspace tree must be rescanned.
+fn folder_note_presence(shared: &Shared, path: &Path) -> Option<bool> {
+    is_workspace_folder_note(shared, path).then(|| path.is_file())
+}
+
+fn refresh_workspace_if_folder_note_presence_changed(
+    ui: &AppWindow,
+    shared: &Shared,
+    path: &Path,
+    present_before: Option<bool>,
+) {
+    if present_before.is_some_and(|present| present != path.is_file()) {
+        refresh_workspace_folder(ui, shared);
+    }
+}
+
 pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
     if shared.tabs.borrow().is_closing() || external_prompt_active(shared) {
         return;
@@ -3777,7 +3804,7 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
         ui.invoke_focus_editor();
         return;
     };
-    let missing_folder_note = !path.is_file() && is_workspace_folder_note(shared, &path);
+    let presence_before = folder_note_presence(shared, &path);
     let result = shared.tabs.borrow_mut().save_active_as(&path);
     if matches!(
         &result,
@@ -3801,9 +3828,7 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
     if result.is_err() {
         return;
     }
-    if missing_folder_note {
-        refresh_workspace_folder(ui, shared);
-    }
+    refresh_workspace_if_folder_note_presence_changed(ui, shared, &path, presence_before);
     // Save As changes the document path, so relative image destinations may
     // resolve against a new directory. Rebuild rows before any pending action
     // so the Wysiwyg pane does not keep the previous document's thumbnails.

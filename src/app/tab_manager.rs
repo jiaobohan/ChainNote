@@ -450,8 +450,8 @@ impl TabManager {
     /// not exist yet. Only a confirmed `NotFound` becomes a clean, path-bound
     /// empty document; every other read error is returned unchanged so an
     /// invalid-UTF-8 or permission failure can never be overwritten on save.
-    /// Virtual notes are not added to the recent-file list until they are
-    /// actually saved.
+    /// Virtual notes are not added to the recent-file list until a save
+    /// actually creates the file on disk.
     pub fn open_node_in_new_tab(
         &mut self,
         path: &Path,
@@ -521,9 +521,7 @@ impl TabManager {
 
     pub fn save_active(&mut self) -> Result<(), SaveError> {
         self.active_mut().save()?;
-        if let Some(path) = self.active().path().map(Path::to_path_buf) {
-            self.recent_files.record(&path);
-        }
+        self.sync_active_recent();
         Ok(())
     }
 
@@ -533,10 +531,29 @@ impl TabManager {
     /// external version.
     pub fn save_active_force(&mut self) -> Result<(), SaveError> {
         self.active_mut().save_force()?;
-        if let Some(path) = self.active().path().map(Path::to_path_buf) {
-            self.recent_files.record(&path);
-        }
+        self.sync_active_recent();
         Ok(())
+    }
+
+    fn sync_active_recent(&mut self) {
+        let path = self.active().path().map(Path::to_path_buf);
+        if let Some(path) = path {
+            self.sync_recent_for_path(&path);
+        }
+    }
+
+    /// Keep the recent list in sync with whether a save left a file behind.
+    ///
+    /// Saving blank text to a folder note intentionally leaves a virtual,
+    /// path-bound document without creating a file; recording a nonexistent
+    /// path would make the recent entry fail to open, while an existing entry
+    /// must be removed after the note is deleted.
+    fn sync_recent_for_path(&mut self, path: &Path) {
+        if path.is_file() {
+            self.recent_files.record(path);
+        } else {
+            self.recent_files.remove(path);
+        }
     }
 
     /// Save the active tab under a new path. Rejects a path that is already
@@ -553,7 +570,7 @@ impl TabManager {
             return Err(SaveAsError::Conflict(path.to_path_buf()));
         }
         self.active_mut().save_as(path)?;
-        self.recent_files.record(path);
+        self.sync_recent_for_path(path);
         Ok(())
     }
 
@@ -800,7 +817,7 @@ impl TabManager {
                 return CloseStep::SaveFailed;
             }
         }
-        self.recent_files.record(path);
+        self.sync_recent_for_path(path);
         self.finish_current(current)
     }
 

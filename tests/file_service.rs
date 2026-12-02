@@ -527,3 +527,104 @@ fn save_document_clears_mixed_line_ending_flag() {
     assert!(!document.is_dirty());
     assert_eq!(fs::read(&target).unwrap(), b"normalized\ntext\n");
 }
+
+#[test]
+fn saving_blank_text_does_not_create_a_folder_note() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("notes");
+    fs::create_dir(&folder).unwrap();
+    let note = folder.join(".notes.md");
+    let mut document = Document::empty_at(note.clone());
+
+    file_service::save_document(&mut document).unwrap();
+
+    assert!(!note.exists(), "an empty folder note must stay virtual");
+    assert!(!document.is_dirty());
+    assert_eq!(document.path(), Some(note.as_path()));
+    assert_no_temporary_files(&folder);
+}
+
+#[test]
+fn saving_blank_text_removes_an_existing_folder_note() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("notes");
+    fs::create_dir(&folder).unwrap();
+    let note = folder.join(".notes.md");
+    fs::write(&note, b"# Notes\n").unwrap();
+    let mut document = Document::from_file(note.clone(), file_service::read(&note).unwrap());
+    assert!(document.replace_all(" \n\t".to_owned()));
+
+    file_service::save_document(&mut document).unwrap();
+
+    assert!(!note.exists());
+    assert!(!document.is_dirty());
+    assert_eq!(document.path(), Some(note.as_path()));
+    assert_no_temporary_files(&folder);
+}
+
+#[test]
+fn saving_blank_text_to_a_regular_note_still_writes_the_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("ordinary.md");
+    let mut document = Document::empty_at(target.clone());
+
+    file_service::save_document(&mut document).unwrap();
+
+    assert!(target.is_file());
+    assert_eq!(fs::read(&target).unwrap(), b"");
+}
+
+#[test]
+fn save_document_as_blank_text_removes_the_folder_note_target() {
+    let directory = tempfile::tempdir().unwrap();
+    let original = directory.path().join("original.md");
+    fs::write(&original, b"original\n").unwrap();
+    let folder = directory.path().join("notes");
+    fs::create_dir(&folder).unwrap();
+    let target = folder.join(".notes.md");
+    fs::write(&target, b"old note\n").unwrap();
+    let mut document =
+        Document::from_file(original.clone(), file_service::read(&original).unwrap());
+    assert!(document.replace_all(String::new()));
+
+    file_service::save_document_as(&mut document, &target).unwrap();
+
+    assert!(!target.exists());
+    assert_eq!(fs::read(&original).unwrap(), b"original\n");
+    assert!(!document.is_dirty());
+    assert_eq!(document.path(), Some(target.as_path()));
+}
+
+#[test]
+fn saving_blank_text_to_a_read_only_folder_note_keeps_the_file_and_dirty_state() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("notes");
+    fs::create_dir(&folder).unwrap();
+    let note = folder.join(".notes.md");
+    fs::write(&note, b"# Notes\n").unwrap();
+    let mut document = Document::from_file(note.clone(), file_service::read(&note).unwrap());
+    assert!(document.replace_all(String::new()));
+    let saved_revision_before = document.saved_revision();
+    let _read_only = ReadOnlyGuard::new(&note);
+
+    let error = file_service::save_document(&mut document).unwrap_err();
+
+    assert!(matches!(error, SaveError::File(FileError::ReadOnly(_))));
+    assert!(document.is_dirty());
+    assert_eq!(document.saved_revision(), saved_revision_before);
+    assert_eq!(fs::read(&note).unwrap(), b"# Notes\n");
+    assert_no_temporary_files(&folder);
+}
+
+#[test]
+fn saving_blank_text_to_a_folder_note_in_a_missing_folder_fails() {
+    let directory = tempfile::tempdir().unwrap();
+    let note = directory.path().join("missing").join(".missing.md");
+    let mut document = Document::empty_at(note.clone());
+
+    let error = file_service::save_document(&mut document).unwrap_err();
+
+    assert!(matches!(error, SaveError::File(FileError::NotFound(_))));
+    assert!(!note.exists());
+    assert_eq!(document.path(), Some(note.as_path()));
+}

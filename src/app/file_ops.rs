@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::app::file_service;
 use crate::app::folder_tree::{folder_note_path, is_folder_note_name};
 use crate::app::i18n;
 use crate::app::platform::{paths, trash};
@@ -190,7 +191,9 @@ pub fn create_file(parent: &Path, input: &str) -> Result<PathBuf, FileOpError> {
 ///
 /// A file node is promoted to the folder node `<stem>/` and its content moves
 /// to the hidden note `<stem>/.<stem>.md`. Existing folder contents are kept.
-/// The source is restored if creating the child fails.
+/// The source is restored if creating the child fails. A source without
+/// content is not kept as an empty hidden note, so `note` may point at a
+/// missing file just like a folder that never had a note.
 pub fn create_child_note(source: &Path, input: &str) -> Result<CreatedChild, FileOpError> {
     let metadata = fs::symlink_metadata(source).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
@@ -226,6 +229,12 @@ pub fn create_child_note(source: &Path, input: &str) -> Result<CreatedChild, Fil
             let _ = fs::remove_dir(&promotion.folder);
         }
         return Err(error);
+    }
+    // A folder note only exists when it has content. Removing the promoted
+    // blank note is best-effort: a failed cleanup leaves an empty hidden file
+    // behind but must not report the already-created child as failed.
+    if note_is_blank(&promotion.note) {
+        let _ = fs::remove_file(&promotion.note);
     }
     Ok(CreatedChild {
         folder: promotion.folder,
@@ -301,6 +310,15 @@ struct Promotion {
     folder: PathBuf,
     note: PathBuf,
     created_folder: bool,
+}
+
+/// Whether a promoted note would be an empty hidden file.
+///
+/// Reuses the file-service read/normalization and blank-text rule so promotion
+/// and save agree on what “no content” means. Unreadable or invalid UTF-8
+/// notes are treated as content and kept.
+fn note_is_blank(note: &Path) -> bool {
+    file_service::read(note).is_ok_and(|content| file_service::is_blank_text(&content.text))
 }
 
 fn new_note_file_name(input: &str, parent: &Path) -> Result<String, FileOpError> {
@@ -954,6 +972,20 @@ mod tests {
         assert_eq!(created.child, created.folder.join("child.md"));
         assert!(!source.exists());
         assert_eq!(fs::read(&created.note).unwrap(), b"# Topic\n");
+        assert!(created.child.is_file());
+    }
+
+    #[test]
+    fn creating_a_child_of_a_blank_file_leaves_no_empty_folder_note() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = create_file(directory.path(), "topic").unwrap();
+        fs::write(&source, b" \n\t").unwrap();
+
+        let created = create_child_note(&source, "child").unwrap();
+
+        assert!(created.created_folder);
+        assert!(!source.exists());
+        assert!(!created.note.exists());
         assert!(created.child.is_file());
     }
 

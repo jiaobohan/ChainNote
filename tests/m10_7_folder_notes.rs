@@ -114,7 +114,7 @@ fn hidden_folder_note_is_skipped_in_tree_and_document_modes() {
 }
 
 #[test]
-fn folder_without_a_note_opens_a_virtual_document_and_save_creates_it() {
+fn folder_without_a_note_stays_virtual_when_saved_without_content() {
     let directory = tempfile::tempdir().unwrap();
     let folder = directory.path().join("drafts");
     fs::create_dir_all(&folder).unwrap();
@@ -130,8 +130,29 @@ fn folder_without_a_note_opens_a_virtual_document_and_save_creates_it() {
     assert_eq!(manager.title(), "drafts — ChainNote");
 
     manager.save_active().unwrap();
-    assert!(note.is_file());
-    assert_eq!(fs::read_to_string(&note).unwrap(), "");
+    assert!(!note.exists(), "an empty save must leave the note absent");
+    assert!(!manager.is_dirty());
+    assert_eq!(manager.path(), Some(note.as_path()));
+}
+
+#[test]
+fn saving_blank_text_removes_an_existing_folder_note() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("drafts");
+    fs::create_dir_all(&folder).unwrap();
+    let note = folder_note_path(&folder).unwrap();
+    write(&note, "# Drafts\n");
+
+    let mut manager = TabManager::new();
+    manager.open_node_in_new_tab(&note, true).unwrap();
+    manager.on_full_text_edited_with_cursor(" \n\t".to_owned(), 3, 3);
+    manager.save_active().unwrap();
+
+    assert!(!note.exists(), "blank text must remove the hidden note");
+    assert!(!manager.is_dirty());
+    assert_eq!(manager.path(), Some(note.as_path()));
+    assert_eq!(manager.document().text(), " \n\t");
+    assert!(manager.recent_files().is_empty());
 }
 
 #[test]

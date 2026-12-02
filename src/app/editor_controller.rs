@@ -1500,11 +1500,12 @@ impl EditorController {
 
     /// Open a clean empty document bound to a path that does not exist yet.
     ///
-    /// The first save creates the file through the normal atomic save path;
-    /// closing the clean document without editing leaves the filesystem
-    /// untouched. Callers must only use this for a confirmed `NotFound` (for
-    /// example a folder's same-name note), never for invalid UTF-8 or a
-    /// permission failure.
+    /// The first non-blank save creates the file through the normal atomic
+    /// save path. Saving while the text is still empty leaves the file absent
+    /// (and removes an existing folder note), so closing or saving the clean
+    /// document without editing never creates clutter. Callers must only use
+    /// this for a confirmed `NotFound` (for example a folder's same-name note),
+    /// never for invalid UTF-8 or a permission failure.
     pub fn open_empty_at(&mut self, path: PathBuf) {
         self.document = Document::empty_at(path);
         self.disk_base = file_service::DiskVersion::Missing;
