@@ -9,7 +9,12 @@
 #
 #   scripts/install-linux-dev.sh                # entry -> target/debug/chainnote
 #   scripts/install-linux-dev.sh --release      # entry -> target/release/chainnote
+#   scripts/install-linux-dev.sh --wait         # queue if another install is active
 #   scripts/install-linux-dev.sh --uninstall    # remove the user-level entry+icons
+#
+# When a portable installer (or another dev install) holds the lock, this script
+# exits immediately with status 75 and changes nothing; the running instance
+# finishes the job. Pass `--wait` to queue behind it (30s cap) instead.
 #
 # Re-run after moving the checkout. The entry lives in the user data directory,
 # so it shadows a system-wide installation without touching it; --uninstall
@@ -17,18 +22,23 @@
 #
 # The entry is derived from `packaging/linux/chainnote.desktop` (the file that
 # portable packages ship) and the icons from `packaging/icons/sizes.txt`, so the
-# dev install cannot drift from the packaged one.
+# dev install cannot drift from the packaged one. Locking, atomic replacement
+# and the uninstall sweep come from `packaging/linux/desktop-integration.sh`,
+# the same file the packaged installer uses: a dev install and a portable
+# install can be started at the same time without interleaving writes.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 profile=debug
 uninstall=0
+lock_mode=nowait
 for argument in "$@"; do
     case "$argument" in
         --release) profile=release ;;
         --debug) profile=debug ;;
         --uninstall) uninstall=1 ;;
+        --wait) lock_mode=wait ;;
         *)
             echo "unknown argument: $argument" >&2
             exit 2
@@ -47,28 +57,26 @@ if [ "${#sizes[@]}" -eq 0 ]; then
     exit 1
 fi
 
-data_home=${XDG_DATA_HOME:-$HOME/.local/share}
+helper=packaging/linux/desktop-integration.sh
+if [ ! -f "$helper" ]; then
+    echo "missing desktop integration helper: $helper" >&2
+    exit 1
+fi
+# shellcheck source=packaging/linux/desktop-integration.sh
+. "$helper"
+
+: "${HOME:?HOME is not set}"
+data_home=$(chainnote_data_home)
 applications="$data_home/applications"
 icons="$data_home/icons/hicolor"
 entry="$applications/chainnote.desktop"
 
-refresh_caches() {
-    if command -v update-desktop-database >/dev/null 2>&1; then
-        update-desktop-database "$applications" >/dev/null 2>&1 || true
-    fi
-    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-        gtk-update-icon-cache -f -t "$icons" >/dev/null 2>&1 || true
-    fi
-}
+chainnote_install_trap
 
 if [ "$uninstall" -eq 1 ]; then
-    rm -f -- "$entry"
-    if [ -d "$icons" ]; then
-        while IFS= read -r path; do
-            rm -f -- "$path"
-        done < <(find "$icons" -type f \( -name 'chainnote.png' -o -name 'chainnote.svg' \))
-    fi
-    refresh_caches
+    chainnote_acquire_lock "$lock_mode"
+    chainnote_remove_desktop_files "$entry" "$icons"
+    chainnote_refresh_caches "$applications" "$icons"
     echo "removed the ChainNote development desktop entry and icons"
     exit 0
 fi
@@ -89,26 +97,24 @@ escape_for_sed() {
     printf '%s' "$1" | sed -e 's/[\\|&]/\\&/g'
 }
 
+chainnote_acquire_lock "$lock_mode"
+
 echo "==> Installing desktop entry for $binary"
-mkdir -p "$applications"
 exec_path=$(escape_for_sed "$binary")
 sed -e 's|^Name=.*|Name=ChainNote (dev)|' \
     -e 's|^Comment=.*|Comment=Local-first Markdown editor (development build)|' \
     -e "s|^Exec=.*|Exec=\"$exec_path\" %F|" \
     -e "s|^TryExec=.*|TryExec=$exec_path|" \
-    packaging/linux/chainnote.desktop > "$entry"
-chmod 0644 "$entry"
+    packaging/linux/chainnote.desktop | chainnote_atomic_write "$entry" 0644
 
 echo "==> Installing hicolor icons under $icons"
 for size in "${sizes[@]}"; do
-    directory="$icons/${size}x${size}/apps"
-    mkdir -p "$directory"
-    install -m 0644 "packaging/icons/$size.png" "$directory/chainnote.png"
+    chainnote_atomic_install "packaging/icons/$size.png" \
+        "$icons/${size}x${size}/apps/chainnote.png" 0644
 done
-mkdir -p "$icons/scalable/apps"
-install -m 0644 ui/icon.svg "$icons/scalable/apps/chainnote.svg"
+chainnote_atomic_install ui/icon.svg "$icons/scalable/apps/chainnote.svg" 0644
 
-refresh_caches
+chainnote_refresh_caches "$applications" "$icons"
 
 echo ""
 echo "Installed. Panels and docks now resolve app id 'chainnote' to:"

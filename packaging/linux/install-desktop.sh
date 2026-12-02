@@ -3,7 +3,12 @@
 # user data directory so Wayland panels can resolve the window's app id.
 #
 #   ./install-desktop.sh              # install/refresh the user-level entry
+#   ./install-desktop.sh --wait       # same, but queue if another run is active
 #   ./install-desktop.sh --uninstall  # remove the user-level entry and icons
+#
+# If another ChainNote installer (portable or development) holds the lock, this
+# script exits immediately with status 75 and changes nothing; the running
+# instance finishes the install. `--wait` queues behind it (30s cap) instead.
 #
 # Wayland has no window-icon protocol: the shell maps the app id `chainnote`
 # to `chainnote.desktop`, then looks up `Icon=chainnote` in the icon theme.
@@ -16,13 +21,20 @@
 # of a size list baked into this script: every render the package ships is
 # installed, and --uninstall removes exactly the files that belong to
 # `chainnote`, so adding or dropping a size never needs a second edit here.
+#
+# Re-running is idempotent and two runs at the same time cannot interleave:
+# the lock, the atomic (temp + rename) file replacement and the uninstall sweep
+# live in `desktop-integration.sh`, shipped next to this script and shared with
+# `scripts/install-linux-dev.sh`.
 
 set -euo pipefail
 
 uninstall=0
+lock_mode=nowait
 for argument in "$@"; do
     case "$argument" in
         --uninstall) uninstall=1 ;;
+        --wait) lock_mode=wait ;;
         *)
             echo "unknown argument: $argument" >&2
             exit 2
@@ -31,41 +43,37 @@ for argument in "$@"; do
 done
 
 package_dir=$(dirname -- "$(readlink -f -- "$0")")
+helper="$package_dir/desktop-integration.sh"
+if [ ! -f "$helper" ]; then
+    echo "missing desktop integration helper: $helper" >&2
+    echo "this folder looks like a partial copy; rebuild it with scripts/package-linux.sh" >&2
+    exit 1
+fi
+# shellcheck source=desktop-integration.sh
+. "$helper"
+
 binary="$package_dir/chainnote"
 source_entry="$package_dir/share/applications/chainnote.desktop"
 source_icons="$package_dir/share/icons/hicolor"
 
 : "${HOME:?HOME is not set}"
-data_home=${XDG_DATA_HOME:-}
-case "$data_home" in
-    /*) ;;
-    *) data_home="$HOME/.local/share" ;;
-esac
+data_home=$(chainnote_data_home)
 applications="$data_home/applications"
 icon_theme="$data_home/icons/hicolor"
 entry="$applications/chainnote.desktop"
 
-refresh_caches() {
-    if command -v update-desktop-database >/dev/null 2>&1; then
-        update-desktop-database "$applications" >/dev/null 2>&1 || true
-    fi
-    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-        gtk-update-icon-cache -f -t "$icon_theme" >/dev/null 2>&1 || true
-    fi
-}
+chainnote_install_trap
 
 if [ "$uninstall" -eq 1 ]; then
-    rm -f -- "$entry"
-    if [ -d "$icon_theme" ]; then
-        while IFS= read -r path; do
-            rm -f -- "$path"
-        done < <(find "$icon_theme" -type f \( -name 'chainnote.png' -o -name 'chainnote.svg' \))
-    fi
-    refresh_caches
+    chainnote_acquire_lock "$lock_mode"
+    chainnote_remove_desktop_files "$entry" "$icon_theme"
+    chainnote_refresh_caches "$applications" "$icon_theme"
     echo "removed the user-level ChainNote desktop entry and icons"
     exit 0
 fi
 
+# Validate the copy before touching the user data directory, so a partial folder
+# fails with a rebuild hint instead of installing a broken entry.
 if [ ! -x "$binary" ]; then
     echo "missing executable: $binary" >&2
     echo "run this script from the extracted ChainNote package" >&2
@@ -92,27 +100,26 @@ exec_path=${exec_path//\`/\\\`}
 exec_path=${exec_path//\$/\\\$}
 exec_path=${exec_path//%/%%}
 
-mkdir -p "$applications"
+chainnote_acquire_lock "$lock_mode"
+
 while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
         Exec=*) printf 'Exec="%s" %%F\n' "$exec_path" ;;
         TryExec=*) printf 'TryExec=%s\n' "$binary" ;;
         *) printf '%s\n' "$line" ;;
     esac
-done < "$source_entry" > "$entry"
-chmod 0644 "$entry"
+done < "$source_entry" | chainnote_atomic_write "$entry" 0644
 
 installed=0
 while IFS= read -r file; do
     [ -n "$file" ] || continue
     relative=${file#"$source_icons"/}
     destination="$icon_theme/$relative"
-    mkdir -p -- "$(dirname -- "$destination")"
-    install -m 0644 -- "$file" "$destination"
+    chainnote_atomic_install "$file" "$destination" 0644
     installed=$((installed + 1))
 done <<<"$icon_files"
 
-refresh_caches
+chainnote_refresh_caches "$applications" "$icon_theme"
 
 echo "Installed the user-level ChainNote desktop entry and icons:"
 echo "  entry : $entry"

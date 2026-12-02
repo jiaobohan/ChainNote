@@ -9,7 +9,9 @@
 # The package ships the desktop entry and every icon size in `share/`, plus
 # `install-desktop.sh`/`uninstall-desktop.sh`: the installer copies that tree
 # into the user data directory and points the entry at the extracted binary, so
-# the panel/dock can resolve `Icon=chainnote`; see README.md. It also carries
+# the panel/dock can resolve `Icon=chainnote`; see README.md. Both installers get
+# their locking, atomic replacement and uninstall sweep from the shipped
+# `desktop-integration.sh` (also used by `scripts/install-linux-dev.sh`). It also carries
 # `AGENTS.md` and the complete `doc/` tree so README links work offline. The
 # AppImage already carries the same desktop tree plus `.DirIcon`, but not docs.
 #
@@ -134,6 +136,7 @@ install -d "$stage"
 install -m 0755 "$binary" "$stage/chainnote"
 install -m 0755 packaging/linux/install-desktop.sh "$stage/install-desktop.sh"
 install -m 0755 packaging/linux/uninstall-desktop.sh "$stage/uninstall-desktop.sh"
+install -m 0644 packaging/linux/desktop-integration.sh "$stage/desktop-integration.sh"
 for document in README.md LICENSE CHANGELOG.md THIRD_PARTY_NOTICES.md; do
     if [ ! -f "$document" ]; then
         echo "missing release document: $document" >&2
@@ -192,6 +195,7 @@ required=(
     "$package/doc/roadmap.md"
     "$package/install-desktop.sh"
     "$package/uninstall-desktop.sh"
+    "$package/desktop-integration.sh"
     "$package/share/applications/chainnote.desktop"
     "$package/share/icons/hicolor/scalable/apps/chainnote.svg"
 )

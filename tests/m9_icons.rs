@@ -160,6 +160,7 @@ fn linux_package_verifies_the_archive_before_publishing() {
         "doc/README.md",
         "install-desktop.sh",
         "uninstall-desktop.sh",
+        "desktop-integration.sh",
         "share/applications/chainnote.desktop",
         "share/icons/hicolor/scalable/apps/chainnote.svg",
     ] {
@@ -218,10 +219,64 @@ fn packaged_installer_mirrors_the_shipped_icon_tree() {
     assert!(installer.contains("share/icons/hicolor"));
     assert!(installer.contains("--uninstall"));
     assert!(
+        installer.contains("desktop-integration.sh"),
+        "the packaged installer must reuse the shared locking/atomic helpers"
+    );
+    assert!(
         read_text("scripts/package-linux.sh").contains(
             "install -m 0755 packaging/linux/install-desktop.sh \"$stage/install-desktop.sh\""
         ),
         "package-linux.sh must stage the desktop installer"
+    );
+}
+
+#[test]
+fn desktop_installers_share_locking_and_atomic_writes() {
+    let helper = read_text("packaging/linux/desktop-integration.sh");
+    assert!(
+        helper.contains("flock --nonblock"),
+        "a second install must fail fast instead of repeating the running install"
+    );
+    assert!(
+        helper.contains("flock --timeout"),
+        "--wait must still be able to queue behind the running install"
+    );
+    assert!(
+        helper.contains(".chainnote-desktop.lock"),
+        "both installers must use the same lock file"
+    );
+    assert!(
+        helper.contains("mktemp \"$directory/.") && helper.contains("mv -f -- \"$temp\""),
+        "installed files must be staged as a temp file and renamed into place"
+    );
+    assert!(
+        helper.contains("chainnote_remove_desktop_files"),
+        "the uninstall sweep must live in the shared helper too"
+    );
+    for installer in [
+        "packaging/linux/install-desktop.sh",
+        "scripts/install-linux-dev.sh",
+    ] {
+        let script = read_text(installer);
+        assert!(
+            script.contains("chainnote_acquire_lock"),
+            "{installer} must take the shared lock"
+        );
+        assert!(
+            script.contains("chainnote_atomic_write")
+                || script.contains("chainnote_atomic_install"),
+            "{installer} must write through the shared atomic helper"
+        );
+        assert!(
+            script.contains("--wait") && script.contains("lock_mode"),
+            "{installer} must pass the fail-fast/--wait mode to the shared lock"
+        );
+    }
+    assert!(
+        read_text("scripts/package-linux.sh").contains(
+            "install -m 0644 packaging/linux/desktop-integration.sh \"$stage/desktop-integration.sh\""
+        ),
+        "the portable package must ship the shared helper next to the installer"
     );
 }
 

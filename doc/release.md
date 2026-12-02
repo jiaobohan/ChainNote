@@ -47,9 +47,9 @@ SKIP_APPIMAGE=1 scripts/package-linux.sh
 
 - Linux 在 `dist/.staging.XXXXXX` 里暂存整棵树，tar 完成后逐项校验归档内容
   （二进制、发布文档、`AGENTS.md`、`doc/` 关键文档、`install-desktop.sh`/
-  `uninstall-desktop.sh`、`.desktop`、每个尺寸的 PNG 与 scalable SVG）才把目录
-  移入 `dist/`；任何一步失败都会删除本次产物，`dist/` 里不会出现“半成品目录 +
-  旧压缩包 + 旧校验和”同时可用的状态。
+  `uninstall-desktop.sh`/`desktop-integration.sh`、`.desktop`、每个尺寸的 PNG 与
+  scalable SVG）才把目录移入 `dist/`；任何一步失败都会删除本次产物，`dist/` 里
+  不会出现“半成品目录 + 旧压缩包 + 旧校验和”同时可用的状态。
 - Windows 在暂存前删除旧 zip 与 `SHA256SUMS.txt`，压缩后同样校验归档内容，失败
   时删除 zip 与暂存目录。判断打包是否成功只看两点：`dist/` 里有没有压缩包和
   `SHA256SUMS.txt`；缺任何一个说明本次打包未完成，不可发布。
@@ -77,17 +77,26 @@ SKIP_APPIMAGE=1 scripts/package-linux.sh
   `packaging/icons/<n>.png`；缺少 Windows SDK 的 `rc.exe` 时构建降级为无图标并
   警告，打包脚本则把它当作错误。
 - Linux 包在 `share/applications` 与 `share/icons/hicolor` 下携带完整尺寸，并附带
-  `install-desktop.sh` 与 `uninstall-desktop.sh`：安装脚本按自身位置找到解压后的
-  `chainnote`，把两者安装到 `${XDG_DATA_HOME:-~/.local/share}`，再把 `.desktop`
-  的 `Exec`/`TryExec` 改写为绝对路径。运行后 Dock/任务栏即可解析
-  `Icon=chainnote`，不要求二进制在 `PATH` 中；卸载脚本等价于
-  `install-desktop.sh --uninstall`，只移除用户级入口与图标。移动解压目录后需重跑
-  安装脚本。
+  `install-desktop.sh`、`uninstall-desktop.sh` 与两者共用的 `desktop-integration.sh`：
+  安装脚本按自身位置找到解压后的 `chainnote`，把入口和图标安装到
+  `${XDG_DATA_HOME:-~/.local/share}`，再把 `.desktop` 的 `Exec`/`TryExec` 改写为
+  绝对路径。运行后 Dock/任务栏即可解析 `Icon=chainnote`，不要求二进制在 `PATH`
+  中；卸载脚本等价于 `install-desktop.sh --uninstall`，只移除用户级入口与图标。
+  移动解压目录后需重跑安装脚本。
 - 安装脚本镜像包内 `share/icons/hicolor` 的实际文件，不再内嵌尺寸表：包里有什么
   就装什么，`--uninstall` 会清理用户目录下所有 `chainnote.png`/`chainnote.svg`，
   因此新增尺寸或残留旧尺寸都不会漏装/漏删。`scripts/install-linux-dev.sh` 同样读
   尺寸清单，并用 `packaging/linux/chainnote.desktop` 模板改写 `Name`/`Exec`，
   开发安装与便携包不再各写一份 Desktop Entry。
+- 重复、并发运行是安全的：两个安装脚本（便携包与开发安装）和卸载共用
+  `desktop-integration.sh` 里的同一把 `flock`
+  （`${XDG_DATA_HOME:-~/.local/share}/.chainnote-desktop.lock`）。默认**不排队**：
+  发现另一个安装/卸载正在运行就提示后直接退出（退出码 75，不写任何文件），
+  避免同一次安装被重复执行；需要等前者完成再继续时显式传 `--wait`（等待上限
+  30 秒，超时同样退出码 75）。每个文件先写到目标目录内的隐藏临时文件再 `mv`
+  替换，因此面板/图标缓存永远读不到被截断的入口，被打断的运行也不会留下半截
+  文件；下次持锁时清理上次（如 `SIGKILL`）残留的临时文件。锁文件本身是 0 字节
+  隐藏文件，`--uninstall` 不删除它（删掉会让后续进程锁到新 inode）。
 
 README 的截图路径指向 `doc/evidence/`，该目录随 `doc/` 一并打包，因此截图和
 文档可离线查看；包内附带内容见第 6 节。
@@ -138,9 +147,9 @@ GPLv3/商业双许可，本项目按 GPLv3 使用。
 便携包附带 `chainnote(.exe)`、`README.md`、`LICENSE`、`CHANGELOG.md`、
 `THIRD_PARTY_NOTICES.md`、`AGENTS.md` 与完整 `doc/` 树（包括 evidence 截图和
 日志），因此 README 的相对链接可离线打开。Debian 13 包另带 `install-desktop.sh`、
-`uninstall-desktop.sh`、`share/applications/chainnote.desktop` 与 16–256 px
-hicolor 图标；Windows 的图标与版本资源嵌在 exe 内。AppImage 保持精简，只带
-桌面集成，不附 `doc/` 与 `AGENTS.md`。包内二进制来自 release 配置
+`uninstall-desktop.sh`、`desktop-integration.sh`、`share/applications/chainnote.desktop`
+与 16–256 px hicolor 图标；Windows 的图标与版本资源嵌在 exe 内。AppImage 保持
+精简，只带桌面集成，不附 `doc/` 与 `AGENTS.md`。包内二进制来自 release 配置
 （`strip = true`，无符号表）。启动方式、数据位置与平台差异以包内 README 为准。
 
 ## 7. 发布说明（0.1.0）

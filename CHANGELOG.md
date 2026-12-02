@@ -11,6 +11,21 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### 桌面集成安装脚本串行化（2026-12-02）
+
+#### Changed
+
+- `install-desktop.sh`、`uninstall-desktop.sh` 与 `scripts/install-linux-dev.sh` 共用
+  随包发布的 `desktop-integration.sh`：写任何文件前先对
+  `${XDG_DATA_HOME:-~/.local/share}/.chainnote-desktop.lock` 取独占 `flock`。默认
+  **发现另一个安装/卸载正在运行就提示并直接退出**（退出码 75，不写文件），不再
+  重复执行同一次安装；需要排队时显式加 `--wait`（最多等 30 秒，超时退出码 75）。
+- `.desktop` 与每个图标先写目标目录内的隐藏临时文件再 `mv` 原子替换：重复执行
+  仍幂等，同时启动两次安装、或安装与卸载并发时读者不会看到截断的入口，被打断的
+  运行也不留半截文件；持锁时会清理上次（如 `SIGKILL`）残留的临时文件。
+- 便携包新增 `desktop-integration.sh`，`scripts/package-linux.sh` 的归档自检同步
+  要求该文件。
+
 ### 空白文件夹笔记自动删除（2026-12-01）
 
 #### Changed

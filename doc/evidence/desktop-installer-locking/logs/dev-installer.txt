@@ -1,0 +1,31 @@
+# development installer shares the lock and atomic writes (2026-12-02T10:57:42Z)
+temporary HOME: /tmp/tmp.uKvUoder25/home
+
+## scripts/install-linux-dev.sh
+==> Installing desktop entry for /home/jiaobohan/code/chain-note/target/debug/chainnote
+==> Installing hicolor icons under /tmp/tmp.uKvUoder25/home/.local/share/icons/hicolor
+
+Installed. Panels and docks now resolve app id 'chainnote' to:
+  /tmp/tmp.uKvUoder25/home/.local/share/applications/chainnote.desktop
+
+Run the app with 'cargo run' (or launch 'ChainNote (dev)' from the app grid).
+If the old icon is still cached, log out/in or restart the shell.
+
+## resulting entry
+Name=ChainNote (dev)
+Exec="/home/jiaobohan/code/chain-note/target/debug/chainnote" %F
+TryExec=/home/jiaobohan/code/chain-note/target/debug/chainnote
+StartupWMClass=chainnote
+icons: 8
+leftovers: 0
+lock file: present
+
+## fail fast while a portable install holds the lock
+another ChainNote desktop installation is already running
+this run changes nothing; re-run once it has finished
+pass --wait to queue behind it instead
+exit_code=75 elapsed_ms=6
+
+## scripts/install-linux-dev.sh --uninstall
+removed the ChainNote development desktop entry and icons
+entry exists: no; icons: 0

@@ -195,6 +195,10 @@
   运行二进制且未运行包内的 `install-desktop.sh`（开发时可跑
   `scripts/install-linux-dev.sh`）时可能显示通用图标。Wayland 没有窗口图标协议，
   `Window.icon` 只影响 X11；AppImage 仍需桌面集成才能让面板解析 `Icon=chainnote`。
+- 桌面集成安装/卸载脚本互斥执行：发现另一个安装脚本正在运行时不排队，直接提示
+  并以退出码 75 结束（不写任何文件）；需要等前者完成时加 `--wait`，最多等待 30
+  秒。`${XDG_DATA_HOME:-~/.local/share}/.chainnote-desktop.lock` 是 0 字节隐藏锁
+  文件，卸载脚本不删除它；它不是用户数据，不影响启动。
 
 ## 7. 界面语言
 

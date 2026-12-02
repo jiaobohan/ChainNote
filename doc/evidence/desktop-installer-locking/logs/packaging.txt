@@ -1,0 +1,39 @@
+# packaged installer from dist/ (2026-12-02T10:59:51Z)
+
+## package contents (desktop integration)
+-rw-r--r-- 1 jiaobohan jiaobohan 6993 12月 2日 18:59 desktop-integration.sh
+-rwxr-xr-x 1 jiaobohan jiaobohan 4951 12月 2日 18:59 install-desktop.sh
+-rwxr-xr-x 1 jiaobohan jiaobohan 1080 12月 2日 18:59 uninstall-desktop.sh
+
+## usage line and fail-fast hint shipped in the package
+#   ./install-desktop.sh --wait       # same, but queue if another run is active
+#   ./install-desktop.sh --uninstall  # remove the user-level entry and icons
+#
+# instance finishes the install. `--wait` queues behind it (30s cap) instead.
+#
+
+## run the shipped installer into a temporary HOME
+Installed the user-level ChainNote desktop entry and icons:
+  entry : /tmp/tmp.HfzBZhIEpw/home/.local/share/applications/chainnote.desktop
+  icons : /tmp/tmp.HfzBZhIEpw/home/.local/share/icons/hicolor (8 files)
+  binary: /home/jiaobohan/code/chain-note/dist/ChainNote-0.1.0-linux-x86_64/chainnote
+Re-run this script after moving the package; --uninstall removes them.
+
+## second run while a lock is held: exits 75 without touching anything
+another ChainNote desktop installation is already running
+this run changes nothing; re-run once it has finished
+pass --wait to queue behind it instead
+exit_code=75
+
+## entry rewritten to the packaged binary
+Exec="/home/jiaobohan/code/chain-note/dist/ChainNote-0.1.0-linux-x86_64/chainnote" %F
+TryExec=/home/jiaobohan/code/chain-note/dist/ChainNote-0.1.0-linux-x86_64/chainnote
+icons: 8
+
+## uninstall
+removed the user-level ChainNote desktop entry and icons
+entry exists: no; icons: 0
+
+## archive self-check from scripts/package-linux.sh
+    21 required entries present
+note: appimagetool not found, skipping AppImage (set APPIMAGETOOL=/path/to/appimagetool)

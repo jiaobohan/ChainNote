@@ -216,6 +216,21 @@ v1.0 之后的新能力按第 8 节候选评估，不提前插入 M0–M10.9。
 
 ### 变更记录
 
+- 2026-12-02：**桌面集成安装脚本串行化（重复 / 并发执行）**。
+  `install-desktop.sh`、`uninstall-desktop.sh` 与 `scripts/install-linux-dev.sh`
+  现在共用 `packaging/linux/desktop-integration.sh`（随便携包发布）：写任何文件前对
+  `${XDG_DATA_HOME:-~/.local/share}/.chainnote-desktop.lock` 取独占 `flock`，默认
+  **不排队**——发现已有安装/卸载在运行就提示后直接退出（退出码 75，不写任何文件），
+  不再重复执行同一次安装；需要排队时加 `--wait`（上限 30 秒，超时同样 75）。
+  `.desktop` 与每个图标先写目标目录内的隐藏临时文件再 `mv` 原子替换，`--uninstall`
+  与安装互斥；持锁时顺带清理上次 `SIGKILL` 残留的临时文件。重复执行仍然幂等，
+  并发安装/安装、安装/卸载不再交错写同一个入口；缺 helper、缺 `share/`、缺可执行
+  文件仍在写入前失败。`scripts/package-linux.sh` 把 helper 打进包并纳入归档自检，
+  `tests/m9_icons.rs` 增加静态断言；release.md、known-limitations 与 CHANGELOG 同步；
+  证据见 `doc/evidence/desktop-installer-locking/`；fmt/clippy/test/release 与快速失败、
+  并发、锁超时、卸载冒烟通过（Debian 13 x86_64）。该变更不改变应用功能、平台范围
+  与 M9 状态。
+
 - 2026-12-01：**空白文件夹笔记不再落盘（用户请求“`.<folder>.md` 无内容时自动删除”）**。
   文件夹笔记只保存有正文的内容：缺失笔记在正文为空白时 `Ctrl+S` 不再创建文件；
   已有空笔记保存时自动删除，标签保持打开并回到路径绑定的虚拟空文档；最近文件
