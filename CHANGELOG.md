@@ -11,6 +11,17 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### 标签右键菜单支持重命名（2026-12-02）
+
+#### Added
+
+- 顶部标签页/关闭按钮右键菜单第一项新增“重命名…”，复用文件树的名称对话框：
+  Markdown 笔记保持 `.md`/`.markdown` 后缀只改标题，附件修改完整文件名；重命名后
+  同步所有标签、最近文件与会话路径，正文、历史与脏状态不变。未保存的 `Untitled`
+  标签禁用该命令；文件夹文档标签重命名对应文件夹。右键仍不切换活动标签。
+- `tests/m8_6_tab_close_menu.rs` 增加菜单顺序与接线静态断言，
+  `ui_bridge` 增加标签重命名目标解析单元测试。
+
 ### 按钮提示语移开鼠标后不消失（2026-12-02）
 
 #### Fixed

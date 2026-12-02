@@ -327,16 +327,19 @@ fn close_others_with_unknown_target_is_a_noop() {
 }
 
 #[test]
-fn tab_close_menu_is_wired_in_the_ui_source() {
+fn tab_context_menu_is_wired_in_the_ui_source() {
     const WINDOW: &str = include_str!("../ui/app-window.slint");
     for needle in [
         "tab-context-menu-requested",
+        "tab-context-rename",
+        "tab-menu-can-rename",
         "tab-menu-dismissed",
         "tab-context-close",
         "tab-context-close-others",
         "tab-context-close-to-left",
         "tab-context-close-to-right",
         "tab-context-close-all",
+        "text: @tr(\"Rename…\")",
         "text: @tr(\"Close\")",
         "text: @tr(\"Close other tabs\")",
         "text: @tr(\"Close tabs to the left\")",
@@ -350,6 +353,13 @@ fn tab_close_menu_is_wired_in_the_ui_source() {
             "app-window.slint is missing {needle}"
         );
     }
+    let menu_start = WINDOW
+        .find("tab-menu-content := VerticalLayout")
+        .expect("tab menu content");
+    let menu = &WINDOW[menu_start..];
+    let rename = menu.find("tab-context-rename").expect("rename menu item");
+    let close = menu.find("tab-context-close();").expect("close menu item");
+    assert!(rename < close, "rename must be the first tab menu item");
     assert!(!WINDOW.contains("tab-menu-can-close-others"));
     assert!(!WINDOW.contains("tab-menu-can-close-to-left"));
     assert!(!WINDOW.contains("tab-menu-can-close-to-right"));

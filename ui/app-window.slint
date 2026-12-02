@@ -641,9 +641,11 @@ export component AppWindow inherits Window {
     in-out property <int> tab-drag-target: -1;
     in-out property <length> tab-drag-start-x: 0px;
     in-out property <bool> tab-dragging: false;
-    // M8.6 tab close menu. The menu targets the right-clicked tab without
-    // changing the active document.
+    // M8.6 tab context menu. The menu targets the right-clicked tab without
+    // changing the active document; rename is a 2026-12-02 follow-up.
     in-out property <bool> tab-menu-visible: false;
+    // Untitled tabs and the workspace root note cannot be renamed in place.
+    in-out property <bool> tab-menu-can-rename: false;
     in-out property <length> tab-menu-x: 0px;
     in-out property <length> tab-menu-y: 0px;
     property <length> tab-menu-card-x: clamp(
@@ -778,6 +780,7 @@ export component AppWindow inherits Window {
     callback tab-selected(int);
     callback tab-close-requested(int);
     callback tab-context-menu-requested(int, length, length);
+    callback tab-context-rename();
     callback tab-menu-dismissed();
     callback tab-context-close();
     callback tab-context-close-others();
@@ -4777,7 +4780,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    // M8.6 tab close menu. It shares the folder menu's overlay pattern but
+    // M8.6 tab context menu. It shares the folder menu's overlay pattern but
     // keeps a separate target so right-clicking never switches documents.
     Rectangle {
         visible: root.tab-menu-visible;
@@ -4844,6 +4847,15 @@ export component AppWindow inherits Window {
                     padding: Theme.space.sm;
                     spacing: 1px;
 
+                    MenuItem {
+                        icon: Icons.pencil;
+                        text: @tr("Rename…");
+                        enabled: root.tab-menu-can-rename;
+                        clicked => {
+                            root.tab-menu-visible = false;
+                            root.tab-context-rename();
+                        }
+                    }
                     MenuItem {
                         icon: Icons.close;
                         text: @tr("Close");

@@ -1214,6 +1214,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         }
     });
 
+    ui.on_tab_context_rename({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                tab_menu_rename(&ui, &shared);
+            }
+        }
+    });
+
     ui.on_tab_menu_dismissed({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -5532,17 +5542,19 @@ fn folder_context_rename(ui: &AppWindow, shared: &Shared) {
     if target.is_root {
         return;
     }
-    let Some(parent) = target.path.parent().map(Path::to_path_buf) else {
+    show_rename_dialog(ui, shared, target.path, target.is_dir);
+}
+
+/// Open the shared name dialog for an in-place file or folder rename.
+fn show_rename_dialog(ui: &AppWindow, shared: &Shared, path: PathBuf, is_dir: bool) {
+    let Some(parent) = path.parent().map(Path::to_path_buf) else {
         return;
     };
-    let value = target
-        .path
+    let value = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let suffix = (!target.is_dir)
-        .then(|| node_title::note_suffix(&value))
-        .flatten();
+    let suffix = (!is_dir).then(|| node_title::note_suffix(&value)).flatten();
     let title = suffix
         .and_then(|suffix| value.strip_suffix(suffix))
         .unwrap_or(&value)
@@ -5569,8 +5581,8 @@ fn folder_context_rename(ui: &AppWindow, shared: &Shared) {
     *shared.pending_folder_name.borrow_mut() = Some(PendingFolderName {
         action: FolderNameAction::Rename,
         parent,
-        old_path: Some(target.path),
-        is_dir: target.is_dir,
+        old_path: Some(path),
+        is_dir,
         suffix: suffix.map(str::to_owned),
     });
     show_folder_name_dialog(
@@ -6722,6 +6734,7 @@ fn show_tab_menu(ui: &AppWindow, shared: &Shared, index: i32, x: f32, y: f32) {
         tab.id()
     };
     *shared.tab_menu_target.borrow_mut() = Some(id);
+    ui.set_tab_menu_can_rename(tab_rename_target(shared, id).is_some());
     ui.set_tab_menu_x(x.max(0.0));
     ui.set_tab_menu_y(y.max(0.0));
     ui.set_tab_menu_visible(true);
@@ -6792,6 +6805,44 @@ fn take_tab_menu_target(ui: &AppWindow, shared: &Shared) -> Option<TabId> {
     let target = shared.tab_menu_target.borrow_mut().take();
     ui.set_tab_menu_visible(false);
     target
+}
+
+/// Resolve the file or folder that a tab rename should target.
+///
+/// A folder-document tab shows the folder name but is backed by the hidden
+/// folder note, so renaming it must rename the folder itself to keep the
+/// `<folder>/.<folder>.md` convention intact. The workspace root has no parent
+/// name to rename and is therefore not renameable from a tab.
+fn tab_rename_target(shared: &Shared, id: TabId) -> Option<(PathBuf, bool)> {
+    let tabs = shared.tabs.borrow();
+    let path = tabs.tab_by_id(id)?.controller().path()?;
+    if let Some(folder) = folder_node_for_document(path) {
+        let root = shared.folder.borrow().root().map(Path::to_path_buf);
+        if root
+            .as_deref()
+            .is_some_and(|root| paths::path_key(root) == paths::path_key(&folder))
+        {
+            return None;
+        }
+        Some((folder, true))
+    } else {
+        Some((path.to_path_buf(), false))
+    }
+}
+
+fn tab_menu_rename(ui: &AppWindow, shared: &Shared) {
+    let Some(id) = take_tab_menu_target(ui, shared) else {
+        ui.invoke_focus_editor();
+        return;
+    };
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Some((path, is_dir)) = tab_rename_target(shared, id) else {
+        ui.invoke_focus_editor();
+        return;
+    };
+    show_rename_dialog(ui, shared, path, is_dir);
 }
 
 fn tab_menu_close(ui: &AppWindow, shared: &Shared) {
@@ -7690,5 +7741,53 @@ mod folder_active_refresh_tests {
             prepare_folder_locate(&shared),
             Err(FolderLocateError::NoVisibleRow)
         );
+    }
+}
+
+#[cfg(test)]
+mod tab_rename_tests {
+    use super::*;
+
+    #[test]
+    fn tab_rename_targets_the_file_itself() {
+        let directory = tempfile::tempdir().unwrap();
+        let note = directory.path().join("note.md");
+        std::fs::write(&note, "note").unwrap();
+        let mut manager = TabManager::new();
+        let id = manager.open_in_new_tab(&note).unwrap();
+        let shared = Shared::new(manager, Settings::default(), FolderTree::default(), None);
+
+        assert_eq!(tab_rename_target(&shared, id), Some((note, false)));
+    }
+
+    #[test]
+    fn folder_document_tab_renames_the_folder() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("notes");
+        let note = folder.join(".notes.md");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&note, "note").unwrap();
+        let mut manager = TabManager::new();
+        let id = manager.open_in_new_tab(&note).unwrap();
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        let shared = Shared::new(manager, Settings::default(), tree, None);
+
+        assert_eq!(tab_rename_target(&shared, id), Some((folder, true)));
+    }
+
+    #[test]
+    fn untitled_and_workspace_root_tabs_are_not_renameable() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut manager = TabManager::new();
+        let untitled = manager.active_id();
+        let root_note = folder_note_path(directory.path()).unwrap();
+        let root = manager.open_node_in_new_tab(&root_note, true).unwrap();
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        let shared = Shared::new(manager, Settings::default(), tree, None);
+
+        assert_eq!(tab_rename_target(&shared, untitled), None);
+        assert_eq!(tab_rename_target(&shared, root), None);
     }
 }
