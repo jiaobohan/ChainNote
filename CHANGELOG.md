@@ -11,6 +11,17 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### Windows 便携包打包修复（2026-12-03）
+
+#### Fixed
+
+- 修复 `scripts/package-windows.ps1` 在 Windows PowerShell 5.1 上必然失败：
+  `Compress-Archive` 把 ZIP 条目名写成 `\` 分隔（APPNOTE 4.4.17 要求 `/`），
+  归档自检按 `/` 比对，于是报告全部必需条目缺失，失败处理再删掉暂存目录与
+  压缩包。脚本改为用 `System.IO.Compression.ZipArchive` 逐条写入 `/` 分隔、
+  序数排序、固定时间戳的条目，自检额外拒绝带 `\` 的条目；同一提交重复打包
+  仍得到相同 SHA-256，Linux `unzip`/Python `zipfile` 也能解出正确目录结构。
+
 ### Windows 11 门禁修复（2026-12-03）
 
 #### Fixed

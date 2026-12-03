@@ -80,3 +80,18 @@ fn packagers_stage_the_full_doc_tree() {
     );
     assert!(windows.contains("Copy-Item $agents (Join-Path $stageDir \"AGENTS.md\")"));
 }
+
+/// `Compress-Archive` in Windows PowerShell 5.1 writes `\`-separated entry names,
+/// which the archive self-check rejects (APPNOTE 4.4.17 wants `/`). Keep the
+/// packager building the zip entry by entry instead of calling it again.
+#[test]
+fn windows_packager_writes_spec_compliant_zip_entries() {
+    let windows = read_text("scripts/package-windows.ps1");
+    assert!(
+        !windows.contains("Compress-Archive -Path"),
+        "Compress-Archive writes '\\' entry separators in Windows PowerShell 5.1"
+    );
+    assert!(windows.contains("[System.IO.Compression.ZipArchive]::new("));
+    assert!(windows.contains(".Replace('\\', '/')"));
+    assert!(windows.contains(r"$_.Contains('\')"));
+}

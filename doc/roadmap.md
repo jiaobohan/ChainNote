@@ -216,6 +216,16 @@ v1.0 之后的新能力按第 8 节候选评估，不提前插入 M0–M10.9。
 
 ### 变更记录
 
+- 2026-12-03：**修复 Windows 便携包打包脚本必然失败（`Compress-Archive` 条目分隔符）**。
+  Windows PowerShell 5.1 的 `Compress-Archive` 把 ZIP 条目名写成 `\` 分隔，既不符
+  APPNOTE 4.4.17，也让按 `/` 比对的归档自检报告全部必需条目缺失，失败处理再清理
+  暂存目录与压缩包。`scripts/package-windows.ps1` 改为用
+  `System.IO.Compression.ZipArchive` 逐条写入（`/` 分隔、序数排序、固定
+  2000-01-01 本地零点时间戳），自检额外拒绝带 `\` 的条目。Windows 11 amd64 上
+  `-SkipChecks` 端到端打包通过：629 个条目、9 项必需条目齐全、两次运行 SHA-256
+  一致，Python `zipfile` 解压目录结构正确。该变更不改变路标状态、平台范围或 M9
+  发布收尾。
+
 - 2026-12-03：**Windows 11 amd64 自动化复核完成，并修复两个 Windows 门禁问题**。
   在 Windows 11 24H2 x86_64 上执行 `scripts/check.ps1`：fmt/clippy、48 套件
   884 passed/0 failed/19 ignored、release 构建、`large_file` 与 PowerShell 语法检查

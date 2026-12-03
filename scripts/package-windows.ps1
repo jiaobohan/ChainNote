@@ -28,6 +28,12 @@ try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catc
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $repoRoot
 
+# ZipArchive/ZipArchiveMode/CompressionLevel live in System.IO.Compression;
+# loading it before the helper below is defined keeps the `[...]` type literals
+# resolvable (`-AssemblyName System.IO.Compression.FileSystem` alone only loads the
+# facade and does not expose those types).
+Add-Type -AssemblyName System.IO.Compression
+
 $target = "x86_64-pc-windows-msvc"
 $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
 $package = $metadata.packages | Where-Object { $_.name -eq "chainnote" } | Select-Object -First 1
@@ -86,6 +92,57 @@ if ($null -eq $icon) {
     throw "executable has no icon resource"
 }
 
+# `Compress-Archive` in Windows PowerShell 5.1 stores entry names with `\`
+# separators. That violates APPNOTE 4.4.17 (entries must use `/`), makes the
+# content check below reject every entry, and turns the archive into a single
+# oddly named file when a Linux `unzip` extracts it. Write the entries here
+# instead: `/` separators, name-sorted order and pinned timestamps, so the
+# archive verifies, extracts everywhere and stays reproducible.
+function New-PortableArchive {
+    param(
+        [Parameter(Mandatory = $true)][string]$SourceDirectory,
+        [Parameter(Mandatory = $true)][string]$DestinationPath,
+        [Parameter(Mandatory = $true)][string]$RootName,
+        [Parameter(Mandatory = $true)][DateTimeOffset]$EntryTime
+    )
+    if (Test-Path -LiteralPath $DestinationPath) {
+        Remove-Item -LiteralPath $DestinationPath -Force
+    }
+    $root = $SourceDirectory.TrimEnd('\', '/')
+    $stream = [System.IO.File]::Open($DestinationPath, [System.IO.FileMode]::CreateNew)
+    try {
+        $archive = [System.IO.Compression.ZipArchive]::new(
+            $stream, [System.IO.Compression.ZipArchiveMode]::Create, $true)
+        try {
+            $paths = [string[]]@(Get-ChildItem -LiteralPath $root -Recurse -File | ForEach-Object { $_.FullName })
+            # Ordinal order (not culture order) keeps the entry sequence stable on
+            # every machine, which the reproducibility claim relies on.
+            [Array]::Sort($paths, [StringComparer]::Ordinal)
+            foreach ($path in $paths) {
+                $relative = $path.Substring($root.Length).TrimStart('\', '/').Replace('\', '/')
+                $entry = $archive.CreateEntry(
+                    "$RootName/$relative", [System.IO.Compression.CompressionLevel]::Optimal)
+                $entry.LastWriteTime = $EntryTime
+                $source = [System.IO.File]::OpenRead($path)
+                try {
+                    $target = $entry.Open()
+                    try {
+                        $source.CopyTo($target)
+                    } finally {
+                        $target.Dispose()
+                    }
+                } finally {
+                    $source.Dispose()
+                }
+            }
+        } finally {
+            $archive.Dispose()
+        }
+    } finally {
+        $stream.Dispose()
+    }
+}
+
 Write-Host "==> Staging $stageDir"
 # A running copy (including the one inside dist/) locks chainnote.exe and makes
 # the staging delete fail with an obscure "access denied".
@@ -132,6 +189,9 @@ try {
     # timestamps, so repeated runs of the same commit produce the same archive and
     # the same SHA-256.
     $archiveTime = [datetime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+    # ZIP stores DOS timestamps without a time zone, so entries carry local
+    # midnight of the pinned date and the archive bytes match in every timezone.
+    $entryTime = [DateTimeOffset][datetime]::new(2000, 1, 1)
     foreach ($document in @("README.md", "LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md")) {
         $path = Join-Path $stageDir $document
         $text = [System.IO.File]::ReadAllText($path)
@@ -143,10 +203,8 @@ try {
     }
 
     Write-Host "==> Compressing $zipPath"
-    if (Test-Path $zipPath) {
-        Remove-Item $zipPath -Force
-    }
-    Compress-Archive -Path $stageDir -DestinationPath $zipPath -CompressionLevel Optimal
+    New-PortableArchive -SourceDirectory $stageDir -DestinationPath $zipPath `
+        -RootName $packageName -EntryTime $entryTime
 
     # The folder used to be published without a content check, so a staging bug only
     # surfaced when a user opened the package.
@@ -168,6 +226,12 @@ try {
         $entries = @($zipArchive.Entries | ForEach-Object { $_.FullName })
     } finally {
         $zipArchive.Dispose()
+    }
+    # A `\`-separated entry is what broke this check before; reject it as an
+    # archive defect instead of reporting every required entry as missing.
+    $badSeparator = @($entries | Where-Object { $_.Contains('\') })
+    if ($badSeparator.Count -gt 0) {
+        throw "archive entries must use '/' separators: $($badSeparator[0])"
     }
     $missing = @($required | Where-Object { $entries -notcontains $_ })
     if ($missing.Count -gt 0) {
