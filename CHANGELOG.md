@@ -11,6 +11,18 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### Windows 11 门禁修复（2026-12-03）
+
+#### Fixed
+
+- 修复 Windows 上 `normalize_lexical` 对根相对路径的归一化：`\a\..\..\b` 这类
+  “有根但非绝对”的路径不再保留 `..` 生成 `\..\b`，而是停在根上；Unix 行为不变。
+  这会影响本地 Markdown 链接/图片路径的归一化。
+- 修复 `tests/i18n_catalog.rs` 在 Windows CRLF 检出 `.po` 文件时的误报：解析前
+  统一换行，翻译目录内容不变。
+- Windows 11 amd64 完整门禁（fmt/clippy/test/release/`large_file`）与 UI 复核通过；
+  证据见 `doc/evidence/windows-11-review-2026-12-03/`。
+
 ### 标签右键菜单支持重命名（2026-12-02）
 
 #### Added

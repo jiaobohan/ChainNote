@@ -77,7 +77,10 @@ pub fn normalize_lexical(path: &Path) -> PathBuf {
             Component::ParentDir => {
                 if normalized.file_name().is_some() {
                     normalized.pop();
-                } else if !path.is_absolute() {
+                } else if !path.has_root() {
+                    // Windows root-relative paths such as `\a\..` are not
+                    // absolute (`is_absolute()` is false without a drive),
+                    // but they still must not walk above their root.
                     normalized.push("..");
                 }
             }
@@ -227,6 +230,11 @@ mod tests {
         assert_eq!(
             normalize_lexical(Path::new("/a/../../b")),
             PathBuf::from("/b")
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            normalize_lexical(Path::new(r"C:\a\..\..\b")),
+            PathBuf::from(r"C:\b")
         );
     }
 

@@ -366,17 +366,17 @@
 - [x] 发布说明与升级/回滚说明（按平台）；
 - [ ] 标记 Git tag 并归档产物。
 
-### 11.1 收尾进度（2026-11-30 更新）
+### 11.1 收尾进度（2026-12-03 更新）
 
 | 检查项 | 状态 | 说明 |
 | --- | --- | --- |
 | 支持范围 | 已收窄 | 正式支持仅 Windows 11 amd64 与 Debian 13 amd64 / KDE Wayland（ADR-0017）；macOS、Windows 10、Ubuntu/其他 Linux、Debian 12、glibc < 2.35、非 x86_64 不支持；矩阵见 `doc/README.md` 3.5 |
-| 质量门禁 | 完成 | Debian 13 运行 `bash scripts/check.sh`：46 套件 789 passed / 0 failed / 19 ignored，fmt/clippy/release/large_file 均通过；日志见 `doc/evidence/M9-portable-packages/logs/linux-gates.txt` |
+| 质量门禁 | 完成 | Debian 13 运行 `bash scripts/check.sh`：46 套件 789 passed / 0 failed / 19 ignored，fmt/clippy/release/large_file 均通过；日志见 `doc/evidence/M9-portable-packages/logs/linux-gates.txt`。Windows 11 amd64 于 2026-12-03 运行 `scripts/check.ps1`：48 套件 884 passed / 0 failed / 19 ignored，fmt/clippy/release/large_file 与 PowerShell 语法检查通过；证据见 `doc/evidence/windows-11-review-2026-12-03/` |
 | 性能/内存报告 | 完成 | M9、W2/PERF-phase4 证据已归档；1 MB 软换行 p95 43.10 ms、10 MB 打开 643.6 ms |
 | 许可证/第三方声明 | 完成 | GPL-3.0-only、`LICENSE`、`THIRD_PARTY_NOTICES.md`；`cargo-deny` 随 CI 恢复 |
 | Debian 13 便携包 | 部分完成 | 2026-11-27 从当前工作树重建，连续打包 SHA-256 一致（见证据日志），解压启动冒烟通过；Debian 13 产物硬性要求 glibc 2.35+（2.39 为弱符号）；Ubuntu/其他发行版不在支持范围 |
 | 发布说明/升级回滚 | 完成 | `doc/release.md` 第 7、8 节；README 中英文入口已链接升级/回滚说明 |
-| Windows 11 便携包 | 部分完成 | 2026-11-15 历史构建已冒烟；发布前需从同一 release commit 在 Windows 11 amd64 重建并复核 SHA-256 |
+| Windows 11 便携包 | 部分完成 | 2026-11-15 历史构建已冒烟；2026-12-03 Windows 11 amd64 门禁与 UI 复核通过；发布前仍需从同一 release commit 重建包并复核 SHA-256 |
 | macOS/其他平台 | 不支持 | 按 ADR-0017 移出 v1.0，不产出发布包 |
 | 安装包/签名 | 暂缓 | 不在当前发布形态 |
 | 双平台干净环境/CI | 暂缓 | 见 roadmap 范围变更；Windows 11 amd64 与 Debian 13 amd64 的干净环境验收未做 |
@@ -446,6 +446,14 @@
 | M9-AC10 | 通过（文档审查） | 许可证/第三方声明齐全；README 中英文含下载、安装、数据位置、隐私与升级/回滚入口；`doc/release.md` 第 7 节发布说明、第 8 节升级与回滚 |
 | M9-AC12 | 部分完成 | 检查表进度见 11.1；剩余版本号/CHANGELOG/Git tag、双平台干净环境、同 commit 双平台包与 SHA-256 |
 | M9-AC4/AC5 | 通过 | Debian 13 门禁 46 套件 789 passed/0 failed；性能证据沿用 M9/PERF-phase4 |
+
+### 15.2 2026-12-03 Windows 11 复核
+
+| AC | 当前结果 | 证据/说明 |
+| --- | --- | --- |
+| M9-AC5 | 通过（Windows 11 amd64） | `scripts/check.ps1` 48 套件 884 passed/0 failed/19 ignored，fmt/clippy/release/large_file 通过；UI 探针覆盖 tooltip、标签重命名、活动栏/子节点与表格条带；见 `doc/evidence/windows-11-review-2026-12-03/` |
+| M9-AC4 | 未复测 | 本轮只做 UI/门禁复核，未重跑 Windows 性能基准；性能证据沿用 M9/PERF-phase4 的 Debian 13 记录 |
+| M9-AC12 | 部分完成 | Windows 门禁与 UI 复核完成；版本号/CHANGELOG/Git tag、Windows 同 commit 包重建、双平台干净环境验收仍未完成 |
 
 ## 16. 发布收尾项（本轮不做）
 

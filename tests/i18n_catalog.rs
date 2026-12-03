@@ -10,13 +10,20 @@ use std::path::{Path, PathBuf};
 const WINDOW: &str = include_str!("../ui/app-window.slint");
 const PO: &str = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po");
 
+/// Git may check the catalog out with CRLF on Windows. Catalog assertions are
+/// about entries, not line endings, so normalize before parsing.
+fn normalized_po() -> String {
+    PO.replace("\r\n", "\n")
+}
+
 #[test]
 fn every_slint_translation_has_a_zh_cn_entry() {
     let tr = regex::Regex::new(r#"@tr\("([^"]*)""#).expect("valid @tr pattern");
     let msgid = regex::Regex::new(r#"(?m)^msgid "([^"]*)"$"#).expect("valid msgid pattern");
+    let po = normalized_po();
 
     let translated: BTreeSet<&str> = msgid
-        .captures_iter(PO)
+        .captures_iter(&po)
         .filter_map(|capture| capture.get(1).map(|value| value.as_str()))
         .filter(|value| !value.is_empty())
         .collect();
@@ -32,8 +39,9 @@ fn every_slint_translation_has_a_zh_cn_entry() {
 
 #[test]
 fn zh_cn_catalog_has_no_empty_translation() {
+    let po = normalized_po();
     let mut current_msgid: Option<&str> = None;
-    for line in PO.lines() {
+    for line in po.lines() {
         if let Some(msgid) = line.strip_prefix("msgid \"") {
             current_msgid = Some(msgid.trim_end_matches('"'));
         } else if let Some(msgstr) = line.strip_prefix("msgstr \"") {
@@ -133,17 +141,18 @@ fn language_setting_is_wired_through_settings_and_the_dialog() {
 
 #[test]
 fn source_and_wysiwyg_mode_labels_are_translated() {
+    let po = normalized_po();
     for text in ["Src", "Source", "Wys", "Wysiwyg"] {
         assert!(
             WINDOW.contains(&format!("@tr(\"{text}\")")),
             "missing @tr for {text}"
         );
         assert!(
-            PO.contains(&format!("msgid \"{text}\"")),
+            po.contains(&format!("msgid \"{text}\"")),
             "missing .po entry for {text}"
         );
     }
-    assert!(PO.contains("msgid \"Wys\"\nmsgstr \"渲染\""));
-    assert!(PO.contains("msgid \"Wysiwyg\"\nmsgstr \"渲染\""));
-    assert!(!PO.contains("所见即所得"));
+    assert!(po.contains("msgid \"Wys\"\nmsgstr \"渲染\""));
+    assert!(po.contains("msgid \"Wysiwyg\"\nmsgstr \"渲染\""));
+    assert!(!po.contains("所见即所得"));
 }

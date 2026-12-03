@@ -2,7 +2,7 @@
 
 > 状态：以第 1 节状态表和第 7 节当前状态为准。
 >
-> 更新日期：2026-12-02
+> 更新日期：2026-12-03
 
 本文件只负责“顺序、依赖、发布切片和状态”。每个路标的目标、验收标准和证据要求见 `milestones/` 下对应文档。
 
@@ -215,6 +215,22 @@ v1.0 之后的新能力按第 8 节候选评估，不提前插入 M0–M10.9。
 - 决策门未通过时，不得默默进入依赖它的实现路标。
 
 ### 变更记录
+
+- 2026-12-03：**Windows 11 amd64 自动化复核完成，并修复两个 Windows 门禁问题**。
+  在 Windows 11 24H2 x86_64 上执行 `scripts/check.ps1`：fmt/clippy、48 套件
+  884 passed/0 failed/19 ignored、release 构建、`large_file` 与 PowerShell 语法检查
+  全部通过。UI 探针覆盖 2026-12-01/02 follow-up：格式栏/只读/Wysiwyg-Source 按钮
+  点击后 tooltip 更新并在移开后消失；设置对话框关闭后无 tooltip 残留；表格右侧/
+  下方 `+` 条带显示 tooltip，增行/增列后无残留；标签右键第一项“重命名…”可用，
+  文件实际改名且标签/路径同步，`Untitled` 第一项禁用；文件夹工作区 + 未保存文档时
+  子节点按钮保持可见但禁用并显示“保存文档后可查看子节点”，活动栏不再包含查找
+  图标。空白文件夹笔记行为由 `m10_7_folder_notes`、`m10_9_file_node_children` 与
+  `file_service` 测试覆盖并通过。复核中发现并修复：`normalize_lexical` 改用
+  `Path::has_root()`，Windows 根相对路径不再越过根生成 `\..\b`；`i18n_catalog`
+  测试在 CRLF `.po` 检出的 Windows 上先归一化换行，避免误报缺少翻译。证据见
+  [`evidence/windows-11-review-2026-12-03/`](evidence/windows-11-review-2026-12-03/README.md)。
+  该复核是自动化 UI 探针与截图检查，项目所有者最终目视确认与 Debian 13 复跑仍待
+  执行；不改变路标状态、平台范围或 M9 发布收尾。
 
 - 2026-12-02：**标签右键菜单新增重命名（用户请求“放在第一个位置”）**。顶部标签页与
   关闭按钮右键菜单第一项新增“重命名…”，复用 M10.5 的名称对话框与 `file_ops::rename`；
@@ -1134,6 +1150,13 @@ v1.0 之后的新能力按第 8 节候选评估，不提前插入 M0–M10.9。
   平台 GUI 手工验收通过（无肉眼可见回归，未附截图）；活动栏证据见
   `doc/evidence/UI-activity-rail/`，图片行锚点见 `doc/evidence/P7-local-images/`
   第 9 节；
+- Windows 11 复核（2026-12-03）：在 Windows 11 24H2 amd64 上跑完整
+  `scripts/check.ps1`（48 套件 884 passed/0 failed/19 ignored），并用隔离配置的
+  release 构建完成 tooltip、标签重命名、活动栏/子节点按钮、表格条带 UI 探针；
+  空白文件夹笔记由集成测试覆盖。复核修复 `normalize_lexical` 的 Windows 根相对
+  路径越界和 `i18n_catalog` 的 CRLF 误报；证据见
+  `doc/evidence/windows-11-review-2026-12-03/`。项目所有者最终目视确认与 Debian 13
+  复跑仍待执行；
 - 下一步：P1/P2 已于 2026-11-30 关闭，v1.0 功能范围不再有未验收项；剩余为 M9
   发布收尾——Debian 13 上的版本号/CHANGELOG/Git tag、同一 release commit 重建
   包与 SHA-256 校验，以及按支持矩阵暂缓的 Windows 11 amd64/Debian 13 amd64

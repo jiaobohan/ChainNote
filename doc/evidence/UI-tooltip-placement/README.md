@@ -110,3 +110,9 @@ tooltip 再没有人隐藏；若点击直接销毁控件（对话框/菜单按�
 `cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D
 warnings`、`cargo test --all-targets`、`cargo build --release` 均通过
 （2026-12-02，Debian 13 x86_64）。
+
+2026-12-03 补充：在 Windows 11 24H2 amd64 上用隔离配置的 release 构建复跑上述
+第 1、2、3、5 项（格式栏、只读、Wysiwyg/Source、设置关闭、表格右侧/下方条带），
+点击后 tooltip 都会更新为新文案，移开或控件销毁后均无残留；截图与命令见
+[`windows-11-review-2026-12-03/`](../windows-11-review-2026-12-03/README.md)。
+这是自动化 UI 探针复核，项目所有者最终目视确认仍待补。
