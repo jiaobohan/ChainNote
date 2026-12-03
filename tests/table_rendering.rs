@@ -190,6 +190,40 @@ fn header_only_table_puts_the_scrollbar_on_its_header_row() {
 }
 
 #[test]
+fn prose_directly_under_a_table_renders_as_a_paragraph() {
+    let source = "| a | b |\n|---|---|\n| A | B |\n**test**：内容。\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let table_rows = layout.rows.iter().filter(|row| row.table.is_some()).count();
+    assert_eq!(table_rows, 3, "only the header, delimiter and body rows");
+    let prose = &layout.rows[3];
+    assert_eq!(prose.kind, RowKind::Paragraph);
+    assert!(prose.table.is_none());
+    assert_eq!(prose.text, "**test**：内容。");
+    assert!(
+        prose.spans.iter().any(|span| span.bold),
+        "the paragraph keeps its inline styling: {:?}",
+        prose.spans
+    );
+}
+
+#[test]
+fn prose_under_a_nested_table_stays_in_its_quote_or_list() {
+    let source = "> | a | b |\n> |---|---|\n> | A | B |\n> **test** 内容。\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let prose = &layout.rows[3];
+    assert_eq!(prose.kind, RowKind::BlockQuote);
+    assert!(prose.table.is_none());
+    assert_eq!(prose.quote_depth, 1);
+
+    let source = "- | a | b |\n  |---|---|\n  | A | B |\n  **test** 内容。\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let prose = &layout.rows[3];
+    assert_eq!(prose.kind, RowKind::Paragraph);
+    assert!(prose.table.is_none());
+    assert_eq!(prose.list_depth, 1);
+}
+
+#[test]
 fn wide_table_uses_a_per_table_scroll_slice_when_word_wrap_is_on() {
     let source =
         "| first column | second column | third column |\n| --- | --- | --- |\n| a | b | c |\n";
@@ -579,6 +613,24 @@ next
     assert_eq!(table_rows.len(), 3);
     assert!(!table_rows[2].table_add_row);
     assert!(layout.rows[3].table_after.is_some());
+
+    // A paragraph directly under the table (no blank line) keeps the add-row
+    // control on the real last table row instead of the paragraph.
+    let prose = "| a | b |
+| - | - |
+| 1 | 2 |
+prose
+";
+    let layout = WysiwygLayout::build(prose, &markdown::parse(prose));
+    let table_rows: Vec<_> = layout
+        .rows
+        .iter()
+        .filter(|row| row.table.is_some())
+        .collect();
+    assert_eq!(table_rows.len(), 3);
+    assert!(table_rows[2].table_add_row);
+    assert!(layout.rows[3].table.is_none());
+    assert!(layout.rows[3].table_after.is_none());
 
     let eof = "| a | b |
 | - | - |

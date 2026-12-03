@@ -216,6 +216,57 @@ v1.0 之后的新能力按第 8 节候选评估，不提前插入 M0–M10.9。
 
 ### 变更记录
 
+- 2026-12-03：**修复表格方向键导航（光标不显示、无法跨格）**。上/下方向键从表格
+  相邻的普通行进入表格时，跨行移动仍按原始源码行的字符列换算偏移，落点可能是
+  表格管道或 padding；`sync_caret` 找不到单元格后走非表格分支，把 `caret-visible`
+  置为 false，于是光标不显示。现在 `WysiwygLayout::offset_in_row_at_column` 在目标
+  行为表格时按列穿过单元格网格（`table_cell_at_x` + 标记吸附），落点保证在单元格
+  内容内。另修复表格内 Left/Right 无法跳到相邻格：`table_move_caret` 在内容首端
+  Left 进入左侧单元格末尾、在末端 Right 进入右侧单元格开头（跳过分隔行，表格首格
+  Left/末格 Right 保持），尾部空格 padding 内 Right 同样进入下一格；新增
+  `table_adjacent_cell` 复用给 Tab 导航与边界跳转。新增
+  `vertical_motion_into_a_table_lands_inside_a_cell`、扩展
+  `table_cell_editing_geometry_and_navigation` 等回归测试；`fmt`/`clippy`/
+  `test --all-targets` 通过；真实窗口手工验收待项目所有者。该修复不改变路标状态。
+
+- 2026-12-03：**修复表格单元格内光标无法移动到 Markdown 标记外侧**。W3 的单元格
+  光标运动把左右/Home/End 限制在 `table_cell_editable_start/end`（标记内侧）并在
+  每次移动后吸附出标记，导致 `**test**` 单元格里光标停在 `test` 两端，无法到达
+  第一个 `**` 前或第二个 `**` 后。现在 `table_move_caret` 的普通左右在单元格内容
+  范围内移动，落入多字符标记时方向性地整段跳过（`**`、`](url)` 一步跨过），
+  Home/End 直接到内容首尾（活动单元格本就会显示原始标记），新增
+  `table_cell_arrows_reach_the_edges_around_markers`；词导航仍跳过整段标记；
+  `table_cell_snap_editable_local` 保留内容首尾不再吸附，仅标记内部位置仍吸附到
+  边界（粘贴、选区端点、活动格鼠标点击），`table_cell_at_x_visible` 将单元格左右
+  padding 内的点击映射到内容首尾；`sync_caret` 只在标记严格内部吸附，保证绘制的
+  光标与插入点一致。`fmt`/`clippy`/`test --all-targets` 通过；真实
+  窗口手工验收待项目所有者。该修复不改变路标状态。
+
+- 2026-12-03：**修复表格选区高亮与选中文字不一致**。直接原因有两类：① 表格行仍会
+  绘制行级选区矩形，它按原始源码行的字符网格定位、忽略单元格 padding/管道，会在
+  另一个单元格里叠出一条多余高亮（例如只选中第二格 `B` 时第一格出现一条粉色带），
+  现在表格行只保留单元格级高亮；② 单元格部分高亮只在光标位于该格时绘制，反向
+  拖选（选区端点仍在格内、光标在表外）会让已选文字没有高亮，高亮范围还会随拖动
+  方向变化；另外，非活动格/只读预览隐藏 Markdown 标记后仍按原始源码计算几何，
+  `**粗体**`、行内代码和链接的标记宽度会混入高亮，尾部未绘制的 padding 也会被
+  高亮。现在 `table_cells_for_row` 在选区与单元格内容相交时绘制部分高亮，活动格用
+  原始文本几何，其余格新增 `WysiwygLayout::table_cell_relative_x_visible` 按实际
+  渲染（标记隐藏）的前缀计算；高亮端点截到可见内容末尾，不再覆盖尾部 padding。
+  新增核心几何测试与 bridge 回归测试（行级矩形不泄漏、正反拖选对称、只读预览标记
+  隐藏），`fmt`/`clippy`/`test --all-targets`/`build --release` 通过；真实窗口手工
+  验收待项目所有者。该修复不改变路标状态。
+
+- 2026-12-03：**修复表格后的普通文本被吞进表格（渲染/解析边界）**。GFM 只在空行或
+  块级结构处结束表格，紧贴表体的 `**test**：内容。` 会被 `pulldown-cmark` 当作
+  单格表体行，Wysiwyg 因此把它画成表格的一部分。`core::markdown::parse` 现在要求
+  表体物理行仍含 `|`：首个无管道正文行结束表格（表格范围截到上一行末尾，不再包含
+  该行），该行与后续仍被解析器当作表体行的内容按段落合并，行内样式与引用/列表
+  嵌套保留；表头、分隔行与含管道的表体行行为不变。`remove_columns` 在去掉无外框
+  管道行的最后一个分隔符时补一个空尾格 ` |`，避免该行重解析后退出表格。新增核心
+  解析、Layout（普通/引用/列表）与删列回归测试；该修复不改变路标状态。本地
+  `fmt`/`clippy`/`test --all-targets`/`build --release` 通过，真实窗口手工验收待
+  项目所有者。
+
 - 2026-12-03：**修复 Windows 便携包打包脚本必然失败（`Compress-Archive` 条目分隔符）**。
   Windows PowerShell 5.1 的 `Compress-Archive` 把 ZIP 条目名写成 `\` 分隔，既不符
   APPNOTE 4.4.17，也让按 `/` 比对的归档自检报告全部必需条目缺失，失败处理再清理

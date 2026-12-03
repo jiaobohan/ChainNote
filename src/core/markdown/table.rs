@@ -856,6 +856,14 @@ fn remove_cells_from_line(line: &str, row: &TableRow, columns: Range<usize>) -> 
     }
     let mut new_line = line.to_owned();
     new_line.replace_range(start..end, "");
+    // A row only stays inside the table while its source line still contains
+    // `|` (see `parse`). Removing the last separator of a ragged row written
+    // without outer pipes would otherwise turn that row into prose, so keep an
+    // empty trailing cell instead.
+    if !new_line.contains('|') {
+        new_line.truncate(new_line.trim_end_matches([' ', '\t']).len());
+        new_line.push_str(" |");
+    }
     new_line
 }
 
@@ -1496,6 +1504,7 @@ after
         let grid = parse_grid(source);
         let edit = remove_column(source, &grid, 0).expect("first column");
         let edited = apply(source, &edit);
+        assert_eq!(edited, " b | c\n| --- | --- |\n 2 |\n");
         let reparsed = parse_grid(&edited);
         assert_eq!(reparsed.column_count, 2);
         assert_eq!(reparsed.rows[0].cells[0].text, "b");

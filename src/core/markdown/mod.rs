@@ -312,6 +312,35 @@ mod tests {
     }
 
     #[test]
+    fn prose_directly_under_a_table_is_a_paragraph() {
+        let source = "| a | b |\n|---|---|\n| A | B |\n**test**：内容。\nsecond line\n";
+        let doc = parse(source);
+        let Block::Table { rows, range, .. } = first_block(&doc) else {
+            panic!("expected table");
+        };
+        assert_eq!(*range, 0..30);
+        assert_eq!(rows.len(), 1);
+        let Block::Paragraph { runs, range } = &doc.blocks[1] else {
+            panic!("expected paragraph: {:#?}", doc.blocks);
+        };
+        assert_eq!(*range, 30..63);
+        assert_eq!(plain_text(runs), "test：内容。\nsecond line");
+        assert!(runs[0].bold);
+        assert_eq!(doc.blocks.len(), 2);
+    }
+
+    #[test]
+    fn body_rows_with_pipes_stay_in_the_table() {
+        let doc = parse("a | b\n--- | ---\n1 | 2\n3 | 4\n");
+        let Block::Table { rows, range, .. } = first_block(&doc) else {
+            panic!("expected table");
+        };
+        assert_eq!(*range, 0..28);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(doc.blocks.len(), 1);
+    }
+
+    #[test]
     fn raw_html_is_literal_text() {
         let doc = parse("<script>alert(1)</script>\n\ntext <b>inline</b>\n");
         let Block::RawHtml { text, .. } = first_block(&doc) else {

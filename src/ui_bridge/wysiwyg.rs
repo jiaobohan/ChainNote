@@ -2105,6 +2105,9 @@ fn sync_caret_inner(ui: &AppWindow, shared: &Shared, pointer_gesture: bool) {
             let content_len = cell.content.end.saturating_sub(cell.content.start);
             let raw_cursor = cursor.saturating_sub(cell.content.start).min(content_len);
             let raw_anchor = anchor.saturating_sub(cell.content.start).min(content_len);
+            // Content boundaries (before a leading `**`, after a trailing one)
+            // stay where they are; only positions strictly inside a marker run
+            // snap to the nearest edge, matching where typing actually lands.
             let snapped_cursor = row
                 .table_cell_snap_editable_local(cell_index, raw_cursor)
                 .unwrap_or(raw_cursor);
@@ -6730,6 +6733,11 @@ fn build_row_with_preedit(
         String::new()
     };
     let table = row.table.as_ref();
+    // A table paints its selection per cell inside the cell rectangles. The
+    // flat row-wide rectangle uses the raw source line's character grid, so it
+    // ignores cell padding/pipes and would show a second, misplaced band (for
+    // example a selection in the second cell also appearing inside the first).
+    let row_selection = if table.is_some() { None } else { geometry };
     // The checkbox sits where the list bullet would be. Exposing one value for
     // painting and pointer hit-testing keeps the two from drifting apart.
     let task_x = (row.content_x - row.list_indent() + 2.0).max(2.0);
@@ -6819,9 +6827,9 @@ fn build_row_with_preedit(
         task: task.is_some() && first_line,
         task_checked: task == Some(true),
         show_task: first_line && task.is_some() && !raw_prefix_visible && table.is_none(),
-        sel_x1: geometry.map_or(0.0, |value| value.x1),
-        sel_x2: geometry.map_or(0.0, |value| value.x2),
-        sel_visible: geometry.is_some(),
+        sel_x1: row_selection.map_or(0.0, |value| value.x1),
+        sel_x2: row_selection.map_or(0.0, |value| value.x2),
+        sel_visible: row_selection.is_some(),
         preedit_x1,
         preedit_x2,
         preedit_visible: preedit_on_line.is_some()
@@ -6983,48 +6991,58 @@ fn table_cells_for_row(
             // than one cell, so the whole cell is covered even when
             // `cell_selection` returns None because the endpoints leave the
             // table (for example document-wide Ctrl+A). An exact same-cell
-            // content selection keeps the partial active-cell highlight below.
+            // content selection keeps the partial highlight below. Partial
+            // highlight does not depend on which end owns the caret: a
+            // selection dragged into or out of a cell must paint the same text
+            // in both directions.
             let cell_fully_selected = !selection.is_empty()
                 && selection.start <= cell.content.start
                 && selection.end >= cell.content.end
                 && (selection.start < cell.content.start || selection.end > cell.content.end);
+            let overlaps_cell = !selection.is_empty()
+                && selection.start < cell.range.end
+                && selection.end > cell.range.start;
             let selected = if table_selection.is_some() {
                 in_rectangle
             } else {
-                cell_fully_selected || (caret_in_cell && !selection.is_empty())
+                cell_fully_selected || overlaps_cell
             };
             let highlight = if selected {
                 if in_rectangle || cell_fully_selected {
                     Some((0.0, width))
                 } else {
                     let content_len = content_local.len();
-                    let max_local = cell.range.end.saturating_sub(cell.content.start);
                     let start = selection
                         .start
                         .max(cell.content.start)
                         .saturating_sub(cell.content.start)
-                        .min(max_local);
+                        .min(content_len);
+                    // Only painted text is highlighted: selection endpoints in
+                    // the unpainted trailing padding stay at the content end.
                     let end = selection
                         .end
-                        .min(cell.range.end)
+                        .min(cell.content.end)
                         .saturating_sub(cell.content.start)
-                        .min(max_local);
+                        .min(content_len);
                     let snap = |local: usize| {
-                        if local <= content_len {
-                            row.table_cell_snap_editable_local(column, local)
-                                .unwrap_or(local)
-                        } else {
-                            local
-                        }
+                        row.table_cell_snap_editable_local(column, local)
+                            .unwrap_or(local)
                     };
                     let start = snap(start);
                     let end = snap(end);
                     (start < end).then(|| {
-                        (
-                            row.table_cell_relative_x_padded(column, start)
-                                .unwrap_or(0.0),
-                            row.table_cell_relative_x_padded(column, end).unwrap_or(0.0),
-                        )
+                        // The active cell paints raw Markdown (markers
+                        // visible); every other cell paints marker-free runs,
+                        // so its highlight must use the rendered geometry.
+                        let relative_x = |local: usize| {
+                            if active {
+                                row.table_cell_relative_x(column, local)
+                            } else {
+                                row.table_cell_relative_x_visible(column, local)
+                            }
+                            .unwrap_or(0.0)
+                        };
+                        (relative_x(start), relative_x(end))
                     })
                 }
             } else {
@@ -8222,6 +8240,108 @@ second
         assert!(cells[0].sel_visible);
         assert!(!cells[1].sel_visible);
         assert!(cells[0].sel_x1 > 0.0);
+    }
+
+    #[test]
+    fn table_rows_paint_selection_only_inside_cells() {
+        let source = "| a | b |\n| - | - |\n| A | B |\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let b = source.find('B').unwrap();
+        let row = build_row(
+            &layout,
+            2,
+            0,
+            &(b..b + 1),
+            2,
+            b + 1 - layout.rows[2].source_start,
+            None,
+            &mut ImageCache::default(),
+        );
+        assert!(row.table);
+        assert!(
+            !row.sel_visible,
+            "the cell highlight replaces the flat row-wide rectangle"
+        );
+        let cells: Vec<_> = row.table_cells.iter().collect();
+        assert!(!cells[0].sel_visible);
+        assert!(cells[1].sel_visible);
+    }
+
+    #[test]
+    fn partial_table_selection_does_not_depend_on_the_caret_end() {
+        let source = "before\n\n| a | b |\n| - | - |\n| 12 | 34 |\n\nafter\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let four = source.find('4').unwrap();
+        let after = source.find("after").unwrap();
+        // The selection starts on the last character of cell 1 and leaves the
+        // table to the right, so only part of that cell is selected.
+        let selection = four..after + "after".len();
+        let table_row = layout.row_for_offset(four);
+        let after_row = layout.row_for_offset(after);
+        let forward = build_row(
+            &layout,
+            table_row,
+            0,
+            &selection,
+            after_row,
+            after - layout.rows[after_row].source_start,
+            None,
+            &mut ImageCache::default(),
+        );
+        // A reversed drag keeps the same selection but the caret inside the
+        // cell; both directions must paint the same text.
+        let backward = build_row(
+            &layout,
+            table_row,
+            0,
+            &selection,
+            table_row,
+            four - layout.rows[table_row].source_start,
+            None,
+            &mut ImageCache::default(),
+        );
+        let unit = layout.rows[table_row].char_width();
+        let pad = wysiwyg::TABLE_CELL_PADDING_X;
+        let forward_cells: Vec<_> = forward.table_cells.iter().collect();
+        let backward_cells: Vec<_> = backward.table_cells.iter().collect();
+        assert!(!forward_cells[0].sel_visible);
+        assert!(forward_cells[1].sel_visible);
+        assert!(backward_cells[1].sel_visible);
+        assert!((forward_cells[1].sel_x1 - (pad + unit)).abs() < 0.01);
+        assert!((forward_cells[1].sel_x2 - (pad + 2.0 * unit)).abs() < 0.01);
+        assert!((forward_cells[1].sel_x1 - backward_cells[1].sel_x1).abs() < 0.01);
+        assert!((forward_cells[1].sel_x2 - backward_cells[1].sel_x2).abs() < 0.01);
+    }
+
+    #[test]
+    fn read_only_partial_table_selection_uses_rendered_text_geometry() {
+        let source = "| **a** | b |\n| - | - |\n| 1 | 2 |\n";
+        let mut layout = WysiwygLayout::build(source, &markdown::parse(source));
+        layout.set_read_only(true);
+        let a = source.find('a').unwrap();
+        let row = build_row(
+            &layout,
+            0,
+            0,
+            &(a..a + 1),
+            0,
+            a + 1 - layout.rows[0].source_start,
+            None,
+            &mut ImageCache::default(),
+        );
+        let cells: Vec<_> = row.table_cells.iter().collect();
+        assert!(!cells[0].active);
+        assert!(cells[0].sel_visible);
+        let unit = layout.rows[0].char_width();
+        let pad = wysiwyg::TABLE_CELL_PADDING_X;
+        assert!(
+            (cells[0].sel_x1 - pad).abs() < 0.01,
+            "the highlight starts at the painted `a`, not after `**`"
+        );
+        assert!(
+            (cells[0].sel_x2 - (pad + unit)).abs() < 0.01,
+            "the highlight covers one visible glyph, not the raw markers"
+        );
     }
 
     #[test]

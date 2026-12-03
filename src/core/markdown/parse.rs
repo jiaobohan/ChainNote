@@ -30,6 +30,11 @@ struct Builder<'a> {
     code: Option<CodeBuild>,
     raw_html: Option<RawBuild>,
     table: Option<TableBuild>,
+    /// `pulldown-cmark` keeps a table open until a blank line, so a paragraph
+    /// typed directly under a table (`**test**：内容。`) arrives as a one-cell
+    /// row. Once such a pipe-less row ends the table early, the remaining row
+    /// events are folded back into one paragraph here; `inline` holds its runs.
+    table_tail: bool,
 }
 
 enum Container {
@@ -223,6 +228,7 @@ impl<'a> Builder<'a> {
             code: None,
             raw_html: None,
             table: None,
+            table_tail: false,
         }
     }
 
@@ -318,12 +324,24 @@ impl<'a> Builder<'a> {
                 }
             }
             Tag::TableRow => {
-                if let Some(table) = self.table.as_mut() {
+                let ends_table = self.table.as_ref().is_some_and(|table| {
+                    !table.in_head && !line_contains_table_pipe(self.source, range.start)
+                });
+                if self.table_tail {
+                    self.start_table_tail_line(range.start);
+                } else if ends_table {
+                    self.end_table_before(range.start);
+                    self.table_tail = true;
+                } else if let Some(table) = self.table.as_mut() {
                     table.current_row.clear();
                 }
             }
             Tag::TableCell => {
-                self.inline = Some(Inline::new(range.start));
+                // The tail paragraph keeps one inline across all remaining
+                // rows so the text after the table stays a single paragraph.
+                if !self.table_tail {
+                    self.inline = Some(Inline::new(range.start));
+                }
             }
             Tag::Emphasis => {
                 self.ensure_inline(range.start);
@@ -386,7 +404,14 @@ impl<'a> Builder<'a> {
                 self.flush_inline(None);
                 self.end_item(range);
             }
-            TagEnd::Table => self.end_table(range),
+            TagEnd::Table => {
+                if self.table_tail {
+                    self.table_tail = false;
+                    self.flush_inline(Some(range));
+                } else {
+                    self.end_table(range);
+                }
+            }
             TagEnd::TableHead => {
                 if let Some(table) = self.table.as_mut() {
                     table.header = std::mem::take(&mut table.current_row);
@@ -402,7 +427,9 @@ impl<'a> Builder<'a> {
                 }
             }
             TagEnd::TableCell => {
-                if let (Some(table), Some(inline)) = (self.table.as_mut(), self.inline.take()) {
+                if let Some(table) = self.table.as_mut()
+                    && let Some(inline) = self.inline.take()
+                {
                     table.current_row.push(TableCell {
                         runs: inline.runs,
                         range: inline.start..range.end.max(inline.start),
@@ -675,6 +702,39 @@ impl<'a> Builder<'a> {
         });
     }
 
+    /// Close the current table just before the body line starting at `offset`.
+    ///
+    /// `offset` is the row's range start, which excludes a quote/list prefix,
+    /// so the previous physical line is found from the line start. The table
+    /// range keeps the `pulldown-cmark` convention and includes the newline
+    /// that ends its last row.
+    fn end_table_before(&mut self, offset: usize) {
+        let Some(table) = self.table.take() else {
+            return;
+        };
+        let end = line_start(self.source, offset);
+        self.push_block(Block::Table {
+            alignments: table.alignments,
+            header: table.header,
+            rows: table.rows,
+            range: table.start..end.max(table.start),
+        });
+    }
+
+    /// Append the soft break that joins the previous tail row to this one.
+    fn start_table_tail_line(&mut self, offset: usize) {
+        let newline = line_start(self.source, offset).saturating_sub(1);
+        if self.source.as_bytes().get(newline) != Some(&b'\n') {
+            return;
+        }
+        let Some(inline) = self.inline.as_mut() else {
+            return;
+        };
+        if !inline.runs.is_empty() {
+            inline.push_text("\n", newline..newline + 1, false);
+        }
+    }
+
     fn push_block(&mut self, block: Block) {
         for container in self.containers.iter_mut().rev() {
             match container {
@@ -780,6 +840,28 @@ fn raw_image_destination(source: &str, range: &Range<usize>, decoded: &str) -> O
         content.get(..end)?
     };
     (!raw.is_empty() && raw != decoded).then(|| raw.to_owned())
+}
+
+/// Start offset of the physical source line that contains `offset`.
+fn line_start(source: &str, offset: usize) -> usize {
+    source
+        .get(..offset.min(source.len()))
+        .and_then(|prefix| prefix.rfind('\n'))
+        .map_or(0, |index| index + 1)
+}
+
+/// Whether the physical line at `offset` still looks like a table row.
+///
+/// GFM only ends a table at a blank line or another block-level construct, so
+/// prose typed directly under a table is swallowed as a one-cell row. ChainNote
+/// requires a `|` on the line instead: without one the line (and everything
+/// below it that the parser still treats as table rows) becomes a paragraph.
+fn line_contains_table_pipe(source: &str, offset: usize) -> bool {
+    let start = line_start(source, offset);
+    let end = source[start..]
+        .find('\n')
+        .map_or(source.len(), |index| start + index);
+    source[start..end].contains('|')
 }
 
 fn heading_level(level: HeadingLevel) -> u8 {

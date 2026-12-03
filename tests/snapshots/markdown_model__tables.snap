@@ -2,7 +2,7 @@
 source: tests/markdown_model.rs
 expression: doc.debug_text()
 ---
-source_len=568
+source_len=708
 table range=0..122
   alignments=[None, Left, Center, Right]
   header:
@@ -111,3 +111,23 @@ table range=332..568
         run text="5" bold=false italic=false strike=false code=false link=- range=560..561
       cell[5]
         run text="6" bold=false italic=false strike=false code=false link=- range=564..565
+paragraph range=569..612
+  run text="紧贴表体的段落（无需空行）：" bold=false italic=false strike=false code=false link=- range=569..611
+table range=613..673
+  alignments=[None, None]
+  header:
+    cell[0]
+      run text="表头" bold=false italic=false strike=false code=false link=- range=615..621
+    cell[1]
+      run text="第二列" bold=false italic=false strike=false code=false link=- range=624..633
+  rows:
+    row[0]:
+      cell[0]
+        run text="单元格" bold=false italic=false strike=false code=false link=- range=652..661
+      cell[1]
+        run text="内容" bold=false italic=false strike=false code=false link=- range=664..670
+paragraph range=673..694
+  run text="test" bold=true italic=false strike=false code=false link=- range=675..679
+  run text="：内容。" bold=false italic=false strike=false code=false link=- range=681..693
+paragraph range=695..708
+  run text="下一段。" bold=false italic=false strike=false code=false link=- range=695..707

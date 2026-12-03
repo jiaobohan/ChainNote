@@ -20,7 +20,8 @@ use unicode_width::UnicodeWidthChar;
 use super::document::LineIndex;
 pub use super::markdown::ImageInfo;
 use super::markdown::{
-    Block, LinkTarget, MarkdownDoc, StyledRun, TableAlignment, TableGrid, TableRowKind,
+    Block, LinkTarget, MarkdownDoc, StyledRun, TableAlignment, TableCellInfo, TableGrid,
+    TableRowKind,
 };
 
 /// Horizontal padding inside the editor content area.
@@ -809,12 +810,24 @@ impl Row {
     }
 
     /// Cell-local raw offset for a click using the inactive rich-text geometry.
+    ///
+    /// Clicks in the leading/trailing cell padding go to the content start/end
+    /// (outside any leading/trailing markers), matching clicks in the empty
+    /// margins of a normal paragraph line.
     pub fn table_cell_at_x_visible(&self, index: usize, x: f32) -> Option<(usize, usize)> {
         let info = self.table.as_ref()?;
         let cell = info.grid.rows.get(info.row)?.cells.get(index)?;
         let cell_x = self.table_cell_x(index)?;
         let alignment = self.table_cell_visible_alignment_offset(index)?;
-        let inner_x = (x - cell_x - TABLE_CELL_PADDING_X - alignment).max(0.0);
+        let text_start = cell_x + TABLE_CELL_PADDING_X + alignment;
+        if x < text_start {
+            return Some((index, 0));
+        }
+        let text_width = self.table_cell_visible_text_width(index)?;
+        if x > text_start + text_width {
+            return Some((index, cell.content.end.saturating_sub(cell.content.start)));
+        }
+        let inner_x = (x - text_start).max(0.0);
         let visible_local = local_at_column(&cell.text, inner_x / self.char_width(), &self.metrics);
         let raw = self.table_cell_raw_offset_for_visible(index, visible_local)?;
         Some((index, raw.saturating_sub(cell.content.start)))
@@ -844,20 +857,15 @@ impl Row {
     }
 
     /// Snap a cell-local offset out of hidden/revealed marker runs.
+    ///
+    /// Content boundaries are kept as-is: the caret may sit before a leading
+    /// `**` or after a trailing one (arrow keys and clicks at the cell edges
+    /// reach them), while only offsets strictly inside a marker run snap to
+    /// the nearest marker edge.
     pub fn table_cell_snap_editable_local(&self, index: usize, local: usize) -> Option<usize> {
         let content = self.table_cell_content_local(index)?;
         let raw_len = content.end.saturating_sub(content.start);
         let local = local.min(raw_len);
-        if local == 0
-            && let Some(start) = self.table_cell_editable_start(index)
-        {
-            return Some(start.saturating_sub(self.source_start + content.start));
-        }
-        if local == raw_len
-            && let Some(end) = self.table_cell_editable_end(index)
-        {
-            return Some(end.saturating_sub(self.source_start + content.start));
-        }
         let global = self.source_start + content.start + local;
         for span in &self.spans {
             if !span.marker {
@@ -885,6 +893,30 @@ impl Row {
                 } else {
                     end
                 };
+                return Some(target.saturating_sub(self.source_start + content.start));
+            }
+        }
+        Some(local)
+    }
+
+    /// Move a cell-local caret target out of a marker run in the direction of
+    /// travel.
+    ///
+    /// Horizontal motion steps over a whole marker run (the two `*` of `**`,
+    /// a trailing `](url)`, ...) instead of stopping between its characters,
+    /// so the caret only rests at positions where typing cannot split the
+    /// Markdown. The cell content boundaries stay valid positions.
+    fn table_cell_marker_jump(&self, index: usize, local: usize, forward: bool) -> Option<usize> {
+        let content = self.table_cell_content_local(index)?;
+        let global = self.source_start + content.start + local;
+        for span in &self.spans {
+            if !span.marker {
+                continue;
+            }
+            let start = span.range.start.max(content.start);
+            let end = span.range.end.min(content.end);
+            if start < global && global < end {
+                let target = if forward { end } else { start };
                 return Some(target.saturating_sub(self.source_start + content.start));
             }
         }
@@ -957,6 +989,58 @@ impl Row {
         )
     }
 
+    /// X position of a padded cell-local byte offset relative to the cell when
+    /// the cell paints its rendered text (Markdown markers hidden).
+    ///
+    /// `local` uses the same origin as [`Self::table_cell_relative_x_padded`]
+    /// (the trimmed content start). Hidden marker bytes before the offset are
+    /// skipped and the visible prefix is measured with the same spans the
+    /// inactive cell paints, so a selection highlight keeps covering the
+    /// rendered text instead of the raw Markdown source.
+    pub fn table_cell_relative_x_visible(&self, index: usize, local: usize) -> Option<f32> {
+        let cell = self.table_grid_row()?.cells.get(index)?;
+        let content = self.table_cell_content_local(index)?;
+        let content_len = content.end.saturating_sub(content.start);
+        let local = local.min(content_len);
+        let endpoint = content.start.saturating_add(local);
+        let mut visible = String::new();
+        for run in &cell.runs {
+            if run.range.start >= self.source_start + endpoint {
+                break;
+            }
+            let visible_len = if run.range.end <= self.source_start + endpoint {
+                run.text.len()
+            } else {
+                // Count only the non-marker bytes before the endpoint so code
+                // spans, escapes and links keep one raw byte per painted byte.
+                // Runs whose painted text is a placeholder (inline images) or
+                // decoded entity are clamped to the placeholder length.
+                let bytes = self
+                    .spans
+                    .iter()
+                    .filter(|span| !span.marker)
+                    .map(|span| {
+                        let start = (self.source_start + span.range.start)
+                            .max(run.range.start)
+                            .max(self.source_start + content.start);
+                        let end = (self.source_start + span.range.end)
+                            .min(run.range.end)
+                            .min(self.source_start + endpoint);
+                        end.saturating_sub(start)
+                    })
+                    .sum::<usize>();
+                bytes.min(run.text.len())
+            };
+            let visible_len = clamp_to_char_boundary(&run.text, visible_len);
+            visible.push_str(run.text.get(..visible_len)?);
+        }
+        Some(
+            TABLE_CELL_PADDING_X
+                + self.table_cell_visible_alignment_offset(index)?
+                + columns_of(&visible, &self.metrics) * self.char_width(),
+        )
+    }
+
     /// Global x position of a cell-local byte offset.
     pub fn table_cell_caret_x(&self, index: usize, local: usize) -> Option<f32> {
         Some(self.table_cell_x(index)? + self.table_cell_relative_x(index, local)?)
@@ -993,8 +1077,12 @@ impl Row {
                             .unwrap_or(local);
                     Some(cell.range.start + target)
                 }
-                CaretMotion::Right | CaretMotion::WordRight | CaretMotion::LineEnd => Some(offset),
-                CaretMotion::LineStart => self.table_cell_editable_start(cell_index),
+                CaretMotion::Right => Some(
+                    self.table_adjacent_cell(cell_index, true)
+                        .map_or(offset, |cell| cell.content.start),
+                ),
+                CaretMotion::WordRight | CaretMotion::LineEnd => Some(offset),
+                CaretMotion::LineStart => Some(cell.content.start),
                 CaretMotion::Up | CaretMotion::Down => {
                     let local = self
                         .table_cell_snap_editable_local(cell_index, content_len)
@@ -1005,7 +1093,6 @@ impl Row {
             };
         }
         let local = padded_local.saturating_sub(content_offset).min(content_len);
-        let local = self.table_cell_snap_editable_local(cell_index, local)?;
         let local = clamp_to_char_boundary(raw, local.min(raw.len()));
         let editable_start = self
             .table_cell_editable_start(cell_index)?
@@ -1013,20 +1100,76 @@ impl Row {
         let editable_end = self
             .table_cell_editable_end(cell_index)?
             .saturating_sub(start);
-        let target = match motion {
-            CaretMotion::Left => previous_grapheme(raw, local).max(editable_start),
-            CaretMotion::Right => next_grapheme(raw, local).min(editable_end),
-            CaretMotion::WordLeft => word_left(raw, local).max(editable_start),
-            CaretMotion::WordRight => word_right(raw, local).min(editable_end),
-            CaretMotion::LineStart => editable_start,
-            CaretMotion::LineEnd => editable_end,
+        // Plain arrows move over whole marker runs so the caret can reach the
+        // cell content edges (before/after the `**` pair).
+        let (target, snap) = match motion {
+            CaretMotion::Left => {
+                if local == 0 {
+                    // Crossing the cell edge moves into the cell on the left;
+                    // the first cell of the table keeps the caret in place.
+                    return Some(
+                        self.table_adjacent_cell(cell_index, false)
+                            .map_or(start, |cell| cell.content.end),
+                    );
+                }
+                let target = previous_grapheme(raw, local);
+                (
+                    self.table_cell_marker_jump(cell_index, target, false)
+                        .unwrap_or(target),
+                    false,
+                )
+            }
+            CaretMotion::Right => {
+                if padded_local < content_offset {
+                    // The caret sits in the leading padding: first enter the
+                    // content instead of skipping its first grapheme.
+                    return Some(start);
+                }
+                if local >= raw.len() {
+                    // Crossing the cell edge moves into the cell on the right;
+                    // the last cell of the table keeps the caret in place.
+                    return Some(
+                        self.table_adjacent_cell(cell_index, true)
+                            .map_or(start + raw.len(), |cell| cell.content.start),
+                    );
+                }
+                let target = next_grapheme(raw, local).min(raw.len());
+                (
+                    self.table_cell_marker_jump(cell_index, target, true)
+                        .unwrap_or(target),
+                    false,
+                )
+            }
+            CaretMotion::WordLeft => {
+                let target = word_left(raw, local);
+                let target = if local >= editable_start {
+                    target.max(editable_start)
+                } else {
+                    target
+                };
+                (target, true)
+            }
+            CaretMotion::WordRight => {
+                let target = word_right(raw, local);
+                let target = if local <= editable_end {
+                    target.min(editable_end)
+                } else {
+                    target
+                };
+                (target, true)
+            }
+            CaretMotion::LineStart => (0, false),
+            CaretMotion::LineEnd => (raw.len(), false),
             CaretMotion::Up => return self.table_vertical_caret(cell_index, local, true),
             CaretMotion::Down => return self.table_vertical_caret(cell_index, local, false),
             CaretMotion::DocStart | CaretMotion::DocEnd => return None,
         };
-        let target = self
-            .table_cell_snap_editable_local(cell_index, target)
-            .unwrap_or(target);
+        let target = if snap {
+            self.table_cell_snap_editable_local(cell_index, target)
+                .unwrap_or(target)
+        } else {
+            target
+        };
         Some(start + target)
     }
 
@@ -1059,45 +1202,49 @@ impl Row {
         Some(target_cell.content.start + target_local)
     }
 
-    /// Next/previous table cell content start, skipping the delimiter row.
-    pub fn table_next_cell(&self, offset: usize, forward: bool) -> Option<usize> {
+    /// Cell reached by moving one cell forward/backward, skipping the
+    /// delimiter row.
+    fn table_adjacent_cell(&self, cell_index: usize, forward: bool) -> Option<&TableCellInfo> {
         let info = self.table.as_ref()?;
         let rows = &info.grid.rows;
-        let (cell_index, _) = self.table_cell_at_offset(offset)?;
-        let mut target_row = info.row;
-        let mut target_cell = cell_index;
+        let mut row = info.row;
+        let mut cell = cell_index;
         if forward {
-            if cell_index + 1 < rows.get(target_row)?.cells.len() {
-                target_cell += 1;
+            if cell + 1 < rows.get(row)?.cells.len() {
+                cell += 1;
             } else {
                 loop {
-                    target_row += 1;
-                    if target_row >= rows.len() {
+                    row += 1;
+                    if row >= rows.len() {
                         return None;
                     }
-                    if rows[target_row].kind != TableRowKind::Delimiter {
+                    if rows[row].kind != TableRowKind::Delimiter {
                         break;
                     }
                 }
-                target_cell = 0;
+                cell = 0;
             }
-        } else if cell_index > 0 {
-            target_cell -= 1;
+        } else if cell > 0 {
+            cell -= 1;
         } else {
             loop {
-                if target_row == 0 {
+                if row == 0 {
                     return None;
                 }
-                target_row -= 1;
-                if rows[target_row].kind != TableRowKind::Delimiter {
+                row -= 1;
+                if rows[row].kind != TableRowKind::Delimiter {
                     break;
                 }
             }
-            target_cell = rows[target_row].cells.len().saturating_sub(1);
+            cell = rows[row].cells.len().checked_sub(1)?;
         }
-        rows.get(target_row)?
-            .cells
-            .get(target_cell)
+        rows.get(row)?.cells.get(cell)
+    }
+
+    /// Next/previous table cell content start, skipping the delimiter row.
+    pub fn table_next_cell(&self, offset: usize, forward: bool) -> Option<usize> {
+        let (cell_index, _) = self.table_cell_at_offset(offset)?;
+        self.table_adjacent_cell(cell_index, forward)
             .map(|cell| cell.content.start)
     }
 
@@ -4181,6 +4328,30 @@ impl WysiwygLayout {
         (column + (from_start - to_start) / char_width).max(0.0)
     }
 
+    /// Offset at the same visual column on another row.
+    ///
+    /// Table rows map the column through their cell grid, so vertical motion
+    /// from a paragraph (or another table row) lands inside a cell instead of
+    /// on a pipe or padding byte, where the caret would not be painted and
+    /// typing would be rejected.
+    fn offset_in_row_at_column(&self, row: usize, line: usize, column: f32) -> usize {
+        let Some(info) = self.rows.get(row) else {
+            return 0;
+        };
+        if info.table.is_some()
+            && let Some((cell, local)) =
+                info.table_cell_at_x(info.content_x + column * info.char_width())
+        {
+            let local = info
+                .table_cell_snap_editable_local(cell, local)
+                .unwrap_or(local);
+            if let Some(content) = info.table_cell_content_local(cell) {
+                return info.source_start + content.start + local.min(content.len());
+            }
+        }
+        self.offset_for_line_col(row, line, column)
+    }
+
     /// Move a caret by one logical operation.
     pub fn move_caret(&self, source: &str, offset: usize, motion: CaretMotion) -> usize {
         let offset = clamp_to_char_boundary(source, offset);
@@ -4232,7 +4403,7 @@ impl WysiwygLayout {
                     self.offset_for_line_col(position.row, position.line - 1, column)
                 } else if let Some(previous) = self.previous_non_delimiter_row(position.row) {
                     let line = self.rows[previous].line_count().saturating_sub(1);
-                    self.offset_for_line_col(previous, line, position.column)
+                    self.offset_in_row_at_column(previous, line, position.column)
                 } else {
                     offset
                 }
@@ -4251,7 +4422,7 @@ impl WysiwygLayout {
                     );
                     self.offset_for_line_col(position.row, position.line + 1, column)
                 } else if let Some(next) = self.next_non_delimiter_row(position.row) {
-                    self.offset_for_line_col(next, 0, position.column)
+                    self.offset_in_row_at_column(next, 0, position.column)
                 } else {
                     offset
                 }
@@ -10460,10 +10631,39 @@ body
         );
 
         assert_eq!(layout.move_caret(source, a, CaretMotion::Right), a + 1);
-        assert_eq!(layout.move_caret(source, a + 1, CaretMotion::Right), a + 1);
-        assert_eq!(layout.move_caret(source, a + 1, CaretMotion::Left), a);
+        assert_eq!(
+            layout.move_caret(source, a + 1, CaretMotion::Right),
+            b,
+            "Right at the cell end enters the next cell"
+        );
+        assert_eq!(
+            layout.move_caret(source, b, CaretMotion::Left),
+            a + 1,
+            "Left at the cell start enters the previous cell end"
+        );
+        assert_eq!(layout.move_caret(source, a, CaretMotion::Left), a);
         assert_eq!(layout.move_caret(source, a, CaretMotion::LineStart), a);
         assert_eq!(layout.move_caret(source, a, CaretMotion::LineEnd), a + 1);
+        assert_eq!(
+            layout.move_caret(source, b + 1, CaretMotion::Right),
+            one,
+            "the header's last cell crosses into the first body cell"
+        );
+        assert_eq!(
+            layout.move_caret(source, one, CaretMotion::Left),
+            b + 1,
+            "the first body cell crosses back to the header's last cell"
+        );
+        assert_eq!(
+            layout.move_caret(source, a, CaretMotion::Left),
+            a,
+            "the first cell of the table keeps the caret"
+        );
+        assert_eq!(
+            layout.move_caret(source, two + 1, CaretMotion::Right),
+            two + 1,
+            "the last cell of the table keeps the caret"
+        );
 
         assert_eq!(layout.move_caret(source, one, CaretMotion::Up), a);
         assert_eq!(layout.move_caret(source, a, CaretMotion::Down), one);
@@ -10482,6 +10682,31 @@ body
         ));
         assert!(!layout.is_readonly_at(a));
         assert!(layout.is_readonly_at(0));
+    }
+
+    #[test]
+    fn vertical_motion_into_a_table_lands_inside_a_cell() {
+        let source = "before\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nafter\n";
+        let layout = layout(source);
+        // One row above the header: a blanket column-to-offset mapping used to
+        // land on the leading pipe or cell padding, where the caret is not
+        // painted and typing is rejected.
+        let above = layout.rows[1].source_start;
+        let down = layout.move_caret(source, above, CaretMotion::Down);
+        let header = &layout.rows[layout.row_for_offset(down)];
+        assert!(header.table.is_some(), "Down enters the table header");
+        assert_eq!(header.table_cell_at_offset(down), Some((0, 0)));
+        assert!(layout.is_editable_range(&(down..down)));
+
+        // One row below the table: the last body row keeps the caret inside a
+        // cell instead of on its trailing pipe.
+        let body_row = layout.row_for_offset(source.find('1').unwrap());
+        let below = layout.rows[body_row + 1].source_start;
+        let up = layout.move_caret(source, below, CaretMotion::Up);
+        let body = &layout.rows[layout.row_for_offset(up)];
+        assert!(body.table.is_some(), "Up enters the last table row");
+        assert!(body.table_cell_at_offset(up).is_some());
+        assert!(layout.is_editable_range(&(up..up)));
     }
 
     #[test]
@@ -10522,7 +10747,11 @@ body
             layout.move_caret(source, caret, CaretMotion::Left),
             typed_space
         );
-        assert_eq!(layout.move_caret(source, caret, CaretMotion::Right), caret);
+        assert_eq!(
+            layout.move_caret(source, caret, CaretMotion::Right),
+            source.find('b').unwrap(),
+            "Right after the typed trailing space enters the next cell"
+        );
         assert_eq!(layout.table_snap_editable_offset(caret), caret);
         assert_eq!(
             header.table_next_cell(caret, true),
@@ -10565,13 +10794,115 @@ body
         assert_eq!(row.table_cell_editable_end(0), Some(row.source_start + 5));
         let start = row.source_start + 4;
         let end = row.source_start + 5;
+        let content_start = row.source_start + 2;
+        let content_end = row.source_start + 7;
+        // Plain arrows move over whole marker runs so the caret can reach the
+        // cell content edges (before/after the `**` pair).
         assert_eq!(
             layout.move_caret(source, start, CaretMotion::LineStart),
-            start
+            content_start
         );
-        assert_eq!(layout.move_caret(source, start, CaretMotion::Left), start);
-        assert_eq!(layout.move_caret(source, end, CaretMotion::LineEnd), end);
-        assert_eq!(layout.move_caret(source, end, CaretMotion::Right), end);
+        assert_eq!(
+            layout.move_caret(source, start, CaretMotion::Left),
+            content_start,
+            "Left steps over the whole opening marker run"
+        );
+        assert_eq!(
+            layout.move_caret(source, content_start, CaretMotion::Left),
+            content_start
+        );
+        assert_eq!(
+            layout.move_caret(source, end, CaretMotion::LineEnd),
+            content_end
+        );
+        assert_eq!(
+            layout.move_caret(source, end, CaretMotion::Right),
+            content_end,
+            "Right steps over the whole closing marker run"
+        );
+        assert_eq!(
+            layout.move_caret(source, content_end, CaretMotion::Right),
+            source.find('b').unwrap(),
+            "Right at the cell end enters the next cell"
+        );
+    }
+
+    #[test]
+    fn table_cell_click_in_padding_reaches_content_edges() {
+        let source = "| **a** | b |\n| - | - |\n| 1 | 2 |\n";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        let cell_x = row.table_cell_x(0).unwrap();
+        let width = row.table.as_ref().unwrap().widths[0];
+        let (_, local) = row.table_cell_at_x_visible(0, cell_x + 1.0).unwrap();
+        assert_eq!(local, 0, "left padding reaches the content start");
+        let (_, local) = row
+            .table_cell_at_x_visible(0, cell_x + width - 1.0)
+            .unwrap();
+        assert_eq!(
+            local,
+            "**a**".len(),
+            "right padding reaches the content end"
+        );
+    }
+
+    #[test]
+    fn table_cell_arrows_reach_the_edges_around_markers() {
+        let source = "| **test** |\n| - |\n| a |\n";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        let content = row.table_cell_content_local(0).expect("cell content");
+        let content_start = row.source_start + content.start;
+        let content_end = row.source_start + content.end;
+        let inside = source.find("test").unwrap() + 2;
+
+        let mut left = inside;
+        for _ in 0.."**test**".len() {
+            left = layout.move_caret(source, left, CaretMotion::Left);
+        }
+        assert_eq!(left, content_start, "Left reaches before the opening **");
+
+        let mut right = inside;
+        while right < content_end {
+            let next = layout.move_caret(source, right, CaretMotion::Right);
+            assert!(next > right, "Right must advance toward the cell end");
+            right = next;
+        }
+        assert_eq!(right, content_end, "Right reaches after the closing **");
+        let body = &layout.rows[2];
+        let body_start = body.source_start + body.table_cell_content_local(0).unwrap().start;
+        assert_eq!(
+            layout.move_caret(source, content_end, CaretMotion::Right),
+            body_start,
+            "one more Right crosses into the next table row"
+        );
+
+        assert_eq!(
+            layout.move_caret(source, inside, CaretMotion::LineStart),
+            content_start
+        );
+        assert_eq!(
+            layout.move_caret(source, inside, CaretMotion::LineEnd),
+            content_end
+        );
+        assert_eq!(
+            layout.move_caret(source, inside, CaretMotion::WordLeft),
+            content_start + 2,
+            "word motion still skips the leading marker run"
+        );
+        assert_eq!(
+            layout.move_caret(source, inside, CaretMotion::WordRight),
+            content_end - 2,
+            "word motion still skips the trailing marker run"
+        );
+        assert_eq!(
+            layout.move_caret(source, content_start, CaretMotion::WordLeft),
+            content_start
+        );
+        assert_eq!(
+            layout.move_caret(source, content_end, CaretMotion::WordRight),
+            content_end
+        );
     }
 
     #[test]
@@ -10851,6 +11182,30 @@ body
             Some("https://example.com")
         );
         assert!(layout.is_editable_range(&(link..link + "link".len())));
+    }
+
+    #[test]
+    fn table_visible_relative_x_skips_hidden_markers() {
+        let source = "| **ab** | c |\n| - | - |\n| 1 | 2 |\n";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        let unit = row.char_width();
+        let pad = TABLE_CELL_PADDING_X;
+        assert_eq!(row.table_cell_raw_text(0), Some("**ab**"));
+        assert!((row.table_cell_relative_x_visible(0, 0).unwrap() - pad).abs() < 0.01);
+        assert!(
+            (row.table_cell_relative_x_visible(0, 2).unwrap() - pad).abs() < 0.01,
+            "the opening markers stay zero-width"
+        );
+        assert!((row.table_cell_relative_x_visible(0, 3).unwrap() - (pad + unit)).abs() < 0.01);
+        assert!(
+            (row.table_cell_relative_x_visible(0, 6).unwrap() - (pad + 2.0 * unit)).abs() < 0.01,
+            "only the painted `ab` counts, not all six raw bytes"
+        );
+        assert!(
+            (row.table_cell_relative_x_padded(0, 6).unwrap() - (pad + 6.0 * unit)).abs() < 0.01,
+            "raw geometry still counts the markers for the active cell"
+        );
     }
 
     #[test]
