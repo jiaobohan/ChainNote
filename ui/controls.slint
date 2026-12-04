@@ -630,6 +630,7 @@ export component ToggleSwitch {
 export component SelectButton {
     in property <string> text;
     in property <string> tooltip: "";
+    in property <TextHorizontalAlignment> text-alignment: TextHorizontalAlignment.left;
     in-out property <bool> open: false;
 
     callback clicked();
@@ -669,6 +670,7 @@ export component SelectButton {
                 font-size: Theme.font.ui-size;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
+                horizontal-alignment: root.text-alignment;
                 overflow: elide;
                 wrap: TextWrap.no-wrap;
             }

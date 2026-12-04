@@ -6561,8 +6561,9 @@ export component AppWindow inherits Window {
                                 hint: @tr("Restart to apply");
 
                                 language-select := SelectButton {
-                                    width: 304px;
+                                    width: 274px;
                                     text: root.settings-language-label;
+                                    text-alignment: center;
                                     tooltip: @tr("Language");
                                     open <=> root.settings-language-menu-visible;
                                     clicked => {
