@@ -3111,12 +3111,7 @@ pub(crate) fn handle_key(
                 return true;
             }
             "a" => {
-                if select_table_at_cursor(ui, shared) {
-                    return true;
-                }
-                let end = shared.tabs.borrow().document().text().len();
-                shared.tabs.borrow_mut().update_cursor(end, 0);
-                finish_selection(ui, shared);
+                select_all_at_cursor(ui, shared);
                 return true;
             }
             "c" => {
@@ -4561,6 +4556,20 @@ fn delete_table_cell_selection(ui: &AppWindow, shared: &Shared, selection: &Rang
     true
 }
 
+/// Source range of the table cell content at `offset`, excluding pipes and
+/// padding. Delimiter rows and non-table offsets return `None`.
+fn table_cell_range_at(layout: &WysiwygLayout, offset: usize) -> Option<Range<usize>> {
+    let position = layout.caret_position(offset)?;
+    let row = layout.rows.get(position.row)?;
+    let info = row.table.as_ref()?;
+    if info.kind() == markdown::TableRowKind::Delimiter {
+        return None;
+    }
+    let (cell_index, _) = row.table_cell_at_offset(offset)?;
+    let content = row.table_cell_content_local(cell_index)?;
+    Some(row.source_start + content.start..row.source_start + content.end)
+}
+
 /// Source range covering every non-delimiter cell of the table at `offset`.
 fn table_range_at(layout: &WysiwygLayout, offset: usize) -> Option<Range<usize>> {
     let position = layout.caret_position(offset)?;
@@ -4586,63 +4595,74 @@ fn table_range_at(layout: &WysiwygLayout, offset: usize) -> Option<Range<usize>>
     (first.content.start < last.content.end).then_some(first.content.start..last.content.end)
 }
 
-/// Select every cell of the table containing the caret.
+/// Next range for select-all in WYSIWYG.
 ///
-/// Returns false when the caret is outside a table or the table is already
-/// fully selected, so a second Ctrl+A falls through to document select-all.
-fn select_table_at_cursor(ui: &AppWindow, shared: &Shared) -> bool {
-    let (cursor, selection) = {
+/// Inside a table the ladder is the current cell content, then the whole
+/// table, then the whole document. Candidates already covered by the current
+/// selection are skipped so repeated presses keep growing the selection.
+fn select_all_range_at(
+    layout: &WysiwygLayout,
+    offset: usize,
+    selection: &Range<usize>,
+    document_len: usize,
+) -> Range<usize> {
+    for candidate in [
+        table_cell_range_at(layout, offset),
+        table_range_at(layout, offset),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if candidate.is_empty() {
+            continue;
+        }
+        let selected = selection.start <= candidate.start && selection.end >= candidate.end;
+        if !selected {
+            return candidate;
+        }
+    }
+    0..document_len
+}
+
+/// Apply the select-all ladder from `offset`, or select the whole document
+/// when there is no WYSIWYG layout or context target.
+fn apply_select_all(ui: &AppWindow, shared: &Shared, offset: Option<usize>) {
+    let (selection, document_len) = {
         let controller = shared.tabs.borrow();
-        (controller.cursor(), controller.selection())
+        (controller.selection(), controller.document().text().len())
     };
     let range = {
         let state = shared.wysiwyg.borrow();
-        state
-            .layout
-            .as_ref()
-            .and_then(|layout| table_range_at(layout, cursor))
+        offset
+            .and_then(|offset| {
+                state
+                    .layout
+                    .as_ref()
+                    .map(|layout| select_all_range_at(layout, offset, &selection, document_len))
+            })
+            .unwrap_or(0..document_len)
     };
-    let Some(range) = range else {
-        return false;
-    };
-    if selection == range {
-        return false;
+    if selection != range {
+        shared
+            .tabs
+            .borrow_mut()
+            .update_cursor(range.end, range.start);
+        finish_selection(ui, shared);
     }
-    shared
-        .tabs
-        .borrow_mut()
-        .update_cursor(range.end, range.start);
-    finish_selection(ui, shared);
-    true
 }
 
-/// Context-menu "select all": select the clicked table when there is one,
-/// otherwise select the whole document. This mirrors Ctrl+A's table-aware
-/// behavior without making a second menu click fall through to the document.
+/// Apply the Ctrl+A ladder: current cell, whole table, whole document.
+fn select_all_at_cursor(ui: &AppWindow, shared: &Shared) {
+    let cursor = shared.tabs.borrow().cursor();
+    apply_select_all(ui, shared, Some(cursor));
+}
+
+/// Context-menu "select all" follows the same cell -> table -> document ladder,
+/// starting from the clicked cell when the menu was opened on a table.
 pub(crate) fn select_all_from_menu(ui: &AppWindow, shared: &Shared) {
     let offset = current_context_target(shared).map(|target| target.offset);
     close_context_menu(ui);
-    let table_range = offset.and_then(|offset| {
-        let state = shared.wysiwyg.borrow();
-        state
-            .layout
-            .as_ref()
-            .and_then(|layout| table_range_at(layout, offset))
-    });
-    if let Some(range) = table_range {
-        if shared.tabs.borrow().selection() != range {
-            shared
-                .tabs
-                .borrow_mut()
-                .update_cursor(range.end, range.start);
-            finish_selection(ui, shared);
-        }
-        ui.invoke_focus_hidden();
-        return;
-    }
-    let end = shared.tabs.borrow().document().text().len();
-    shared.tabs.borrow_mut().update_cursor(end, 0);
-    finish_selection(ui, shared);
+    apply_select_all(ui, shared, offset);
     ui.invoke_focus_hidden();
 }
 
@@ -7463,6 +7483,68 @@ mod tests {
         assert_eq!(
             table_word_range_for_layout(&layout, two + 1),
             Some((two, two + "two".len()))
+        );
+    }
+
+    #[test]
+    fn select_all_in_a_table_cell_walks_cell_table_document() {
+        let source = "before\n\n| a | b |\n| - | - |\n| one | two |\n\nafter\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let one = source.find("one").unwrap();
+        let cell = one..one + "one".len();
+        let table = table_range_at(&layout, one).expect("table range");
+        let document = 0..source.len();
+
+        assert_eq!(
+            select_all_range_at(&layout, one, &(one..one), source.len()),
+            cell,
+            "first press selects the current cell content"
+        );
+        assert_eq!(
+            select_all_range_at(&layout, one + 1, &(one..one + 1), source.len()),
+            cell,
+            "a partial selection expands to the whole cell first"
+        );
+        assert_eq!(
+            select_all_range_at(&layout, cell.end, &cell, source.len()),
+            table,
+            "second press expands to the whole table"
+        );
+        assert_eq!(
+            select_all_range_at(&layout, table.end, &table, source.len()),
+            document,
+            "third press falls back to document select-all"
+        );
+        assert_eq!(
+            select_all_range_at(&layout, one, &(table.start..source.len()), source.len()),
+            document,
+            "a selection covering the table must not shrink back to its cell"
+        );
+    }
+
+    #[test]
+    fn select_all_outside_a_table_selects_the_document() {
+        let source = "before\n\n| a | b |\n| - | - |\n| one | two |\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let before = source.find("before").unwrap();
+        assert_eq!(
+            select_all_range_at(&layout, before, &(before..before), source.len()),
+            0..source.len()
+        );
+    }
+
+    #[test]
+    fn select_all_skips_an_empty_table_cell_and_selects_the_table() {
+        let source = "| a | b |\n| - | - |\n|  | two |\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let two = source.find("two").unwrap();
+        let row = &layout.rows[layout.row_for_offset(two)];
+        let empty = row.source_start + row.table_cell_content_local(0).unwrap().start;
+        let table = table_range_at(&layout, empty).expect("table range");
+        assert_eq!(
+            select_all_range_at(&layout, empty, &(empty..empty), source.len()),
+            table,
+            "an empty cell has nothing to select, so the table comes next"
         );
     }
 

@@ -11,6 +11,14 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### 表格内全选按单元格、整表、全文逐级扩展（2026-12-04）
+
+#### Changed
+
+- 在 Wysiwyg 表格单元格内按 `Ctrl+A` 时，先选中当前单元格内容，再次按下选中
+  整表，第三次按下回到全文选择；空单元格直接进入整表选择。右键菜单“全选”遵循
+  同一顺序，`⋯ → 选中整表` 仍只选整表。此前首次按下会直接选中整表。
+
 ### 表格空白单元格与单元格边界删除不再误报只读占位（2026-12-04）
 
 #### Fixed

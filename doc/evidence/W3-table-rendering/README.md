@@ -214,3 +214,17 @@ GUI 冒烟结论：
   真实微软拼音复核仍待项目所有者执行。
 - 2026-11-12：待处理选区提交也按隐藏输入的前后缀截取提交文本，选中文字与
   提交文字存在重合字符时不再丢失（见 `doc/evidence/W1/README.md` 第 22 节）。
+
+## 5. 2026-12-04 表格内 Ctrl+A 逐级选择
+
+- 表格单元格内 `Ctrl+A` 改为逐级扩展：第一次选中当前单元格内容（去掉管道与
+  padding；空单元格直接跳过），第二次选中整表，第三次回到全文选择；右键菜单
+  “全选”使用同一顺序，`⋯ → 选中整表` 仍只选整表。
+- 自动化覆盖（Windows x86_64 开发机）：
+  - `ui_bridge::wysiwyg::tests::select_all_in_a_table_cell_walks_cell_table_document`；
+  - `ui_bridge::wysiwyg::tests::select_all_outside_a_table_selects_the_document`；
+  - `ui_bridge::wysiwyg::tests::select_all_skips_an_empty_table_cell_and_selects_the_table`。
+- `cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、
+  `cargo test --all-targets` 与 release 构建通过。
+- GUI 手工复核（单元格 → 整表 → 全文、右键菜单“全选”、空单元格）已通过
+  （2026-12-04，项目所有者，当前平台；无肉眼可见回归，未附截图）。
