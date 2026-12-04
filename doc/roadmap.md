@@ -216,6 +216,16 @@ v1.0 之后的新能力按第 8 节候选评估，不提前插入 M0–M10.9。
 
 ### 变更记录
 
+- 2026-12-04：**修复表格空白单元格/单元格边界删除误报只读占位**。在空白单元格
+  内（或非空单元格内容首/尾）按 `Backspace`/`Delete` 时，单元格感知的
+  `move_caret` 会跳到相邻单元格，旧代码把 `previous..cursor`/`cursor..next`
+  直接交给 `apply_range`；该范围覆盖两格之间的管道与 padding，
+  `is_editable_range` 判为不可编辑并弹出“该块为只读占位”。现在新增
+  `table_delete_range`：只有删除范围仍位于当前单元格 padding 范围内才执行，
+  空白格与内容首/尾的边界删除静默无操作；单元格内删除、框选清空、菜单/快捷键
+  结构删除不变。新增 `table_delete_stays_inside_the_cell_instead_of_deleting_chrome`
+  bridge 回归测试；`fmt`/`clippy`/`test --all-targets` 通过。该修复不改变路标状态。
+
 - 2026-12-03：**修复表格单元格光标宽度/间距不一致（`**` 标记后方漂移）**。
   活动单元格按每个 Slint `Text` span 的实际字形绘制（粗体权重、Markdown 标记、
   字体回退、逐 span 取整），但 `sync_caret` 对表格行禁用了前缀实测、退回字符

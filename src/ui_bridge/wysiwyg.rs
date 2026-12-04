@@ -5500,6 +5500,35 @@ fn table_cell_context(layout: &WysiwygLayout, offset: usize) -> Option<Range<usi
     Some(cell.range.clone())
 }
 
+/// Grapheme removed by Backspace/Delete with a collapsed caret in a table.
+///
+/// The range must stay inside the caret's padded cell. At a cell edge the
+/// cell-aware motion jumps to the adjacent cell, so deleting that range would
+/// include the pipe and padding between cells: table chrome that the read-only
+/// guard rejects. A blank cell (or the start/end of a non-empty cell) instead
+/// has nothing to delete; the key press becomes a no-op rather than opening
+/// the "read-only placeholder" error. Structural edits stay on the menu,
+/// shortcuts and rectangular selections.
+fn table_delete_range(
+    layout: &WysiwygLayout,
+    source: &str,
+    cursor: usize,
+    forward: bool,
+) -> Option<Range<usize>> {
+    let cell = table_cell_context(layout, cursor)?;
+    let motion = if forward {
+        CaretMotion::Right
+    } else {
+        CaretMotion::Left
+    };
+    let target = layout.move_caret(source, cursor, motion);
+    if forward {
+        (cursor < target && target <= cell.end).then_some(cursor..target)
+    } else {
+        (cell.start <= target && target < cursor).then_some(target..cursor)
+    }
+}
+
 /// Whether the caret is on any physical table row (including the delimiter).
 fn cursor_in_table_row(shared: &Shared) -> bool {
     let cursor = shared.tabs.borrow().cursor();
@@ -5782,17 +5811,14 @@ fn delete_backward(ui: &AppWindow, shared: &Shared) {
             .is_some_and(|row| row.table.is_some())
         {
             (false, None)
-        } else if let Some(cell_range) = table_cell_context(layout, cursor) {
+        } else if table_cell_context(layout, cursor).is_some() {
             if !selection.is_empty() {
                 (
                     true,
                     layout.is_editable_range(&selection).then_some(selection),
                 )
-            } else if cursor < cell_range.start || cursor > cell_range.end {
-                (true, None)
             } else {
-                let previous = layout.move_caret(source, cursor, CaretMotion::Left);
-                (true, (previous < cursor).then_some(previous..cursor))
+                (true, table_delete_range(layout, source, cursor, false))
             }
         } else {
             (true, None)
@@ -5859,17 +5885,14 @@ fn delete_forward(ui: &AppWindow, shared: &Shared) {
             .is_some_and(|row| row.table.is_some())
         {
             (false, None)
-        } else if let Some(cell_range) = table_cell_context(layout, cursor) {
+        } else if table_cell_context(layout, cursor).is_some() {
             if !selection.is_empty() {
                 (
                     true,
                     layout.is_editable_range(&selection).then_some(selection),
                 )
-            } else if cursor < cell_range.start || cursor > cell_range.end {
-                (true, None)
             } else {
-                let next = layout.move_caret(source, cursor, CaretMotion::Right);
-                (true, (next > cursor).then_some(cursor..next))
+                (true, table_delete_range(layout, source, cursor, true))
             }
         } else {
             (true, None)
@@ -7441,6 +7464,53 @@ mod tests {
             table_word_range_for_layout(&layout, two + 1),
             Some((two, two + "two".len()))
         );
+    }
+
+    #[test]
+    fn table_delete_stays_inside_the_cell_instead_of_deleting_chrome() {
+        let source = "| a | b | c |\n| - | - | - |\n| 1 |   | 2 |\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let a = source.find('a').unwrap();
+        let one = source.find('1').unwrap();
+        let two = source.find('2').unwrap();
+
+        assert_eq!(
+            table_delete_range(&layout, source, one + 1, false),
+            Some(one..one + 1),
+            "Backspace inside a cell removes the previous grapheme"
+        );
+        assert_eq!(
+            table_delete_range(&layout, source, one, true),
+            Some(one..one + 1),
+            "Delete inside a cell removes the next grapheme"
+        );
+        assert_eq!(
+            table_delete_range(&layout, source, a, false),
+            None,
+            "Backspace at the cell start must not delete the pipe/padding"
+        );
+        assert_eq!(
+            table_delete_range(&layout, source, one + 1, true),
+            None,
+            "Delete at the cell end must not delete the pipe/padding"
+        );
+
+        // The middle cell is blank: its content range collapses onto the
+        // closing pipe, so every delete direction would cross table chrome.
+        let blank = {
+            let row = &layout.rows[layout.row_for_offset(one)];
+            let info = row.table.as_ref().expect("table row");
+            info.grid.rows[info.row].cells[1].content.start
+        };
+        assert_eq!(table_delete_range(&layout, source, blank, false), None);
+        assert_eq!(table_delete_range(&layout, source, blank, true), None);
+
+        // The range the old code passed to `apply_range` crossed the cell
+        // edge; the editable guard rejected it and raised the read-only error.
+        let previous = layout.move_caret(source, blank, CaretMotion::Left);
+        assert!(previous < blank);
+        assert!(!layout.is_editable_range(&(previous..blank)));
+        assert!(layout.is_editable_range(&(two..two + 1)));
     }
     use chainnote::core::document::LineIndex;
 

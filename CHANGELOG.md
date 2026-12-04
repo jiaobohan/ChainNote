@@ -11,6 +11,17 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### 表格空白单元格与单元格边界删除不再误报只读占位（2026-12-04）
+
+#### Fixed
+
+- 修复在空白表格单元格（以及非空单元格内容首/尾）按 `Backspace`/`Delete` 时
+  提示“该块为只读占位”的问题。单元格边界的单元格感知光标移动会跳到相邻单元格，
+  旧的删除范围因此覆盖两个单元格之间的管道和 padding，被只读校验拒绝。现在删除
+  范围必须落在当前单元格的 padding 范围内：空白单元格或内容首/尾的
+  `Backspace`/`Delete` 静默无操作，不再弹出错误条；单元格内正常删除、框选清空
+  以及菜单/快捷键结构删除保持不变。
+
 ### 表格单元格光标按实测字形定位（2026-12-03）
 
 #### Fixed
