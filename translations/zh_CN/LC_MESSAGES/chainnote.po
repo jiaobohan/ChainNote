@@ -84,10 +84,6 @@ msgid "In use: {}"
 msgstr "当前生效：{}"
 
 #: ui/app-window.slint
-msgid "New tab (Ctrl+N)"
-msgstr "新建标签 (Ctrl+N)"
-
-#: ui/app-window.slint
 msgid "Modified"
 msgstr "已修改"
 

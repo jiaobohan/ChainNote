@@ -11,6 +11,15 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### 移除标签栏右上角的新建按钮（2026-12-04）
+
+#### Removed
+
+- 标签栏右上角不再提供新建标签按钮，标签栏只显示标签卡片与滚动条；新建文档仍可
+  使用左侧活动栏的“新建文档”、`Primary+N`，以及链接、文件树等既有入口打开新标签。
+- 移除 `New tab (Ctrl+N)` 的 tooltip 与对应 `zh_CN` 翻译条目；`new-requested`
+  回调仍由活动栏的“新建文档”按钮使用。
+
 ### 标签栏对齐编辑区与标签锁定（2026-12-04）
 
 #### Changed
