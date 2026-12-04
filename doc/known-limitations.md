@@ -20,12 +20,12 @@
 > 模式名。
 
 - **精确光标/选区要求等宽（网格兼容）字体。** Source 与 Wysiwyg 共用同一套
-  `FontMetrics` 几何：软换行、选区高亮、鼠标点击/拖选和表格单元格按 ASCII cell
-  与 CJK/emoji 分类宽度估算，只有非表格光标 x 使用可见行前缀的 Slint 实测宽度。
-  Latin advance 不一致，或 space/narrow 与 cell 不一致时，两套几何会沿长行累计
-  漂移，点击定位和拖选端点可能偏离光标数个字符。比例字体仍可显示和编辑，但不
-  保证这些交互位置；完整比例字体排版（统一布局源，ADR-0008 第 6 节）列入 P5，
-  未排期。
+  `FontMetrics` 几何：软换行、选区高亮、鼠标点击/拖选仍按 ASCII cell 与
+  CJK/emoji 分类宽度估算。光标 x（包括表格活动单元格的原始 Markdown 前缀）
+  使用可见/绘制前缀的 Slint 实测宽度，居中/右对齐表格列还使用整格实测宽度；
+  Latin advance 不一致，或 space/narrow 与 cell 不一致时，点击/选区端点仍可能
+  沿长行累计漂移，偏离实测光标数个字符。比例字体仍可显示和编辑，但不保证这些
+  交互位置；完整比例字体排版（统一布局源，ADR-0008 第 6 节）列入 P5，未排期。
 - 软换行按实测 glyph class（ASCII/space/CJK/emoji/ZWJ/flag/VS16）宽度计算；
   粗体/斜体与任意 ZWJ 变体仍是近似。
 - CJK 回退字体在部分字号（尤其默认 16 px）受渲染器 hinting/整像素取整影响，

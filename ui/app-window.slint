@@ -459,6 +459,9 @@ export component AppWindow inherits Window {
     // Painted task checkbox size. The row pointer hit test reuses this value
     // so the visual box and its click target stay identical.
     private property <length> task-box-size: 14px;
+    // Symmetric horizontal padding inside one rendered table cell. The bridge
+    // uses the same design constant for caret geometry.
+    private property <length> table-cell-padding-x: 8px;
     // Measured prefix of the caret's visual line. Slint lays this hidden
     // layout out with the same spans/font/weight/italic as the painted row,
     // so caret x follows the actual fallback/shaping instead of Unicode width
@@ -468,10 +471,24 @@ export component AppWindow inherits Window {
     in-out property <length> measure-prefix-font-size: Theme.font.editor-size;
     in-out property <bool> measure-prefix-heading: false;
     in-out property <bool> measure-prefix-enabled: false;
+    // Active table cells measure the raw cell prefix with the same Slint text
+    // layout as the painted spans, including bold/marker runs. The full-cell
+    // text measures the column alignment offset so center/right cells do not
+    // keep a character-grid estimate next to the measured prefix.
+    in-out property <bool> measure-prefix-table-cell: false;
+    in-out property <[RichSpan]> measure-cell-spans;
+    in-out property <length> measure-cell-width: 0px;
+    in-out property <int> measure-cell-alignment: 0;
+    out property <length> measured-table-cell-alignment:
+        root.table-cell-alignment-offset();
+    out property <length> measured-prefix-start:
+        root.measure-prefix-start + root.measured-table-cell-alignment;
     out property <length> measured-caret-x:
-        root.measure-prefix-start + measure-prefix-layout.preferred-width;
+        root.measured-prefix-start + measure-prefix-layout.preferred-width;
     property <length> painted-caret-x:
-        root.measure-prefix-enabled && measure-prefix-layout.preferred-width > 0.5px
+        root.measure-prefix-enabled
+            && (measure-prefix-layout.preferred-width > 0.5px
+                || root.measure-prefix-table-cell)
             ? root.measured-caret-x : root.caret-x;
     // Actual viewport y of the visible caret, reported by the caret row.
     // `caret-y` lives in the ListView's average-height scroll space, while
@@ -915,6 +932,24 @@ export component AppWindow inherits Window {
         return root.table-scroll-offset(root.caret-table-index);
     }
 
+    // Horizontal offset of a table cell's text group from its padding edge.
+    // Derived from the measured full-cell text so center/right alignment and
+    // bold/fallback runs match the painted HorizontalLayout instead of the
+    // character-grid estimate. Empty cells keep the caret at the left edge.
+    function table-cell-alignment-offset() -> length {
+        if (!root.measure-prefix-table-cell
+            || root.measure-cell-alignment == 0
+            || measure-cell-layout.preferred-width <= 0.5px) {
+            return 0px;
+        }
+        let inner = max(0px, root.measure-cell-width - root.table-cell-padding-x * 2);
+        let text-width = measure-cell-layout.preferred-width;
+        if (root.measure-cell-alignment == 1) {
+            return max(0px, (inner - text-width) * 0.5);
+        }
+        return max(0px, inner - text-width);
+    }
+
     // Bridge -> UI: center the active folder row after the tree model has
     // expanded and laid out. Rows are uniform, so the target is simply the row
     // index times the tree row height; clamp it to the available scroll range.
@@ -985,7 +1020,34 @@ export component AppWindow inherits Window {
             text: span.text + root.baseline-sentinel;
             font-family: Theme.font.editor-family;
             font-size: root.measure-prefix-font-size;
-            font-weight: (span.bold || (root.measure-prefix-heading && !span.marker)) ? 700 : 400;
+            font-weight: (span.bold || (root.measure-prefix-heading && !span.marker))
+                ? (root.measure-prefix-table-cell ? 600 : 700) : 400;
+            font-italic: span.italic;
+            wrap: TextWrap.no-wrap;
+            vertical-alignment: top;
+            horizontal-stretch: 0;
+            vertical-stretch: 0;
+            height: parent.height;
+            opacity: 0;
+        }
+    }
+
+    // Full text of the active table cell. Its preferred width feeds the
+    // center/right alignment offset for the measured caret. It uses the table
+    // cell's bold weight but is otherwise identical to the painted spans.
+    measure-cell-layout := HorizontalLayout {
+        x: -10000px;
+        y: -10000px;
+        width: 10000px;
+        height: max(1px, root.measure-prefix-font-size * 1.5);
+        spacing: 0px;
+        alignment: start;
+
+        for span in root.measure-cell-spans : Text {
+            text: span.text + root.baseline-sentinel;
+            font-family: Theme.font.editor-family;
+            font-size: root.measure-prefix-font-size;
+            font-weight: span.bold ? 600 : 400;
             font-italic: span.italic;
             wrap: TextWrap.no-wrap;
             vertical-alignment: top;
@@ -2843,8 +2905,8 @@ export component AppWindow inherits Window {
                                         y: 0px;
                                         width: parent.width;
                                         height: parent.height;
-                                        padding-left: 8px;
-                                        padding-right: 8px;
+                                        padding-left: root.table-cell-padding-x;
+                                        padding-right: root.table-cell-padding-x;
                                         spacing: 0px;
                                         alignment: cell.alignment == 1 ? center : (cell.alignment == 2 ? end : start);
 
@@ -2909,8 +2971,8 @@ export component AppWindow inherits Window {
                                         y: 0px;
                                         width: parent.width;
                                         height: parent.height;
-                                        padding-left: 8px;
-                                        padding-right: 8px;
+                                        padding-left: root.table-cell-padding-x;
+                                        padding-right: root.table-cell-padding-x;
                                         spacing: 0px;
                                         alignment: cell.alignment == 1 ? center : (cell.alignment == 2 ? end : start);
 

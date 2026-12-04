@@ -1919,6 +1919,39 @@ fn text_top_for_row(row: &LayoutRow) -> f32 {
     ((row.line_height - caret_height_for_row(row)) * 0.5).max(0.0)
 }
 
+/// Slint measurement inputs for the current caret.
+///
+/// Non-table rows measure the visual-line prefix. Table cells measure the raw
+/// cell prefix and the full cell text so Slint can place the caret at the same
+/// glyph edge the cell paints, including center/right column alignment.
+struct CaretMeasure {
+    spans: Vec<RichSpan>,
+    start: f32,
+    font_size: f32,
+    heading: bool,
+    enabled: bool,
+    table_cell: bool,
+    cell_spans: Vec<RichSpan>,
+    cell_width: f32,
+    cell_alignment: i32,
+}
+
+impl CaretMeasure {
+    fn disabled(font_size: f32) -> Self {
+        Self {
+            spans: Vec::new(),
+            start: 0.0,
+            font_size,
+            heading: false,
+            enabled: false,
+            table_cell: false,
+            cell_spans: Vec::new(),
+            cell_width: 0.0,
+            cell_alignment: 0,
+        }
+    }
+}
+
 /// Re-wrap the rows whose revealed marker set changed with the caret.
 ///
 /// Inactive rows measure hidden Markdown markers as zero-width; the caret row
@@ -2281,16 +2314,31 @@ fn sync_caret_inner(ui: &AppWindow, shared: &Shared, pointer_gesture: bool) {
         .rows_model
         .update(selection, model_caret, &[]);
 
-    let (measure_spans, measure_start, measure_font_size, measure_heading, measure_enabled) = {
+    let measure = {
         let state = shared.wysiwyg.borrow();
         let Some(layout) = state.layout.as_ref() else {
             return;
         };
         let row = &layout.rows[caret_row];
-        if row.table.is_some() || local_cursor > MEASURE_PREFIX_MAX_BYTES {
-            // Table caret geometry is cell-local; very long prefixes use the
-            // row geometry to avoid re-laying out the whole line per key.
-            (Vec::new(), 0.0, row.font_size, false, false)
+        if row.table.is_some() {
+            table_cell_caret_measure(row, cursor).map_or_else(
+                || CaretMeasure::disabled(row.font_size),
+                |measure| CaretMeasure {
+                    spans: measure.prefix_spans,
+                    start: measure.prefix_start,
+                    font_size: row.font_size,
+                    heading: false,
+                    enabled: true,
+                    table_cell: true,
+                    cell_spans: measure.cell_spans,
+                    cell_width: measure.cell_width,
+                    cell_alignment: measure.alignment,
+                },
+            )
+        } else if local_cursor > MEASURE_PREFIX_MAX_BYTES {
+            // Very long prefixes use the row geometry to avoid re-laying out
+            // the whole line per key.
+            CaretMeasure::disabled(row.font_size)
         } else {
             let line = row.line_for_local(local_cursor);
             let marker_local = local_cursor
@@ -2303,24 +2351,32 @@ fn sync_caret_inner(ui: &AppWindow, shared: &Shared, pointer_gesture: bool) {
                 .min(row.text.len());
             let visible = visible_markers_at_caret(layout, row, marker_local);
             let visual = row.visual_line(line);
-            (
-                ui_spans_for_range(row, visual.start..local_cursor, &visible),
-                row.visible_text_start(&visible, line),
-                row.font_size,
-                matches!(row.kind, RowKind::Heading(_)),
-                true,
-            )
+            CaretMeasure {
+                spans: ui_spans_for_range(row, visual.start..local_cursor, &visible),
+                start: row.visible_text_start(&visible, line),
+                font_size: row.font_size,
+                heading: matches!(row.kind, RowKind::Heading(_)),
+                enabled: true,
+                table_cell: false,
+                cell_spans: Vec::new(),
+                cell_width: 0.0,
+                cell_alignment: 0,
+            }
         }
     };
 
     ui.set_caret_row(visual as i32);
     ui.set_caret_table_index(caret_table_index);
     ui.set_caret_x(caret_x);
-    ui.set_measure_prefix_spans(ModelRc::new(VecModel::from(measure_spans)));
-    ui.set_measure_prefix_start(measure_start);
-    ui.set_measure_prefix_font_size(measure_font_size);
-    ui.set_measure_prefix_heading(measure_heading);
-    ui.set_measure_prefix_enabled(measure_enabled);
+    ui.set_measure_prefix_spans(ModelRc::new(VecModel::from(measure.spans)));
+    ui.set_measure_prefix_start(measure.start);
+    ui.set_measure_prefix_font_size(measure.font_size);
+    ui.set_measure_prefix_heading(measure.heading);
+    ui.set_measure_prefix_table_cell(measure.table_cell);
+    ui.set_measure_cell_spans(ModelRc::new(VecModel::from(measure.cell_spans)));
+    ui.set_measure_cell_width(measure.cell_width);
+    ui.set_measure_cell_alignment(measure.cell_alignment);
+    ui.set_measure_prefix_enabled(measure.enabled);
     ui.set_caret_y(caret_y);
     ui.set_caret_row_top(caret_row_top);
     ui.set_caret_height(caret_height);
@@ -5338,6 +5394,26 @@ fn selection_editable(shared: &Shared) -> bool {
         .is_some_and(|layout| layout.is_editable_range(&selection))
 }
 
+/// Inputs for measuring the caret against the painted table-cell text.
+///
+/// The bridge normally measures the caret prefix with Slint's hidden text
+/// layout. Table cells need the same treatment because their painted spans add
+/// per-run advances, marker shifts and bold glyphs that the character grid
+/// cannot reproduce. The full-cell spans additionally let Slint derive the
+/// center/right alignment offset from the same layout the cell paints.
+struct TableCellCaretMeasure {
+    /// Raw active-cell spans before the caret (Markdown markers visible).
+    prefix_spans: Vec<RichSpan>,
+    /// Raw spans of the whole cell, used to measure its alignment offset.
+    cell_spans: Vec<RichSpan>,
+    /// Row-local x of the cell text start (cell padding included; Slint adds
+    /// the measured alignment offset).
+    prefix_start: f32,
+    cell_width: f32,
+    /// 0 = left, 1 = center, 2 = right.
+    alignment: i32,
+}
+
 /// Hidden-input text and cell geometry for a caret in a table cell.
 struct TableCellInput {
     cell: usize,
@@ -5365,6 +5441,50 @@ fn table_cell_input(row: &LayoutRow, cursor: usize) -> Option<TableCellInput> {
         start,
         range,
         cursor,
+    })
+}
+
+/// Build the measured caret prefix for one active table cell.
+///
+/// Mirrors the paint path in [`table_cells_for_row`]: the caret row reveals
+/// every raw marker, and a caret in the trailing padding keeps the spaces just
+/// typed instead of snapping back to the trimmed content. The returned spans
+/// and start use the same font, weight and padding as the cell's `Text`
+/// elements, so Slint measures the same glyph run the row paints.
+fn table_cell_caret_measure(row: &LayoutRow, cursor: usize) -> Option<TableCellCaretMeasure> {
+    let info = row.table.as_ref()?;
+    if info.kind() == markdown::TableRowKind::Delimiter {
+        return None;
+    }
+    let input = table_cell_input(row, cursor)?;
+    let cell = info.grid.rows.get(info.row)?.cells.get(input.cell)?;
+    let content = row.table_cell_content_local(input.cell)?;
+    let content_len = content.end.saturating_sub(content.start);
+    if content_len > MEASURE_PREFIX_MAX_BYTES {
+        // Measuring a full cell that large on every key would re-lay out a
+        // whole long table line; keep the row geometry fallback.
+        return None;
+    }
+    let raw_cursor = cursor.saturating_sub(cell.content.start).min(content_len);
+    let snapped_cursor = row
+        .table_cell_snap_editable_local(input.cell, raw_cursor)
+        .unwrap_or(raw_cursor);
+    let caret_local = if cursor > cell.content.end {
+        input.cursor
+    } else {
+        snapped_cursor
+    };
+    let marker_ranges = all_marker_ranges(row);
+    let prefix_end = content
+        .start
+        .saturating_add(caret_local)
+        .min(row.text.len());
+    Some(TableCellCaretMeasure {
+        prefix_spans: ui_spans_for_range(row, content.start..prefix_end, &marker_ranges),
+        cell_spans: ui_spans_for_range(row, content, &marker_ranges),
+        prefix_start: row.table_cell_x(input.cell)? + wysiwyg::TABLE_CELL_PADDING_X,
+        cell_width: info.widths.get(input.cell).copied().unwrap_or(0.0),
+        alignment: table_alignment_index(cell.alignment),
     })
 }
 
@@ -6901,6 +7021,14 @@ fn link_segments_for_table_cell(
     segments
 }
 
+fn table_alignment_index(alignment: markdown::TableAlignment) -> i32 {
+    match alignment {
+        markdown::TableAlignment::Center => 1,
+        markdown::TableAlignment::Right => 2,
+        markdown::TableAlignment::None | markdown::TableAlignment::Left => 0,
+    }
+}
+
 fn table_cells_for_row(
     row: &LayoutRow,
     index: usize,
@@ -7054,11 +7182,7 @@ fn table_cells_for_row(
                 suffix_spans: ModelRc::new(VecModel::from(suffix_spans)),
                 link_segments: ModelRc::new(VecModel::from(link_segments)),
                 width,
-                alignment: match cell.alignment {
-                    markdown::TableAlignment::Center => 1,
-                    markdown::TableAlignment::Right => 2,
-                    markdown::TableAlignment::None | markdown::TableAlignment::Left => 0,
-                },
+                alignment: table_alignment_index(cell.alignment),
                 active,
                 sel_x1: highlight.map_or(0.0, |value| value.0),
                 sel_x2: highlight.map_or(0.0, |value| value.1),
@@ -8465,6 +8589,75 @@ second
             .map(|span| span.text.to_string())
             .collect();
         assert_eq!(spans, "a");
+    }
+
+    #[test]
+    fn table_cell_caret_measure_uses_raw_marker_spans() {
+        let source = "| Left | Center |
+| :--- | :---: |
+| **a** b | c |
+";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let row = &layout.rows[2];
+        let b = source.find("**a** b").unwrap() + "**a** ".len();
+        let measure = table_cell_caret_measure(row, b + 1).expect("caret measure");
+        let prefix: String = measure
+            .prefix_spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(prefix, "**a** b");
+        assert!(
+            measure
+                .prefix_spans
+                .iter()
+                .any(|span| span.marker && span.text.as_str() == "**")
+        );
+        assert!(
+            measure
+                .prefix_spans
+                .iter()
+                .any(|span| span.bold && span.text.as_str() == "a"),
+            "the measurement must include the bold run that shifts the painted text"
+        );
+        assert_eq!(
+            measure.prefix_start,
+            row.table_cell_x(0).unwrap() + wysiwyg::TABLE_CELL_PADDING_X
+        );
+        assert_eq!(measure.alignment, 0);
+        let cell_text: String = measure
+            .cell_spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(cell_text, "**a** b");
+        assert!(measure.cell_width > 0.0);
+
+        let c = source.rfind('c').unwrap();
+        let center = table_cell_caret_measure(row, c + 1).expect("center cell measure");
+        assert_eq!(center.alignment, 1);
+        assert!(
+            center.prefix_start > measure.prefix_start,
+            "the second cell starts after the first"
+        );
+    }
+
+    #[test]
+    fn table_cell_caret_measure_keeps_a_typed_trailing_space() {
+        let source = "| a  | b |
+| - | - |
+";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let row = &layout.rows[0];
+        let a = source.find('a').unwrap();
+        let measure = table_cell_caret_measure(row, a + 2).expect("caret measure");
+        let prefix: String = measure
+            .prefix_spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(prefix, "a ");
+        assert_eq!(measure.alignment, 0);
     }
 
     #[test]

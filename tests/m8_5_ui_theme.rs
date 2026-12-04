@@ -177,6 +177,31 @@ fn caret_x_uses_the_measured_prefix_layout() {
 }
 
 #[test]
+fn table_cell_caret_uses_the_measured_prefix_layout() {
+    // Table cells paint one Slint Text per style run (markers, bold, ...), so
+    // their caret must use the same hidden measurement instead of the
+    // character grid. Center/right cells also measure the full cell text to
+    // derive the alignment offset from the painted layout.
+    for needle in [
+        "measure-cell-layout := HorizontalLayout {",
+        "in-out property <bool> measure-prefix-table-cell: false;",
+        "in-out property <[RichSpan]> measure-cell-spans;",
+        "in-out property <length> measure-cell-width: 0px;",
+        "in-out property <int> measure-cell-alignment: 0;",
+        "out property <length> measured-table-cell-alignment:",
+        "root.measure-cell-spans",
+        "root.measure-cell-width",
+        "root.measure-cell-alignment",
+        "root.measure-prefix-table-cell ? 600 : 700",
+    ] {
+        assert!(
+            WINDOW.contains(needle),
+            "table-cell measured caret wiring is missing: {needle}"
+        );
+    }
+}
+
+#[test]
 fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
     // Slint's centered text line box follows the fallback font's ascent, which
     // moved a pure-English line down when Chinese was inserted. WYSIWYG rows
@@ -212,12 +237,12 @@ fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
         WINDOW
             .matches("text: span.text + root.baseline-sentinel;")
             .count(),
-        6,
-        "every WYSIWYG span text must carry the baseline sentinel"
+        7,
+        "every WYSIWYG span text and the table-cell measurement layout must carry the baseline sentinel"
     );
     assert_eq!(
         WINDOW.matches("+ root.baseline-sentinel;").count(),
-        8,
+        9,
         "both preedit texts must carry the baseline sentinel too"
     );
 }
