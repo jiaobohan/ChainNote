@@ -82,6 +82,79 @@ fn session_roundtrip_preserves_tabs_cursor_mode_and_view() {
 }
 
 #[test]
+fn session_roundtrip_preserves_locked_tabs_in_the_pinned_prefix() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = temp_file(
+        &directory, "a.md", "a
+",
+    );
+    let b = temp_file(
+        &directory, "b.md", "b
+",
+    );
+    let mut manager = TabManager::new();
+    manager.open_in_new_tab(&a).unwrap();
+    let b_id = manager.open_in_new_tab(&b).unwrap();
+    assert!(manager.set_tab_locked(b_id, true));
+
+    let dto = session::to_dto(&manager, WindowBounds::default());
+    assert_eq!(dto.tabs[0].path.as_deref(), b.to_str());
+    assert!(dto.tabs[0].locked);
+    assert_eq!(dto.tabs[1].path.as_deref(), a.to_str());
+    assert!(!dto.tabs[1].locked);
+
+    let restored = session::restore(&dto);
+    assert_eq!(
+        restored.manager.tabs()[0].controller().path(),
+        Some(b.as_path())
+    );
+    assert!(restored.manager.tabs()[0].is_locked());
+    assert_eq!(
+        restored.manager.tabs()[1].controller().path(),
+        Some(a.as_path())
+    );
+    assert!(!restored.manager.tabs()[1].is_locked());
+}
+
+#[test]
+fn restoring_an_old_locked_tab_order_normalizes_the_pinned_prefix() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = temp_file(
+        &directory, "a.md", "a
+",
+    );
+    let b = temp_file(
+        &directory, "b.md", "b
+",
+    );
+    let dto = SessionDto {
+        tabs: vec![
+            SessionTabDto {
+                path: Some(a.to_str().unwrap().to_owned()),
+                ..Default::default()
+            },
+            SessionTabDto {
+                path: Some(b.to_str().unwrap().to_owned()),
+                locked: true,
+                ..Default::default()
+            },
+        ],
+        active_tab: 0,
+        ..Default::default()
+    };
+    let restored = session::restore(&dto);
+    assert_eq!(
+        restored.manager.tabs()[0].controller().path(),
+        Some(b.as_path())
+    );
+    assert!(restored.manager.tabs()[0].is_locked());
+    assert_eq!(
+        restored.manager.tabs()[1].controller().path(),
+        Some(a.as_path())
+    );
+}
+
+#[test]
 fn session_restore_skips_missing_and_duplicate_paths_with_warnings() {
     let directory = tempfile::tempdir().unwrap();
     let a = temp_file(&directory, "a.md", "a\n");

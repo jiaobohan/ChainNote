@@ -600,6 +600,14 @@ msgid "Rename…"
 msgstr "重命名…"
 
 #: ui/app-window.slint
+msgid "Lock tab"
+msgstr "锁定标签页"
+
+#: ui/app-window.slint
+msgid "Unlock tab"
+msgstr "解锁标签页"
+
+#: ui/app-window.slint
 msgid "Delete…"
 msgstr "删除…"
 

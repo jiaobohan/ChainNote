@@ -58,6 +58,15 @@ const WYSIWYG_RESIZE_DEBOUNCE_MS: u64 = 100;
 /// M7: outline and word statistics refresh after typing settles.
 const DOCUMENT_META_DEBOUNCE_MS: u64 = 200;
 
+/// Visible fields that require replacing the tab model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TabEntryKey {
+    title: String,
+    dirty: bool,
+    active: bool,
+    locked: bool,
+}
+
 /// The file-tree row or blank area that opened the folder context menu.
 #[derive(Clone, Debug)]
 struct FolderMenuTarget {
@@ -266,11 +275,13 @@ pub(crate) struct Shared {
     meta_key: Rc<Cell<Option<(u64, u64)>>>,
     top_scroll_generation: Rc<Cell<u64>>,
     tab_model: Rc<VecModel<TabEntry>>,
+    /// Locked tabs rendered in the fixed, always-visible prefix.
+    pinned_tab_model: Rc<VecModel<TabEntry>>,
     /// Tab targeted by the tab context menu; independent of the active tab.
     tab_menu_target: Rc<RefCell<Option<TabId>>>,
-    /// Last rendered tab title/dirty/active key. Avoids resetting the tab
-    /// `VecModel` on every keystroke when nothing visible changed.
-    tab_entries_key: Rc<RefCell<Vec<(String, bool, bool)>>>,
+    /// Last rendered tab title/dirty/active/locked key. Avoids resetting the
+    /// tab `VecModel` on every keystroke when nothing visible changed.
+    tab_entries_key: Rc<RefCell<Vec<TabEntryKey>>>,
     /// Display strings for recently opened workspace folders, newest first.
     recent_model: Rc<VecModel<SharedString>>,
     recovery_model: Rc<VecModel<RecoveryEntry>>,
@@ -379,6 +390,7 @@ impl Shared {
             meta_key: Rc::new(Cell::new(None)),
             top_scroll_generation: Rc::new(Cell::new(0)),
             tab_model: Rc::new(VecModel::<TabEntry>::default()),
+            pinned_tab_model: Rc::new(VecModel::<TabEntry>::default()),
             tab_menu_target: Rc::new(RefCell::new(None)),
             tab_entries_key: Rc::new(RefCell::new(Vec::new())),
             recent_model: Rc::new(VecModel::<SharedString>::default()),
@@ -594,6 +606,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     ui.set_children_items(ModelRc::new(shared.children_model.clone()));
     ui.set_folder_sidebar_visible(folder_open && folder_sidebar_visible);
     ui.set_tab_items(ModelRc::new(shared.tab_model.clone()));
+    ui.set_pinned_tab_items(ModelRc::new(shared.pinned_tab_model.clone()));
     ui.set_recent_folders(ModelRc::new(shared.recent_model.clone()));
     ui.set_recovery_items(ModelRc::new(shared.recovery_model.clone()));
 
@@ -1154,7 +1167,8 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            keep_active_tab_visible(&ui, shared.tabs.borrow().active_index());
+            let active = shared.tabs.borrow().active_index();
+            keep_active_tab_visible(&ui, &shared, active);
         }
     });
 
@@ -1220,6 +1234,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 tab_menu_rename(&ui, &shared);
+            }
+        }
+    });
+
+    ui.on_tab_context_toggle_lock({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                tab_menu_toggle_lock(&ui, &shared);
             }
         }
     });
@@ -4780,33 +4804,55 @@ fn visible_error_message<'a>(
 fn refresh_tabs(ui: &AppWindow, shared: &Shared) {
     let tabs = shared.tabs.borrow();
     let active = tabs.active_index();
-    let entries: Vec<TabEntry> = tabs
-        .tabs()
-        .iter()
-        .enumerate()
-        .map(|(index, tab)| TabEntry {
+    let mut entries = Vec::new();
+    let mut pinned = Vec::new();
+    let mut key = Vec::new();
+    for (index, tab) in tabs.tabs().iter().enumerate() {
+        let entry = TabEntry {
             index: index as i32,
             title: tab.controller().tab_title().into(),
             dirty: tab.controller().is_dirty(),
             active: index == active,
-        })
-        .collect();
+            locked: tab.is_locked(),
+        };
+        key.push(TabEntryKey {
+            title: entry.title.to_string(),
+            dirty: entry.dirty,
+            active: entry.active,
+            locked: entry.locked,
+        });
+        if entry.locked {
+            pinned.push(entry);
+        } else {
+            entries.push(entry);
+        }
+    }
     drop(tabs);
-    let key = entries
-        .iter()
-        .map(|entry| (entry.title.to_string(), entry.dirty, entry.active))
-        .collect::<Vec<_>>();
     if *shared.tab_entries_key.borrow() == key {
         return;
     }
     *shared.tab_entries_key.borrow_mut() = key;
+    shared.pinned_tab_model.set_vec(pinned);
     shared.tab_model.set_vec(entries);
-    keep_active_tab_visible(ui, active);
+    keep_active_tab_visible(ui, shared, active);
 }
 
-fn keep_active_tab_visible(ui: &AppWindow, active: usize) {
+fn keep_active_tab_visible(ui: &AppWindow, shared: &Shared, active: usize) {
+    // Locked tabs live in the fixed prefix and are always visible. The scroll
+    // strip only contains the unlocked tabs, so translate the manager index
+    // into that group before calculating the scroll offset.
+    let pinned_count = shared
+        .tabs
+        .borrow()
+        .tabs()
+        .iter()
+        .take_while(|tab| tab.is_locked())
+        .count();
+    let Some(visual_active) = unlocked_tab_index(active, pinned_count) else {
+        return;
+    };
     let Some(scroll_x) = tab_scroll_target(
-        active,
+        visual_active,
         ui.get_tab_width(),
         ui.get_tab_pitch(),
         ui.get_tabs_visible_width(),
@@ -4815,6 +4861,14 @@ fn keep_active_tab_visible(ui: &AppWindow, active: usize) {
         return;
     };
     ui.set_tabs_scroll_x(scroll_x);
+}
+
+/// Index of an active tab within the scrollable unlocked group.
+///
+/// Locked tabs live in the fixed prefix and are always visible, so they have no
+/// visual index in the scroll strip.
+fn unlocked_tab_index(active: usize, pinned_count: usize) -> Option<usize> {
+    active.checked_sub(pinned_count)
 }
 
 /// Scroll offset that brings `active` into the tab viewport.
@@ -6726,15 +6780,16 @@ fn show_tab_menu(ui: &AppWindow, shared: &Shared, index: i32, x: f32, y: f32) {
     let Ok(index) = usize::try_from(index) else {
         return;
     };
-    let id = {
+    let (id, locked) = {
         let tabs = shared.tabs.borrow();
         let Some(tab) = tabs.tabs().get(index) else {
             return;
         };
-        tab.id()
+        (tab.id(), tab.is_locked())
     };
     *shared.tab_menu_target.borrow_mut() = Some(id);
     ui.set_tab_menu_can_rename(tab_rename_target(shared, id).is_some());
+    ui.set_tab_menu_locked(locked);
     ui.set_tab_menu_x(x.max(0.0));
     ui.set_tab_menu_y(y.max(0.0));
     ui.set_tab_menu_visible(true);
@@ -6843,6 +6898,29 @@ fn tab_menu_rename(ui: &AppWindow, shared: &Shared) {
         return;
     };
     show_rename_dialog(ui, shared, path, is_dir);
+}
+
+fn tab_menu_toggle_lock(ui: &AppWindow, shared: &Shared) {
+    let Some(id) = take_tab_menu_target(ui, shared) else {
+        ui.invoke_focus_editor();
+        return;
+    };
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Some(locked) = shared
+        .tabs
+        .borrow()
+        .tab_by_id(id)
+        .map(|tab| !tab.is_locked())
+    else {
+        ui.invoke_focus_editor();
+        return;
+    };
+    if shared.tabs.borrow_mut().set_tab_locked(id, locked) {
+        refresh_ui_status(ui, shared);
+    }
+    ui.invoke_focus_editor();
 }
 
 fn tab_menu_close(ui: &AppWindow, shared: &Shared) {
@@ -7362,12 +7440,19 @@ mod search_prefill_tests {
 
 #[cfg(test)]
 mod tab_strip_tests {
-    use super::{tab_scroll_target, tab_wheel_target};
+    use super::{tab_scroll_target, tab_wheel_target, unlocked_tab_index};
 
     #[test]
     fn zero_viewport_is_ignored_before_the_first_layout() {
         assert_eq!(tab_scroll_target(0, 154.0, 156.0, 0.0, 0.0), None);
         assert_eq!(tab_scroll_target(0, 154.0, 156.0, 1.0, -153.0), None);
+    }
+
+    #[test]
+    fn locked_tabs_have_no_scroll_index() {
+        assert_eq!(unlocked_tab_index(0, 2), None);
+        assert_eq!(unlocked_tab_index(2, 2), Some(0));
+        assert_eq!(unlocked_tab_index(5, 2), Some(3));
     }
 
     #[test]

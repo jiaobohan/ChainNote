@@ -6,6 +6,11 @@
 const WINDOW: &str = include_str!("../ui/app-window.slint");
 const CONTROLS: &str = include_str!("../ui/controls.slint");
 
+/// Compare Slint snippets without depending on indentation after a layout move.
+fn compact(source: &str) -> String {
+    source.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn rail_source() -> &'static str {
     let start = WINDOW
         .find("activity-rail := Rectangle")
@@ -60,9 +65,9 @@ fn activity_rail_groups_document_workspace_and_utility_actions() {
 #[test]
 fn file_tree_without_a_workspace_opens_the_folder_picker() {
     let rail = rail_source();
-    assert!(rail.contains(
-        "if (root.folder-visible) {\n                                root.folder-sidebar-visible = !root.folder-sidebar-visible;\n                                root.focus-editor();\n                            } else {\n                                root.open-folder-requested();\n                            }"
-    ));
+    assert!(compact(rail).contains(&compact(
+        "if (root.folder-visible) {\n            root.folder-sidebar-visible = !root.folder-sidebar-visible;\n            root.focus-editor();\n        } else {\n            root.open-folder-requested();\n        }"
+    )));
 }
 
 #[test]
@@ -79,6 +84,35 @@ fn child_nodes_toggle_stays_visible_but_disabled_without_a_document_path() {
     assert!(
         rail.contains("Save the document to see its child nodes"),
         "the disabled toggle keeps an explanatory tooltip"
+    );
+}
+
+#[test]
+fn side_panels_start_at_the_window_top_and_stop_above_the_status_bar() {
+    assert!(
+        WINDOW.contains(
+            "property <length> side-panel-height: max(0px, root.height - Theme.metrics.status-height);"
+        ),
+        "side panels need a shared height above the status bar"
+    );
+    assert_eq!(
+        WINDOW.matches("height: root.side-panel-height;").count(),
+        5,
+        "rail, folder pane, folder drag, outline and outline drag must use the shared height"
+    );
+    let status = WINDOW.find("// Status bar.").expect("status bar");
+    let rail = WINDOW
+        .find("activity-rail := Rectangle")
+        .expect("activity rail");
+    let outline_drag = WINDOW
+        .find("outline-drag := Rectangle")
+        .expect("outline drag");
+    let first_overlay = WINDOW
+        .find("// Obsidian-style overflow menu.")
+        .expect("overflow menu");
+    assert!(
+        rail > status && outline_drag > status && outline_drag < first_overlay,
+        "side panels must live outside the center VStack so they reach the window top"
     );
 }
 

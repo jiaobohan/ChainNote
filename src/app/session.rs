@@ -83,6 +83,8 @@ pub struct SessionTabDto {
     /// the file type after a later Save As/rename; older sessions default to
     /// auto.
     pub view_mode_manual: bool,
+    /// User-protected tab restored from the previous session.
+    pub locked: bool,
 }
 
 impl Default for SessionTabDto {
@@ -96,6 +98,7 @@ impl Default for SessionTabDto {
             outline_visible: false,
             view_mode: "wysiwyg".to_owned(),
             view_mode_manual: false,
+            locked: false,
         }
     }
 }
@@ -247,6 +250,7 @@ pub fn to_dto_with_workspace(
                 }
                 .to_owned(),
                 view_mode_manual: controller.view_mode_is_manual(),
+                locked: tab.is_locked(),
             }
         })
         .collect();
@@ -300,7 +304,9 @@ pub fn restore_with_source_for_non_markdown(
                 parse_view_mode(&tab_dto.view_mode),
                 tab_dto.view_mode_manual,
             );
-            tabs.push(Tab::with_controller(controller, view_from_dto(tab_dto)));
+            let mut tab = Tab::with_controller(controller, view_from_dto(tab_dto));
+            tab.set_locked(tab_dto.locked);
+            tabs.push(tab);
             continue;
         };
         let path = PathBuf::from(path_text);
@@ -334,7 +340,9 @@ pub fn restore_with_source_for_non_markdown(
             );
             controller.jump_to(tab_dto.cursor);
             controller.update_cursor(tab_dto.cursor, tab_dto.anchor);
-            tabs.push(Tab::with_controller(controller, view_from_dto(tab_dto)));
+            let mut tab = Tab::with_controller(controller, view_from_dto(tab_dto));
+            tab.set_locked(tab_dto.locked);
+            tabs.push(tab);
         } else {
             warnings.push(i18n::trf(
                 "Could not restore session tab {index}: {path}",

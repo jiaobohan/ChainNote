@@ -977,13 +977,24 @@ export component AppScrollBar {
 export component AppHScrollBar {
     in property <length> offset: 0px;
     in property <length> content-width: 0px;
+    // Optional widths used only to size/visibility-check the thumb. This keeps
+    // the bar length stable when part of the content is rendered in a fixed
+    // (non-scrolling) group; negative values fall back to the actual widths.
+    // The scroll range still uses `content-width`/`viewport-width`.
+    in property <length> thumb-content-width: -1px;
+    in property <length> thumb-viewport-width: -1px;
     in property <length> viewport-width: 0px;
     in property <length> minimum-thumb-width: 24px;
 
+    private property <length> effective-content-width:
+        thumb-content-width >= 0px ? thumb-content-width : content-width;
+    private property <length> effective-viewport-width:
+        thumb-viewport-width >= 0px ? thumb-viewport-width : viewport-width;
     out property <length> scroll-range: max(0px, content-width - viewport-width);
-    out property <bool> has-overflow: scroll-range > 0px;
+    out property <bool> has-overflow:
+        max(0px, effective-content-width - effective-viewport-width) > 0px;
     out property <float> visible-ratio:
-        min(1.0, viewport-width / max(content-width, 1px));
+        min(1.0, effective-viewport-width / max(effective-content-width, 1px));
     out property <length> thumb-width:
         max(minimum-thumb-width, self.width * visible-ratio);
     out property <length> travel: max(1px, self.width - thumb-width);

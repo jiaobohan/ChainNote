@@ -11,19 +11,19 @@ fn warning_banners_are_confined_to_the_editor_column() {
     let font = WINDOW
         .find("// Non-blocking non-monospace font warning.")
         .expect("font warning");
-    let rail = WINDOW
-        .find("// Obsidian-style activity rail.")
-        .expect("activity rail");
+    let pane = WINDOW
+        .find("// Virtualized editor pane used by both modes.")
+        .expect("editor pane");
 
     assert!(
-        editor < error && error < font && font < rail,
-        "warnings must be declared inside the editor area"
+        editor < error && error < font && font < pane,
+        "warnings must be declared inside the editor area before the pane"
     );
 
     let error_block = &WINDOW[error..font];
     assert!(error_block.contains("x: root.folder-offset"));
     assert!(error_block.contains("height: root.error-banner-height"));
-    let font_block = &WINDOW[font..rail];
+    let font_block = &WINDOW[font..pane];
     assert!(font_block.contains("x: root.folder-offset"));
     assert!(font_block.contains("y: root.error-banner-height"));
 }

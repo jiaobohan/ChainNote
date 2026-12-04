@@ -95,6 +95,9 @@ pub struct Tab {
     id: TabId,
     controller: EditorController,
     view: TabViewState,
+    /// User-pinned tab. Locked tabs stay visible when the tab strip overflows,
+    /// but they can still be closed normally.
+    locked: bool,
     /// One-shot heading fragment requested by a link. It is consumed by the
     /// next UI load and never persisted in the session.
     pending_anchor: Option<String>,
@@ -106,6 +109,7 @@ impl Tab {
             id: next_tab_id(),
             controller: EditorController::new(),
             view: TabViewState::default(),
+            locked: false,
             pending_anchor: None,
         }
     }
@@ -115,12 +119,25 @@ impl Tab {
             id: next_tab_id(),
             controller,
             view: view.sanitized(),
+            locked: false,
             pending_anchor: None,
         }
     }
 
     pub const fn id(&self) -> TabId {
         self.id
+    }
+
+    /// Whether this tab is pinned to the always-visible tab group.
+    pub const fn is_locked(&self) -> bool {
+        self.locked
+    }
+
+    /// Restore the lock flag before the tab is published by the manager.
+    /// Runtime changes go through [`TabManager::set_tab_locked`] so an active
+    /// close flow cannot be bypassed.
+    pub(crate) fn set_locked(&mut self, locked: bool) {
+        self.locked = locked;
     }
 
     pub fn controller(&self) -> &EditorController {
@@ -151,7 +168,8 @@ impl Tab {
     }
 
     fn is_reusable_untitled(&self) -> bool {
-        self.controller.path().is_none()
+        !self.locked
+            && self.controller.path().is_none()
             && !self.controller.is_dirty()
             && self.controller.document().text().is_empty()
     }
@@ -278,7 +296,16 @@ impl TabManager {
             tab.controller
                 .set_source_for_non_markdown(source_for_non_markdown);
         }
-        let active = active.min(tabs.len().saturating_sub(1));
+        // Session files may predate the pinned-tab grouping or have been
+        // produced by another build; keep locked tabs in a stable prefix so
+        // the UI can render one fixed group followed by the scrollable group.
+        let active_id = tabs
+            .get(active.min(tabs.len().saturating_sub(1)))
+            .map(Tab::id);
+        tabs.sort_by_key(|tab| !tab.is_locked());
+        let active = active_id
+            .and_then(|id| tabs.iter().position(|tab| tab.id == id))
+            .unwrap_or(0);
         Self {
             tabs,
             active,
@@ -329,6 +356,27 @@ impl TabManager {
 
     pub fn tab_index(&self, id: TabId) -> Option<usize> {
         self.tabs.iter().position(|tab| tab.id == id)
+    }
+
+    /// Pin or unpin one tab. Locked tabs move to the stable pinned prefix so
+    /// they stay visible when the tab strip overflows; unlocking moves the tab
+    /// to the first unlocked position. Returns `false` while a close flow is
+    /// running or when the id is unknown/already in the requested state.
+    pub fn set_tab_locked(&mut self, id: TabId, locked: bool) -> bool {
+        if self.close.is_some() {
+            return false;
+        }
+        let Some(index) = self.tab_index(id) else {
+            return false;
+        };
+        if self.tabs[index].locked == locked {
+            return false;
+        }
+        let active_id = self.active_id();
+        self.tabs[index].locked = locked;
+        self.tabs.sort_by_key(|tab| !tab.is_locked());
+        self.active = self.tab_index(active_id).unwrap_or(0);
+        true
     }
 
     pub fn active(&self) -> &EditorController {
@@ -388,7 +436,19 @@ impl TabManager {
     /// Move a tab to a new index while keeping the active document identity.
     /// Returns `false` for out-of-range indices, a no-op move, or during close.
     pub fn move_tab(&mut self, from: usize, to: usize) -> bool {
-        if self.is_closing() || from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+        if self.is_closing() || from >= self.tabs.len() || to >= self.tabs.len() {
+            return false;
+        }
+        // Locked tabs form an always-visible prefix. Dragging must stay inside
+        // the source group so a locked tab cannot silently lose its pin or an
+        // unlocked tab cannot jump into the fixed group.
+        let locked_count = self.tabs.iter().take_while(|tab| tab.is_locked()).count();
+        let to = if from < locked_count {
+            to.min(locked_count.saturating_sub(1))
+        } else {
+            to.max(locked_count)
+        };
+        if from == to {
             return false;
         }
         let active = self.active_id();

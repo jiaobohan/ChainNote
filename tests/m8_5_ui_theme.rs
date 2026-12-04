@@ -138,13 +138,29 @@ fn tab_strip_reserves_space_below_cards_for_the_horizontal_scrollbar() {
 }
 
 #[test]
+fn tab_strip_aligns_with_the_editor_column() {
+    // The tab cards belong directly above the editor pane, not above the
+    // activity rail, folder tree or outline. The surrounding strip row stays
+    // full-width so the window chrome remains continuous.
+    for needle in [
+        "padding-left: root.folder-offset + Theme.space.sm;",
+        "padding-right: root.outline-offset + Theme.space.xs;",
+    ] {
+        assert!(
+            WINDOW.contains(needle),
+            "tab strip must align with the editor column: {needle}"
+        );
+    }
+}
+
+#[test]
 fn tab_strip_maps_an_unhandled_wheel_delta_to_horizontal_scroll() {
     // The tab strip sits in a horizontal ScrollView. Slint's Flickable only
     // maps a vertical wheel to content-y, so the strip must translate the
     // rejected delta itself; Fit/horizontal-wheel cases stay in Flickable.
     for needle in [
         "callback tabs-wheel-scrolled(length);",
-        "out property <length> tabs-content-width:",
+        "out property <length> tabs-content-width: max(tabs-view.visible-width, root.tab-items.length * Theme.metrics.tab-pitch);",
         "scroll-event(event) => {",
         "event.delta-x != 0px || event.delta-y == 0px",
         "root.tabs-wheel-scrolled(event.delta-y);",
@@ -153,6 +169,37 @@ fn tab_strip_maps_an_unhandled_wheel_delta_to_horizontal_scroll() {
         assert!(
             WINDOW.contains(needle),
             "tab strip wheel handling is missing: {needle}"
+        );
+    }
+}
+
+#[test]
+fn tab_strip_scrollbar_length_counts_pinned_tabs() {
+    // Pinned tabs sit outside the ScrollView, but the custom bar must still use
+    // the total tab count for its thumb ratio so locking does not resize it.
+    for needle in [
+        "horizontal-scrollbar-policy: ScrollBarPolicy.always-off;",
+        "AppHScrollBar {",
+        "property <length> tab-scrollbar-width:",
+        "thumb-content-width:",
+        "(root.tab-items.length + root.pinned-tab-items.length) * Theme.metrics.tab-pitch;",
+        "thumb-viewport-width: root.tab-scrollbar-width;",
+    ] {
+        assert!(
+            WINDOW.contains(needle),
+            "tab strip scrollbar wiring is missing: {needle}"
+        );
+    }
+    for needle in [
+        "in property <length> thumb-content-width: -1px;",
+        "in property <length> thumb-viewport-width: -1px;",
+        "private property <length> effective-content-width:",
+        "private property <length> effective-viewport-width:",
+        "max(0px, effective-content-width - effective-viewport-width) > 0px;",
+    ] {
+        assert!(
+            CONTROLS.contains(needle),
+            "AppHScrollBar thumb sizing is missing: {needle}"
         );
     }
 }

@@ -44,9 +44,9 @@ Per-milestone status and evidence live in the Chinese [roadmap](doc/roadmap.md).
 - **Local images**: standalone local images render as thumbnails and can be edited as
   source; pasting image files from the file manager copies them into an `assets/`
   folder next to the document and inserts a relative path.
-- **Workspace**: tabs with drag reordering and batch close, recent folders, session and
-  crash recovery; lazy folder tree with context menus, drag-to-move and a bottom
-  child-node panel.
+- **Workspace**: tabs with drag reordering, batch close and a pinned lock group that
+  stays visible when tabs overflow; recent folders, session and crash recovery; lazy
+  folder tree with context menus, drag-to-move and a bottom child-node panel.
 - **Writing aids**: outline navigation with current-section highlight, word count and
   reading time, read-only preview, light/dark/system themes, font/size and word-wrap
   settings.
