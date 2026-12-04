@@ -11,6 +11,28 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### 表格下方紧邻行 Backspace 不再误报只读占位（2026-12-04）
+
+#### Fixed
+
+- 修复在表格下方紧邻的行（空白分隔行或普通段落）按 `Backspace` 时提示
+  “该块为只读占位”的问题。默认的上行合并会删除表格最后一行的换行符，该字节
+  属于只读表格 chrome。现在表格下方空白行按 `Backspace` 删除该空行自身的换行
+  （与在该行按 `Delete` 效果相同，不触碰表格字节）；紧贴表格的普通行行首和表格
+  末尾的虚拟空行按 `Backspace` 静默无操作，不再弹出只读占位错误。表格结构仍可
+  在 Source 模式调整。新增 `backspace_on_the_line_below_a_table_does_not_report_read_only`
+  回归测试。
+
+### 表格下方新增行按钮只显示在悬停的表格（2026-12-04）
+
+#### Fixed
+
+- 修复文档中有多个表格时，悬停任一表格下方/末行的“在下方新增行”条带会让
+  其他表格下方也同时画出 16 px 条带边框的问题。悬停状态此前是窗口级
+  `bool`，任一新增行条带悬停都会点亮所有 `table-after` 行的边框；现在改为
+  记录单个行索引，条带边框与 `+` 都只出现在当前悬停的行上。同步收紧 W3
+  接线测试与 W3-AC15 验收项。
+
 ### 表格内全选按单元格、整表、全文逐级扩展（2026-12-04）
 
 #### Changed

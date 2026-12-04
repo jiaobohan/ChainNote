@@ -548,7 +548,10 @@ export component AppWindow inherits Window {
     in-out property <bool> table-delete-column-enabled: false;
     private property <int> table-column-hover-table: -1;
     private property <int> table-column-hover-segment: -1;
-    private property <bool> table-row-hover: false;
+    // Row index of the hovered add-row strip. A document can contain several
+    // tables, so the visible strip must be scoped to one row instead of a
+    // document-wide flag that lights up every table's strip at once.
+    private property <int> table-row-hover: -1;
     in-out property <bool> link-edit-visible: false;
     in-out property <string> link-edit-text;
     in-out property <string> link-edit-url;
@@ -887,7 +890,7 @@ export component AppWindow inherits Window {
     function reset-table-add-hover() {
         root.table-column-hover-table = -1;
         root.table-column-hover-segment = -1;
-        root.table-row-hover = false;
+        root.table-row-hover = -1;
     }
 
     // Bounded lookup into the per-table offset model. The model is reset on
@@ -3417,7 +3420,7 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        if row.table-after && root.table-row-hover : Rectangle {
+                        if row.table-after && (root.table-row-hover == index) : Rectangle {
                             x: row.table-after-indent;
                             y: 0px;
                             width: max(1px, min(row.table-after-width, parent.width - row.table-after-indent));
@@ -3435,7 +3438,13 @@ export component AppWindow inherits Window {
                             tooltip: @tr("Add row below");
                             tooltip-placement: TooltipPlacement.above;
                             tooltip-anchor: TooltipAnchor.pointer;
-                            changed has-hover => { root.table-row-hover = self.has-hover; }
+                            changed has-hover => {
+                                if (self.has-hover) {
+                                    root.table-row-hover = index;
+                                } else if (root.table-row-hover == index) {
+                                    root.table-row-hover = -1;
+                                }
+                            }
                             clicked => {
                                 root.reset-table-add-hover();
                                 root.table-add-row-requested(index - 1);
@@ -3450,7 +3459,13 @@ export component AppWindow inherits Window {
                             tooltip: @tr("Add row below");
                             tooltip-placement: TooltipPlacement.above;
                             tooltip-anchor: TooltipAnchor.pointer;
-                            changed has-hover => { root.table-row-hover = self.has-hover; }
+                            changed has-hover => {
+                                if (self.has-hover) {
+                                    root.table-row-hover = index;
+                                } else if (root.table-row-hover == index) {
+                                    root.table-row-hover = -1;
+                                }
+                            }
                             clicked => {
                                 root.reset-table-add-hover();
                                 root.table-add-row-requested(index);

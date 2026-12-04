@@ -5549,6 +5549,56 @@ fn table_delete_range(
     }
 }
 
+/// How Backspace at the start of the line directly below a table behaves.
+///
+/// The default previous-line join would delete the newline that terminates the
+/// table's last row, which is read-only table chrome. Backspace on an ordinary
+/// line that merely sits below a table must not raise the read-only placeholder
+/// error.
+#[derive(Debug, PartialEq, Eq)]
+enum TableBoundaryBackspace {
+    /// The caret is not at the lower boundary of a table.
+    Normal,
+    /// Remove the empty separator line's own newline instead of joining into
+    /// the table. Forward Delete on the same line removes the same byte.
+    Remove(Range<usize>),
+    /// Joining would rewrite table chrome; stay a silent no-op like Backspace
+    /// at a cell edge.
+    Ignore,
+}
+
+fn table_boundary_backspace(
+    layout: &WysiwygLayout,
+    source: &str,
+    cursor: usize,
+) -> TableBoundaryBackspace {
+    let index = layout.row_for_offset(cursor);
+    let row = &layout.rows[index];
+    if row.table.is_some() || cursor != row.source_start {
+        return TableBoundaryBackspace::Normal;
+    }
+    let Some(previous) = index
+        .checked_sub(1)
+        .and_then(|index| layout.rows.get(index))
+    else {
+        return TableBoundaryBackspace::Normal;
+    };
+    let Some(info) = previous.table.as_ref() else {
+        return TableBoundaryBackspace::Normal;
+    };
+    if info.row + 1 != info.grid.rows.len() {
+        return TableBoundaryBackspace::Normal;
+    }
+    // A truly empty separator row owns the newline at its start, so deleting
+    // that byte removes the blank line without touching the table. A virtual
+    // empty line after the table's final newline has no newline of its own.
+    if row.text.is_empty() && source.as_bytes().get(cursor) == Some(&b'\n') {
+        TableBoundaryBackspace::Remove(cursor..cursor + 1)
+    } else {
+        TableBoundaryBackspace::Ignore
+    }
+}
+
 /// Whether the caret is on any physical table row (including the delimiter).
 fn cursor_in_table_row(shared: &Shared) -> bool {
     let cursor = shared.tabs.borrow().cursor();
@@ -5866,13 +5916,28 @@ fn delete_backward(ui: &AppWindow, shared: &Shared) {
             if cursor == 0 {
                 return;
             }
-            let previous = {
+            let boundary = {
                 let state = shared.wysiwyg.borrow();
-                state.layout.as_ref().map_or(cursor, |layout| {
-                    layout.move_caret(source, cursor, CaretMotion::Left)
-                })
+                state
+                    .layout
+                    .as_ref()
+                    .map_or(TableBoundaryBackspace::Normal, |layout| {
+                        table_boundary_backspace(layout, source, cursor)
+                    })
             };
-            previous..cursor
+            match boundary {
+                TableBoundaryBackspace::Remove(range) => range,
+                TableBoundaryBackspace::Ignore => return,
+                TableBoundaryBackspace::Normal => {
+                    let previous = {
+                        let state = shared.wysiwyg.borrow();
+                        state.layout.as_ref().map_or(cursor, |layout| {
+                            layout.move_caret(source, cursor, CaretMotion::Left)
+                        })
+                    };
+                    previous..cursor
+                }
+            }
         } else {
             selection
         }
@@ -7593,6 +7658,68 @@ mod tests {
         assert!(previous < blank);
         assert!(!layout.is_editable_range(&(previous..blank)));
         assert!(layout.is_editable_range(&(two..two + 1)));
+    }
+
+    #[test]
+    fn backspace_on_the_line_below_a_table_does_not_report_read_only() {
+        // An empty separator row removes its own newline instead of the
+        // newline that terminates the table's last row.
+        let source = "| a | b |\n| - | - |\n| 1 | 2 |\n\nnext\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let cursor = source.find("\n\n").unwrap() + 1;
+        assert_eq!(
+            table_boundary_backspace(&layout, source, cursor),
+            TableBoundaryBackspace::Remove(cursor..cursor + 1)
+        );
+        assert!(
+            layout.is_editable_range(&(cursor..cursor + 1)),
+            "the blank separator line stays editable"
+        );
+        assert!(
+            !layout.is_editable_range(&(cursor - 1..cursor)),
+            "the table's terminating newline stays read-only chrome"
+        );
+        // The chosen range removes only the blank line and keeps the table
+        // bytes intact.
+        let mut controller = chainnote::app::editor_controller::EditorController::new();
+        assert!(controller.on_full_text_edited_with_cursor(source.to_owned(), cursor, cursor));
+        controller.set_wysiwyg_readonly_ranges(layout.readonly_ranges());
+        assert!(controller.replace_source_range(cursor..cursor + 1, "", cursor, cursor));
+        assert_eq!(
+            controller.document().text(),
+            "| a | b |\n| - | - |\n| 1 | 2 |\nnext\n"
+        );
+
+        // Prose directly under the table stays a silent no-op: joining would
+        // rewrite the read-only table row.
+        let prose = "| a | b |\n| - | - |\n| 1 | 2 |\n**test**\n";
+        let prose_layout = WysiwygLayout::build(prose, &markdown::parse(prose));
+        let start = prose.find("**test**").unwrap();
+        assert_eq!(
+            table_boundary_backspace(&prose_layout, prose, start),
+            TableBoundaryBackspace::Ignore
+        );
+
+        // The virtual empty line after the table's final newline has no
+        // newline of its own; stay a no-op instead of deleting the table
+        // terminator and parking the caret on table chrome.
+        let eof = "| a | b |\n| - | - |\n| 1 | 2 |\n";
+        let eof_layout = WysiwygLayout::build(eof, &markdown::parse(eof));
+        assert_eq!(
+            table_boundary_backspace(&eof_layout, eof, eof.len()),
+            TableBoundaryBackspace::Ignore
+        );
+
+        // Carets inside a cell or in the middle of the line below keep the
+        // normal grapheme path.
+        assert_eq!(
+            table_boundary_backspace(&layout, source, source.find('1').unwrap()),
+            TableBoundaryBackspace::Normal
+        );
+        assert_eq!(
+            table_boundary_backspace(&layout, source, cursor + 2),
+            TableBoundaryBackspace::Normal
+        );
     }
     use chainnote::core::document::LineIndex;
 

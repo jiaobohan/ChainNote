@@ -372,7 +372,16 @@ fn table_actions_are_wired_in_the_ui() {
     assert!(ui.contains("table-action-y"));
     assert!(ui.contains("table-action-height"));
     assert!(ui.contains("table-column-hover"));
-    assert!(ui.contains("table-row-hover"));
+    // One hovered add-row strip must not light up the strips of every other
+    // table in the document, so the hover target is a single row index.
+    assert!(ui.contains("private property <int> table-row-hover: -1;"));
+    assert!(!ui.contains("<bool> table-row-hover"));
+    assert!(ui.contains("root.table-row-hover == index"));
+    assert_eq!(
+        ui.matches("root.table-row-hover = index;").count(),
+        2,
+        "both add-row strips (blank line and last-row fallback) scope hover to their row"
+    );
     assert!(ui.contains("show-icon: false"));
     assert!(ui.contains("function reset-table-add-hover()"));
     assert_eq!(
