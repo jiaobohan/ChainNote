@@ -111,9 +111,9 @@ source_edit_1mb_incremental: samples=16 median_ms=0.059 p95_ms=0.284 rows=55291
    Source 光标宽度改为 1 px，避免 1.5 px 跨在 CJK 满格字形边缘时看起来
    进入字符。Wysiwyg/表格保持原公式与宽度。
 
-参考 `D:\插入光标.png`（光标跨行盒、上下各超出字形约 3 px）后，最终
-Source 光标在 16 px 字体下高约 19.2 px，顶部/底部均超出 CJK 字形约
-2–4 px；Wysiwyg 不受影响。
+参考用户提供的插入光标截图（已归档为 `reference-caret.png`，光标跨行盒、
+上下各超出字形约 3 px）后，最终 Source 光标在 16 px 字体下高约 19.2 px，
+顶部/底部均超出 CJK 字形约 2–4 px；Wysiwyg 不受影响。
 
 修复前后放大对比：
 
@@ -121,7 +121,7 @@ Source 光标在 16 px 字体下高约 19.2 px，顶部/底部均超出 CJK 字�
 | --- | --- |
 | 早期修复（光标高于 `#`/CJK 字符） | `source-caret-before.png` |
 | 过度缩小后（0.85em 光标偏小） | `source-caret-small-before.png` |
-| 参考目标（用户提供 `D:\插入光标.png`） | `reference-caret.png` |
+| 参考目标（用户提供的截图，归档为 `reference-caret.png`） | `reference-caret.png` |
 | 最终（1.2× 行盒光标、1 px 落在单元格边界） | `source-caret-after.png` |
 
 新增/更新测试：
@@ -130,8 +130,9 @@ Source 光标在 16 px 字体下高约 19.2 px，顶部/底部均超出 CJK 字�
 
 ## 6. 带圈数字宽度导致光标进入字符（2026-11-13）
 
-用户提供 `D:\error.png`（Wysiwyg）与 `D:\error_source.png`（Source）：光标
-落在 `知识` 的 `知` 内部。两个模式共用 `core::wysiwyg` 几何，因此同一根因。
+用户反馈的 Wysiwyg/Source 截图（已归档为
+`ambiguous-caret-wysiwyg-before.png` 与 `ambiguous-caret-source-before.png`）：
+光标落在 `知识` 的 `知` 内部。两个模式共用 `core::wysiwyg` 几何，因此同一根因。
 
 复现文档行：
 

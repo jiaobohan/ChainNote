@@ -148,8 +148,8 @@ CommonMark 会把相邻行合并为一个段落，因此下面这种写法不会
 `Block::Image`：
 
 ```markdown
-[青子链接](./picture.jpg)
-![青子图片](D:/LifeOS/human/picture.jpg)
+[链接示例](./picture.jpg)
+![图片示例](D:/.../image.png)
 ```
 
 修复前该行只有只读占位；修复后解析出的 inline image run 携带
