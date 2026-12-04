@@ -138,6 +138,64 @@ fn tab_strip_reserves_space_below_cards_for_the_horizontal_scrollbar() {
 }
 
 #[test]
+fn tab_stacking_wraps_overflow_into_rows_and_hides_the_scrollbar() {
+    // Stacked mode replaces the single scrolling row with a wrapping grid so
+    // every open tab stays visible; the strip grows by whole rows.
+    for needle in [
+        "in-out property <bool> tab-stacking: false;",
+        "in-out property <bool> settings-tab-stacking: false;",
+        "checked <=> root.settings-tab-stacking;",
+        "property <int> tab-stack-columns:",
+        "property <int> tab-stack-total: root.pinned-tab-items.length + root.tab-items.length;",
+        "property <int> tab-stack-rows:",
+        "property <length> tab-stack-height:",
+        "height: root.tab-stack-height;",
+        "visible: !root.tab-stacking;",
+        "if root.tab-stacking : tab-grid := Rectangle {",
+        "x: root.tab-stack-card-x(entry.index);",
+        "y: root.tab-stack-card-y(entry.index);",
+        "function tab-stack-slot(pointer-x: length, pointer-y: length) -> int {",
+        "if !root.tab-stacking : AppHScrollBar {",
+    ] {
+        assert!(
+            WINDOW.contains(needle),
+            "tab stacking wiring is missing: {needle}"
+        );
+    }
+    assert!(
+        WINDOW
+            .matches("for entry in root.pinned-tab-items : TabCard {")
+            .count()
+            >= 2,
+        "stacked and scrolling layouts must both render pinned tabs"
+    );
+    assert!(
+        WINDOW
+            .matches("for entry in root.tab-items : TabCard {")
+            .count()
+            >= 2,
+        "stacked and scrolling layouts must both render unlocked tabs"
+    );
+}
+
+#[test]
+fn tab_stacking_setting_reaches_the_bridge_and_dialog() {
+    let bridge = include_str!("../src/ui_bridge/mod.rs");
+    for needle in [
+        "ui.set_tab_stacking(settings.workspace.tab_stacking);",
+        "ui.set_settings_tab_stacking(settings.workspace.tab_stacking);",
+        "ui.set_settings_tab_stacking(defaults.workspace.tab_stacking);",
+        "tab_stacking: ui.get_settings_tab_stacking(),",
+        "if ui.get_tab_stacking() {",
+    ] {
+        assert!(
+            bridge.contains(needle),
+            "tab stacking bridge wiring is missing: {needle}"
+        );
+    }
+}
+
+#[test]
 fn tab_strip_aligns_with_the_editor_column() {
     // The tab cards belong directly above the editor pane, not above the
     // activity rail, folder tree or outline. The surrounding strip row stays

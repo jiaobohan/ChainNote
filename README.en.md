@@ -45,8 +45,9 @@ Per-milestone status and evidence live in the Chinese [roadmap](doc/roadmap.md).
   source; pasting image files from the file manager copies them into an `assets/`
   folder next to the document and inserts a relative path.
 - **Workspace**: tabs with drag reordering, batch close and a pinned lock group that
-  stays visible when tabs overflow; recent folders, session and crash recovery; lazy
-  folder tree with context menus, drag-to-move and a bottom child-node panel.
+  stays visible when tabs overflow, plus optional multi-row tab stacking instead of
+  horizontal scrolling; recent folders, session and crash recovery; lazy folder tree
+  with context menus, drag-to-move and a bottom child-node panel.
 - **Writing aids**: outline navigation with current-section highlight, word count and
   reading time, read-only preview, light/dark/system themes, font/size and word-wrap
   settings.
@@ -126,8 +127,8 @@ Gates, offline builds and the repository layout are also in the
 | Debian 13 | `$XDG_CONFIG_HOME/chainnote/config.json` (default `~/.config/chainnote/config.json`) |
 
 Open settings from the toolbar or with `Primary+,` to configure theme, font/size, word
-wrap, centered margins, expand-on-tab-switch, session restore, crash drafts and UI
-language. Invalid or newer data falls back to defaults with an error-bar notice, and a
+wrap, centered margins, expand-on-tab-switch, tab stacking, session restore, crash drafts
+and UI language. Invalid or newer data falls back to defaults with an error-bar notice, and a
 failed settings write never blocks editing. The app sends no telemetry and makes no
 automatic network requests; a crash writes `panic.log` with the panic location and
 message only.

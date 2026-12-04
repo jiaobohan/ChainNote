@@ -338,8 +338,8 @@ component TabCard inherits Rectangle {
     callback selected(int);
     callback close-requested(int);
     callback context-requested(int, length, length);
-    callback drag-started(int, length);
-    callback drag-moved(length);
+    callback drag-started(int, length, length);
+    callback drag-moved(length, length);
     callback drag-released(int);
 
     width: Theme.metrics.tab-width;
@@ -393,7 +393,11 @@ component TabCard inherits Rectangle {
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
                 if (root.draggable) {
-                    root.drag-started(root.tab.index, self.absolute-position.x + self.mouse-x);
+                    root.drag-started(
+                        root.tab.index,
+                        self.absolute-position.x + self.mouse-x,
+                        self.absolute-position.y + self.mouse-y
+                    );
                 }
             } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
                 root.context-requested(
@@ -402,7 +406,10 @@ component TabCard inherits Rectangle {
                     self.absolute-position.y + self.mouse-y
                 );
             } else if (event.kind == PointerEventKind.move && self.pressed && root.draggable) {
-                root.drag-moved(self.absolute-position.x + self.mouse-x);
+                root.drag-moved(
+                    self.absolute-position.x + self.mouse-x,
+                    self.absolute-position.y + self.mouse-y
+                );
             } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
                 if (root.draggable) {
                     root.drag-released(root.tab.index);
@@ -788,6 +795,7 @@ export component AppWindow inherits Window {
     in-out property <int> tab-drag-index: -1;
     in-out property <int> tab-drag-target: -1;
     in-out property <length> tab-drag-start-x: 0px;
+    in-out property <length> tab-drag-start-y: 0px;
     in-out property <bool> tab-dragging: false;
     // M8.6 tab context menu. The menu targets the right-clicked tab without
     // changing the active document; rename and lock are follow-ups.
@@ -824,6 +832,7 @@ export component AppWindow inherits Window {
     in-out property <bool> settings-node-mode: true;
     in-out property <bool> settings-show-folder-notes: false;
     in-out property <bool> settings-reveal-on-tab-switch: false;
+    in-out property <bool> settings-tab-stacking: false;
     in-out property <bool> settings-session-restore: true;
     in-out property <bool> settings-recovery-enabled: true;
     in-out property <string> settings-error: "";
@@ -870,6 +879,25 @@ export component AppWindow inherits Window {
     in-out property <length> tabs-scroll-x <=> tabs-view.content-x;
     out property <length> tabs-visible-width: tabs-view.visible-width;
     out property <length> tabs-content-width: max(tabs-view.visible-width, root.tab-items.length * Theme.metrics.tab-pitch);
+    // Stacked tabs wrap into a grid instead of scrolling horizontally. The
+    // strip grows by whole rows and every tab stays visible; the editor shrinks
+    // by the same amount.
+    in-out property <bool> tab-stacking: false;
+    property <length> tab-stack-width:
+        max(0px, root.width - root.folder-offset - root.outline-offset
+            - Theme.space.sm - Theme.space.xs);
+    property <int> tab-stack-columns:
+        max(1, floor((root.tab-stack-width + Theme.space.xxs) / Theme.metrics.tab-pitch));
+    property <int> tab-stack-total: root.pinned-tab-items.length + root.tab-items.length;
+    property <int> tab-stack-rows:
+        max(1, (root.tab-stack-total + root.tab-stack-columns - 1) / root.tab-stack-columns);
+    property <length> tab-stack-height:
+        root.tab-stacking
+            ? max(Theme.metrics.tab-strip-height,
+                2 * Theme.space.xs
+                    + root.tab-stack-rows * Theme.metrics.tab-height
+                    + (root.tab-stack-rows - 1) * Theme.space.xxs)
+            : Theme.metrics.tab-strip-height;
     // The tab scrollbar spans the pinned group and the scrollable group so its
     // length does not shrink when tabs are locked. The scroll range remains the
     // unlocked ScrollView range.
@@ -1042,6 +1070,38 @@ export component AppWindow inherits Window {
         if (index >= 0 && index < root.table-scroll-offsets.length) {
             root.table-scroll-offsets[index] = value;
         }
+    }
+
+    // Grid position of a tab index in stacked mode. Locked tabs are the stable
+    // prefix, so the manager index is also the visual slot.
+    function tab-stack-card-x(index: int) -> length {
+        return Math.mod(index, root.tab-stack-columns) * Theme.metrics.tab-pitch;
+    }
+
+    function tab-stack-card-y(index: int) -> length {
+        return Theme.space.xs
+            + floor(index / root.tab-stack-columns)
+                * (Theme.metrics.tab-height + Theme.space.xxs);
+    }
+
+    // Map a pointer position inside the stacked grid to a manager tab index.
+    // Unlocked tabs may not be dragged into the fixed locked prefix.
+    function tab-stack-slot(pointer-x: length, pointer-y: length) -> int {
+        let column = clamp(
+            floor(pointer-x / Theme.metrics.tab-pitch),
+            0,
+            root.tab-stack-columns - 1
+        );
+        let row = clamp(
+            floor(max(0px, pointer-y - Theme.space.xs)
+                / (Theme.metrics.tab-height + Theme.space.xxs)),
+            0,
+            root.tab-stack-rows - 1
+        );
+        let slot = row * root.tab-stack-columns + column;
+        let first = root.pinned-tab-items.length;
+        let last = max(first, root.tab-stack-total - 1);
+        return clamp(slot, first, last);
     }
 
     // Map a window pointer position to a folder-tree drop slot. The header and
@@ -1351,18 +1411,20 @@ export component AppWindow inherits Window {
     }
 
     VerticalLayout {
-        // Obsidian-style tab strip. The ScrollView keeps the active tab
-        // reachable when many documents are open; the extra band below the
-        // cards keeps its overlay scrollbar away from labels and close hits.
+        // Obsidian-style tab strip. When stacking is off, the ScrollView keeps
+        // the active tab reachable; the extra band below the cards keeps its
+        // overlay scrollbar away from labels and close hits. When stacking is
+        // on, the strip grows by whole rows and every tab stays visible.
         Rectangle {
             horizontal-stretch: 1;
-            height: Theme.metrics.tab-strip-height;
+            height: root.tab-stack-height;
             background: Theme.color.surface;
             border-color: Theme.color.border;
             border-width: Theme.border.width;
             clip: true;
 
             HorizontalLayout {
+                visible: !root.tab-stacking;
                 // Keep the tab cards directly above the editor column instead
                 // of spanning the activity rail, folder tree and outline.
                 padding-left: root.folder-offset + Theme.space.sm;
@@ -1435,13 +1497,14 @@ export component AppWindow inherits Window {
                                         root.tab-drag-target = -1;
                                         root.tab-context-menu-requested(index, x, y);
                                     }
-                                    drag-started(index, pointer-x) => {
+                                    drag-started(index, pointer-x, pointer-y) => {
                                         root.tab-drag-index = index;
                                         root.tab-drag-target = index;
                                         root.tab-drag-start-x = pointer-x;
+                                        root.tab-drag-start-y = pointer-y;
                                         root.tab-dragging = false;
                                     }
-                                    drag-moved(pointer-x) => {
+                                    drag-moved(pointer-x, pointer-y) => {
                                         if (!root.tab-dragging && abs(pointer-x - root.tab-drag-start-x) > 6px) {
                                             root.tab-dragging = true;
                                         }
@@ -1474,9 +1537,83 @@ export component AppWindow inherits Window {
                 }
             }
 
+            // Stacked mode: locked tabs keep the stable prefix, unlocked tabs
+            // fill the remaining grid slots. Cards are positioned explicitly
+            // because Slint layouts cannot chunk a flat model into rows.
+            if root.tab-stacking : tab-grid := Rectangle {
+                x: root.folder-offset + Theme.space.sm;
+                y: 0;
+                width: root.tab-stack-width;
+                height: parent.height;
+                clip: true;
+
+                for entry in root.pinned-tab-items : TabCard {
+                    x: root.tab-stack-card-x(entry.index);
+                    y: root.tab-stack-card-y(entry.index);
+                    tab: entry;
+                    draggable: false;
+                    dragging: false;
+                    selected(index) => { root.tab-selected(index); }
+                    close-requested(index) => { root.tab-close-requested(index); }
+                    context-requested(index, x, y) => {
+                        root.tab-dragging = false;
+                        root.tab-drag-index = -1;
+                        root.tab-drag-target = -1;
+                        root.tab-context-menu-requested(index, x, y);
+                    }
+                }
+
+                for entry in root.tab-items : TabCard {
+                    x: root.tab-stack-card-x(entry.index);
+                    y: root.tab-stack-card-y(entry.index);
+                    tab: entry;
+                    draggable: true;
+                    dragging: root.tab-dragging && root.tab-drag-index == entry.index;
+                    selected(index) => { root.tab-selected(index); }
+                    close-requested(index) => { root.tab-close-requested(index); }
+                    context-requested(index, x, y) => {
+                        root.tab-dragging = false;
+                        root.tab-drag-index = -1;
+                        root.tab-drag-target = -1;
+                        root.tab-context-menu-requested(index, x, y);
+                    }
+                    drag-started(index, pointer-x, pointer-y) => {
+                        root.tab-drag-index = index;
+                        root.tab-drag-target = index;
+                        root.tab-drag-start-x = pointer-x;
+                        root.tab-drag-start-y = pointer-y;
+                        root.tab-dragging = false;
+                    }
+                    drag-moved(pointer-x, pointer-y) => {
+                        if (!root.tab-dragging
+                            && (abs(pointer-x - root.tab-drag-start-x) > 6px
+                                || abs(pointer-y - root.tab-drag-start-y) > 6px)) {
+                            root.tab-dragging = true;
+                        }
+                        if (root.tab-dragging) {
+                            root.tab-drag-target = root.tab-stack-slot(
+                                pointer-x - tab-grid.absolute-position.x,
+                                pointer-y - tab-grid.absolute-position.y
+                            );
+                        }
+                    }
+                    drag-released(index) => {
+                        if (root.tab-dragging && root.tab-drag-index >= 0) {
+                            root.tab-reorder(root.tab-drag-index, root.tab-drag-target);
+                            root.tab-selected(root.tab-drag-target);
+                        } else {
+                            root.tab-selected(index);
+                        }
+                        root.tab-dragging = false;
+                        root.tab-drag-index = -1;
+                        root.tab-drag-target = -1;
+                    }
+                }
+            }
+
             // Spans the pinned group and the scrollable group so locking does
             // not change the bar length; only the unlocked group scrolls.
-            AppHScrollBar {
+            if !root.tab-stacking : AppHScrollBar {
                 x: root.folder-offset + Theme.space.sm;
                 y: Theme.metrics.tab-height + 4px;
                 width: root.tab-scrollbar-width;
@@ -6578,6 +6715,15 @@ export component AppWindow inherits Window {
                                 ToggleSwitch {
                                     label: @tr("Expand tree on tab switch");
                                     checked <=> root.settings-reveal-on-tab-switch;
+                                }
+                            }
+
+                            SettingRow {
+                                label: @tr("Stack tabs");
+
+                                ToggleSwitch {
+                                    label: @tr("Stack overflowing tabs on multiple rows");
+                                    checked <=> root.settings-tab-stacking;
                                 }
                             }
                         }

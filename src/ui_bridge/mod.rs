@@ -1178,6 +1178,9 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
+            if ui.get_tab_stacking() {
+                return;
+            }
             let Some(scroll_x) = tab_wheel_target(
                 delta,
                 ui.get_tabs_scroll_x(),
@@ -2904,6 +2907,7 @@ fn apply_settings_to_ui(ui: &AppWindow, settings: &Settings) {
     theme.set_configured_font_size(settings.editor.font_size);
     theme.set_word_wrap(settings.editor.word_wrap);
     theme.set_center_layout(settings.editor.center_layout);
+    ui.set_tab_stacking(settings.workspace.tab_stacking);
     ui.set_folder_document_mode(settings.workspace.folder_display == FolderDisplayMode::Document);
 }
 
@@ -2924,6 +2928,7 @@ pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
     ui.set_settings_node_mode(settings.workspace.folder_display == FolderDisplayMode::Document);
     ui.set_settings_show_folder_notes(settings.workspace.show_folder_notes);
     ui.set_settings_reveal_on_tab_switch(settings.workspace.reveal_active_on_tab_switch);
+    ui.set_settings_tab_stacking(settings.workspace.tab_stacking);
     ui.set_settings_session_restore(settings.session.restore);
     ui.set_settings_recovery_enabled(settings.recovery.enabled);
     ui.set_settings_error("".into());
@@ -2945,6 +2950,7 @@ fn reset_settings_dialog(ui: &AppWindow) {
     ui.set_settings_node_mode(defaults.workspace.folder_display == FolderDisplayMode::Document);
     ui.set_settings_show_folder_notes(defaults.workspace.show_folder_notes);
     ui.set_settings_reveal_on_tab_switch(defaults.workspace.reveal_active_on_tab_switch);
+    ui.set_settings_tab_stacking(defaults.workspace.tab_stacking);
     ui.set_settings_session_restore(defaults.session.restore);
     ui.set_settings_recovery_enabled(defaults.recovery.enabled);
     ui.set_settings_error("".into());
@@ -3001,6 +3007,7 @@ fn apply_settings_from_ui(ui: &AppWindow, shared: &Shared) {
             },
             reveal_active_on_tab_switch: ui.get_settings_reveal_on_tab_switch(),
             show_folder_notes: ui.get_settings_show_folder_notes(),
+            tab_stacking: ui.get_settings_tab_stacking(),
         },
         editor: chainnote::app::settings::EditorSettings {
             font_family: ui.get_settings_editor_font().to_string(),
@@ -3043,11 +3050,22 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
         previous.workspace.folder_display != settings.workspace.folder_display;
     let folder_notes_changed =
         previous.workspace.show_folder_notes != settings.workspace.show_folder_notes;
+    let tab_stacking_changed = previous.workspace.tab_stacking != settings.workspace.tab_stacking;
 
     let recovery_changed = previous.recovery != settings.recovery;
 
     apply_settings_to_ui(ui, &settings);
     *shared.settings.borrow_mut() = settings.clone();
+    if tab_stacking_changed {
+        if settings.workspace.tab_stacking {
+            // The stacked grid has no horizontal offset; drop any stale
+            // scroll position so switching back starts from the first tab.
+            ui.set_tabs_scroll_x(0.0);
+        } else {
+            let active = shared.tabs.borrow().active_index();
+            keep_active_tab_visible(ui, shared, active);
+        }
+    }
     if folder_display_changed {
         shared
             .folder
@@ -4838,6 +4856,11 @@ fn refresh_tabs(ui: &AppWindow, shared: &Shared) {
 }
 
 fn keep_active_tab_visible(ui: &AppWindow, shared: &Shared, active: usize) {
+    // Stacked tabs are all laid out in a wrapping grid; there is no horizontal
+    // scroll range to bring the active tab into view.
+    if ui.get_tab_stacking() {
+        return;
+    }
     // Locked tabs live in the fixed prefix and are always visible. The scroll
     // strip only contains the unlocked tabs, so translate the manager index
     // into that group before calculating the scroll offset.

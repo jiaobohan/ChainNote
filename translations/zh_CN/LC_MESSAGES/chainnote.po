@@ -836,6 +836,14 @@ msgid "Expand tree on tab switch"
 msgstr "切换标签时展开文件树"
 
 #: ui/app-window.slint
+msgid "Stack tabs"
+msgstr "标签页堆叠"
+
+#: ui/app-window.slint
+msgid "Stack overflowing tabs on multiple rows"
+msgstr "标签过多时分多行展示"
+
+#: ui/app-window.slint
 msgid "Session and recovery"
 msgstr "会话与恢复"
 

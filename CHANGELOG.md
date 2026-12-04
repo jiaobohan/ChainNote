@@ -11,6 +11,21 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### 标签页堆叠模式（2026-12-04）
+
+#### Added
+
+- 设置 → 外观新增“标签页堆叠”开关，默认关闭。开启后标签过多时按编辑区宽度分成
+  多行同时展示，不再使用横向滚动条；标签行数随数量增长，正文区域高度相应缩小。
+  锁定标签仍固定在最前列，未锁定标签可跨行拖拽重排，拖拽目标不会落入锁定区。
+- 该设置写入 `workspace.tab_stacking`；旧配置缺少字段时默认关闭，不影响现有
+  单行横向滚动行为。切换后立即生效，并在关闭堆叠时重新把活动标签滚入可视区。
+
+#### Tests
+
+- `m9_settings` 覆盖 `tab_stacking` 的 JSON 写入、读取与新配置缺省值；
+  `m8_5_ui_theme` 增加堆叠网格、多行高度、滚动条隐藏和 bridge/设置接线断言。
+
 ### 移除标签栏右上角的新建按钮（2026-12-04）
 
 #### Removed

@@ -130,6 +130,10 @@ pub struct WorkspaceSettings {
     /// link-file suggestions. Off by default; document-node mode still opens
     /// folders through their folder row.
     pub show_folder_notes: bool,
+    /// Wrap overflowing tabs into multiple rows instead of scrolling them
+    /// horizontally. Off by default so the existing single-row tab strip is
+    /// unchanged for existing users.
+    pub tab_stacking: bool,
 }
 
 /// Editor typography and wrapping.
@@ -426,6 +430,7 @@ impl From<&Settings> for SettingsDto {
                 folder_display: settings.workspace.folder_display.as_str().to_owned(),
                 reveal_active_on_tab_switch: settings.workspace.reveal_active_on_tab_switch,
                 show_folder_notes: settings.workspace.show_folder_notes,
+                tab_stacking: settings.workspace.tab_stacking,
             },
             editor: EditorDto {
                 font_family: settings.editor.font_family.clone(),
@@ -481,6 +486,7 @@ impl SettingsDto {
                 folder_display,
                 reveal_active_on_tab_switch: self.workspace.reveal_active_on_tab_switch,
                 show_folder_notes: self.workspace.show_folder_notes,
+                tab_stacking: self.workspace.tab_stacking,
             },
             editor: EditorSettings {
                 font_family: self.editor.font_family,
@@ -512,6 +518,7 @@ struct WorkspaceDto {
     folder_display: String,
     reveal_active_on_tab_switch: bool,
     show_folder_notes: bool,
+    tab_stacking: bool,
 }
 
 impl Default for WorkspaceDto {
@@ -521,6 +528,7 @@ impl Default for WorkspaceDto {
             folder_display: workspace.folder_display.as_str().to_owned(),
             reveal_active_on_tab_switch: workspace.reveal_active_on_tab_switch,
             show_folder_notes: workspace.show_folder_notes,
+            tab_stacking: workspace.tab_stacking,
         }
     }
 }
@@ -643,6 +651,7 @@ mod tests {
         );
         assert!(!settings.workspace.reveal_active_on_tab_switch);
         assert!(!settings.workspace.show_folder_notes);
+        assert!(!settings.workspace.tab_stacking);
         assert_eq!(settings.editor.font_family, DEFAULT_FONT_FAMILY);
         assert_eq!(settings.editor.font_size, DEFAULT_FONT_SIZE);
         assert!(settings.editor.word_wrap);
@@ -663,6 +672,7 @@ mod tests {
                 folder_display: FolderDisplayMode::Document,
                 reveal_active_on_tab_switch: true,
                 show_folder_notes: true,
+                tab_stacking: true,
             },
             editor: EditorSettings {
                 font_family: "   ".to_owned(),
@@ -683,6 +693,7 @@ mod tests {
         assert_eq!(settings.theme, ThemeChoice::Dark);
         assert!(settings.workspace.reveal_active_on_tab_switch);
         assert!(settings.workspace.show_folder_notes);
+        assert!(settings.workspace.tab_stacking);
         assert_eq!(settings.editor.font_family, DEFAULT_FONT_FAMILY);
         assert_eq!(settings.editor.font_size, DEFAULT_FONT_SIZE);
         assert!(!settings.editor.word_wrap);
@@ -721,6 +732,7 @@ mod tests {
                 folder_display: FolderDisplayMode::Document,
                 reveal_active_on_tab_switch: true,
                 show_folder_notes: true,
+                tab_stacking: true,
             },
             editor: EditorSettings {
                 font_family: "Consolas".to_owned(),
