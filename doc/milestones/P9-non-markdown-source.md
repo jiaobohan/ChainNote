@@ -26,8 +26,9 @@
 - `EditorController` 记录模式来源：
   - `Auto`：打开文档时按扩展名推导；
   - `Manual`：用户按 `Primary+Shift+E` 或点击模式按钮后固定。
-- 打开/替换文档（含 `Ctrl+O` 替换活动标签、命令行、文件树、最近文件）按文件类型
-  给默认模式；无路径 `Untitled` 始终默认 `Wysiwyg`。
+- 打开文档（含 `Ctrl+O`、命令行、文件树、最近文件）按文件类型给默认模式；
+  无路径 `Untitled` 始终默认 `Wysiwyg`。`Ctrl+O` 从 M8 起在新标签打开，不替换
+  当前标签。
 - 另存为/应用内重命名/移动后：
   - `Auto` 且路径在 Markdown↔非 Markdown 之间变化时，按新类型的默认模式切换；
   - 同类型改名/移动保持当前模式，不让视口因无关路径变化跳动；
@@ -91,7 +92,7 @@ Untitled                                        → Wysiwyg
 - 设置开/关及“不切换已打开标签”行为；
 - Auto 在重命名/另存为的 Markdown↔非 Markdown 切换；
 - Manual 在类型变化中保持；
-- `TabManager` 的 `Ctrl+O` 替换、重复打开、运行时默认值；
+- `TabManager` 的 `Ctrl+O` 新标签打开、重复打开、运行时默认值；
 - 会话 roundtrip、旧 DTO 缺省、崩溃快照和外部重载。
 
 `src/app/node_title.rs` 单元测试覆盖扩展名大小写与 dotfile/无扩展名；

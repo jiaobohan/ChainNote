@@ -3413,6 +3413,12 @@ pub(crate) fn request_action(ui: &AppWindow, shared: &Shared, action: PendingAct
     if shared.tabs.borrow().is_closing() || external_prompt_active(shared) {
         return;
     }
+    // Opening a document always uses a tab of its own and never replaces the
+    // active document, so unsaved changes in the current tab need no decision.
+    if action == PendingAction::Open {
+        perform_action(ui, shared, action);
+        return;
+    }
     let decision = shared.tabs.borrow_mut().request_action(action);
     match decision {
         ActionDecision::Proceed => perform_action(ui, shared, action),
@@ -3426,7 +3432,7 @@ fn perform_action(ui: &AppWindow, shared: &Shared, action: PendingAction) {
         PendingAction::Open => {
             let window_handle = ui.window().window_handle();
             match file_dialog::open_file(Some(&window_handle)) {
-                Ok(Some(path)) => open_path(ui, shared, &path),
+                Ok(Some(path)) => open_node_path(ui, shared, &path, false),
                 Ok(None) => ui.invoke_focus_editor(),
                 Err(error) => {
                     shared.tabs.borrow_mut().set_error(error.user_message());
@@ -3441,41 +3447,6 @@ fn perform_action(ui: &AppWindow, shared: &Shared, action: PendingAction) {
         }
         PendingAction::Quit => {
             let _ = request_window_close(ui, shared);
-        }
-    }
-}
-
-fn open_path(ui: &AppWindow, shared: &Shared, path: &Path) {
-    capture_view(ui, shared);
-    let result = shared.tabs.borrow_mut().open_in_active(path);
-    match result {
-        Ok(_) => {
-            let conflict = prepare_active_disk(shared);
-            reset_search_ui(ui, shared);
-            reveal_active_file(shared);
-            load_active_tab_keep_layout(ui, shared);
-            if let Some(change) = conflict {
-                show_reload_prompt(ui, shared, change);
-            }
-            refresh_recent(shared);
-            ui.invoke_focus_editor();
-        }
-        Err(error) => {
-            // `open_in_active` records the error on the current controller;
-            // set_transient_error moves it to the shell notice so switching
-            // tabs cannot revive it.
-            set_transient_error(
-                ui,
-                shared,
-                i18n::trf(
-                    "Could not open {path}: {error}",
-                    &[
-                        ("path", path.display().to_string()),
-                        ("error", error.user_message()),
-                    ],
-                ),
-            );
-            ui.invoke_focus_editor();
         }
     }
 }

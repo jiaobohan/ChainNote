@@ -26,6 +26,23 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 - `src/ui_bridge` 新增视口接管单元测试：旧的恢复代次在跳转后失效，新的布局
   代次仍可正常恢复。
 
+### 打开文档改为新标签页打开（2026-12-05）
+
+#### Changed
+
+- `Primary+O`、活动栏“打开”与文件对话框现在始终在新标签打开文档，不再替换当前
+  标签；目标路径已在标签中打开时切换到该标签。当前标签的未保存修改保持原样，
+  不再因为打开文件弹出 Save / Discard / Cancel。
+- 仅当标签栏只有一个未修改的空白 `Untitled` 时，该初始标签会被新文档替换；其他
+  空白 `Untitled` 标签保留。
+- 移除 `TabManager::open_in_active`，打开流程统一复用 `open_node_path`。
+
+#### Tests
+
+- `m8_tab_manager` 覆盖首次打开替换初始 `Untitled` 以及打开新文档时脏标签保持
+  内容与未保存状态；`p9_non_markdown_source` 改为在两个新标签之间切换，并验证
+  打开已打开路径只激活标签、不改写模式。
+
 ### 子节点面板与大纲共用右侧栏（2026-12-05）
 
 #### Changed

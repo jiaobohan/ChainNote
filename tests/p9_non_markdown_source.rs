@@ -185,27 +185,31 @@ fn tab_manager_applies_defaults_and_keeps_manual_modes() {
     let text = write_file(&directory, "note.txt", "text\n");
 
     let mut manager = TabManager::with_source_for_non_markdown(true);
-    manager.open_in_new_tab(&markdown).unwrap();
+    let markdown_id = manager.open_in_new_tab(&markdown).unwrap();
+    assert_eq!(manager.tab_count(), 1);
     assert_eq!(manager.active().view_mode(), ViewMode::Wysiwyg);
 
-    // Ctrl+O replaces the active document; the new file type wins.
-    manager.open_in_active(&text).unwrap();
+    // Ctrl+O opens a new tab; the new file type wins there.
+    let text_id = manager.open_in_new_tab(&text).unwrap();
+    assert_eq!(manager.tab_count(), 2);
     assert_eq!(manager.active().view_mode(), ViewMode::Source);
-    manager.open_in_active(&markdown).unwrap();
+
+    // Switching back to the clean Markdown tab keeps its automatic mode.
+    manager.activate_id(markdown_id);
     assert_eq!(manager.active().view_mode(), ViewMode::Wysiwyg);
 
     // Opening an already open path activates it without touching its mode.
     manager.active_mut().set_view_mode(ViewMode::Source);
-    manager.open_in_new_tab(&text).unwrap();
+    manager.activate_id(text_id);
     manager.active_mut().set_view_mode(ViewMode::Wysiwyg);
 
-    manager.open_in_new_tab(&markdown).unwrap();
+    assert_eq!(manager.open_in_new_tab(&markdown).unwrap(), markdown_id);
     assert_eq!(
         manager.active().view_mode(),
         ViewMode::Source,
         "the manual Markdown tab keeps its mode"
     );
-    manager.open_in_new_tab(&text).unwrap();
+    assert_eq!(manager.open_in_new_tab(&text).unwrap(), text_id);
     assert_eq!(
         manager.active().view_mode(),
         ViewMode::Wysiwyg,

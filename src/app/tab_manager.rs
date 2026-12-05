@@ -485,21 +485,9 @@ impl TabManager {
         id
     }
 
-    /// Open a path in the active tab or switch to an existing tab with that
-    /// path. An unmodified empty Untitled tab is reused for a new document.
-    pub fn open_in_active(&mut self, path: &Path) -> Result<TabId, FileError> {
-        if let Some(index) = self.find_tab_by_path(path) {
-            self.active = index;
-            return Ok(self.tabs[index].id);
-        }
-        self.tabs[self.active].controller.open_path(path)?;
-        let id = self.tabs[self.active].id;
-        self.tabs[self.active].view = TabViewState::default();
-        self.recent_files.record(path);
-        Ok(id)
-    }
-
     /// Open a path in a new tab, or activate the existing tab for that path.
+    /// Opening never replaces the active document; a single reusable Untitled
+    /// tab is removed once the new tab takes its place.
     pub fn open_in_new_tab(&mut self, path: &Path) -> Result<TabId, FileError> {
         self.open_node_in_new_tab(path, false)
     }

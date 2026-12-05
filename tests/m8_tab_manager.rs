@@ -491,14 +491,35 @@ fn missing_recent_folders_are_removed_and_returned() {
 }
 
 #[test]
-fn open_in_active_reuses_a_clean_untitled_tab() {
+fn first_open_replaces_only_the_initial_untitled_tab() {
     let directory = tempfile::tempdir().unwrap();
     let a = temp_file(&directory, "a.md", "a\n");
     let mut manager = TabManager::new();
-    let id = manager.active_id();
-    let opened = manager.open_in_active(&a).unwrap();
-    assert_eq!(opened, id);
+    let initial_id = manager.active_id();
+    let opened = manager.open_in_new_tab(&a).unwrap();
+    assert_ne!(opened, initial_id);
     assert_eq!(manager.tab_count(), 1);
+    assert_eq!(manager.active_id(), opened);
+}
+
+#[test]
+fn opening_a_document_keeps_the_dirty_active_tab() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = temp_file(&directory, "a.md", "a\n");
+    let b = temp_file(&directory, "b.md", "b\n");
+    let mut manager = TabManager::new();
+    let a_id = manager.open_in_new_tab(&a).unwrap();
+    type_text(&mut manager, "unsaved a\n");
+
+    let b_id = manager.open_in_new_tab(&b).unwrap();
+    assert_ne!(a_id, b_id);
+    assert_eq!(manager.tab_count(), 2);
+    assert_eq!(manager.active_id(), b_id);
+    assert_eq!(manager.active().document().text(), "b\n");
+
+    let a_tab = manager.tab_by_id(a_id).expect("dirty tab stays open");
+    assert_eq!(a_tab.controller().document().text(), "unsaved a\n");
+    assert!(a_tab.controller().is_dirty());
 }
 
 #[test]
