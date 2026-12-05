@@ -2042,6 +2042,34 @@ pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
     sync_caret_inner(ui, shared, false);
 }
 
+/// Snap a collapsed caret out of table chrome before painting it.
+///
+/// Keyboard motions and pointer hit tests snap themselves, but a caret
+/// restored from a session or a structural table edit that places the caret
+/// on a line boundary can still land on table chrome, where no caret is
+/// painted and typing is rejected. Only a collapsed caret is normalized: a
+/// selection keeps its source endpoints so select-all and explicit selections
+/// still cover the table's pipes.
+fn snap_collapsed_table_caret(shared: &Shared) {
+    let (cursor, anchor) = {
+        let controller = shared.tabs.borrow();
+        (controller.cursor(), controller.anchor())
+    };
+    if cursor != anchor {
+        return;
+    }
+    let snapped = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        layout.snap_table_caret(cursor)
+    };
+    if snapped != cursor {
+        shared.tabs.borrow_mut().update_cursor(snapped, snapped);
+    }
+}
+
 /// Sync the caret during a mouse gesture that owns the row `TouchArea`.
 ///
 /// `ListView` destroys and recreates row items when the active-row marker
@@ -2054,6 +2082,7 @@ fn sync_caret_for_pointer(ui: &AppWindow, shared: &Shared) {
 }
 
 fn sync_caret_inner(ui: &AppWindow, shared: &Shared, pointer_gesture: bool) {
+    snap_collapsed_table_caret(shared);
     if !pointer_gesture {
         refresh_active_wrap(ui, shared);
     }
@@ -4725,17 +4754,40 @@ fn table_grid_for_line(source: &str, line_start: usize) -> Option<markdown::Tabl
 }
 
 fn apply_table_edit(ui: &AppWindow, shared: &Shared, edit: markdown::TableEdit) {
-    if shared.tabs.borrow().is_read_only() {
-        sync_caret(ui, shared);
-        super::refresh_ui_status(ui, shared);
-        return;
-    }
-    let applied = shared.tabs.borrow_mut().replace_source_range_applied(
+    apply_structural_edit(
+        ui,
+        shared,
         edit.range,
         &edit.replacement,
         edit.cursor,
         edit.anchor,
     );
+}
+
+/// Apply a structural edit that may rewrite read-only table chrome.
+///
+/// The editable-range guard used by typing only accepts bytes inside a cell
+/// or an ordinary row. Table structure commands (row/column insertion, entire
+/// table rewrites) and the newline that exits a table ending the document
+/// deliberately touch table bytes, so they bypass that guard.
+fn apply_structural_edit(
+    ui: &AppWindow,
+    shared: &Shared,
+    range: Range<usize>,
+    replacement: &str,
+    cursor: usize,
+    anchor: usize,
+) {
+    if shared.tabs.borrow().is_read_only() {
+        sync_caret(ui, shared);
+        super::refresh_ui_status(ui, shared);
+        return;
+    }
+    let applied =
+        shared
+            .tabs
+            .borrow_mut()
+            .replace_source_range_applied(range, replacement, cursor, anchor);
     if let Some(applied) = applied {
         super::dismiss_all_errors(shared);
         super::after_edit_with_scroll_edit(ui, shared, applied.range, applied.replacement.len());
@@ -5060,10 +5112,11 @@ fn row_offset_at(shared: &Shared, visual: usize, x: f32) -> Option<(usize, bool)
     let state = shared.wysiwyg.borrow();
     let layout = state.layout.as_ref()?;
     // A press in the UI-only tail below the last line means the end of the
-    // document, not a hit on the last wrapped line.
+    // document, not a hit on the last wrapped line. A document ending with a
+    // table has its end byte on table chrome, so snap it into the last cell.
     if visual >= layout.visual_line_count() {
         let end = shared.tabs.borrow().document().text().len();
-        return Some((end, layout.is_read_only()));
+        return Some((layout.snap_table_caret(end), layout.is_read_only()));
     }
     let (row, line) = layout.row_for_visual(visual)?;
     let info = &layout.rows[row];
@@ -5661,7 +5714,32 @@ fn table_enter(ui: &AppWindow, shared: &Shared) -> bool {
         return false;
     }
     if cursor_in_table_cell(shared) {
-        move_or_select(ui, shared, CaretMotion::Down, false);
+        let exit = {
+            let controller = shared.tabs.borrow();
+            let cursor = controller.cursor();
+            let source = controller.document().text();
+            let state = shared.wysiwyg.borrow();
+            state
+                .layout
+                .as_ref()
+                .and_then(|layout| layout.table_exit_edit(source, cursor))
+        };
+        if let Some(edit) = exit {
+            // The insertion point sits on the table block's read-only
+            // boundary, so apply the newline through the structural table
+            // path instead of the editable-range guard used by ordinary
+            // Enter.
+            apply_structural_edit(
+                ui,
+                shared,
+                edit.range,
+                &edit.replacement,
+                edit.cursor_after,
+                edit.anchor_after,
+            );
+        } else {
+            move_or_select(ui, shared, CaretMotion::Down, false);
+        }
     }
     true
 }
@@ -5693,12 +5771,15 @@ fn move_or_select(ui: &AppWindow, shared: &Shared, motion: CaretMotion, shift: b
             let Some(layout) = state.layout.as_ref() else {
                 return true;
             };
-            if !shift {
+            let next = if !shift {
                 collapse_selection(motion, &selection)
                     .unwrap_or_else(|| layout.move_caret(source, cursor, motion))
             } else {
                 layout.move_caret(source, cursor, motion)
-            }
+            };
+            // A plain arrow collapsing a selection can land on table chrome
+            // without going through `move_caret`.
+            layout.snap_table_caret(next)
         };
         let anchor = if shift { controller.anchor() } else { next };
         (next, anchor)
@@ -6082,9 +6163,8 @@ fn insert_newline(ui: &AppWindow, shared: &Shared) {
         return;
     }
     if cursor_in_table_row(shared) {
-        if cursor_in_table_cell(shared) {
-            move_or_select(ui, shared, CaretMotion::Down, false);
-        }
+        // Enter inside a table is owned by [`table_enter`]; keep the generic
+        // paragraph split out of table chrome in case this helper is reused.
         return;
     }
     let code_context = {

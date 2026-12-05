@@ -4363,7 +4363,7 @@ impl WysiwygLayout {
         {
             return next;
         }
-        match motion {
+        let next = match motion {
             CaretMotion::Left => {
                 self.keep_out_of_hidden_rows(offset, previous_grapheme(source, offset))
             }
@@ -4437,7 +4437,55 @@ impl WysiwygLayout {
             }
             CaretMotion::DocStart => 0,
             CaretMotion::DocEnd => source.len(),
+        };
+        // Horizontal motion, document jumps and selection collapse can land
+        // on a table's block prefix or line boundary; snap to the nearest
+        // editable cell so the caret stays painted and typing works.
+        self.snap_table_caret(next)
+    }
+
+    /// Nearest editable caret offset for an offset on table chrome.
+    ///
+    /// A table line's block prefix, leading/trailing pipe and (for a delimiter
+    /// line) the whole physical row have no editable byte and no caret
+    /// position. A caret left there is painted as hidden and typing is
+    /// rejected, so every caret motion, pointer hit test and restored caret
+    /// snaps to the nearest cell content boundary instead. Non-table offsets
+    /// and offsets already inside a padded cell are returned unchanged.
+    pub fn snap_table_caret(&self, offset: usize) -> usize {
+        let offset = offset.min(self.source_len);
+        if self.rows.is_empty() {
+            return offset;
         }
+        let index = self.row_for_offset(offset);
+        let row = &self.rows[index];
+        let Some(info) = row.table.as_ref() else {
+            return offset;
+        };
+        if info.kind() != TableRowKind::Delimiter
+            && row.table_cell_at_offset_for_caret(offset).is_some()
+        {
+            return offset;
+        }
+        // A delimiter row has no editable cell geometry; its header is
+        // directly above and provides the nearest editable boundary.
+        let target_index = if info.kind() == TableRowKind::Delimiter {
+            0
+        } else {
+            info.row
+        };
+        let Some(target_row) = info.grid.rows.get(target_index) else {
+            return offset;
+        };
+        target_row
+            .cells
+            .iter()
+            .map(|cell| {
+                let target = offset.clamp(cell.content.start, cell.content.end);
+                (target.abs_diff(offset), target)
+            })
+            .min_by_key(|(distance, _)| *distance)
+            .map_or(offset, |(_, target)| target)
     }
 
     /// First editable raw offset of the table cell containing `offset`.
@@ -4486,6 +4534,50 @@ impl WysiwygLayout {
             return offset;
         };
         table_cell.content.start + local
+    }
+
+    /// Enter edit that leaves a table whose last row ends the document.
+    ///
+    /// Enter inside a table cell moves the caret down one row. When the final
+    /// table row is the document's last line there is no row below, and the
+    /// row's terminating newline is table chrome rather than an editable
+    /// paragraph byte, so the move has no target and the key press would be
+    /// swallowed. The edit appends the missing empty line after the table
+    /// block and puts the caret at its start. The generated line keeps the
+    /// table's quote prefix or list continuation indent (the same prefix used
+    /// for generated table rows); a top-level table gets a bare newline.
+    ///
+    /// Returns `None` for a caret outside a table cell, on a table row that
+    /// still has an editable row below, or when the table is already followed
+    /// by a source line.
+    pub fn table_exit_edit(&self, source: &str, cursor: usize) -> Option<FormatEdit> {
+        let row = self.rows.get(self.row_for_offset(cursor))?;
+        let info = row.table.as_ref()?;
+        row.table_cell_at_offset_for_caret(cursor)?;
+        let last_content_row = info
+            .grid
+            .rows
+            .iter()
+            .rposition(|row| row.kind != TableRowKind::Delimiter)?;
+        if info.row != last_content_row {
+            return None;
+        }
+        // A header-only table ends on its delimiter row; the newline belongs
+        // after the table block, not after the caret's physical row.
+        let last_row = info.grid.rows.last()?;
+        let table_end = last_row.range.end;
+        if table_end != source.len() {
+            return None;
+        }
+        let line = source.get(last_row.range.clone()).unwrap_or_default();
+        let inserted = format!("\n{}", table_continuation_prefix(line).unwrap_or_default());
+        let cursor_after = table_end + inserted.len();
+        Some(FormatEdit {
+            range: table_end..table_end,
+            replacement: inserted,
+            cursor_after,
+            anchor_after: cursor_after,
+        })
     }
 
     /// Keep the caret out of rows hidden behind a collapsed card.
@@ -6825,17 +6917,8 @@ fn table_header_enter(source: &str, cursor: usize) -> Option<FormatEdit> {
     }
 
     let pipe_start = line.find('|')?;
-    let prefix = line.get(..pipe_start)?;
+    let continuation = table_continuation_prefix(line)?;
     let columns = table_header_column_count(line.get(pipe_start..)?)?;
-    // A list item's first table line starts with its list marker; continuation
-    // lines use spaces so the delimiter/body rows stay inside that item.
-    let continuation: String = prefix
-        .chars()
-        .map(|character| match character {
-            '>' | ' ' | '\t' => character,
-            _ => ' ',
-        })
-        .collect();
     let delimiter = format!("{continuation}| {} |", vec!["---"; columns].join(" | "));
     let body = format!("{continuation}|{}", "  |".repeat(columns));
     let inserted = format!("\n{delimiter}\n{body}");
@@ -6857,6 +6940,25 @@ fn table_header_enter(source: &str, cursor: usize) -> Option<FormatEdit> {
         cursor_after,
         anchor_after: cursor_after,
     })
+}
+
+/// Indentation/quote prefix for a line generated below an existing table row.
+///
+/// Quote markers are kept so the generated line stays inside the quote. A
+/// list marker is blanked to spaces because only the first line of an item
+/// carries it; continuation lines keep the same width so they stay inside the
+/// same item. Returns `None` for a line without the table's `|`.
+fn table_continuation_prefix(line: &str) -> Option<String> {
+    let pipe_start = line.find('|')?;
+    Some(
+        line.get(..pipe_start)?
+            .chars()
+            .map(|character| match character {
+                '>' | ' ' | '\t' => character,
+                _ => ' ',
+            })
+            .collect(),
+    )
 }
 
 /// Number of GFM columns in an unparsed header row.
@@ -10685,6 +10787,109 @@ body
     }
 
     #[test]
+    fn enter_on_the_last_table_row_appends_a_line_after_the_table() {
+        // A table that ends the document without a trailing newline has no
+        // row below its last body row, and the row's own newline is table
+        // chrome, so Down cannot leave the table.
+        let source = "| a | b |\n| - | - |\n| 1 | 2 |";
+        let layout = layout(source);
+        let two = source.rfind('2').unwrap();
+        assert_eq!(layout.move_caret(source, two, CaretMotion::Down), two);
+
+        let edit = layout
+            .table_exit_edit(source, two)
+            .expect("table exit edit");
+        assert_eq!(edit.range, source.len()..source.len());
+        assert_eq!(edit.replacement, "\n");
+        let cursor_after = source.len() + 1;
+        assert_eq!(edit.cursor_after, cursor_after);
+        assert_eq!(edit.anchor_after, cursor_after);
+
+        let updated = format!("{source}{}", edit.replacement);
+        assert!(matches!(
+            markdown::parse(&updated).blocks.last(),
+            Some(markdown::Block::Table { .. })
+        ));
+        let updated_layout = self::layout(&updated);
+        let row = &updated_layout.rows[updated_layout.row_for_offset(cursor_after)];
+        assert_eq!(row.kind, RowKind::Blank);
+        assert_eq!(row.text, "");
+        assert!(updated_layout.is_editable_range(&(cursor_after..cursor_after)));
+    }
+
+    #[test]
+    fn table_exit_edit_only_applies_to_a_table_ending_the_document() {
+        // A trailing newline already creates the empty line below the table,
+        // so Down moves there and Enter keeps its normal behaviour.
+        let source = "| a | b |\n| - | - |\n| 1 | 2 |\n";
+        let layout = layout(source);
+        let two = source.rfind('2').unwrap();
+        assert!(layout.table_exit_edit(source, two).is_none());
+        assert_eq!(
+            layout.move_caret(source, two, CaretMotion::Down),
+            source.len()
+        );
+
+        // A table followed by a prose line has a real target below it.
+        let source = "| a | b |\n| - | - |\n| 1 | 2 |\ntail";
+        let layout = self::layout(source);
+        let two = source.rfind('2').unwrap();
+        assert!(layout.table_exit_edit(source, two).is_none());
+        assert_ne!(layout.move_caret(source, two, CaretMotion::Down), two);
+
+        // Only the final editable row may leave the table, and only from
+        // inside a cell (never from table chrome or the delimiter row).
+        let source = "| a | b |\n| - | - |\n| 1 | 2 |";
+        let layout = self::layout(source);
+        let a = source.find('a').unwrap();
+        assert!(layout.table_exit_edit(source, a).is_none());
+        assert!(layout.table_exit_edit(source, 0).is_none());
+    }
+
+    #[test]
+    fn table_exit_edit_handles_a_header_only_table() {
+        let source = "| a | b |\n| - | - |";
+        let layout = layout(source);
+        let b = source.find('b').unwrap();
+        assert_eq!(layout.move_caret(source, b, CaretMotion::Down), b);
+        let edit = layout
+            .table_exit_edit(source, b)
+            .expect("header-only table exit edit");
+        assert_eq!(edit.range, source.len()..source.len());
+        assert_eq!(edit.replacement, "\n");
+    }
+
+    #[test]
+    fn table_exit_edit_keeps_quote_and_list_prefixes() {
+        let source = "> | a | b |\n> | - | - |\n> | 1 | 2 |";
+        let layout = layout(source);
+        let two = source.rfind('2').unwrap();
+        let edit = layout
+            .table_exit_edit(source, two)
+            .expect("quoted table exit edit");
+        assert_eq!(edit.replacement, "\n> ");
+        let updated = format!("{source}{}", edit.replacement);
+        let updated_layout = self::layout(&updated);
+        let row = &updated_layout.rows[updated_layout.row_for_offset(edit.cursor_after)];
+        assert_eq!(row.text, "> ");
+
+        // A list item's continuation lines use the same indent as generated
+        // table rows, so the new line stays inside the item.
+        let source = "- | a | b |\n  | - | - |\n  | 1 | 2 |";
+        let layout = self::layout(source);
+        let two = source.rfind('2').unwrap();
+        let edit = layout
+            .table_exit_edit(source, two)
+            .expect("listed table exit edit");
+        assert_eq!(edit.replacement, "\n  ");
+        let updated = format!("{source}{}", edit.replacement);
+        let updated_layout = self::layout(&updated);
+        let row = &updated_layout.rows[updated_layout.row_for_offset(edit.cursor_after)];
+        assert_eq!(row.kind, RowKind::Blank);
+        assert!(updated_layout.is_editable_range(&(edit.cursor_after..edit.cursor_after)));
+    }
+
+    #[test]
     fn vertical_motion_into_a_table_lands_inside_a_cell() {
         let source = "before\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nafter\n";
         let layout = layout(source);
@@ -10707,6 +10912,97 @@ body
         assert!(body.table.is_some(), "Up enters the last table row");
         assert!(body.table_cell_at_offset(up).is_some());
         assert!(layout.is_editable_range(&(up..up)));
+    }
+
+    #[test]
+    fn table_chrome_carets_snap_to_the_nearest_cell_content() {
+        let source = "| a | b |\n| - | - |\n| 1 | 2 |";
+        let layout = layout(source);
+        let a = source.find('a').unwrap();
+        let two = source.rfind('2').unwrap();
+        // The line-start byte before the leading pipe and the document end
+        // after the trailing pipe have no editable cell; both used to hide
+        // the caret.
+        assert_eq!(layout.snap_table_caret(0), a);
+        assert_eq!(layout.snap_table_caret(source.len()), two + 1);
+
+        // Content and padding inside a cell keep their exact position.
+        for offset in [a, a + 1, two, two + 1, source.len() - 1] {
+            assert_eq!(layout.snap_table_caret(offset), offset);
+        }
+
+        // The newline terminating the table line is chrome too, while a
+        // trailing newline after the table leaves an editable blank line.
+        let with_newline = format!("{source}\n");
+        let layout = self::layout(&with_newline);
+        assert_eq!(layout.snap_table_caret(source.len()), two + 1);
+        assert_eq!(
+            layout.snap_table_caret(with_newline.len()),
+            with_newline.len()
+        );
+
+        // A top-level offset outside any table is untouched.
+        let prose = format!("before\n\n{source}");
+        let layout = self::layout(&prose);
+        let before = prose.find("before").unwrap();
+        assert_eq!(layout.snap_table_caret(before), before);
+    }
+
+    #[test]
+    fn table_chrome_snapping_handles_headers_and_quotes() {
+        // A header-only table ends on its delimiter line; the header directly
+        // above provides the nearest editable cell boundary.
+        let source = "| a | b |\n| - | - |";
+        let layout = layout(source);
+        let b = source.find('b').unwrap();
+        assert_eq!(layout.snap_table_caret(source.len()), b + 1);
+
+        // A quoted table's block prefix is chrome as well.
+        let source = "> | a | b |\n> | - | - |\n> | 1 | 2 |";
+        let layout = self::layout(source);
+        let a = source.find('a').unwrap();
+        let two = source.rfind('2').unwrap();
+        assert_eq!(layout.snap_table_caret(0), a);
+        assert_eq!(layout.snap_table_caret(source.len()), two + 1);
+    }
+
+    #[test]
+    fn horizontal_motion_across_a_table_line_stays_inside_a_cell() {
+        let source = "before\n\n| a | b |\n| - | - |\n| 1 | 2 |\nafter";
+        let layout = layout(source);
+        let table_start = source.find('|').unwrap();
+        let a = source.find('a').unwrap();
+        let two = source.rfind('2').unwrap();
+        let after = source.find("after").unwrap();
+
+        // Right from the newline directly above the table used to enter the
+        // leading pipe; Left from the first byte below the table used to
+        // enter the trailing newline. Both left the caret invisible.
+        assert_eq!(
+            layout.move_caret(source, table_start - 1, CaretMotion::Right),
+            a
+        );
+        assert_eq!(layout.move_caret(source, after, CaretMotion::Left), two + 1);
+    }
+
+    #[test]
+    fn document_jumps_do_not_leave_the_caret_on_table_chrome() {
+        let source = "| a | b |\n| - | - |\n| 1 | 2 |";
+        let layout = layout(source);
+        let a = source.find('a').unwrap();
+        let two = source.rfind('2').unwrap();
+        assert_eq!(layout.move_caret(source, two, CaretMotion::DocStart), a);
+        assert_eq!(layout.move_caret(source, a, CaretMotion::DocEnd), two + 1);
+
+        // A table followed by a trailing newline ends on the virtual blank
+        // line, which stays a valid editable caret position.
+        let source = "| a | b |\n| - | - |\n| 1 | 2 |\n";
+        let layout = self::layout(source);
+        let two = source.rfind('2').unwrap();
+        assert_eq!(
+            layout.move_caret(source, two, CaretMotion::DocEnd),
+            source.len()
+        );
     }
 
     #[test]

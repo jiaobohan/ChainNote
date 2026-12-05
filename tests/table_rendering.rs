@@ -87,6 +87,46 @@ after
 }
 
 #[test]
+fn enter_on_the_last_table_row_adds_one_undoable_line_below_the_table() {
+    // A table that ends the document without a trailing newline has no row
+    // below its last body row, so Enter used to be swallowed. The last row's
+    // newline is table chrome: the editable-range guard rejects it, and the
+    // bridge applies the edit through the structural table path instead.
+    let source = "| a | b |\n| - | - |\n| 1 | 2 |";
+    let mut controller = controller_with(source);
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    controller.set_wysiwyg_readonly_ranges(layout.readonly_ranges());
+    let two = source.rfind('2').unwrap();
+    controller.update_cursor(two, two);
+
+    assert!(!layout.is_editable_range(&(source.len()..source.len())));
+    let edit = layout
+        .table_exit_edit(source, two)
+        .expect("table exit edit");
+    let applied = controller.replace_source_range_applied(
+        edit.range,
+        &edit.replacement,
+        edit.cursor_after,
+        edit.anchor_after,
+    );
+    assert!(applied.is_some());
+    assert_eq!(
+        controller.document().text(),
+        "| a | b |\n| - | - |\n| 1 | 2 |\n"
+    );
+    assert_eq!(controller.cursor(), source.len() + 1);
+
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+
+    // The bridge routes Enter in a table cell through the shared helper and
+    // the structural edit path.
+    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    assert!(bridge.contains("layout.table_exit_edit(source, cursor)"));
+    assert!(bridge.contains("fn apply_structural_edit("));
+}
+
+#[test]
 fn enter_after_a_header_creates_a_table_as_one_undoable_edit() {
     let source = "| a | b |";
     let mut controller = controller_with(source);
@@ -446,6 +486,58 @@ fn remove_row_and_column_are_single_undoable_controller_edits() {
     );
     assert!(controller.undo());
     assert_eq!(controller.document().text(), source);
+}
+
+#[test]
+fn structural_row_removal_leaves_a_visible_cell_caret() {
+    // Removing a body row places the caret on the removed row's line start,
+    // which after the edit is the leading pipe of the row that moves up:
+    // table chrome with no painted caret and no editable byte. The caret sync
+    // snaps such a caret into the nearest cell.
+    let source = "| a | b |\n| - | - |\n| 1 | 2 |\n| 3 | 4 |\n";
+    let mut controller = controller_with(source);
+    let grid = parse_grid(source);
+    let edit = markdown::remove_row(source, &grid, 2).expect("remove row");
+    assert_eq!(edit.cursor, source.find("| 1 | 2 |").unwrap());
+    assert!(
+        controller
+            .replace_source_range_applied(edit.range, &edit.replacement, edit.cursor, edit.anchor)
+            .is_some()
+    );
+    let text = controller.document().text().to_owned();
+    let layout = WysiwygLayout::build(&text, &markdown::parse(&text));
+    let cursor = controller.cursor();
+    assert!(!layout.is_editable_range(&(cursor..cursor)));
+    let snapped = layout.snap_table_caret(cursor);
+    assert_eq!(snapped, text.find('3').unwrap());
+    assert!(layout.is_editable_range(&(snapped..snapped)));
+
+    // Removing the last body row of a table that ends the document lands on
+    // the delimiter line's trailing edge after the edit; snapping moves the
+    // caret to the header's last cell instead of hiding it.
+    let source = "| a | b |\n| - | - |\n| 1 | 2 |";
+    let mut controller = controller_with(source);
+    let grid = parse_grid(source);
+    let edit = markdown::remove_row(source, &grid, 2).expect("remove last row");
+    assert!(
+        controller
+            .replace_source_range_applied(edit.range, &edit.replacement, edit.cursor, edit.anchor)
+            .is_some()
+    );
+    let text = controller.document().text().to_owned();
+    let layout = WysiwygLayout::build(&text, &markdown::parse(&text));
+    let cursor = controller.cursor();
+    assert!(!layout.is_editable_range(&(cursor..cursor)));
+    let snapped = layout.snap_table_caret(cursor);
+    assert_eq!(snapped, text.find('b').unwrap() + 1);
+    assert!(layout.is_editable_range(&(snapped..snapped)));
+
+    // The bridge snaps a collapsed caret before painting and snaps pointer
+    // tail clicks, so these core rules reach the real cursor.
+    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    assert!(bridge.contains("fn snap_collapsed_table_caret("));
+    assert!(bridge.contains("layout.snap_table_caret(cursor)"));
+    assert!(bridge.contains("return Some((layout.snap_table_caret(end), layout.is_read_only()));"));
 }
 
 #[test]
