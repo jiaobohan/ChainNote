@@ -411,6 +411,32 @@ impl Shared {
             ime: Rc::new(LinuxImeState::new()),
         }
     }
+
+    /// Reserve a generation for a deferred viewport restore.
+    ///
+    /// `Timer::single_shot` cannot be cancelled directly, so the generation
+    /// lets a newer layout pass or an explicit navigation invalidate it.
+    fn begin_scroll_restore(&self) -> u64 {
+        let generation = self.wysiwyg_scroll_generation.get().wrapping_add(1);
+        self.wysiwyg_scroll_generation.set(generation);
+        generation
+    }
+
+    /// Whether a deferred restore still owns the viewport.
+    fn scroll_restore_is_current(&self, generation: u64) -> bool {
+        self.wysiwyg_scroll_generation.get() == generation
+    }
+
+    /// Take the viewport for a caller-computed scroll target.
+    ///
+    /// Outline and anchor jumps compute their own destination. Invalidating
+    /// earlier restores is required because revealing the target row's
+    /// Markdown markers can rewrap it and schedule a deferred return to the
+    /// pre-jump section.
+    fn claim_viewport(&self) {
+        self.wysiwyg_scroll_generation
+            .set(self.wysiwyg_scroll_generation.get().wrapping_add(1));
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -4476,6 +4502,14 @@ fn jump_to_source_offset(ui: &AppWindow, shared: &Shared, offset: usize) {
         } else {
             wysiwyg::rebuild(ui, shared);
         }
+        // Moving the active caret reveals the Markdown markers of the target
+        // row, which can rewrap it and make `sync_caret` schedule a deferred
+        // restore of the pre-jump viewport. This navigation owns the
+        // viewport: invalidate every pending restore before setting the
+        // destination scroll, otherwise the timer moves the viewport back to
+        // the old section after the jump (the caret and the visible section
+        // disagree).
+        shared.claim_viewport();
         let scroll = {
             let state = shared.wysiwyg.borrow();
             state.layout.as_ref().map(|layout| {
@@ -7362,6 +7396,46 @@ mod font_fallback_tests {
             &proportional,
             true
         ));
+    }
+}
+
+#[cfg(test)]
+mod viewport_ownership_tests {
+    use super::*;
+
+    #[test]
+    fn outline_jump_cancels_a_pending_layout_scroll_restore() {
+        let shared = Shared::new(
+            TabManager::new(),
+            Settings::default(),
+            FolderTree::default(),
+            None,
+        );
+        // `refresh_active_wrap` schedules a deferred restore of the pre-jump
+        // viewport after it rewraps the target heading.
+        let pending = shared.begin_scroll_restore();
+        assert!(shared.scroll_restore_is_current(pending));
+
+        // The jump computes and applies its own target; the timer must not run.
+        shared.claim_viewport();
+        assert!(!shared.scroll_restore_is_current(pending));
+
+        let next_layout_pass = shared.begin_scroll_restore();
+        assert!(shared.scroll_restore_is_current(next_layout_pass));
+    }
+
+    #[test]
+    fn jump_path_claims_the_viewport_before_setting_the_target_scroll() {
+        let source = include_str!("mod.rs");
+        let start = source.find("fn jump_to_source_offset").unwrap();
+        let body = &source[start..=start + source[start..].find("\n}\n").unwrap()];
+        let sync = body.find("wysiwyg::sync_caret").unwrap();
+        let claim = body.find("shared.claim_viewport()").unwrap();
+        let target = body.find("wysiwyg::scroll_top_for_row").unwrap();
+        assert!(
+            sync < claim && claim < target,
+            "the jump must cancel pending layout restores after sync_caret and before scrolling"
+        );
     }
 }
 

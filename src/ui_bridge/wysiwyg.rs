@@ -1146,8 +1146,7 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_
     } else {
         None
     };
-    let scroll_generation = shared.wysiwyg_scroll_generation.get().wrapping_add(1);
-    shared.wysiwyg_scroll_generation.set(scroll_generation);
+    let scroll_generation = shared.begin_scroll_restore();
     let (source, mut selection, mut cursor, mode, read_only, document_path, document_key) = {
         let controller = shared.tabs.borrow();
         (
@@ -1552,7 +1551,7 @@ fn schedule_scroll_restore(ui: &AppWindow, shared: &Shared, anchor: ScrollAnchor
     let weak = ui.as_weak();
     let shared = shared.clone();
     Timer::single_shot(Duration::from_millis(0), move || {
-        if shared.wysiwyg_scroll_generation.get() != generation {
+        if !shared.scroll_restore_is_current(generation) {
             return;
         }
         let Some(ui) = weak.upgrade() else {
@@ -1574,7 +1573,7 @@ fn schedule_scroll_caret_sync(
     let weak = ui.as_weak();
     let shared = shared.clone();
     Timer::single_shot(Duration::from_millis(0), move || {
-        if shared.wysiwyg_scroll_generation.get() != generation {
+        if !shared.scroll_restore_is_current(generation) {
             return;
         }
         let Some(ui) = weak.upgrade() else {
@@ -1606,8 +1605,7 @@ pub(crate) fn rewrap(ui: &AppWindow, shared: &Shared, wrap_width: Option<f32>) {
     if same {
         return;
     }
-    let scroll_generation = shared.wysiwyg_scroll_generation.get().wrapping_add(1);
-    shared.wysiwyg_scroll_generation.set(scroll_generation);
+    let scroll_generation = shared.begin_scroll_restore();
     let Some(mut layout) = state.layout.take() else {
         return;
     };
@@ -2004,7 +2002,7 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
             .as_ref()
             .and_then(|layout| capture_scroll_anchor(ui, layout))
     };
-    let (changed, content_width, generation) = {
+    let (changed, content_width) = {
         let mut state = shared.wysiwyg.borrow_mut();
         let Some(mut layout) = state.layout.take() else {
             return false;
@@ -2026,15 +2024,11 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
             state.rows_model.update_layout(layout.clone());
         }
         state.layout = Some(layout);
-        (
-            changed,
-            content_width,
-            shared.wysiwyg_scroll_generation.get().wrapping_add(1),
-        )
+        (changed, content_width)
     };
     publish_layout_geometry(ui, shared, content_width);
     if changed {
-        shared.wysiwyg_scroll_generation.set(generation);
+        let generation = shared.begin_scroll_restore();
         if let Some(anchor) = anchor {
             restore_scroll_anchor(ui, shared, anchor);
             schedule_scroll_restore(ui, shared, anchor, generation);

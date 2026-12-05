@@ -11,6 +11,21 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### 修复大纲跳转后视口停在旧章节（2026-12-05）
+
+#### Fixed
+
+- Wysiwyg 中点击大纲条目或标题锚点后，目标标题行会因显示 Markdown 标记而重新
+  换行，`sync_caret` 因此安排一次延迟的旧视口恢复；该定时器在跳转目标滚动之后
+  执行，会把视口拉回点击前的章节，造成光标与可见区域不一致。现在大纲/锚点跳转
+  在计算目标滚动前接管视口并作废所有待执行的布局滚动恢复。
+- Source 模式、首个标题的分步回到顶部路径不变。
+
+#### Tests
+
+- `src/ui_bridge` 新增视口接管单元测试：旧的恢复代次在跳转后失效，新的布局
+  代次仍可正常恢复。
+
 ### 子节点面板与大纲共用右侧栏（2026-12-05）
 
 #### Changed

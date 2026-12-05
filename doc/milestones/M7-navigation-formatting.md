@@ -333,3 +333,16 @@ OutlineItem {
 - 自动化（120 项 lib、14 项 M7 测试）、Windows GUI 冒烟、1 MB 分析性能与
   canonical `scripts/check.ps1`（含 release build 与 `large_file`）均通过；
 - 证据见 `doc/evidence/M7/`；M7 完成，下一步进入 M8。
+
+### 2026-12-05 回归修复：大纲跳转被布局滚动恢复覆盖
+
+- W2 的动态标记换行在 2026-11-13 加入后，跳到标题会把目标行的 Markdown 标记
+  显示出来并重新换行；`sync_caret` 因此安排一次 0 ms 的旧视口恢复，该定时器在
+  跳转目标滚动之后执行，把视口拉回点击前的章节，表现为“点击大纲跳转位置错误”；
+- 大纲与标题锚点共用同一跳转路径：在 `sync_caret` 之后、计算目标滚动之前显式
+  接管视口并作废所有待执行的布局滚动恢复；首个标题的分步回顶与 Source 模式
+  路径不变；
+- 新增 `viewport_ownership_tests`：旧恢复代次在跳转后失效，新的布局代次仍可
+  恢复，且跳转路径在目标滚动前调用视口接管；
+- `fmt`/`clippy`/`test --all-targets`/`build --release` 通过；当前平台 GUI
+  手工复核待项目所有者。该修复不改变 M7 完成状态、平台范围或验收标准。
