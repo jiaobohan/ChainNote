@@ -1,4 +1,4 @@
-//! M10.7 folder documents and the bottom child panel.
+//! M10.7 folder documents and the child nodes panel.
 //!
 //! The feature is intentionally split: `app::folder_tree` owns the path
 //! convention and direct-child query, `TabManager` owns the path-bound empty
@@ -15,6 +15,8 @@ use chainnote::app::tab_manager::TabManager;
 
 const WINDOW: &str = include_str!("../ui/app-window.slint");
 const CONTROLS: &str = include_str!("../ui/controls.slint");
+const BRIDGE: &str = include_str!("../src/ui_bridge/mod.rs");
+const RUST_I18N: &str = include_str!("../src/app/i18n.rs");
 
 fn icon_path(name: &str) -> String {
     let prefix = format!("out property <string> {name}: \"");
@@ -265,4 +267,64 @@ fn child_nodes_toggle_lives_in_the_activity_rail_with_a_distinct_icon() {
     assert_ne!(child_nodes, icon_path("outline"));
     assert_ne!(child_nodes, icon_path("list"));
     assert_ne!(child_nodes, icon_path("file-tree"));
+}
+
+#[test]
+fn child_nodes_panel_shares_the_right_sidebar_with_the_outline() {
+    let child_start = WINDOW
+        .find("// M10.7 child nodes panel.")
+        .expect("child nodes panel block");
+    let child_end = child_start
+        + WINDOW[child_start..]
+            .find("// Drag the split between")
+            .expect("child nodes panel end");
+    let child = &WINDOW[child_start..child_end];
+
+    for needle in [
+        "x: root.width - root.outline-width;",
+        "y: root.side-panel-height - root.children-panel-effective-height;",
+        "width: root.outline-width;",
+        "height: root.children-panel-effective-height;",
+    ] {
+        assert!(
+            child.contains(needle),
+            "the child nodes panel must use the shared right sidebar: {needle}"
+        );
+    }
+    assert!(
+        !child.contains("parent.height - root.children-panel-effective-height"),
+        "the child nodes panel must not stay anchored to the editor column"
+    );
+
+    for needle in [
+        "property <bool> right-panel-visible: root.outline-visible || root.children-panel-visible;",
+        "property <length> outline-offset: root.right-panel-visible ? root.outline-width + 5px : 0px;",
+        "property <length> outline-pane-height:",
+        "height: root.outline-pane-height;",
+        "root.outline-visible && root.children-panel-visible : Rectangle",
+        "root.children-panel-drag-start-height = root.children-panel-effective-height;",
+        "max(120px, root.side-panel-height - 120px)",
+        "double-clicked => { root.children-panel-height = 0px; }",
+    ] {
+        assert!(
+            WINDOW.contains(needle),
+            "the shared right sidebar is missing {needle}"
+        );
+    }
+}
+
+#[test]
+fn child_nodes_panel_title_does_not_repeat_the_node_name() {
+    assert!(
+        BRIDGE.contains("i18n::tr(\"Child nodes\").to_owned()"),
+        "the child nodes panel title must be a fixed label"
+    );
+    assert!(
+        !BRIDGE.contains("{title} · child nodes"),
+        "the child nodes panel title must not include the active node name"
+    );
+    assert!(
+        RUST_I18N.contains("\"Child nodes\" => \"子节点\""),
+        "the fixed child nodes label needs a zh_CN translation"
+    );
 }

@@ -97,8 +97,12 @@ fn side_panels_start_at_the_window_top_and_stop_above_the_status_bar() {
     );
     assert_eq!(
         WINDOW.matches("height: root.side-panel-height;").count(),
-        5,
-        "rail, folder pane, folder drag, outline and outline drag must use the shared height"
+        4,
+        "rail, folder pane, folder drag and outline drag must use the shared height"
+    );
+    assert!(
+        WINDOW.contains("property <length> outline-pane-height:"),
+        "the outline height must yield space to the child nodes panel"
     );
     let status = WINDOW.find("// Status bar.").expect("status bar");
     let rail = WINDOW

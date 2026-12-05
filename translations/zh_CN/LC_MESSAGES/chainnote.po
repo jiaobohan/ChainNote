@@ -36,8 +36,8 @@ msgid "Drag to resize the folder sidebar; double-click to reset"
 msgstr "拖动调整文件夹侧边栏宽度，双击恢复默认"
 
 #: ui/app-window.slint
-msgid "Drag to resize the outline; double-click to reset"
-msgstr "拖动调整大纲宽度，双击恢复默认"
+msgid "Drag to resize the side panel; double-click to reset"
+msgstr "拖动调整侧边栏宽度，双击恢复默认"
 
 #: ui/app-window.slint
 msgid "Drag to resize the title/summary; double-click to recenter"

@@ -281,7 +281,7 @@ impl FolderTree {
 
     /// Direct visible children of one folder, without recursing.
     ///
-    /// This is the single query used by the bottom child panel. It lazily
+    /// This is the single query used by the child nodes panel. It lazily
     /// scans the folder once, applies the same reserved-note/symlink/limit
     /// rules as the tree, and never changes the folder's expanded state.
     pub fn children_of(&mut self, folder: &Path) -> Result<Vec<FolderRow>, FolderError> {

@@ -253,8 +253,8 @@ pub(crate) struct Shared {
     /// Bounded child-file snippets keyed by content path. Cleared on folder
     /// refresh/save so external edits and newly created notes are re-read.
     preview_cache: Rc<RefCell<HashMap<PathBuf, Option<String>>>>,
-    /// User preference for the bottom child panel. The panel is only visible
-    /// while this is true and the active document is a folder node.
+    /// User preference for the right child nodes panel. The panel is only
+    /// visible while this is true and the active document is a folder node.
     children_panel_enabled: Rc<Cell<bool>>,
     /// Last active file key used to avoid rebuilding the folder model on every
     /// cursor-only status refresh.
@@ -1540,7 +1540,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
                 return;
             }
             // Height changes arrive during layout (window resize, search bar,
-            // bottom child panel). Defer the model edit until after the pass
+            // child nodes panel). Defer the model edit until after the pass
             // so the `ListView` is not mutated while it computes its viewport.
             let weak = ui.as_weak();
             let shared = shared.clone();
@@ -5575,7 +5575,7 @@ fn create_child_from_panel(ui: &AppWindow, shared: &Shared) {
     if shared.tabs.borrow().is_closing() {
         return;
     }
-    let Some((folder, _)) = children_panel_context(shared) else {
+    let Some(folder) = children_panel_context(shared) else {
         return;
     };
     let Some(active) = shared.tabs.borrow().active().path().map(Path::to_path_buf) else {
@@ -6298,41 +6298,22 @@ fn show_folder_warnings(ui: &AppWindow, shared: &Shared) {
     refresh_ui_status(ui, shared);
 }
 
-/// Context for the bottom child panel.
+/// Context for the child nodes panel.
 ///
 /// Any active document with a path can display the panel. Folder nodes query
 /// direct children; normal files and empty folders show the empty state. The
 /// panel is disabled only when no document path exists, the workspace is
 /// closed, or the tree is in its original (non-document) mode.
-fn children_panel_context(shared: &Shared) -> Option<(Option<PathBuf>, String)> {
+fn children_panel_context(shared: &Shared) -> Option<Option<PathBuf>> {
     if !folder_document_mode(shared) {
         return None;
     }
-    let (path, document_title) = {
-        let tabs = shared.tabs.borrow();
-        (
-            tabs.active().path()?.to_path_buf(),
-            tabs.active().tab_title(),
-        )
-    };
+    let path = shared.tabs.borrow().active().path()?.to_path_buf();
     let tree = shared.folder.borrow();
     let root = tree.root()?;
     let folder = folder_node_for_document(&path)
         .filter(|folder| paths::is_within(folder, root) && tree.is_directory_node(folder));
-    let title = if let Some(folder) = folder.as_deref() {
-        if paths::path_key(root) == paths::path_key(folder) {
-            tree.root_name().to_owned()
-        } else {
-            folder
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| folder.display().to_string())
-        }
-    } else {
-        document_title
-    };
-    Some((folder, title))
+    Some(folder)
 }
 
 /// Maximum cached child snippets; a large workspace still falls back to a
@@ -6352,7 +6333,7 @@ fn child_preview(shared: &Shared, path: &Path) -> Option<String> {
     preview
 }
 
-/// Rebuild the bottom child panel for the active document.
+/// Rebuild the child nodes panel for the active document.
 ///
 /// Folder documents list their direct children; normal files (which have no
 /// children) keep the panel available and show the empty state. The query
@@ -6363,19 +6344,15 @@ fn refresh_children_panel(ui: &AppWindow, shared: &Shared) {
     let available = context.is_some();
     let visible = available && enabled;
     let can_create = visible && children_panel_can_create(shared);
-    let mut title = context
+    let title = context
         .as_ref()
-        .map(|(_, title)| i18n::trf("{title} · child nodes", &[("title", title.to_string())]))
+        .map(|_| i18n::tr("Child nodes").to_owned())
         .unwrap_or_default();
     let mut rows = Vec::new();
-    if visible && let Some(folder) = context.as_ref().and_then(|(folder, _)| folder.as_deref()) {
+    if visible && let Some(folder) = context.as_ref().and_then(|folder| folder.as_deref()) {
         match shared.folder.borrow_mut().children_of(folder) {
             Ok(children) => rows = children,
             Err(error) => {
-                title = i18n::trf(
-                    "Could not read child nodes: {error}",
-                    &[("error", error.user_message())],
-                );
                 shared.tabs.borrow_mut().active_mut().set_error(i18n::trf(
                     "Could not read child nodes: {error}",
                     &[("error", error.user_message())],
@@ -7549,9 +7526,8 @@ mod children_panel_tests {
         manager.open_in_new_tab(&file).unwrap();
         let shared = shared(manager, open_tree(directory.path()));
         assert!(children_panel_can_create(&shared));
-        let (folder, title) = children_panel_context(&shared).expect("panel context");
+        let folder = children_panel_context(&shared).expect("panel context");
         assert!(folder.is_none(), "ordinary files have no child folder");
-        assert_eq!(title, "ordinary");
     }
 
     #[test]
@@ -7575,9 +7551,8 @@ mod children_panel_tests {
             .open_node_in_new_tab(&folder_note_path(&folder).unwrap(), true)
             .unwrap();
         let shared = shared(manager, open_tree(directory.path()));
-        let (context_folder, title) = children_panel_context(&shared).expect("panel context");
+        let context_folder = children_panel_context(&shared).expect("panel context");
         assert_eq!(context_folder.as_deref(), Some(folder.as_path()));
-        assert_eq!(title, "notes");
         assert!(
             shared
                 .folder
@@ -7595,9 +7570,8 @@ mod children_panel_tests {
         let root_note = root_note_path(directory.path()).unwrap();
         manager.open_node_in_new_tab(&root_note, true).unwrap();
         let shared = shared(manager, open_tree(directory.path()));
-        let (folder, title) = children_panel_context(&shared).expect("panel context");
+        let folder = children_panel_context(&shared).expect("panel context");
         assert_eq!(folder.as_deref(), Some(directory.path()));
-        assert_eq!(title, shared.folder.borrow().root_name());
         assert!(!root_note.exists());
     }
 

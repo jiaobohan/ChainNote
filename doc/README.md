@@ -282,7 +282,7 @@ Slint 输入事件
 | [M10](milestones/M10-folder-sidebar.md) | 文件夹侧边栏 | 打开文件夹、左侧树、会话恢复 | v1.0 |
 | [M10.5](milestones/M10.5-folder-context-menu.md) | 文件夹右键菜单与文件操作 | 右键菜单、新建/重命名、回收站删除、标签路径同步 | v1.0 |
 | [M10.6](milestones/M10.6-folder-drag-move.md) | 文件夹拖拽移动 | 拖动文件/文件夹、确认后移动、路径/展开状态同步 | v1.0 |
-| [M10.7](milestones/M10.7-folder-documents.md) | 文件夹文档与底部子节点面板 | 同名笔记文档、直接子节点只读面板、树形/文档节点模式（默认文档节点） | v1.0 |
+| [M10.7](milestones/M10.7-folder-documents.md) | 文件夹文档与子节点面板 | 同名笔记文档、直接子节点右侧栏只读面板（与大纲共用）、树形/文档节点模式（默认文档节点） | v1.0 |
 | [M10.8](milestones/M10.8-external-change-detection.md) | 外部修改检测与保存保护 | 标签激活/保存前检查、干净重载、脏冲突、覆盖/另存为 | v1.0 |
 | [M10.9](milestones/M10.9-file-node-children.md) | 文件节点与子节点创建 | 文件首次创建子节点时提升为文件夹节点；文件与文件夹共用节点右键菜单 | v1.0 |
 | [P7](milestones/P7-local-images.md) | WYSIWYG 本地图片显示（第一阶段） | 独立本地图片缩略图/可编辑源码行、路径安全、缓存/降级 | v1.0 候选（未排期） |

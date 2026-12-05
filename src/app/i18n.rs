@@ -188,6 +188,7 @@ fn zh_cn(source: &'static str) -> &'static str {
         "Cannot open link: only http, https, and mailto are supported." => {
             "无法打开链接：仅支持 http、https 和 mailto 协议。"
         }
+        "Child nodes" => "子节点",
         "Close" => "关闭",
         "Could not check whether the file changed on disk: {path}." => {
             "无法检查磁盘文件是否被外部修改：{path}。"
@@ -480,7 +481,6 @@ fn zh_cn(source: &'static str) -> &'static str {
             "{count} 个已打开文件有未保存修改，请先保存或关闭。"
         }
         "{message} It can be restored from the system trash." => "{message} 可以从系统回收站恢复。",
-        "{title} · child nodes" => "{title} · 子节点",
         "{words} words · about {minutes} min" => "{words} 词 · 约 {minutes} 分钟",
         "“{name}” is reserved for a folder note and cannot be used for another file or folder" => {
             "“{name}”是文件夹笔记的保留名称，不能用于其他文件或文件夹"
