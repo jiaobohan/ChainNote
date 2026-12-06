@@ -11,6 +11,23 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### 修复删除线相对行内文本偏低（2026-12-06）
+
+#### Fixed
+
+- Wysiwyg 删除线在绘制时仍使用硬编码的 `font-size * 0.15` 作为行内文本顶部，
+  而正文、链接下划线和光标早已改用按实测字体盒计算的 `row.text-top`。删除线
+  因此比参考位置低约 0.06 em：14 px 正文约 0.8 px，28 px 标题约 1.7 px，CJK
+  回退字体行盒更高时偏移更明显。现在删除线与链接下划线共用
+  `row.text-top + row.strike-offset`，1 px 贯穿线重新落在 cap-height 中点，
+  与 `abcABC中文` 混合行的字身中部一致。
+- 删除线的水平范围、颜色、标记显隐和特殊行（图片、表格、只读占位）行为不变。
+
+#### Tests
+
+- `m8_5_ui_theme` 断言删除线使用 `row.text-top + row.strike-offset`，并禁止
+  重新引入 `font-size * 0.15` 常量；`wysiwyg_editing` 同步 UI 接线断言。
+
 ### 修复表格内光标偶尔消失（2026-12-05）
 
 #### Fixed

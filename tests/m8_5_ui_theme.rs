@@ -313,12 +313,16 @@ fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
     // top-align their text and offset the layout instead.
     assert_eq!(
         WINDOW.matches("row.text-top").count(),
-        6,
-        "all WYSIWYG row text, inline preedit and link-underline layouts share the text-top offset"
+        7,
+        "all WYSIWYG row text, inline preedit, link-underline and strike-line layouts share the text-top offset"
     );
     assert!(
-        WINDOW.contains("row.font-size * 0.15 + row.strike-offset"),
-        "the strike line must be placed relative to the row's text-flow top"
+        WINDOW.contains("row.text-top + row.strike-offset"),
+        "the strike line must be placed relative to the row's text-flow top, like the link underline"
+    );
+    assert!(
+        !WINDOW.contains("row.font-size * 0.15 + row.strike-offset"),
+        "the strike line must not add a hard-coded text-top offset"
     );
     assert_eq!(
         WINDOW.matches("row.image-source ?").count(),

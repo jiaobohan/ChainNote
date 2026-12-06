@@ -18,7 +18,7 @@ export { MenuHost } from "controls.slint";
 export struct EditorFontMetrics {
     size: length,
     // Vertical metrics of the primary font reported by Slint's text layout.
-    // The painted strikethrough line centers on `cap-height` above the
+    // The painted strikethrough line sits half a cap height above the
     // baseline; the painted caret and the row's text top use `caret_box`,
     // built from the ascent, descent and measured line box. All values are
     // converted to em ratios by the bridge.
@@ -98,8 +98,10 @@ export struct RichRow {
     level: int,
     font-size: length,
     height: length,
-    // Painted text top inside the row. Source plain rows have a 1.25x line
-    // box and start at 0; Wysiwyg keeps its 0.15em visual offset.
+    // Painted text top inside the row, shared by span text, the caret,
+    // inline preedit, the link underline and the strike line. It centers the
+    // measured caret box in the row's line box instead of using a fixed
+    // per-size offset.
     text-top: length,
     // Rich-text indent (bullets, tables, block backgrounds).
     indent: length,
@@ -2761,7 +2763,10 @@ export component AppWindow inherits Window {
 
                         for strike in row.strike-segments : Rectangle {
                             x: strike.x1;
-                            y: row.font-size * 0.15 + row.strike-offset;
+                            // Same origin as the span text and the link underline;
+                            // `strike-offset` is already relative to the text
+                            // flow top, not to the row top.
+                            y: row.text-top + row.strike-offset;
                             width: max(0px, strike.x2 - strike.x1);
                             height: Theme.border.width;
                             background: Theme.color.text-disabled;

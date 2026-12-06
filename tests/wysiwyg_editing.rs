@@ -1041,7 +1041,7 @@ fn italic_and_strike_rendering_is_wired_in_the_ui() {
     assert!(ui.contains("strike-segments: [RichStrike]"));
     assert!(ui.contains("for strike in row.strike-segments"));
     assert!(ui.contains("strike-offset: length"));
-    assert!(ui.contains("row.font-size * 0.15 + row.strike-offset"));
+    assert!(ui.contains("row.text-top + row.strike-offset"));
     assert!(ui.contains("measure-text.font-metrics.x-height"));
     assert!(ui.contains("span.italic ? Theme.color.text-muted"));
 }
