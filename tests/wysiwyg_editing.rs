@@ -1359,26 +1359,45 @@ fn find_replace_renumbers_ordered_lists() {
 }
 
 #[test]
-fn multi_line_mouse_drag_keeps_the_pressed_row_alive() {
+fn multi_line_mouse_drag_survives_row_recycling() {
     let ui = include_str!("../ui/app-window.slint");
     let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
 
     // The `ListView` destroys row items when the active-row marker wrap resets
     // the lazy model or when auto-scroll moves the pressed row out of the
-    // viewport. That drops the mouse grab owned by the row `TouchArea` and
-    // freezes the selection mid-drag, so the gesture must:
-    // 1. keep the press on the row and pass the pointer offset from it, while
-    //    raw x lets the bridge add the target table's pan offset;
+    // viewport. That drops the mouse grab owned by the row `TouchArea`, so the
+    // gesture must:
+    // 1. keep the initial press on the row and pass the pointer offset from it,
+    //    while raw x lets the bridge add the target table's pan offset;
     assert!(ui.contains("root.row-drag(index, self.mouse-x, self.mouse-y)"));
     assert!(ui.contains("root.row-hover(index, content-x)"));
-    // 2. finish on Cancel as well, when the pointer leaves the window;
+    // 2. hand the rest of the gesture to a window-level overlay once the row
+    //    is recycled; keep it above regular controls and pause (not end) on
+    //    hover loss/pointer exit so back-and-forth drags survive;
+    assert!(ui.contains("selection-drag-active"));
+    assert!(ui.contains("selection-drag-overlay"));
+    assert!(ui.contains("root.selection-drag-requested("));
+    assert!(ui.contains("z: 50;"));
+    assert!(ui.contains("x: -4096px;"));
+    assert!(ui.contains("width: root.width + 8192px;"));
+    assert!(ui.contains("function selection-drag-pause()"));
+    assert!(ui.contains("root.selection-drag-pause();"));
     assert!(ui.contains("event.kind == PointerEventKind.cancel"));
-    // 3. defer the active-row rewrap and the caret auto-scroll until release,
+    // 3. scroll the document from the grabbed row (the wheel is consumed while
+    //    it owns the grab) and auto-scroll in the pointer's direction while at
+    //    an edge (`content-y` is negative when scrolled down);
+    assert!(ui.contains("root.selection-drag-scroll(event.delta-x, event.delta-y)"));
+    assert!(ui.contains("selection-scroll-timer"));
+    assert!(ui.contains("selection-drag-refresh-timer"));
+    assert!(ui.contains("root.selection-drag-direction > 0 ? 0px - step : step"));
+    // 4. defer the active-row rewrap and the caret auto-scroll until release,
     //    and only re-apply them when a text selection gesture actually ran
     //    (task-checkbox / link clicks must keep the viewport);
     assert!(bridge.contains("fn sync_caret_for_pointer("));
     assert!(bridge.contains("fn finish_pointer_selection("));
     assert!(bridge.contains("visual_for_drag(row, y)"));
+    assert!(bridge.contains("fn handle_selection_drag_viewport("));
+    assert!(bridge.contains("visual_at_viewport_y("));
     assert!(bridge.contains("fn drag_content_x("));
     assert!(bridge.contains("pointer_selection_active"));
     assert!(bridge.contains("pub(crate) fn handle_row_release(ui: &AppWindow, shared: &Shared)"));

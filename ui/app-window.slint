@@ -588,6 +588,22 @@ export component AppWindow inherits Window {
     // edge; the tail rows in the row model let the scroll reach this margin
     // even at the end of the document.
     private property <length> caret-scroll-margin: max(32px, root.hidden-height * 2);
+    // Pointer selection survives `ListView` row recycling. The pressed row
+    // owns the first press; once scrolling removes it from the instantiated
+    // range the window-level overlay below continues the same gesture from
+    // viewport coordinates. The timer auto-scrolls while the pointer is held
+    // near or beyond the viewport edge.
+    in-out property <bool> selection-drag-active: false;
+    // Set by the bridge on a row press that actually starts a text gesture.
+    // Task toggles and link/middle/context presses must not arm the drag
+    // overlay, because a link can open another tab before the button is up.
+    in-out property <bool> pointer-press-selects: false;
+    private property <length> selection-drag-window-x: 0px;
+    private property <length> selection-drag-window-y: 0px;
+    private property <length> selection-drag-viewport-y: 0px;
+    private property <int> selection-drag-direction: 0;
+    in-out property <bool> selection-drag-refresh-pending: false;
+    private property <length> selection-drag-edge: 24px;
     // Painted task checkbox size. The row pointer hit test reuses this value
     // so the visual box and its click target stay identical.
     private property <length> task-box-size: 14px;
@@ -1043,6 +1059,9 @@ export component AppWindow inherits Window {
     callback row-pointer(int, length, length, bool, bool);
     callback task-toggle-requested(int);
     callback row-drag(int, length, length);
+    // Extends the active pointer selection from editor-viewport coordinates.
+    // Used after `ListView` recycling dropped the pressed row's mouse grab.
+    callback selection-drag-requested(length, length);
     callback row-hover(int, length);
     callback row-hover-exit(int);
     callback row-release();
@@ -2893,6 +2912,12 @@ export component AppWindow inherits Window {
                                         root.task-toggle-requested(index);
                                     } else {
                                         root.row-pointer(index, content-x, self.mouse-y, event.modifiers.shift, event.modifiers.control);
+                                        if (root.pointer-press-selects) {
+                                            root.selection-drag-begin(
+                                                self.absolute-position.x + self.mouse-x,
+                                                self.absolute-position.y + self.mouse-y
+                                            );
+                                        }
                                     }
                                 } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
                                     root.row-context-menu-requested(
@@ -2907,16 +2932,46 @@ export component AppWindow inherits Window {
                                     root.row-middle-clicked(index, content-x);
                                 } else if (event.kind == PointerEventKind.move) {
                                     if (self.pressed) {
+                                        if (root.selection-drag-active) {
+                                            // Keep the auto-scroll direction current even
+                                            // though the row keeps the mouse grab.
+                                            root.selection-drag-track(
+                                                self.absolute-position.x + self.mouse-x,
+                                                self.absolute-position.y + self.mouse-y
+                                            );
+                                        }
                                         // The press stays on this row; raw x lets
                                         // the bridge add the target table's own
                                         // horizontal pan offset.
                                         root.row-drag(index, self.mouse-x, self.mouse-y);
+                                    } else if (root.selection-drag-active) {
+                                        // `ListView` recycled the pressed row. The
+                                        // window overlay normally owns these moves;
+                                        // keep a row event working as a fallback.
+                                        root.selection-drag-move(
+                                            self.absolute-position.x + self.mouse-x,
+                                            self.absolute-position.y + self.mouse-y
+                                        );
                                     } else {
                                         root.row-hover(index, content-x);
                                     }
-                                } else if (event.kind == PointerEventKind.up
-                                    || event.kind == PointerEventKind.cancel) {
-                                    root.row-release();
+                                } else if (event.kind == PointerEventKind.up) {
+                                    if (root.selection-drag-active) {
+                                        root.selection-drag-end();
+                                    } else {
+                                        root.row-release();
+                                    }
+                                } else if (event.kind == PointerEventKind.cancel) {
+                                    if (root.selection-drag-active) {
+                                        // A grabbed row gets Cancel when the pointer
+                                        // leaves the window. Keep the gesture alive
+                                        // so re-entering while still holding the
+                                        // button continues the same selection; only
+                                        // stop auto-scroll while outside.
+                                        root.selection-drag-pause();
+                                    } else {
+                                        root.row-release();
+                                    }
                                 }
                             }
                             changed has-hover => {
@@ -2929,22 +2984,30 @@ export component AppWindow inherits Window {
                             }
                             // Horizontal wheel / Shift+wheel pans this table
                             // only. Vertical wheels keep scrolling the document.
+                            // While a selection gesture holds the mouse grab the
+                            // document scroll must be applied here: `TouchArea`
+                            // reports the (rejected) wheel as consumed as long as
+                            // it owns the grab, so `ListView` never sees it.
                             scroll-event(event) => {
-                                if (!Theme.word-wrap
-                                    || !row.table
-                                    || row.table-delimiter
-                                    || row.table-scroll-limit <= 0px) {
-                                    return reject;
+                                let table-delta = (Theme.word-wrap
+                                    && row.table
+                                    && !row.table-delimiter
+                                    && row.table-scroll-limit > 0px)
+                                    ? (event.delta-x != 0px
+                                        ? event.delta-x
+                                        : (event.modifiers.shift ? event.delta-y : 0px))
+                                    : 0px;
+                                if (table-delta != 0px) {
+                                    let next = clamp(row-item.table-scroll-x + table-delta, 0px, row.table-scroll-limit);
+                                    root.set-table-scroll(row.table-scroll-index, next);
+                                    return accept;
                                 }
-                                let delta = event.delta-x != 0px
-                                    ? event.delta-x
-                                    : (event.modifiers.shift ? event.delta-y : 0px);
-                                if (delta == 0px) {
-                                    return reject;
+                                if (root.selection-drag-active
+                                    && (event.delta-x != 0px || event.delta-y != 0px)) {
+                                    root.selection-drag-scroll(event.delta-x, event.delta-y);
+                                    return accept;
                                 }
-                                let next = clamp(row-item.table-scroll-x + delta, 0px, row.table-scroll-limit);
-                                root.set-table-scroll(row.table-scroll-index, next);
-                                accept
+                                return reject;
                             }
                         }
 
@@ -6977,6 +7040,64 @@ export component AppWindow inherits Window {
         z: 200;
     }
 
+    // Pointer-selection capture layer. It is inert until a row press starts a
+    // text gesture. The pressed row keeps the initial mouse grab; when
+    // `ListView` recycling removes that row during auto-scroll this overlay is
+    // the topmost enabled target, so moves, wheel scrolling and the release
+    // keep extending the same selection instead of freezing it.
+    selection-drag-overlay := TouchArea {
+        // The windowing backend captures the pointer while the left button is
+        // down, so moves/releases outside the window still reach Slint. Give
+        // the capture layer a generous virtual extent around the window so
+        // those outside positions hit it too; rendering is clipped to the
+        // window, and the layer is invisible outside a drag.
+        x: -4096px;
+        y: -4096px;
+        width: root.width + 8192px;
+        height: root.height + 8192px;
+        // Above the editor, tab strip, side panels and regular controls, but
+        // below menus/dialogs (z 60+). While the gesture is active it must own
+        // pointer moves even when the pointer crosses a toolbar button.
+        z: 50;
+        visible: root.selection-drag-active;
+        enabled: root.selection-drag-active;
+        mouse-cursor: MouseCursor.text;
+
+        pointer-event(event) => {
+            let window-x = self.absolute-position.x + self.mouse-x;
+            let window-y = self.absolute-position.y + self.mouse-y;
+            if (event.kind == PointerEventKind.down) {
+                // The overlay is enabled after a left press. A new Down means
+                // the release was lost outside the window; end the stale
+                // gesture instead of capturing every later click.
+                root.selection-drag-end();
+            } else if (event.kind == PointerEventKind.move) {
+                root.selection-drag-move(window-x, window-y);
+            } else if ((event.kind == PointerEventKind.up
+                    && event.button == PointerEventButton.left)
+                || event.kind == PointerEventKind.cancel) {
+                root.selection-drag-end();
+            }
+        }
+        scroll-event(event) => {
+            if (!root.selection-drag-active
+                || (event.delta-x == 0px && event.delta-y == 0px)) {
+                return reject;
+            }
+            root.selection-drag-scroll(event.delta-x, event.delta-y);
+            accept
+        }
+        // Hover is lost both on window exit and when a menu/dialog takes the
+        // pointer. Do not end the gesture here (that made back-and-forth
+        // drags stop abruptly); just stop auto-scrolling until the pointer is
+        // back inside.
+        changed has-hover => {
+            if (!self.has-hover && root.selection-drag-active) {
+                root.selection-drag-pause();
+            }
+        }
+    }
+
     // Keep keyboard focus on the dropdown while it is open; Up/Down changes
     // the pending language and Enter/Escape closes the list.
     changed settings-language-menu-visible => {
@@ -6984,6 +7105,110 @@ export component AppWindow inherits Window {
             language-menu-focus.focus();
         } else if (root.settings-visible) {
             language-select.focus-button();
+        }
+    }
+
+    // Pointer-selection helpers shared by the pressed row, the window-level
+    // drag overlay and the auto-scroll timer. `window-*` arguments are in
+    // window coordinates, matching every other menu/pointer surface.
+    function selection-drag-begin(window-x: length, window-y: length) {
+        root.selection-drag-active = true;
+        root.selection-drag-window-x = window-x;
+        root.selection-drag-window-y = window-y;
+        root.selection-drag-viewport-y = window-y - editor-view.absolute-position.y;
+        // A press at the viewport edge is still a plain click. Auto-scroll
+        // only starts once the pointer actually moves the selection.
+        root.selection-drag-direction = 0;
+    }
+    function selection-drag-track(window-x: length, window-y: length) {
+        root.selection-drag-window-x = window-x;
+        root.selection-drag-window-y = window-y;
+        let viewport-y = window-y - editor-view.absolute-position.y;
+        root.selection-drag-viewport-y = viewport-y;
+        if (viewport-y < root.selection-drag-edge) {
+            root.selection-drag-direction = -1;
+        } else if (viewport-y > editor-view.height - root.selection-drag-edge) {
+            root.selection-drag-direction = 1;
+        } else {
+            root.selection-drag-direction = 0;
+        }
+    }
+    function selection-drag-report() {
+        root.selection-drag-requested(
+            root.selection-drag-window-x
+                - editor-view.absolute-position.x
+                - editor-view.content-x,
+            root.selection-drag-viewport-y
+        );
+    }
+    function selection-drag-move(window-x: length, window-y: length) {
+        root.selection-drag-track(window-x, window-y);
+        root.selection-drag-report();
+    }
+    function selection-drag-end() {
+        root.selection-drag-active = false;
+        root.selection-drag-direction = 0;
+        root.selection-drag-refresh-pending = false;
+        root.row-release();
+    }
+    // The pointer left the window while the button is still held. Stop the
+    // auto-scroll timer but keep the capture layer armed: re-entering resumes
+    // the same selection, and a release event that never arrived is recovered
+    // by the overlay's next Down.
+    function selection-drag-pause() {
+        root.selection-drag-direction = 0;
+        root.selection-drag-refresh-pending = false;
+    }
+    // Wheel scrolling during a drag is consumed by the grabbed row's
+    // `TouchArea`, so the document cannot scroll itself. Move the viewport
+    // here and refresh the selection once the new row layout is available.
+    function selection-drag-scroll(delta-x: length, delta-y: length) {
+        let min-x = min(0px, editor-view.visible-width - editor-view.content-width);
+        if (delta-x != 0px) {
+            editor-view.content-x = clamp(editor-view.content-x + delta-x, min-x, 0px);
+        }
+        let min-y = min(0px, editor-view.visible-height - editor-view.content-height);
+        if (delta-y != 0px) {
+            editor-view.content-y = clamp(editor-view.content-y + delta-y, min-y, 0px);
+        }
+        root.selection-drag-refresh-pending = true;
+    }
+
+    // The pressed row is recycled by `ListView` on the first full-viewport
+    // auto-scroll. These timers live on the window so the gesture, the
+    // auto-scroll and the eventual release no longer depend on a row item.
+    selection-scroll-timer := Timer {
+        interval: 16ms;
+        running: root.selection-drag-active && root.selection-drag-direction != 0;
+        triggered => {
+            let distance = root.selection-drag-direction > 0
+                ? root.selection-drag-viewport-y
+                    - (editor-view.visible-height - root.selection-drag-edge)
+                : root.selection-drag-edge - root.selection-drag-viewport-y;
+            let step = clamp(distance, 6px, 48px);
+            let min-y = min(0px, editor-view.visible-height - editor-view.content-height);
+            // `content-y` is zero at the top and negative when scrolled down,
+            // so following the pointer at the bottom means subtracting.
+            let next = clamp(
+                editor-view.content-y
+                    + (root.selection-drag-direction > 0 ? 0px - step : step),
+                min-y,
+                0px
+            );
+            if (next != editor-view.content-y) {
+                editor-view.content-y = next;
+                root.selection-drag-refresh-pending = true;
+            }
+        }
+    }
+    selection-drag-refresh-timer := Timer {
+        interval: 16ms;
+        running: root.selection-drag-refresh-pending;
+        triggered => {
+            root.selection-drag-refresh-pending = false;
+            if (root.selection-drag-active) {
+                root.selection-drag-report();
+            }
         }
     }
 

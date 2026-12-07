@@ -1108,6 +1108,11 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_
             .take()
             .and_then(|preview| preview.restore)
     };
+    // A rebuild can replace the tab, the layout or the contextual menu. Any
+    // window-level pointer-selection capture from the old context must not
+    // keep intercepting events for the new document.
+    ui.set_selection_drag_active(false);
+    ui.set_selection_drag_refresh_pending(false);
     if let Some((cursor, anchor)) = preview_restore {
         shared.tabs.borrow_mut().update_cursor(cursor, anchor);
     }
@@ -2075,8 +2080,9 @@ fn snap_collapsed_table_caret(shared: &Shared) {
 /// `ListView` destroys and recreates row items when the active-row marker
 /// wrap resets the model or when auto-scroll moves the pressed row out of the
 /// viewport. Either one drops the mouse grab held by the row's `TouchArea`, so
-/// the rest of the drag is never delivered and the selection appears frozen.
-/// Defer both until [`handle_row_release`] runs after the button is released.
+/// the rest of the drag would never be delivered. The UI keeps a window-level
+/// drag overlay alive for the whole gesture and the release handler defers
+/// the active-row wrap and the final caret scroll until the button is up.
 fn sync_caret_for_pointer(ui: &AppWindow, shared: &Shared) {
     sync_caret_inner(ui, shared, true);
 }
@@ -4189,6 +4195,10 @@ pub(crate) fn handle_row_pointer(
     // A press that only opens a link or starts a context gesture must not make
     // the release apply a stale selection scroll.
     shared.wysiwyg.borrow_mut().pointer_selection_active = false;
+    // The UI arms its window-level drag overlay only for presses that really
+    // start a text gesture. Opening a link can replace the tab (and the
+    // pressed row) before the button is released.
+    ui.set_pointer_press_selects(false);
     if metadata_toggle_at(shared, row) {
         toggle_metadata_card(ui, shared);
         return;
@@ -4229,6 +4239,7 @@ pub(crate) fn handle_row_pointer(
     // the error strip on click: its layout height would shift the whole
     // document while the user is inspecting a table/image/HTML placeholder.
     finish_pointer_selection(ui, shared);
+    ui.set_pointer_press_selects(true);
     ui.invoke_focus_hidden();
 }
 
@@ -4815,6 +4826,39 @@ pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32,
     };
     let Some((offset, _)) = row_offset_at(shared, target, drag_content_x(ui, shared, target, x))
     else {
+        return;
+    };
+    let offset = end_preedit_preview_for_offset(ui, shared, offset);
+    cancel_ime_replacement(shared);
+    let anchor = shared.tabs.borrow().anchor();
+    shared.tabs.borrow_mut().update_cursor(offset, anchor);
+    finish_pointer_selection(ui, shared);
+}
+
+/// Extend the pointer selection from a viewport-space drag position.
+///
+/// The pressed row owns the gesture until `ListView` recycling removes it
+/// from the instantiated range. After that its row-relative mouse offset is
+/// gone, so later moves, wheel scrolls and auto-scroll ticks report the
+/// pointer in editor-viewport coordinates. Resolve the visual line through
+/// the first laid-out row instead of the average-height `content-y`.
+pub(crate) fn handle_selection_drag_viewport(ui: &AppWindow, shared: &Shared, x: f32, y: f32) {
+    let first_visual = ui.get_editor_first_row();
+    if first_visual < 0 {
+        return;
+    }
+    let target = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        layout.visual_at_viewport_y(first_visual as usize, ui.get_editor_first_offset(), y)
+    };
+    let Some(target) = target else {
+        return;
+    };
+    let x = drag_content_x(ui, shared, target, x);
+    let Some((offset, _)) = row_offset_at(shared, target, x) else {
         return;
     };
     let offset = end_preedit_preview_for_offset(ui, shared, offset);

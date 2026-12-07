@@ -4724,6 +4724,42 @@ impl WysiwygLayout {
         self.rows[row].visual_start + line
     }
 
+    /// Visual line at a y offset below the current viewport top.
+    ///
+    /// The UI reports the first laid-out visual line and how much of it is
+    /// scrolled above the viewport. Mapping through those real coordinates
+    /// keeps a drag correct after the pressed row was recycled and its
+    /// row-relative mouse offset is no longer available. A viewport top or
+    /// target in the UI-only scroll-past-end tail resolves to the document
+    /// end (one past the last visual line), matching a direct click there.
+    pub fn visual_at_viewport_y(
+        &self,
+        first_visual: usize,
+        first_offset: f32,
+        y: f32,
+    ) -> Option<usize> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        let last = self.visual_line_count().checked_sub(1)?;
+        if first_visual > last {
+            return Some(last + 1);
+        }
+        let (row, line) = self.row_for_visual(first_visual)?;
+        let offset = if first_offset.is_finite() {
+            first_offset.max(0.0)
+        } else {
+            0.0
+        };
+        let viewport_y = if y.is_finite() { y.max(0.0) } else { 0.0 };
+        let target = self.visual_top(row, line) + offset + viewport_y;
+        if target >= self.total_height {
+            return Some(last + 1);
+        }
+        let (row, line) = self.visual_at_content_y(target)?;
+        Some(self.rows[row].visual_start + line)
+    }
+
     /// First flat visual line that should sit at the viewport top when
     /// `visual` is requested with at most `context` pixels of preceding lines.
     pub fn anchor_visual_for_context(&self, visual: usize, context: f32) -> usize {
@@ -12855,6 +12891,38 @@ Sub
         assert!(target.is_finite() && target >= 0.0);
         let (hit_row, _) = layout.visual_at_content_y(target + 0.1).unwrap();
         assert_eq!(hit_row, row);
+    }
+
+    #[test]
+    fn viewport_offsets_map_to_visual_lines_after_the_pressed_row_is_gone() {
+        let source = "one two three four five six seven eight nine ten eleven twelve\n\nsecond paragraph continues after the first visual block\n";
+        let layout = wrapped(source, width_for_columns(10.0));
+        let row = &layout.rows[0];
+        assert!(row.line_count() >= 3);
+        let line_height = row.line_height;
+
+        // The first visual line is partly scrolled above the viewport: a
+        // pointer at the very top still belongs to that line.
+        assert_eq!(
+            layout.visual_at_viewport_y(1, line_height * 0.5, 0.0),
+            Some(1)
+        );
+        // Half a line below the viewport top selects the next visual line.
+        assert_eq!(
+            layout.visual_at_viewport_y(1, line_height * 0.5, line_height),
+            Some(2)
+        );
+        // A pointer above the viewport or a tail-row viewport top clamps into
+        // the document instead of inventing a row.
+        assert_eq!(layout.visual_at_viewport_y(1, 0.0, -line_height), Some(1));
+        assert_eq!(
+            layout.visual_at_viewport_y(layout.visual_line_count() + 4, 0.0, line_height),
+            Some(layout.visual_line_count())
+        );
+        assert_eq!(
+            layout.visual_at_viewport_y(0, 0.0, layout.total_height + 100.0),
+            Some(layout.visual_line_count())
+        );
     }
 
     #[test]

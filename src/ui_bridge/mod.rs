@@ -1919,6 +1919,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         }
     });
 
+    ui.on_selection_drag_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |x, y| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::handle_selection_drag_viewport(&ui, &shared, x, y);
+            }
+        }
+    });
+
     ui.on_row_hover({
         let weak = ui.as_weak();
         let shared = shared.clone();
