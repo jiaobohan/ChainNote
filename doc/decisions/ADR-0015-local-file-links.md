@@ -4,8 +4,8 @@
 - 日期：2026-11-28
 - 依据：项目所有者 2026-11-28 确认：只支持 Markdown 文件、允许 `..` 与绝对路径、本地链接不需要确认、暂不处理 `#` 锚点。
 - 关联：[roadmap P1](../roadmap.md#8-后续候选需求未排期)、
-  [P1 里程碑](../milestones/P1-local-file-links.md)、
-  [P7 本地图片](../milestones/P7-local-images.md)
+  [P1 里程碑](../history/delivered.md#p1)、
+  [P7 本地图片](../history/delivered.md#p7)
 
 ## 1. 背景
 

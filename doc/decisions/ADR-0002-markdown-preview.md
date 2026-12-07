@@ -4,7 +4,6 @@
 > `core::markdown` 稳定模型继续用于 WYSIWYG 布局与文档统计。面板相关 UI/
 > `preview_model`/会话字段已删除。
 
-
 | 项目 | 内容 |
 | --- | --- |
 | 状态 | **accepted**（2026-11-02；链接点击命中测试留 M5 手工验收） |
@@ -12,7 +11,7 @@
 | 决策门 | G2：Markdown 预览方案 |
 | 关联路标 | M2、M5、M7 |
 | 原型 | `examples/spike_markdown_preview.rs` |
-| 证据 | `doc/evidence/M2/`、`spikes/fixtures/kitchen-sink.md` |
+| 证据 | `doc/evidence/README.md#m2`、`spikes/fixtures/kitchen-sink.md` |
 
 > 2026-11-02 接受：块级布局 + 内联 `StyledText` 进入 M5；800×600 下超长 URL
 > 横向溢出与链接点击命中测试记录为 M5 待处理项。
@@ -46,7 +45,7 @@
 - 命令：
   - `cargo run --example spike_markdown_preview`
   - `cargo run --release --example spike_markdown_preview -- --large`
-  - `cargo run --release --example spike_markdown_preview -- --tall`（高窗口截图）
+  - `cargo run --release --example spike_markdown_preview -- --tall`（高窗口预览）
 
 ### 3.2 功能矩阵
 
@@ -89,15 +88,13 @@
   字体 shaping，未单独插桩首帧耗时；
 - 1 MB 样本由固定规则生成，6,937 个块属于压力上限；仍说明**无虚拟化时内存与首次
   布局成本偏高**；
-- release 下 1 MB 窗口在 10 s 内可正常捕获（`PrintWindow` 用时 126 ms），但未达到
+- release 下 1 MB 窗口在 10 s 内可正常打开并完成人工验收，但未达到
   README 中“1 MB 预览更新 < 300 ms”的目标证据要求；
 - debug 不适合作为性能结论。
 
-### 3.4 截图
+### 3.4 验收记录
 
-- `doc/evidence/M2/preview-kitchen-sink.png`：默认窗口，覆盖到代码块；
-- `doc/evidence/M2/preview-kitchen-sink-tall.png`：1500 px 高窗口，覆盖表格、图片占位、原始 HTML；
-- `doc/evidence/M2/preview-1mb.png`：1 MB 压力样本。
+原验收截图已移除；上述结论由运行日志与人工验收确认保留。
 
 ## 4. 决策
 

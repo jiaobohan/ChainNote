@@ -33,11 +33,14 @@ scripts/package-linux.sh              # 需要 appimagetool 才会额外产出 A
 SKIP_APPIMAGE=1 scripts/package-linux.sh
 ```
 
-2026-11-27 的 Debian 13 包已在当前平台重新构建并解压启动冒烟通过，SHA-256 见
-`evidence/M9-portable-packages/logs/linux-package.txt`；硬性要求 glibc 2.35+，
-`GLIBC_2.39` 只是弱符号。Windows 11 amd64 ZIP 是 2026-11-15 的历史构建，
-发布前必须从同一 release commit 在 Windows 11 amd64 上重建。详细证据见
-[`evidence/M9-portable-packages/`](evidence/M9-portable-packages/README.md)。
+2026-11-27 的 Debian 13 包曾在当前平台从提交 `928831f` 重建并解压启动冒烟
+通过，SHA-256 见 `doc/evidence/release/linux-package.txt`；该产物
+当前不在 `dist/`。`dist/` 现有的 Windows 11 amd64 ZIP 是 2026-12-06 工作树构建
+（早于当前 HEAD），没有归档打包日志与哈希，也未做同 commit 复现；发布前必须在
+同一 release commit 上重建两个包并记录 SHA-256。Debian 13 产物硬性要求
+glibc 2.35+，`GLIBC_2.39` 只是弱符号。详细证据见
+[`doc/evidence/release/README.md`](evidence/release/README.md)；打包脚本加固见
+[`doc/evidence/README.md#failures`](evidence/README.md#failures)。
 
 两个脚本都会先跑 `scripts/check.*`，再把 `chainnote(.exe)`、`README.md`、`LICENSE`、
 `CHANGELOG.md`、`THIRD_PARTY_NOTICES.md`、`AGENTS.md` 与完整 `doc/` 树放进按版本
@@ -101,11 +104,12 @@ Windows 侧按本地零点写入，因此不同机器、不同时区重复打包
   避免同一次安装被重复执行；需要等前者完成再继续时显式传 `--wait`（等待上限
   30 秒，超时同样退出码 75）。每个文件先写到目标目录内的隐藏临时文件再 `mv`
   替换，因此面板/图标缓存永远读不到被截断的入口，被打断的运行也不会留下半截
-  文件；下次持锁时清理上次（如 `SIGKILL`）残留的临时文件。锁文件本身是 0 字节
-  隐藏文件，`--uninstall` 不删除它（删掉会让后续进程锁到新 inode）。
+  文件；下次持锁时清理上次（如 `SIGKILL`）残留的临时文件。并发/锁行为证据见
+  [`doc/evidence/README.md#failures`](evidence/README.md#failures)。
+  锁文件本身是 0 字节隐藏文件，`--uninstall` 不删除它（删掉会让后续进程锁到新 inode）。
 
-README 的截图路径指向 `doc/evidence/`，该目录随 `doc/` 一并打包，因此截图和
-文档可离线查看；包内附带内容见第 6 节。
+README 的相对路径链接指向 `doc/`，该目录随包一并打包，因此文档可离线查看；
+包内附带内容见第 6 节。
 
 ## 4. 版本管理
 
@@ -151,7 +155,7 @@ GPLv3/商业双许可，本项目按 GPLv3 使用。
 ## 6. 包内附带内容
 
 便携包附带 `chainnote(.exe)`、`README.md`、`LICENSE`、`CHANGELOG.md`、
-`THIRD_PARTY_NOTICES.md`、`AGENTS.md` 与完整 `doc/` 树（包括 evidence 截图和
+`THIRD_PARTY_NOTICES.md`、`AGENTS.md` 与完整 `doc/` 树（包括 evidence 文字记录和
 日志），因此 README 的相对链接可离线打开。Debian 13 包另带 `install-desktop.sh`、
 `uninstall-desktop.sh`、`desktop-integration.sh`、`share/applications/chainnote.desktop`
 与 16–256 px hicolor 图标；Windows 的图标与版本资源嵌在 exe 内。AppImage 保持
@@ -160,32 +164,25 @@ GPLv3/商业双许可，本项目按 GPLv3 使用。
 
 ## 7. 发布说明（0.1.0）
 
-> 状态：0.1.0 发布说明（2026-11-27；2026-11-30 按 ADR-0017 收窄支持平台）。
-> `CHANGELOG.md` 已合并为 `## [0.1.0] — 2026-11-27`，Debian 13 便携包从该
-> release commit 重建并在 Debian 13 解压冒烟；Windows 11 amd64 包为 2026-11-15
-> 历史构建，发布前需重建。安装程序、签名与双平台干净环境验收仍按 M9
-> 范围变更暂缓。
+> 状态：0.1.0 发布说明（2026-11-27 起；2026-11-30 按 ADR-0017 收窄支持平台；
+> 2026-12-07 校正产物状态）。`CHANGELOG.md` 的 `## [0.1.0] — 2026-11-27` 之后
+> 仍有 `[Unreleased]`，打 tag 前必须合入并更新日期。Debian 13 便携包于
+> 2026-11-27 从工作树（提交 `928831f`）重建并在 Debian 13 解压冒烟，该产物当前
+> 不在 `dist/`；`dist/` 现有 Windows 11 amd64 ZIP 为 2026-12-06 工作树构建，
+> 早于当前 HEAD 且无归档哈希证据，发布前需从同一 release commit 重建双平台包。
+> Windows 11 amd64 人工 GUI 验收已于 2026-12-07 通过（无截图）。安装程序、签名、
+> 双平台干净环境与可访问性验收仍按 M9 范围暂缓。
 
-当前正式支持：Windows 11 amd64 与 Debian 13 amd64 / KDE Wayland（ADR-0017）；
-macOS、Windows 10、Ubuntu 与其他 Linux 发行版、glibc < 2.35 与非 x86_64 不支持。
-矩阵见第 1 节与 [平台支持策略](README.md#35-跨平台支持策略)。
-
-0.1.0 的主要交付：
-
-- Wysiwyg/Source 每标签切换、软换行、表格网格与单元格内联编辑、只读预览；
-- 多标签、最近文件/文件夹、会话恢复与崩溃草稿恢复；
-- 文件夹侧边栏、右键文件操作、拖拽移动、文件夹笔记、子节点面板与外部修改检测；
-- 本地图片缩略图，以及从文件管理器复制图片后粘贴到 `assets/`；
-- 设置/主题/字体、简体中文与英文界面；
-- 大文件性能与内存加固（1 MB 软换行全量重建 p95 43.10 ms、10 MB 打开 643.6 ms）。
+0.1.0 的交付范围见 [`CHANGELOG.md`](../CHANGELOG.md)；支持平台与矩阵见第 1 节。
 
 发布产物与校验：
 
-- Windows 11 amd64 ZIP：2026-11-15 历史构建，发布前需在 Windows 11 从同一 commit
-  重建；
-- Debian 13 amd64 tar.gz：2026-11-27 从 release commit 在 Debian 13 重建、连续两次
-  打包哈希一致并解压启动冒烟，SHA-256 见 `dist/SHA256SUMS.txt` 与
-  [`evidence/M9-portable-packages/`](evidence/M9-portable-packages/README.md)；
+- Windows 11 amd64 ZIP：`dist/` 现有 2026-12-06 工作树构建（早于当前 HEAD），
+  未归档哈希，发布前需从 release commit 重建；
+- Debian 13 amd64 tar.gz：2026-11-27 从工作树（提交 `928831f`）在 Debian 13 重建、
+  连续两次打包哈希一致并解压启动冒烟；该产物当前不在 `dist/`，SHA-256 见
+  [`doc/evidence/release/README.md`](evidence/release/README.md)，
+  发布时与 Windows 包一起重建并写入 `dist/SHA256SUMS.txt`；
 - AppImage 为可选增强，当前未产出。
 
 完整变更见 [`CHANGELOG.md`](../CHANGELOG.md)，已知限制见

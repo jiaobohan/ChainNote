@@ -1,3 +1,0 @@
-   Compiling chainnote v0.1.0 (D:\Code\语链\ChainNote)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 17.35s
-clippy=0

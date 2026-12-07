@@ -5,8 +5,8 @@
 - 依据：P1 已完成链接分类与本地 Markdown 打开；P2 复用同一 `LinkTarget` 流程，
   增加标题 ID、`#fragment` 解析和跳转。
 - 关联：[roadmap P2](../roadmap.md#8-后续候选需求未排期)、
-  [P2 里程碑](../milestones/P2-in-document-anchors.md)、
-  [P1 里程碑](../milestones/P1-local-file-links.md)、
+  [P2 里程碑](../history/delivered.md#p2)、
+  [P1 里程碑](../history/delivered.md#p1)、
   [ADR-0015](ADR-0015-local-file-links.md)
 
 ## 1. 背景

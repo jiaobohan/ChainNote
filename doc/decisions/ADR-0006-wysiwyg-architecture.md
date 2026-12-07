@@ -77,7 +77,7 @@ ADR-0005 将 WYSIWYG 提升为主要产品目标。产品所有者确认：
 ## 3.1 原型验证记录（2026-11-03）
 
 原型：`examples/spike_wysiwyg_editor.rs`，布局/编辑模型 `src/core/wysiwyg.rs`，
-证据：[M5.5 evidence](../evidence/M5.5/README.md)。
+证据：[M5.5 evidence](../evidence/README.md#m5)。
 
 | 验证项 | 结果 |
 | --- | --- |
@@ -115,7 +115,7 @@ W1 在主应用落地了 ADR-0006：
   > 并按键入目标显示链接/表格/任务命令（2026-11-13）；
   > 列表/引用 Enter 续写前缀，有序列表自动重排，空列表项退出；删除线绘制
   > 贯穿线；front matter/引用定义显示只读占位；空引用行再次 Enter 退出引用。
-  > 见 `doc/evidence/W1/README.md` 第 12–18 节。
+  > 见 `doc/evidence/README.md#w1`。
 - 列表/任务行 `Enter` 由 `core::wysiwyg::list_continuation`/`ordered_list_enter`
   续写引用前缀、原缩进和同级标记，任务续行固定未勾选；有序列表会重排后续同级
   项；其他结构改动（删除/插入/粘贴项、行合并、格式化/缩进）通过
@@ -140,8 +140,8 @@ W1 在主应用落地了 ADR-0006：
 - Wysiwyg 使用 `Cascadia Mono`（Windows 实测 ASCII 7/12 em、CJK/emoji 由系统字体回退，cell 12/7）；
   M5.5 的 `NSimSun` 在大字号标题上会出现拉丁字形异常，W1 已替换；
   > 2026-11-07：W2 字体度量修复后改为隐藏 `Text` 实测 ASCII/space/CJK/emoji/ZWJ/
-  > flag/VS16 advance，不再使用固定 `12/7` cell；见 `doc/evidence/W2/README.md` 第 7 节。
-- 证据见 `doc/evidence/W1/`；W1 于 2026-11-04 完成并验收通过。
+  > flag/VS16 advance，不再使用固定 `12/7` cell；见 `doc/evidence/README.md#w2`。
+- 证据见 `doc/evidence/README.md#w1`；W1 于 2026-11-04 完成并验收通过。
 
 ## 4. 后果
 

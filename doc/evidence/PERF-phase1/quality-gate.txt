@@ -1,6 +1,0 @@
-==> cargo fmt --all -- --check
-==> cargo clippy --all-targets --all-features -- -D warnings
-==> cargo test --all-targets
-==> cargo build --release
-==> cargo test --release large_file
-All quality gates passed.

@@ -7,7 +7,7 @@
 | 决策门 | G5：高亮可行性 |
 | 关联路标 | M6、M7、M9、M5.5（WYSIWYG） |
 | 关联决策 | ADR-0001（源码编辑器方案）、ADR-0002（预览方案） |
-| 证据 | `doc/evidence/M6/README.md` |
+| 证据 | `doc/evidence/README.md#m6` |
 
 ## 1. 背景
 
@@ -43,7 +43,7 @@ Slint 1.18.1 的 `TextInput`：
   是独立项目级投入；当前没有可行性证据；
 - 方案 D（降级/推迟高亮）保留经过 M3/M4/M5 验证的编辑器，风险最低。
 
-详细审计见 `doc/evidence/M6/README.md`。
+详细审计见 `doc/evidence/README.md#m6`。
 
 ## 3. 建议决策
 

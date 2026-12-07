@@ -7,7 +7,7 @@
 1. `doc/README.md`（产品范围与架构）
 2. `doc/roadmap.md`（路标顺序、状态、待验收项与证据入口）
 3. `doc/verification.md`（质量门禁与证据规范）
-4. 当前路标对应的 `doc/milestones/Mx-*.md`
+4. 当前进行中的 `doc/milestones/M9-release-hardening.md`；已交付路标见 `doc/history/delivered.md`
 5. `doc/user-guide.md` 与 `doc/known-limitations.md`（用户可见行为）
 
 ## 单一事实来源
@@ -55,7 +55,7 @@ WYSIWYG 为主、每个标签可切换 `Wysiwyg`/`Source`；不依赖云服务�
 
 ## 2. 分层与依赖方向
 
-架构背景与产品范围见 `doc/README.md` 第 4 节；本节只列强制规则。
+架构背景与产品范围见 `doc/README.md` 第 3 节；本节只列强制规则。
 
 ```text
 ui/ (Slint .slint + ui_bridge)
@@ -185,12 +185,12 @@ SQLite 等存储，表结构和外键只属于 repository 层，必须映射为�
 
 1. 运行门禁：
 
-```bash
-cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test --all-targets
-cargo build --release
-```
+   ```bash
+   cargo fmt --all -- --check
+   cargo clippy --all-targets --all-features -- -D warnings
+   cargo test --all-targets
+   cargo build --release
+   ```
 
 2. 检查是否引入前一路标回归；
 3. 更新对应路标文档、状态和证据；没有证据不得把状态改为“已完成”；

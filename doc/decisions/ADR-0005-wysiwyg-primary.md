@@ -7,7 +7,7 @@
 | 决策门 | 产品方向（非 G1/G5） |
 | 关联路标 | M5、M5.5、W1、M7、M8、M9、P1/P2 |
 | 关联决策 | ADR-0001、ADR-0002、ADR-0004 |
-| 证据 | `doc/evidence/M6/`、`doc/evidence/M5/` |
+| 证据 | `doc/evidence/README.md#m6`、`doc/evidence/README.md#m5` |
 
 ## 1. 背景
 
@@ -51,7 +51,7 @@
 
 ## 4. 后果
 
-- M6 取消；`doc/milestones/M6-syntax-highlighting.md` 保留为历史/G5 记录，不再排期；
+- M6 取消；`doc/history/delivered.md#m6` 保留为历史/G5 记录，不再排期；
 - ADR-0004 的 G5 结论被本 ADR 吸收；源码高亮不再阻塞任何路标；
 - M5.5 成为 M5 之后的下一个决策门；
 - M7（大纲/格式化/字数）需要按 WYSIWYG 模型重评；

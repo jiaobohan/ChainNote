@@ -30,7 +30,7 @@
   粗体/斜体与任意 ZWJ 变体仍是近似。
 - CJK 回退字体在部分字号（尤其默认 16 px）受渲染器 hinting/整像素取整影响，
   同样式不同汉字的可见墨迹高度可能相差 1–3 px（例如 `没` 比 `有` 矮、`做` 偏上），
-  但布局 advance 与行盒一致，不影响光标/选区（见 `evidence/W2/README.md` 7.5）。
+  但布局 advance 与行盒一致，不影响光标/选区（见 `doc/evidence/README.md#w2`）。
 - 光标高度、行内文本顶部和 Source/Wysiwyg 的行高按实测的编辑器行盒推导
   （主字体 natural line height，1.2 em 下限），换字体或换平台时跟随行盒。Slint 1.18
   对回退字体的 run 仍套用请求字体的行高比例，因此 CJK 回退的可见墨迹仍可能超出
@@ -171,42 +171,32 @@
 
 ## 6. 平台与发布
 
-- v1.0 正式支持仅 **Windows 11 x86_64（amd64）** 与 **Debian 13 x86_64（amd64）/
-  KDE Wayland**（ADR-0017）；macOS、Windows 10、Ubuntu/其他 Linux 发行版、
-  Debian 12、glibc < 2.35 与非 x86_64 均不支持，不产出发布包。矩阵见
+- 正式支持仅 **Windows 11 x86_64（amd64）** 与 **Debian 13 x86_64（amd64）/ KDE
+  Wayland**（ADR-0017）；macOS、Windows 10、Ubuntu/其他 Linux、Debian 12、
+  glibc < 2.35 与非 x86_64 不支持。矩阵见
   [平台支持策略](README.md#35-跨平台支持策略)。
-- 开发期 UI 手工验收在当前开发平台进行（Debian 13 amd64 / KDE Wayland）；
-  Windows 11 amd64 的历史证据保留，但 M9 前需从 release commit 重建复验。
-- 双平台 CI 门禁已暂缓（2026-11-02 范围变更）；2026-11-06 起 M9 打包/CI 也暂缓。
-- Windows 11 amd64 便携 ZIP 已构建、校验与冒烟（2026-11-15 历史构建，M9 前需
-  重建）；Debian 13 amd64 tar.gz 已验证打包、可复现性并于 2026-11-27 完成解压
-  启动冒烟；Debian 二进制硬性要求 glibc 2.35+；`GLIBC_2.39` 只是 Rust std 的
-  可选弱符号，2.35 加载器会警告后继续。Ubuntu 20.04、Debian 11、RHEL/Rocky 9 等
-  glibc < 2.35 的系统无法运行，其他 glibc ≥ 2.35 的发行版也不在支持范围；
-  便携包不是 AppImage，依赖系统提供 fontconfig/freetype/expat 等运行库，
-  最小化安装需自行补齐；AppImage 为可选增强，未产出。
-- 不提供安装程序、文件关联、自动更新和代码签名；安装包、签名与双平台验收仍暂缓。
-- 升级/回滚只能手动替换程序目录；设置/会话在用户目录，回滚到旧版本时更高
-  schema 的 `config.json` 会回退默认值。详见[发布说明](release.md)第 8 节。
-- Windows 使用 `MoveFileExW` 原子替换；Unix（Debian 13）使用同目录 `rename`
-  并同步父目录。
+- 开发期手工验收在当前平台（Debian 13）进行；Windows 11 门禁与人工 GUI 验收已在
+  2026-12-03/12-07 完成，Debian 13 复跑随发布收尾。
+- 便携包为 Windows 11 amd64 ZIP 与 Debian 13 amd64 tar.gz，不提供安装器、文件关联、
+  自动更新和代码签名；包状态、构建与哈希说明见[发布说明](release.md)。
+- 升级/回滚只能手动替换程序目录；设置/会话在用户目录，回滚到旧版本时更高 schema
+  的 `config.json` 会回退默认值，见[发布说明](release.md)第 8 节。
+- Debian 13 二进制硬性要求 glibc 2.35+；`GLIBC_2.39` 只是 Rust std 的可选弱符号。
+  便携包不是 AppImage，依赖系统提供 fontconfig/freetype/expat 等运行库；其他
+  glibc ≥ 2.35 的发行版也不在支持范围。
+- Windows 使用 `MoveFileExW` 原子替换；Unix（Debian 13）使用同目录 `rename` 并
+  同步父目录。
 - Debian 13 文件对话框走 xdg-desktop-portal；缺少 portal 的桌面环境下打开/另存
   对话框会失败。
 - KDE Wayland 未配置 KWin“虚拟键盘”后端时，ChainNote 用内置 D-Bus 桥接直接驱动
-  fcitx5（不要求用户改系统设置）；候选词面板由编辑器绘制。该桥接只覆盖正文
-  编辑区，查找/替换、链接、文件夹命名/新建和设置等输入框仍走平台 text-input，
-  在 KDE Wayland 未配置输入法后端时这些输入框的中文输入仍不可用。桥接也只覆盖
-  fcitx5，ibus 用户仍需在 KWin 中选择输入法后端，或让应用经 XWayland/XIM 运行。
-  fcitx5 需要提供 `/org/freedesktop/portal/inputmethod`（5.1.x）；缺失时退回
-  平台/合成器输入路径，行为与旧版本相同。
-- Debian 13 面板/Dock 图标由桌面环境按 `chainnote.desktop` 与图标主题解析；直接
-  运行二进制且未运行包内的 `install-desktop.sh`（开发时可跑
-  `scripts/install-linux-dev.sh`）时可能显示通用图标。Wayland 没有窗口图标协议，
-  `Window.icon` 只影响 X11；AppImage 仍需桌面集成才能让面板解析 `Icon=chainnote`。
-- 桌面集成安装/卸载脚本互斥执行：发现另一个安装脚本正在运行时不排队，直接提示
-  并以退出码 75 结束（不写任何文件）；需要等前者完成时加 `--wait`，最多等待 30
-  秒。`${XDG_DATA_HOME:-~/.local/share}/.chainnote-desktop.lock` 是 0 字节隐藏锁
-  文件，卸载脚本不删除它；它不是用户数据，不影响启动。
+  fcitx5；桥接只覆盖正文编辑区，查找/替换、链接、文件夹命名/新建和设置等输入框
+  仍走平台 text-input。桥接只覆盖 fcitx5，ibus 用户仍需在 KWin 选择输入法后端或
+  经 XWayland/XIM 运行；fcitx5 需提供 `/org/freedesktop/portal/inputmethod`（5.1.x）。
+- Debian 13 面板/Dock 图标由桌面环境按 `chainnote.desktop` 与图标主题解析；未运行
+  包内 `install-desktop.sh` 时可能显示通用图标。Wayland 没有窗口图标协议，
+  `Window.icon` 只影响 X11；AppImage 仍需桌面集成。
+- 桌面集成安装/卸载脚本互斥执行：发现另一个安装脚本运行时不排队，直接以退出码 75
+  结束；`--wait` 最多等待 30 秒。锁文件位于用户数据目录，卸载不删除。
 
 ## 7. 界面语言
 
@@ -215,4 +205,4 @@
 - 文件/文件夹名、路径、文档内容、Markdown 语法和第三方错误详情保持原文，不随
   界面语言翻译；界面语言不影响文件编码或保存行为。
 - 翻译缺失时回退英文源串；`tests/i18n_catalog.rs` 检查 `.po` 覆盖和未迁移的
-  中文字面量。
+  中文字面量。证据见 `doc/evidence/README.md#p10`。

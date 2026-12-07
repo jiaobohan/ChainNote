@@ -80,5 +80,5 @@ M1 的约束：
 - `src/app/file_service.rs` 单元测试：
   - `injected_replace_failure_keeps_original_and_removes_temp`
   - `temporary_file_is_created_next_to_target_and_replaced`
-- 字节级记录：`doc/evidence/M1/byte-level.txt`
-- 本地命令输出：`doc/evidence/M1/windows-local-verification.txt`
+- 字节级记录：`doc/evidence/fixtures/m1-byte-level.txt`
+- 本地命令输出：`doc/evidence/behavior/m1-windows-local-verification.txt`

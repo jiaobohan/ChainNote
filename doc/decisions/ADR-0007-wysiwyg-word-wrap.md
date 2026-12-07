@@ -6,7 +6,7 @@
 | 日期 | 2026-11-06 |
 | 决策门 | 无（产品需求变更，不改变 WYSIWYG 主目标） |
 | 关联路标 | W1、W2、M9 |
-| 证据 | `doc/evidence/W2/` |
+| 证据 | `doc/evidence/README.md#w2` |
 
 ## 1. 背景与约束
 

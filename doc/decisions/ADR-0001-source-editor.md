@@ -11,7 +11,7 @@
 | 决策门 | G1：源码编辑器方案 |
 | 关联路标 | M2、M3、M4、M6 |
 | 原型 | `examples/spike_source_editor.rs`、`examples/spike_text_input_offsets.rs` |
-| 证据 | `doc/evidence/M2/` |
+| 证据 | `doc/evidence/README.md#m2` |
 
 ## 1. 背景与约束
 
@@ -81,7 +81,7 @@ ChainNote 需要源码编辑区支持：光标/选择、中文 IME、复制/粘�
 
 - debug 下首次布局 CPU 很高，说明大文本布局对构建类型敏感；性能结论以 release 为准。
 - 内存包含 Slint 运行时、字体缓存和编辑控件；10,000 行文本本身只占约 1 MB。
-- 输入延迟目前只测到“按键 → `edited` 回调”，没有测到屏幕更新；真实延迟需人工观察/录屏。
+- 输入延迟目前只测到“按键 → `edited` 回调”，没有测到屏幕更新；真实延迟需人工观察确认。
 
 ### 3.4 交互验证（release，自动化按键）
 
@@ -93,7 +93,7 @@ ChainNote 需要源码编辑区支持：光标/选择、中文 IME、复制/粘�
 | 勾选“consume undo”后 `Ctrl+Z/Y` | 按键被消费，文本不变 | 运行日志 |
 | 粘贴 `中文😀` | +10 字节（UTF-8），回调 5 µs | 运行日志 |
 | `Ctrl+A` + `Ctrl+C` | 剪贴板得到 757,780 字符 | 运行日志 |
-| `Ctrl+End` 滚动到末尾 | 第 9999 行可见 | `source-editor-end.png` |
+| `Ctrl+End` 滚动到末尾 | 第 9999 行可见 | 人工验收记录 |
 
 未验证（需要人工）：微软拼音候选窗定位、跨 token 拖拽选择、真实按键到屏幕延迟、
 150% 缩放、macOS/Linux 差异。
@@ -110,13 +110,9 @@ ChainNote 需要源码编辑区支持：光标/选择、中文 IME、复制/粘�
 - 结论：`TextEdit`/`TextInput` 的全量布局无法满足 M3-AC11 的 1 MB 编辑体验；
   项目所有者已选定“窗口化原生编辑器”方案，见第 4 节。
 
-### 3.6 截图
+### 3.6 验收记录
 
-- `doc/evidence/M2/source-editor.png`：`TextEdit` 10k 行 + 右侧 5 色 `StyledText` token 演示；
-- `doc/evidence/M2/source-editor-end.png`：滚动到第 9999 行；
-- `doc/evidence/M2/source-editor-800x600.png`：最小尺寸下的编辑器布局；
-- `doc/evidence/M2/source-editor-150pct.png`：150% DPI 布局；
-- `doc/evidence/M2/textinput-offsets.png`：`TextInput` 字节偏移探针（光标 35 / 锚点 35）。
+原验收截图已移除；上述结论由运行日志、交互记录与人工验收确认保留。
 
 ## 4. 决策
 
@@ -208,13 +204,13 @@ M3 根据输入 p95、内存和滚动体验调整，但不得回到全文加载�
 
 ## 8. 未解决问题
 
-- 微软拼音组合输入时候选框是否跟随光标（需人工录屏）；
+- 微软拼音组合输入时候选框是否跟随光标（需人工确认）；
 - 跨 token 拖拽选择、双击选词、三击选段（需人工）；
 - 真实按键到屏幕更新延迟（本 ADR 只有 `edited` 回调耗时）；
 - 150% 缩放下的字体度量与滚动跟随；
 - 内部偏移属性在 Slint 升级后的稳定性；
 - 跨窗选择/复制/撤销是否可做到无感（撤销已由 M4 控制器历史覆盖；
-  选择/复制未列入后续路标；WYSIWYG 主目标确定后，由 [M5.5](../milestones/M5.5-wysiwyg-feasibility.md)/ADR-0006 重新定义）；
+  选择/复制未列入后续路标；WYSIWYG 主目标确定后，由 [M5.5](../history/delivered.md#m55)/ADR-0006 重新定义）；
 - 换窗时中文 IME 候选窗与组合输入的行为；
 - 500 行窗口在 150% 缩放、不同字体/字号下的滚动锚点；
 - 窗口大小/重叠行数的最终取值。

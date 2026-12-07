@@ -77,20 +77,8 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 ./scripts/check.sh        # Windows: .\scripts\check.ps1
 ```
 
-M9 发布基准（release，手动；包含 10 MB/20k 行/10 标签）：
-
-```bash
-cargo test --release --test m9_performance -- --ignored --nocapture --test-threads=1
-```
-
-UI 手工验收截图（当前开发平台为 Debian 13 / KDE Wayland）：
-
-```bash
-# 延迟 2 秒后截取活动窗口
-./scripts/capture-window.sh doc/evidence/<milestone>/window.png 2000
-```
-
-Windows 仍可使用 `spikes/capture-window.ps1`。测试分层、证据格式与性能口径见
+UI 手工验收由项目所有者按路标脚本执行，并在 `doc/evidence/` 记录平台、逐项结果
+与确认日期；本仓库不保存验收截图/录屏。测试分层、证据格式与性能口径见
 [verification.md](verification.md)。CI 门禁按 2026-11-02 范围变更暂缓，开发期只在
 本机运行。
 
@@ -126,5 +114,8 @@ doc/                      路标、验收规范、ADR、用户文档与证据
 - [验证与验收规范](verification.md)
 - [发布说明](release.md)
 - [路标总表](roadmap.md)
+- [已交付路标索引](history/delivered.md)
+- [验收证据索引](evidence/README.md)
 - [使用指南](user-guide.md)
 - [已知限制](known-limitations.md)
+- [WYSIWYG 增量方案（候选）](design/wysiwyg-incremental.md)

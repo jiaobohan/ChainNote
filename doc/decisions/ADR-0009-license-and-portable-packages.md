@@ -5,11 +5,11 @@
 | 状态 | 已接受 |
 | 日期 | 2026-11-15 |
 | 决策门 | G6 发布平台/安装包 |
-| 关联 | M9 性能、可靠性与发布；M9 §8 打包与发布 |
+| 关联 | M9 性能、可靠性与发布；M9 §5 打包与发布 |
 
 ## 1. 背景
 
-M9 的发布收尾项要求先确认许可证，再产出发布包（`M9-release-hardening.md` §8.4）。
+M9 的发布收尾项要求先确认许可证，再产出发布包（`M9-release-hardening.md` §5.3）。
 Slint 采用 **GPLv3 / 商业许可双授权**（`slint 1.18.1` 的清单为
 `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0`），
 因此“能不能分发二进制”取决于本项目自身的许可证选择，而不是打包脚本。
@@ -77,5 +77,5 @@ Slint 采用 **GPLv3 / 商业许可双授权**（`slint 1.18.1` 的清单为
 - 需要闭源分发 → 先购买 Slint 商业许可，并重新选择项目许可证；
 - 需要 macOS 发布 → 补 `Info.plist`/Universal 构建、公证与干净环境验收；
 - 恢复 CI → 复用 `scripts/check.ps1`、`scripts/package-windows.ps1`、
-  `scripts/package-linux.sh`，三平台矩阵与发布工作流按 M9 §8.5 重建；
+  `scripts/package-linux.sh`，三平台矩阵与发布工作流按 M9 §5.4 重建；
 - 依赖新增/升级 → 重新运行 `scripts/gen-notices.ps1` 并更新证据。

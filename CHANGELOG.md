@@ -11,6 +11,21 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### 验收证据改为文字记录（2026-12-07）
+
+#### Changed
+
+- 移除 `doc/evidence/` 下的全部验收截图与录屏（约 30 MB）；验收改由项目所有者
+  人工确认，证据保留自动化命令输出、逐项结果、性能数据与日志。
+- `doc/verification.md` 第 5 节、ADR、里程碑、README 与发布说明同步移除截图要求
+  与引用；便携包不再包含 evidence 图片。
+- 压缩 W1/W2 证据与里程碑的逐次修复叙述，合并 `verification.md` /
+  `performance-bottlenecks.md` 中的重复表格；具体过程保留在 Git 历史。
+- 已交付路标合并为 `doc/history/delivered.md`，证据目录合并为
+  `doc/evidence/README.md` 与五个主题目录；删除可重建门禁日志。
+- 压缩 `doc/README.md` 的架构/范围重复、M9 历史状态与 0.1.0 列表；新增
+  `doc/decisions/README.md` 索引，历史索引补 ADR 链接，证据索引关键日志改为链接。
+
 ### 修复删除线相对行内文本偏低（2026-12-06）
 
 #### Fixed
@@ -508,7 +523,7 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 #### Docs
 
 - 新增 [ADR-0016](doc/decisions/ADR-0016-heading-anchors.md) 与
-  [P2 里程碑](doc/milestones/P2-in-document-anchors.md)；同步用户指南、已知限制、
+  [P2 里程碑](doc/history/delivered.md#p2)；同步用户指南、已知限制、
   roadmap、验证规范与 P1 片段说明。
 
 ### P1 相对路径 / 本地 Markdown 链接（2026-11-28）
@@ -535,7 +550,7 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 #### Docs
 
 - 新增 [ADR-0015](doc/decisions/ADR-0015-local-file-links.md) 与
-  [P1 里程碑](doc/milestones/P1-local-file-links.md)；同步用户指南、已知限制、
+  [P1 里程碑](doc/history/delivered.md#p1)；同步用户指南、已知限制、
   roadmap 与验收规范。
 
 ## [0.1.0] — 2026-11-27
@@ -1492,7 +1507,7 @@ chronological order; milestone status and evidence live in `doc/roadmap.md`.
   (8 entries / 32 MB encoded / 32 MP decoded), clears the cache on tab switch
   or Save As, and leaves inline images as raw Markdown. Image rows stay
   read-only; Source editing and byte-for-byte Markdown round-trips are
-  unchanged. See `doc/milestones/P7-local-images.md`.
+  unchanged. See `doc/history/delivered.md#p7`.
 
 - Wysiwyg GFM table rendering (W3): tables now render as a light grid with a
   transparent header, 30 px rows, a thin delimiter line, per-column
@@ -1525,7 +1540,7 @@ chronological order; milestone status and evidence live in `doc/roadmap.md`.
   strip. Pressing Enter at the end of an unparsed header row now inserts the GFM
   delimiter and an empty body row as one undoable edit, placing the caret in the
   first body cell; quote/list prefixes are preserved. See
-  `doc/milestones/W3-table-rendering.md`.
+  `doc/history/delivered.md#w3`.
 - Wysiwyg table cells support rectangular marquee selection: drag across cells or
   Shift+click to extend, and every selected cell gets a full-cell highlight.
   `Delete`/`Backspace` clears a partial rectangle's cell contents, while a
@@ -1550,7 +1565,7 @@ chronological order; milestone status and evidence live in `doc/roadmap.md`.
   **Reopen** toolbar button that also survives a restart. Includes active-file
   highlight, manual refresh, close/hide, drag-to-resize, and session persistence for
   the root, last folder and sidebar visibility. Hidden entries and symlinks are
-  skipped; no file watcher is added. See `doc/milestones/M10-folder-sidebar.md`.
+  skipped; no file watcher is added. See `doc/history/delivered.md#m10`.
 - An overflowing document tab strip now scrolls horizontally with a plain
   vertical mouse wheel. Slint's Flickable only maps a vertical wheel to
   content-y, so the strip translates the rejected delta itself while horizontal
