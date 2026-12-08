@@ -502,6 +502,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
         session_warnings,
         workspace_folder,
         folder_sidebar_visible,
+        children_panel_enabled,
         last_workspace_folder,
     ) = if initial_paths.is_empty() {
         match loaded_session {
@@ -516,6 +517,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
                     warnings,
                     workspace_folder,
                     folder_sidebar_visible,
+                    children_panel_enabled,
                     last_workspace_folder,
                 } = restored;
                 (
@@ -524,6 +526,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
                     warnings,
                     workspace_folder,
                     folder_sidebar_visible,
+                    children_panel_enabled,
                     last_workspace_folder,
                 )
             }
@@ -532,6 +535,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
                 None,
                 Vec::new(),
                 None,
+                false,
                 false,
                 None,
             ),
@@ -543,6 +547,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
                     &[("error", error.user_message())],
                 )],
                 None,
+                false,
                 false,
                 None,
             ),
@@ -576,7 +581,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
                     .to_owned(),
             );
         }
-        (manager, None, warnings, None, false, last_folder)
+        (manager, None, warnings, None, false, false, last_folder)
     };
     let mut warnings = settings_warnings;
     warnings.extend(session_warnings);
@@ -620,6 +625,10 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
         ));
     }
     let shared = Shared::new(manager, profile, folder, last_folder);
+    // The child nodes panel is a shell preference, so it survives tab switches
+    // and is not reset by the per-tab layout. Restore it before the first
+    // folder/panel refresh below.
+    shared.children_panel_enabled.set(children_panel_enabled);
     if let Some(window) = window {
         apply_window_bounds(&ui, window);
     }
@@ -3197,6 +3206,7 @@ fn save_session(ui: &AppWindow, shared: &Shared) {
         bounds,
         workspace_folder.as_deref(),
         ui.get_folder_sidebar_visible(),
+        shared.children_panel_enabled.get(),
     );
     dto.last_workspace_folder = shared
         .last_folder

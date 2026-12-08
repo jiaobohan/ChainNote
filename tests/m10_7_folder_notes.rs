@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 
 use chainnote::app::folder_tree::{FolderTree, folder_node_for_document, folder_note_path};
-use chainnote::app::session::{self, WindowBounds};
+use chainnote::app::session::{self, SessionDto, WindowBounds};
 use chainnote::app::settings::{self, FolderDisplayMode, Settings, WorkspaceSettings};
 use chainnote::app::tab_manager::TabManager;
 
@@ -198,6 +198,33 @@ fn a_missing_folder_note_session_restores_as_a_virtual_document() {
     assert_eq!(restored.manager.active().path(), Some(note.as_path()));
     assert_eq!(restored.manager.active().document().text(), "");
     assert!(!note.exists());
+}
+
+#[test]
+fn child_nodes_panel_preference_roundtrips_through_the_session() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("notes");
+    fs::create_dir_all(&folder).unwrap();
+    let note = folder_note_path(&folder).unwrap();
+    let mut manager = TabManager::new();
+    manager.open_node_in_new_tab(&note, true).unwrap();
+
+    let dto = session::to_dto_with_workspace(
+        &manager,
+        WindowBounds::default(),
+        Some(directory.path()),
+        true,
+        true,
+    );
+    assert!(dto.children_panel_enabled);
+
+    let restored = session::restore(&dto);
+    assert!(restored.warnings.is_empty());
+    assert!(restored.children_panel_enabled);
+
+    // Sessions written before the preference existed keep the panel closed.
+    let legacy: SessionDto = serde_json::from_str(r#"{"version": 1}"#).unwrap();
+    assert!(!legacy.children_panel_enabled);
 }
 
 #[test]

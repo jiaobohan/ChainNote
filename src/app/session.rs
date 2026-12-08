@@ -117,6 +117,9 @@ pub struct SessionDto {
     /// Root of the M10 folder sidebar. `None` means no workspace is open.
     pub workspace_folder: Option<String>,
     pub folder_sidebar_visible: bool,
+    /// User preference for the right child nodes panel. The panel is only
+    /// shown while this is true and the active document can list children.
+    pub children_panel_enabled: bool,
     /// Last folder, kept even after closing the workspace so the sidebar can
     /// offer a one-click reopen after a restart.
     pub last_workspace_folder: Option<String>,
@@ -133,6 +136,7 @@ impl Default for SessionDto {
             recent_folders: Vec::new(),
             workspace_folder: None,
             folder_sidebar_visible: false,
+            children_panel_enabled: false,
             last_workspace_folder: None,
         }
     }
@@ -173,6 +177,7 @@ pub struct RestoredSession {
     pub warnings: Vec<String>,
     pub workspace_folder: Option<PathBuf>,
     pub folder_sidebar_visible: bool,
+    pub children_panel_enabled: bool,
     pub last_workspace_folder: Option<PathBuf>,
 }
 
@@ -217,19 +222,20 @@ pub fn storage_string(path: &Path) -> Option<String> {
 
 /// Build a DTO snapshot from the current manager and window geometry.
 ///
-/// The folder sidebar is not part of the tab manager, so the UI bridge uses
-/// [`to_dto_with_workspace`] to include it. This wrapper keeps the existing
-/// headless API and tests focused on tabs.
+/// The folder sidebar and the child nodes panel are not part of the tab
+/// manager, so the UI bridge uses [`to_dto_with_workspace`] to include them.
+/// This wrapper keeps the existing headless API and tests focused on tabs.
 pub fn to_dto(manager: &TabManager, window: WindowBounds) -> SessionDto {
-    to_dto_with_workspace(manager, window, None, false)
+    to_dto_with_workspace(manager, window, None, false, false)
 }
 
-/// Build a DTO including the optional workspace folder.
+/// Build a DTO including the optional workspace folder and shell panel state.
 pub fn to_dto_with_workspace(
     manager: &TabManager,
     window: WindowBounds,
     workspace_folder: Option<&Path>,
     folder_sidebar_visible: bool,
+    children_panel_enabled: bool,
 ) -> SessionDto {
     let tabs: Vec<SessionTabDto> = manager
         .tabs()
@@ -275,6 +281,7 @@ pub fn to_dto_with_workspace(
         last_workspace_folder: workspace_folder.clone(),
         workspace_folder,
         folder_sidebar_visible,
+        children_panel_enabled,
     }
 }
 
@@ -378,6 +385,7 @@ pub fn restore_with_source_for_non_markdown(
         warnings,
         workspace_folder,
         folder_sidebar_visible: dto.folder_sidebar_visible,
+        children_panel_enabled: dto.children_panel_enabled,
         last_workspace_folder,
     }
 }

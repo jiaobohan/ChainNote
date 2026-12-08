@@ -59,11 +59,12 @@ fn workspace_folder_roundtrips_through_the_session_dto() {
     let mut manager = TabManager::new();
     manager.open_in_new_tab(&note).unwrap();
     let bounds = WindowBounds::default();
-    let dto = session::to_dto_with_workspace(&manager, bounds, Some(directory.path()), true);
+    let dto = session::to_dto_with_workspace(&manager, bounds, Some(directory.path()), true, true);
     assert_eq!(dto.version, SESSION_VERSION);
     assert_eq!(dto.workspace_folder.as_deref(), directory.path().to_str());
     assert_eq!(dto.last_workspace_folder, dto.workspace_folder);
     assert!(dto.folder_sidebar_visible);
+    assert!(dto.children_panel_enabled);
 
     let file = directory.path().join("session.json");
     session::save_to(&file, &dto).unwrap();
@@ -78,19 +79,22 @@ fn workspace_folder_roundtrips_through_the_session_dto() {
         Some(directory.path())
     );
     assert!(restored.folder_sidebar_visible);
+    assert!(restored.children_panel_enabled);
     assert_eq!(restored.manager.tab_count(), 1);
 }
 
 #[test]
 fn closing_a_folder_is_not_persisted_as_an_open_workspace() {
     let manager = TabManager::new();
-    let dto = session::to_dto_with_workspace(&manager, WindowBounds::default(), None, false);
+    let dto = session::to_dto_with_workspace(&manager, WindowBounds::default(), None, false, false);
     assert!(dto.workspace_folder.is_none());
     assert!(!dto.folder_sidebar_visible);
+    assert!(!dto.children_panel_enabled);
 
     let restored = session::restore(&dto);
     assert!(restored.workspace_folder.is_none());
     assert!(!restored.folder_sidebar_visible);
+    assert!(!restored.children_panel_enabled);
     assert!(restored.last_workspace_folder.is_none());
 }
 

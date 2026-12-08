@@ -53,6 +53,7 @@ fn session_roundtrip_preserves_tabs_cursor_mode_and_view() {
     assert_eq!(dto.version, SESSION_VERSION);
     assert!(dto.workspace_folder.is_none());
     assert!(!dto.folder_sidebar_visible);
+    assert!(!dto.children_panel_enabled);
     assert_eq!(dto.tabs.len(), 2);
     assert_eq!(dto.active_tab, manager.active_index());
     assert_eq!(dto.tabs[0].path.as_deref(), a.to_str());

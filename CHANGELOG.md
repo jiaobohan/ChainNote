@@ -11,6 +11,21 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### 子节点面板开关随会话恢复（2026-12-07）
+
+#### Fixed
+
+- 活动栏“子节点”开关此前只保存在运行期，退出后重启会回到关闭状态。现在开关
+  写入会话并在启动时恢复，与大纲、文件结构侧边栏的显示状态一致。
+- 会话记录的是用户开关偏好：当前标签暂时无法显示面板（例如新建未保存文档）
+  时开关仍保留，保存或切回可显示子节点的标签后继续按原开关显示。
+
+#### Tests
+
+- `m10_folder_sidebar` 覆盖工作区与会话 DTO 的开关往返；`m10_7_folder_notes`
+  覆盖新字段恢复、旧会话缺省关闭以及真实 folder note 标签；`m8_session` 覆盖
+  headless DTO 的默认关闭状态。
+
 ### 修复拖选时无法滚轮滚动与边缘不自动滚动（2026-12-07）
 
 #### Fixed
