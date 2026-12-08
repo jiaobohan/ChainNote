@@ -458,3 +458,21 @@ fn prefill_search_keeps_a_matching_selection_unchanged() {
     assert_eq!(controller.selection(), 4..7);
     assert_eq!((controller.cursor(), controller.anchor()), (4, 7));
 }
+
+#[test]
+fn undo_and_redo_report_the_applied_edit_for_incremental_rendering() {
+    let mut controller = EditorController::new();
+    assert!(controller.replace_source_range(0..0, "abc", 3, 3));
+
+    let undo = controller.undo_applied().unwrap();
+    assert_eq!(undo.range, 0..3);
+    assert!(undo.replacement.is_empty());
+    assert_eq!(controller.document().text(), "");
+    assert_eq!(controller.selection(), 0..0);
+
+    let redo = controller.redo_applied().unwrap();
+    assert_eq!(redo.range, 0..0);
+    assert_eq!(redo.replacement, "abc");
+    assert_eq!(controller.document().text(), "abc");
+    assert_eq!(controller.selection(), 3..3);
+}

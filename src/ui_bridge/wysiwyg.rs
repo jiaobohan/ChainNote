@@ -1278,8 +1278,12 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_
         } else {
             schedule_scroll_restore(ui, shared, anchor, scroll_generation);
         }
-    } else {
+    } else if reveal_caret {
         sync_caret(ui, shared);
+    } else {
+        // A history reload can keep an off-screen caret out of view; the
+        // caller owns the viewport and must not pull it back to the caret.
+        sync_caret_preserving_viewport(ui, shared);
     }
     if let Some(document_analysis) = document_analysis {
         super::apply_document_meta(ui, shared, document_key, document_analysis);
@@ -5788,20 +5792,66 @@ fn table_enter(ui: &AppWindow, shared: &Shared) -> bool {
     true
 }
 
-fn undo(ui: &AppWindow, shared: &Shared) {
-    if shared.tabs.borrow_mut().undo() {
-        after_document_change(ui, shared);
-    } else {
-        super::refresh_ui_status(ui, shared);
-    }
+#[derive(Clone, Copy)]
+enum HistoryDirection {
+    Undo,
+    Redo,
 }
 
-fn redo(ui: &AppWindow, shared: &Shared) {
-    if shared.tabs.borrow_mut().redo() {
-        after_document_change(ui, shared);
-    } else {
+pub(crate) fn undo(ui: &AppWindow, shared: &Shared) {
+    apply_history(ui, shared, HistoryDirection::Undo);
+}
+
+pub(crate) fn redo(ui: &AppWindow, shared: &Shared) {
+    apply_history(ui, shared, HistoryDirection::Redo);
+}
+
+/// Apply one history transaction without resetting the reader's viewport.
+///
+/// A full rebuild recreates the lazy row model, which makes the overlay
+/// scrollbar re-estimate `content-height` after every undo. Common edits use
+/// the same incremental single-row path as typing; structural transactions
+/// fall back to a rebuild whose source anchor is translated through the net
+/// edit. Both paths deliberately keep an off-screen caret out of the scroll
+/// calculation, so undo never pulls the viewport back to the restored cursor.
+fn apply_history(ui: &AppWindow, shared: &Shared, direction: HistoryDirection) {
+    hide_inline_link_completion(ui, shared);
+    end_preedit_preview(ui, shared);
+    clear_context_menu(ui, shared);
+    let (old_selection_rows, old_caret_row) = local_edit_visual_context(shared);
+    let change = match direction {
+        HistoryDirection::Undo => shared.tabs.borrow_mut().undo_applied(),
+        HistoryDirection::Redo => shared.tabs.borrow_mut().redo_applied(),
+    };
+    let Some(change) = change else {
         super::refresh_ui_status(ui, shared);
+        if !ui.get_hidden_focused() {
+            ui.invoke_focus_hidden();
+        }
+        return;
+    };
+    super::dismiss_all_errors(shared);
+    if try_apply_local_edit(
+        ui,
+        shared,
+        &change.range,
+        &change.replacement,
+        &old_selection_rows,
+        old_caret_row,
+        false,
+    ) {
+        return;
     }
+    rebuild_inner(
+        ui,
+        shared,
+        RebuildScroll::KeepSourceEdited {
+            range: change.range,
+            replacement_len: change.replacement.len(),
+        },
+        false,
+    );
+    finish_document_change(ui, shared);
 }
 
 fn move_or_select(ui: &AppWindow, shared: &Shared, motion: CaretMotion, shift: bool) -> bool {
@@ -6273,6 +6323,36 @@ fn insert_newline(ui: &AppWindow, shared: &Shared) {
     apply_range(ui, shared, range, &inserted, cursor_after, anchor_after);
 }
 
+/// Visual rows covered by the current selection and the caret's visual row.
+///
+/// Local edits notify the old rows so a selection that moved after a row
+/// insert/delete cannot keep a stale highlight. Command and history paths
+/// share this snapshot instead of duplicating the mapping.
+fn local_edit_visual_context(shared: &Shared) -> (Vec<usize>, Option<usize>) {
+    let controller = shared.tabs.borrow();
+    let selection = controller.selection();
+    let caret = controller.cursor();
+    let state = shared.wysiwyg.borrow();
+    state.layout.as_ref().map_or((Vec::new(), None), |layout| {
+        let selection_rows = layout
+            .selection_visual_range(&selection)
+            .map(|rows| (*rows.start()..=*rows.end()).collect::<Vec<_>>())
+            .unwrap_or_default();
+        let caret_row = layout
+            .caret_position(caret)
+            .map(|position| layout.rows[position.row].visual_start + position.line);
+        (selection_rows, caret_row)
+    })
+}
+
+/// Apply one edit without letting `ensure-caret-visible` move the viewport.
+fn sync_caret_preserving_viewport(ui: &AppWindow, shared: &Shared) {
+    let previous = ui.get_suppress_caret_scroll();
+    ui.set_suppress_caret_scroll(true);
+    sync_caret(ui, shared);
+    ui.set_suppress_caret_scroll(previous);
+}
+
 fn apply_range(
     ui: &AppWindow,
     shared: &Shared,
@@ -6306,22 +6386,7 @@ fn apply_range(
     // Capture the old selection/caret rows before the controller changes the
     // document. The local-edit notification path needs the pre-edit visual
     // indices to clear selection painting on rows that are about to shift.
-    let (old_selection_rows, old_caret_row) = {
-        let controller = shared.tabs.borrow();
-        let old_selection = controller.selection();
-        let old_caret = controller.cursor();
-        let state = shared.wysiwyg.borrow();
-        state.layout.as_ref().map_or((Vec::new(), None), |layout| {
-            let selection_rows = layout
-                .selection_visual_range(&old_selection)
-                .map(|rows| (*rows.start()..=*rows.end()).collect::<Vec<_>>())
-                .unwrap_or_default();
-            let caret_row = layout
-                .caret_position(old_caret)
-                .map(|position| layout.rows[position.row].visual_start + position.line);
-            (selection_rows, caret_row)
-        })
-    };
+    let (old_selection_rows, old_caret_row) = local_edit_visual_context(shared);
 
     let applied = shared.tabs.borrow_mut().replace_source_range_applied(
         range.clone(),
@@ -6341,6 +6406,7 @@ fn apply_range(
             &applied.replacement,
             &old_selection_rows,
             old_caret_row,
+            true,
         ) {
             super::after_edit_with_scroll_edit(
                 ui,
@@ -6366,11 +6432,29 @@ fn try_apply_local_edit(
     replacement: &str,
     old_selection_rows: &[usize],
     old_caret_row: Option<usize>,
+    reveal_caret: bool,
 ) -> bool {
     let started = Instant::now();
     let (selection, caret) = {
         let controller = shared.tabs.borrow();
         (controller.selection(), controller.cursor())
+    };
+    // Auto-scrolling edits reveal the caret as usual. History operations pass
+    // `false` so an undo never moves a reader who scrolled away from it; the
+    // anchor also restores the top row if the active-row wrap resets the model.
+    let preserve_anchor = if reveal_caret {
+        None
+    } else {
+        let state = shared.wysiwyg.borrow();
+        state
+            .layout
+            .as_ref()
+            .and_then(|layout| capture_scroll_anchor(ui, layout))
+    };
+    let scroll_generation = if reveal_caret {
+        None
+    } else {
+        Some(shared.begin_scroll_restore())
     };
     let mut state = shared.wysiwyg.borrow_mut();
     let Some(mut layout) = state.layout.take() else {
@@ -6440,7 +6524,15 @@ fn try_apply_local_edit(
         }
     }
     publish_layout_geometry(ui, shared, content_width);
-    sync_caret(ui, shared);
+    if reveal_caret {
+        sync_caret(ui, shared);
+    } else {
+        sync_caret_preserving_viewport(ui, shared);
+    }
+    if let (Some(anchor), Some(generation)) = (preserve_anchor, scroll_generation) {
+        restore_scroll_anchor(ui, shared, anchor);
+        schedule_scroll_restore(ui, shared, anchor, generation);
+    }
     // A local edit can cross the viewport height threshold. Update the
     // scroll-past-end padding after the caret sync so the new row count cannot
     // change the average-height coordinate space under that scroll.

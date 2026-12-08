@@ -11,6 +11,26 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### 撤销/重做保持滚动位置与滚动条（2026-12-08）
+
+#### Fixed
+
+- `Primary+Z` / `Primary+Shift+Z` 不再重置编辑区滚动位置。此前 Source 模式和
+  工具栏/右键菜单的撤销/重做会按 `ScrollTarget::Caret` 重载文档，视口被拉到
+  恢复后的光标处，右侧滚动条随之跳动；即使 Wysiwyg 的快捷键路径不重载到光标，
+  整页 `ListView` 模型重建也会让滚动条按新的行高估算重新定位。
+- 普通单行事务现在复用打字时的增量行更新，不重建行模型；结构性事务才回退到
+  完整重建，并按撤销/重做的净文本变化平移视口顶部的源锚点。恢复后的光标在
+  视口外时保持当前阅读位置，不再主动滚回光标。
+- `core::history` 新增 `undo_change` / `redo_change`，把多编辑事务折叠为一次
+  净文本替换；控制器用 `undo_applied` / `redo_applied` 把该变化交给 UI。
+
+#### Tests
+
+- `core::history` 覆盖单次与多编辑事务的净范围/替换文本；`editing_commands`
+  覆盖控制器返回的撤销/重做编辑；`wysiwyg_editing` 锁定编辑器快捷键与
+  工具栏/菜单共用保留视口的历史路径，并检查回退重建不恢复光标滚动。
+
 ### 子节点面板开关随会话恢复（2026-12-07）
 
 #### Fixed

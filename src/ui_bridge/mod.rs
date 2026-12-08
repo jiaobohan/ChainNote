@@ -4003,23 +4003,14 @@ fn resolve_cancel(ui: &AppWindow, shared: &Shared) {
 }
 
 fn undo(ui: &AppWindow, shared: &Shared) {
-    if shared.tabs.borrow_mut().undo() {
-        load_window(ui, shared, ScrollTarget::Caret);
-        schedule_recovery(ui, shared);
-    } else {
-        ui.invoke_focus_editor();
-        refresh_ui_status(ui, shared);
-    }
+    // Shared with the editor's Ctrl+Z path and the toolbar/context menu. The
+    // rich editor keeps the viewport and uses an incremental row update for
+    // ordinary edits instead of reloading the whole document to the caret.
+    wysiwyg::undo(ui, shared);
 }
 
 fn redo(ui: &AppWindow, shared: &Shared) {
-    if shared.tabs.borrow_mut().redo() {
-        load_window(ui, shared, ScrollTarget::Caret);
-        schedule_recovery(ui, shared);
-    } else {
-        ui.invoke_focus_editor();
-        refresh_ui_status(ui, shared);
-    }
+    wysiwyg::redo(ui, shared);
 }
 
 pub(crate) fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {

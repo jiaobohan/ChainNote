@@ -64,6 +64,19 @@ impl HistorySelection {
     }
 }
 
+/// Net document change produced by one undo or redo.
+///
+/// `range` is expressed in the document *before* the change and `replacement`
+/// is the text that occupies that span afterwards. Multi-edit transactions are
+/// collapsed to one containing range so the UI can translate its viewport
+/// anchor through the same edit and avoid resetting the scroll position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryChange {
+    pub selection: HistorySelection,
+    pub range: Range<usize>,
+    pub replacement: String,
+}
+
 /// How an edit was produced; only continuous typing/deletion kinds merge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditKind {
@@ -258,32 +271,88 @@ impl EditHistory {
 
     /// Undo the newest transaction and return the selection to restore.
     pub fn undo(&mut self, document: &mut Document) -> Option<HistorySelection> {
-        let mut transaction = self.undo.pop()?;
+        let (transaction, selection, _) = self.undo_transaction(document)?;
+        self.finish_undo(transaction);
+        Some(selection)
+    }
+
+    /// Undo the newest transaction and report the net text change.
+    ///
+    /// The Wysiwyg bridge uses this to apply the same incremental row update
+    /// as ordinary typing, so undo does not reset the `ListView` model or the
+    /// scroll position.
+    pub fn undo_change(&mut self, document: &mut Document) -> Option<HistoryChange> {
+        let (transaction, selection, range) = self.undo_transaction(document)?;
+        let (_, delta) = change_span(&transaction.edits, true);
+        let replacement = text_after_change(document, &range, delta);
+        self.finish_undo(transaction);
+        Some(HistoryChange {
+            selection,
+            range,
+            replacement,
+        })
+    }
+
+    /// Redo the newest undone transaction and return the selection to restore.
+    pub fn redo(&mut self, document: &mut Document) -> Option<HistorySelection> {
+        let (transaction, selection, _) = self.redo_transaction(document)?;
+        self.finish_redo(transaction);
+        Some(selection)
+    }
+
+    /// Redo the newest undone transaction and report the net text change.
+    pub fn redo_change(&mut self, document: &mut Document) -> Option<HistoryChange> {
+        let (transaction, selection, range) = self.redo_transaction(document)?;
+        let (_, delta) = change_span(&transaction.edits, false);
+        let replacement = text_after_change(document, &range, delta);
+        self.finish_redo(transaction);
+        Some(HistoryChange {
+            selection,
+            range,
+            replacement,
+        })
+    }
+
+    fn undo_transaction(
+        &mut self,
+        document: &mut Document,
+    ) -> Option<(Transaction, HistorySelection, Range<usize>)> {
+        let transaction = self.undo.pop()?;
+        let (range, _) = change_span(&transaction.edits, true);
         if !apply_edits_reverse(document, &transaction.edits) {
             self.undo.push(transaction);
             return None;
         }
         document.set_revision(transaction.before_revision);
         let selection = transaction.selection_before;
+        Some((transaction, selection, range))
+    }
+
+    fn finish_undo(&mut self, mut transaction: Transaction) {
         transaction.last_change_at = Instant::now();
         self.redo.push(transaction);
         self.merge_enabled = false;
-        Some(selection)
     }
 
-    /// Redo the newest undone transaction and return the selection to restore.
-    pub fn redo(&mut self, document: &mut Document) -> Option<HistorySelection> {
-        let mut transaction = self.redo.pop()?;
+    fn redo_transaction(
+        &mut self,
+        document: &mut Document,
+    ) -> Option<(Transaction, HistorySelection, Range<usize>)> {
+        let transaction = self.redo.pop()?;
+        let (range, _) = change_span(&transaction.edits, false);
         if !apply_edits(document, &transaction.edits) {
             self.redo.push(transaction);
             return None;
         }
         document.set_revision(transaction.after_revision);
         let selection = transaction.selection_after;
+        Some((transaction, selection, range))
+    }
+
+    fn finish_redo(&mut self, mut transaction: Transaction) {
         transaction.last_change_at = Instant::now();
         self.undo.push(transaction);
         self.merge_enabled = false;
-        Some(selection)
     }
 
     fn trim(&mut self) {
@@ -294,6 +363,43 @@ impl EditHistory {
             self.stored_bytes = self.stored_bytes.saturating_sub(removed.byte_len());
         }
     }
+}
+
+/// One transaction's containing range in the document before an undo/redo,
+/// plus the byte delta of that change.
+///
+/// All stored edit ranges refer to the pre-edit document. An undo applies them
+/// backwards, so a lower-offset replacement length shifts every higher inserted
+/// range; the containing span therefore changes length by the transaction's net
+/// delta. A redo applies the stored ranges as-is.
+fn change_span(edits: &[Edit], undo: bool) -> (Range<usize>, isize) {
+    let mut start = usize::MAX;
+    let mut end = 0;
+    let mut forward_delta = 0isize;
+    for edit in edits {
+        start = start.min(edit.range.start);
+        end = end.max(edit.range.end);
+        forward_delta = forward_delta
+            .saturating_add(edit.inserted.len() as isize - edit.removed.len() as isize);
+    }
+    if start == usize::MAX {
+        return (0..0, 0);
+    }
+    if undo {
+        let end = (end as isize + forward_delta).max(start as isize) as usize;
+        (start..end, -forward_delta)
+    } else {
+        (start..end, forward_delta)
+    }
+}
+
+/// Text occupying the affected span after applying the change.
+fn text_after_change(document: &Document, range: &Range<usize>, delta: isize) -> String {
+    let text = document.text();
+    let start = range.start.min(text.len());
+    let length = (range.len() as isize + delta).max(0) as usize;
+    let end = start.saturating_add(length).min(text.len());
+    text.get(start..end).unwrap_or_default().to_owned()
 }
 
 fn validate_edits(text: &str, edits: &[Edit]) -> Result<(), HistoryError> {
@@ -856,5 +962,77 @@ mod tests {
         assert_eq!(document.text(), "aXbXc");
         history.redo(&mut document).unwrap();
         assert_eq!(document.text(), "a1b2c");
+    }
+
+    #[test]
+    fn undo_and_redo_changes_report_the_net_edit() {
+        let mut document = text_document("aXbXc");
+        let mut history = EditHistory::new();
+        history.reset(&document);
+        history
+            .record(
+                &mut document,
+                vec![
+                    Edit {
+                        range: 1..2,
+                        removed: "X".to_owned(),
+                        inserted: "12".to_owned(),
+                    },
+                    Edit {
+                        range: 3..4,
+                        removed: "X".to_owned(),
+                        inserted: "345".to_owned(),
+                    },
+                ],
+                HistorySelection::collapsed(0),
+                HistorySelection::collapsed(7),
+                EditKind::ReplaceAll,
+                Instant::now(),
+            )
+            .unwrap();
+        assert_eq!(document.text(), "a12b345c");
+
+        let undo = history.undo_change(&mut document).unwrap();
+        assert_eq!(document.text(), "aXbXc");
+        assert_eq!(undo.range, 1..7);
+        assert_eq!(undo.replacement, "XbX");
+        assert_eq!(undo.selection, HistorySelection::collapsed(0));
+
+        let redo = history.redo_change(&mut document).unwrap();
+        assert_eq!(document.text(), "a12b345c");
+        assert_eq!(redo.range, 1..4);
+        assert_eq!(redo.replacement, "12b345");
+        assert_eq!(redo.selection, HistorySelection::collapsed(7));
+    }
+
+    #[test]
+    fn undo_change_reports_an_empty_replacement_for_a_pure_insert() {
+        let mut document = text_document("");
+        let mut history = EditHistory::new();
+        history.reset(&document);
+        history
+            .record(
+                &mut document,
+                vec![Edit {
+                    range: 0..0,
+                    removed: String::new(),
+                    inserted: "hello".to_owned(),
+                }],
+                HistorySelection::collapsed(0),
+                HistorySelection::collapsed(5),
+                EditKind::Paste,
+                Instant::now(),
+            )
+            .unwrap();
+
+        let undo = history.undo_change(&mut document).unwrap();
+        assert_eq!(document.text(), "");
+        assert_eq!(undo.range, 0..5);
+        assert!(undo.replacement.is_empty());
+
+        let redo = history.redo_change(&mut document).unwrap();
+        assert_eq!(document.text(), "hello");
+        assert_eq!(redo.range, 0..0);
+        assert_eq!(redo.replacement, "hello");
     }
 }

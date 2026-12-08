@@ -1172,6 +1172,23 @@ impl EditorController {
         true
     }
 
+    /// Undo and report the exact text change applied to the document.
+    ///
+    /// The Wysiwyg bridge uses this to run undo through the same incremental
+    /// single-row path as typing. Falling back to a full rebuild is still the
+    /// caller's decision when the change is structural.
+    pub fn undo_applied(&mut self) -> Option<AppliedSourceEdit> {
+        if self.read_only {
+            return None;
+        }
+        let change = self.history.undo_change(&mut self.document)?;
+        self.restore_history_selection(change.selection);
+        Some(AppliedSourceEdit {
+            range: change.range,
+            replacement: change.replacement,
+        })
+    }
+
     pub fn redo(&mut self) -> bool {
         if self.read_only {
             return false;
@@ -1181,6 +1198,19 @@ impl EditorController {
         };
         self.restore_history_selection(selection);
         true
+    }
+
+    /// Redo and report the exact text change applied to the document.
+    pub fn redo_applied(&mut self) -> Option<AppliedSourceEdit> {
+        if self.read_only {
+            return None;
+        }
+        let change = self.history.redo_change(&mut self.document)?;
+        self.restore_history_selection(change.selection);
+        Some(AppliedSourceEdit {
+            range: change.range,
+            replacement: change.replacement,
+        })
     }
 
     fn restore_history_selection(&mut self, selection: HistorySelection) {

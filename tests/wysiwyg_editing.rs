@@ -4,7 +4,8 @@
 //! and screenshots are recorded separately in `doc/evidence/W1/`.
 
 use chainnote::app::editor_controller::{EditorController, ViewMode};
-use chainnote::core::wysiwyg::InlineStyle;
+use chainnote::core::markdown;
+use chainnote::core::wysiwyg::{InlineStyle, WysiwygLayout};
 
 fn controller_with(text: &str) -> EditorController {
     let mut controller = EditorController::new();
@@ -564,6 +565,67 @@ fn scrollbar_thumb_length_uses_the_stable_row_model_height() {
     assert!(bridge.contains("layout.total_height + data.tail.rows as f32 * data.tail.height"));
     assert!(bridge.contains("fn publish_scroll_content_height("));
     assert!(bridge.contains("ui.set_editor_scroll_content_height(height);"));
+}
+
+#[test]
+fn undo_change_drives_the_incremental_layout_edit() {
+    let mut controller = EditorController::new();
+    assert!(controller.replace_source_range(0..0, "a", 1, 1));
+    assert!(controller.replace_source_range(1..1, "hello", 6, 6));
+    let source = controller.document().text().to_owned();
+    let mut layout = WysiwygLayout::build(&source, &markdown::parse(&source));
+
+    let change = controller.undo_applied().unwrap();
+    assert_eq!(change.range, 1..6);
+    assert!(change.replacement.is_empty());
+    assert!(
+        layout
+            .apply_local_edit(change.range, &change.replacement)
+            .is_some()
+    );
+    assert_eq!(layout.rows[0].text, "a");
+
+    let redo = controller.redo_applied().unwrap();
+    assert_eq!(redo.range, 1..1);
+    assert_eq!(redo.replacement, "hello");
+    assert!(
+        layout
+            .apply_local_edit(redo.range, &redo.replacement)
+            .is_some()
+    );
+    assert_eq!(layout.rows[0].text, "ahello");
+}
+
+#[test]
+fn undo_preserves_the_viewport_and_avoids_a_full_row_model_reset() {
+    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let mod_rs = include_str!("../src/ui_bridge/mod.rs");
+
+    // Ctrl+Z in the editor and the toolbar/context-menu entry points share one
+    // history path. Ordinary edits update the existing row model in place, so
+    // the ListView (and the overlay scrollbar) is not reset after every undo.
+    assert!(bridge.contains("pub(crate) fn undo(ui: &AppWindow, shared: &Shared)"));
+    assert!(bridge.contains("fn apply_history(ui: &AppWindow, shared: &Shared"));
+    assert!(bridge.contains("shared.tabs.borrow_mut().undo_applied()"));
+    assert!(bridge.contains("shared.tabs.borrow_mut().redo_applied()"));
+    assert!(bridge.contains("old_caret_row,\n        false,\n    )"));
+    assert!(bridge.contains("let preserve_anchor = if reveal_caret {"));
+    assert!(bridge.contains("RebuildScroll::KeepSourceEdited {"));
+    assert!(bridge.contains("finish_document_change(ui, shared);"));
+
+    // An off-screen caret must not pull the reader's viewport back. Both the
+    // full-rebuild fallback and the no-anchor path suppress caret scrolling.
+    assert!(bridge.contains("fn sync_caret_preserving_viewport("));
+    assert!(bridge.contains("sync_caret_preserving_viewport(ui, shared);"));
+
+    let undo_start = mod_rs
+        .find("fn undo(ui: &AppWindow, shared: &Shared)")
+        .unwrap();
+    let undo_end = mod_rs[undo_start..].find("\n}\n").unwrap() + undo_start + 3;
+    let body = &mod_rs[undo_start..undo_end];
+    assert!(body.contains("wysiwyg::undo(ui, shared);"));
+    assert!(!body.contains("load_window"));
+    assert!(!body.contains("ScrollTarget::Caret"));
 }
 
 #[test]
