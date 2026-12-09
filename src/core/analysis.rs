@@ -285,6 +285,7 @@ fn push_blocks(blocks: &[Block], body_start: usize, out: &mut String) {
                 out.push('\n');
             }
             Block::BlockQuote { blocks, .. } => push_blocks(blocks, body_start, out),
+            Block::FootnoteDefinition { blocks, .. } => push_blocks(blocks, body_start, out),
             Block::List { items, .. } => {
                 for item in items {
                     push_blocks(&item.blocks, body_start, out);

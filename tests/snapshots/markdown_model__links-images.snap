@@ -1,6 +1,5 @@
 ---
 source: tests/markdown_model.rs
-assertion_line: 63
 expression: doc.debug_text()
 ---
 source_len=688
@@ -51,3 +50,4 @@ paragraph range=607..649
 paragraph range=650..688
   run text="邮件：" bold=false italic=false strike=false code=false link=- range=650..659
   run text="mailto:someone@example.com" bold=false italic=false strike=false code=false link=mailto:someone@example.com range=660..686
+ref-def range=162..192 label="ref" dest="https://example.com/ref" title=None

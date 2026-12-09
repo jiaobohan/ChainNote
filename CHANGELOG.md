@@ -11,6 +11,39 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
 
 ## [Unreleased]
 
+### 脚注、HTML 纯文本与引用定义行（2026-12-09）
+
+#### Changed
+
+- 启用 GFM 脚注：`[^label]` 引用与 `[^label]: 正文` 定义成对解析，编号按首次引用
+  顺序、重复引用同号、未被引用的定义不编号；未定义 label 保持普通文本，旧文档
+  里手写的 `[^x]` 不会被隐藏。
+- 脚注定义在 Wysiwyg 中**原地渲染**：`[^label]:` 作为只读隐藏前缀，左侧显示编号，
+  正文（含续行、嵌套列表、代码块）可直接编辑并共用撤销/重做；`Primary+Click`
+  脚注引用跳到定义，悬停显示可点光标；不重排到文末。
+- 原始 HTML 改为**可编辑纯文本**：去掉只读占位、警告条与只读守卫，背景、字号
+  与行高与正文一致；不渲染标签/CSS、不执行脚本、不加载资源、不做实体解码。
+- 行首内联 HTML（如 `<span>x</span>`）不再因为“以 `<` 开头”把整行判成只读
+  HTML 块；只有 CommonMark 块级标签、注释/声明/PI 才走 HTML 行。
+- 链接引用定义行（`[label]: destination "title"`）改由 Markdown 模型驱动：
+  `MarkdownDoc` 记录解析后的 label、目标、标题与源码范围，布局新增
+  `RowKind::ReferenceDefinition`，按元数据底色显示并保持只读。
+- 引用定义行默认折叠为 label 文本（accent 色 + 可打开目标的下划线），方括号、
+  冒号与目标作为隐藏 marker；光标进入该行时显示完整源码，可直接在 Wysiwyg 中编辑，目标内的
+  普通插入/删除仍走增量编辑。引用块/列表前缀按 marker 隐藏，移除只读徽标。只读
+  错误文案收窄为 front matter/表格（HTML、引用定义、脚注正文均可编辑）。
+- 修复段落续行被误判为定义行而无法编辑：只有解析器确认为定义的行才进入只读
+  元数据行，`foo\n[bar]: baz` 的第二行重新回到可编辑段落。
+
+#### Tests
+
+- `core::markdown` 覆盖定义范围/标题、段落续行回退、脚注编号/未定义回退/前缀裁剪、
+  `styled_markdown` 保留脚注引用与脚注正文计入字数；
+- `core::wysiwyg` 覆盖定义行只读、跨行标题、引用块、代码围栏不误判、脚注正文
+  可编辑与前缀保护、marker 不在光标行显形、HTML 行可编辑与内联 `<` 回退、脚注
+  标签/定义定位；`core::analysis`、`wysiwyg_editing`、`wysiwyg_roundtrip` 同步更新，
+  `markdown_model` 快照新增定义记录。
+
 ### 撤销/重做保持滚动位置与滚动条（2026-12-08）
 
 #### Fixed

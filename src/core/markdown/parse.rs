@@ -6,8 +6,8 @@ use std::sync::Arc;
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Parser, Tag, TagEnd};
 
 use super::model::{
-    Block, ImageInfo, LinkTarget, ListItem, MarkdownDoc, StyledRun, TableAlignment, TableCell,
-    classify_link,
+    Block, FootnoteRef, ImageInfo, LinkTarget, ListItem, MarkdownDoc, ReferenceDefinition,
+    StyledRun, TableAlignment, TableCell, classify_link,
 };
 
 /// Parse Markdown with the v0.1 CommonMark + GFM subset.
@@ -15,11 +15,28 @@ use super::model::{
 /// The parser is infallible: malformed input yields the best-effort model and
 /// never panics.
 pub fn parse(source: &str) -> MarkdownDoc {
+    let parser = Parser::new_ext(source, super::options());
+    // Link reference definitions are consumed without events. Record their
+    // resolved label/destination and source span before the event iterator
+    // takes ownership of the parser; the layout uses the span to keep those
+    // lines visible and read-only.
+    let mut reference_definitions: Vec<ReferenceDefinition> = parser
+        .reference_definitions()
+        .iter()
+        .map(|(label, definition)| ReferenceDefinition {
+            label: label.to_owned(),
+            destination: definition.dest.to_string(),
+            title: definition.title.as_ref().map(|title| title.to_string()),
+            range: definition.span.clone(),
+        })
+        .collect();
+    reference_definitions.sort_by_key(|definition| definition.range.start);
+
     let mut builder = Builder::new(source);
-    for (event, range) in Parser::new_ext(source, super::options()).into_offset_iter() {
+    for (event, range) in parser.into_offset_iter() {
         builder.handle(event, range);
     }
-    builder.finish()
+    builder.finish(reference_definitions)
 }
 
 struct Builder<'a> {
@@ -57,6 +74,13 @@ enum Container {
         blocks: Vec<Block>,
         task: Option<bool>,
         explicit_paragraphs: bool,
+    },
+    /// Footnote definition body; `prefix` is filled in when the container
+    /// closes because the first child block reveals where the body starts.
+    Footnote {
+        start: usize,
+        label: String,
+        blocks: Vec<Block>,
     },
 }
 
@@ -142,9 +166,43 @@ impl Inline {
                 link: self.current_link(),
                 link_syntax: self.in_link(),
                 image: None,
+                footnote: None,
                 range,
             },
             true,
+        );
+    }
+
+    /// Push one `[^label]` reference as an unmerged run.
+    ///
+    /// The run is kept separate so the post-parse pass can clear the reference
+    /// (undefined label) or assign its number without splitting text runs.
+    fn push_footnote(&mut self, label: &str, text: String, range: Range<usize>) {
+        self.image_only_alt = None;
+        let (bold, italic, strikethrough, link, link_syntax) = (
+            self.bold > 0,
+            self.italic > 0,
+            self.strikethrough > 0,
+            self.current_link(),
+            self.in_link(),
+        );
+        self.push_run(
+            StyledRun {
+                text,
+                bold,
+                italic,
+                strikethrough,
+                code: false,
+                link,
+                link_syntax,
+                image: None,
+                footnote: Some(Arc::new(FootnoteRef {
+                    label: label.to_owned(),
+                    number: 1,
+                })),
+                range,
+            },
+            false,
         );
     }
 
@@ -158,6 +216,7 @@ impl Inline {
             && last.link == run.link
             && last.link_syntax == run.link_syntax
             && last.image == run.image
+            && last.footnote == run.footnote
             && last.range.end == run.range.start
         {
             last.text.push_str(&run.text);
@@ -207,6 +266,7 @@ impl Inline {
                 link: self.current_link(),
                 link_syntax: self.in_link(),
                 image: Some(info.clone()),
+                footnote: None,
                 range: range.clone(),
             },
             false,
@@ -247,7 +307,8 @@ impl<'a> Builder<'a> {
                 self.push_block(Block::Rule { range });
             }
             Event::TaskListMarker(checked) => self.task_marker(checked),
-            Event::InlineMath(_) | Event::DisplayMath(_) | Event::FootnoteReference(_) => {}
+            Event::FootnoteReference(label) => self.footnote_reference(&label, range),
+            Event::InlineMath(_) | Event::DisplayMath(_) => {}
         }
     }
 
@@ -375,8 +436,15 @@ impl<'a> Builder<'a> {
                     inline.begin_image(range.start, dest_url.to_string(), title.to_string());
                 }
             }
-            Tag::FootnoteDefinition(_)
-            | Tag::DefinitionList
+            Tag::FootnoteDefinition(label) => {
+                self.flush_inline(None);
+                self.containers.push(Container::Footnote {
+                    start: range.start,
+                    label: label.to_string(),
+                    blocks: Vec::new(),
+                });
+            }
+            Tag::DefinitionList
             | Tag::DefinitionListTitle
             | Tag::DefinitionListDefinition
             | Tag::MetadataBlock(_)
@@ -462,8 +530,8 @@ impl<'a> Builder<'a> {
                     inline.finish_image(range.end, source);
                 }
             }
-            TagEnd::FootnoteDefinition
-            | TagEnd::DefinitionList
+            TagEnd::FootnoteDefinition => self.end_footnote(range),
+            TagEnd::DefinitionList
             | TagEnd::DefinitionListTitle
             | TagEnd::DefinitionListDefinition
             | TagEnd::MetadataBlock(_)
@@ -528,6 +596,17 @@ impl<'a> Builder<'a> {
     fn task_marker(&mut self, checked: bool) {
         if let Some(Container::Item { task, .. }) = self.containers.last_mut() {
             *task = Some(checked);
+        }
+    }
+
+    fn footnote_reference(&mut self, label: &str, range: Range<usize>) {
+        let text = self
+            .source
+            .get(range.clone())
+            .map_or_else(|| format!("[^{label}]"), str::to_owned);
+        self.ensure_inline(range.start);
+        if let Some(inline) = self.inline.as_mut() {
+            inline.push_footnote(label, text, range);
         }
     }
 
@@ -746,12 +825,16 @@ impl<'a> Builder<'a> {
                     blocks.push(block);
                     return;
                 }
+                Container::Footnote { blocks, .. } => {
+                    blocks.push(block);
+                    return;
+                }
                 Container::List { .. } => {}
             }
         }
     }
 
-    fn finish(mut self) -> MarkdownDoc {
+    fn finish(mut self, reference_definitions: Vec<ReferenceDefinition>) -> MarkdownDoc {
         self.flush_inline(None);
         if self.code.is_some() {
             self.end_code(0..self.source.len());
@@ -805,24 +888,208 @@ impl<'a> Builder<'a> {
                         range: start..self.source.len(),
                     });
                 }
+                Some(Container::Footnote {
+                    start,
+                    label,
+                    blocks,
+                }) => {
+                    let block = self.footnote_definition(label, start, blocks, self.source.len());
+                    self.push_block(block);
+                }
                 _ => {}
             }
         }
-        let blocks = match self.containers.pop() {
+        let mut blocks = match self.containers.pop() {
             Some(Container::Root { blocks }) => blocks,
             _ => Vec::new(),
         };
+        assign_footnote_numbers(&mut blocks);
         MarkdownDoc {
             blocks,
             source_len: self.source.len(),
             front_matter: super::front_matter_range(self.source),
+            reference_definitions,
+        }
+    }
+
+    /// Close one footnote definition.
+    fn end_footnote(&mut self, range: Range<usize>) {
+        let Some(Container::Footnote {
+            start,
+            label,
+            blocks,
+        }) = self.containers.pop()
+        else {
+            return;
+        };
+        let block = self.footnote_definition(label, start, blocks, range.end);
+        self.push_block(block);
+    }
+
+    /// Build the definition block and derive the protected prefix.
+    ///
+    /// The first child block starts after `[^label]: `, so its range is the
+    /// body start. Trailing whitespace is trimmed so an empty definition leaves
+    /// the caret position after the colon editable.
+    fn footnote_definition(
+        &self,
+        label: String,
+        start: usize,
+        blocks: Vec<Block>,
+        end: usize,
+    ) -> Block {
+        let end = end.max(start).min(self.source.len());
+        let mut prefix_end = blocks
+            .first()
+            .map_or(end, |block| block.range().start)
+            .min(end);
+        while prefix_end > start
+            && self
+                .source
+                .as_bytes()
+                .get(prefix_end - 1)
+                .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
+        {
+            prefix_end -= 1;
+        }
+        Block::FootnoteDefinition {
+            label,
+            number: None,
+            prefix: start..prefix_end,
+            blocks,
+            range: start..self.source.len().min(end).max(start),
         }
     }
 }
 
-/// Keep the original source spelling of an inline image destination when
-/// CommonMark decoding changes it.
+/// Footnote labels match case-insensitively and ignore surrounding/inner
+/// whitespace runs, mirroring the parser's own label identity.
+fn normalize_footnote_label(label: &str) -> String {
+    let mut out = String::new();
+    for word in label.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&word.to_lowercase());
+    }
+    out
+}
+
+/// Assign footnote numbers in first-reference order and drop references to
+/// undefined labels back to ordinary text.
 ///
+/// Definitions may appear before or after their references, so this runs once
+/// after the whole document is built. Unreferenced definitions keep `None`.
+fn assign_footnote_numbers(blocks: &mut [Block]) {
+    use std::collections::{HashMap, HashSet};
+
+    fn collect_definitions(blocks: &[Block], defined: &mut HashSet<String>) {
+        for block in blocks {
+            match block {
+                Block::FootnoteDefinition { label, blocks, .. } => {
+                    defined.insert(normalize_footnote_label(label));
+                    collect_definitions(blocks, defined);
+                }
+                Block::BlockQuote { blocks, .. } => collect_definitions(blocks, defined),
+                Block::List { items, .. } => {
+                    for item in items {
+                        collect_definitions(&item.blocks, defined);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn number_runs(
+        runs: &mut [StyledRun],
+        defined: &HashSet<String>,
+        numbering: &mut HashMap<String, usize>,
+    ) {
+        for run in runs {
+            let Some(footnote) = run.footnote.as_mut() else {
+                continue;
+            };
+            let key = normalize_footnote_label(&footnote.label);
+            if !defined.contains(&key) {
+                run.footnote = None;
+                continue;
+            }
+            let next = numbering.len() + 1;
+            let number = *numbering.entry(key).or_insert(next);
+            Arc::make_mut(footnote).number = number;
+        }
+    }
+
+    fn number_blocks(
+        blocks: &mut [Block],
+        defined: &HashSet<String>,
+        numbering: &mut HashMap<String, usize>,
+    ) {
+        for block in blocks {
+            match block {
+                Block::Heading { runs, .. } | Block::Paragraph { runs, .. } => {
+                    number_runs(runs, defined, numbering);
+                }
+                Block::BlockQuote { blocks, .. } => number_blocks(blocks, defined, numbering),
+                Block::List { items, .. } => {
+                    for item in items {
+                        number_blocks(&mut item.blocks, defined, numbering);
+                    }
+                }
+                Block::Table { header, rows, .. } => {
+                    for cell in header.iter_mut() {
+                        number_runs(&mut cell.runs, defined, numbering);
+                    }
+                    for row in rows.iter_mut() {
+                        for cell in row.iter_mut() {
+                            number_runs(&mut cell.runs, defined, numbering);
+                        }
+                    }
+                }
+                Block::FootnoteDefinition { blocks, .. } => {
+                    number_blocks(blocks, defined, numbering);
+                }
+                Block::CodeBlock { .. }
+                | Block::Rule { .. }
+                | Block::RawHtml { .. }
+                | Block::Image { .. } => {}
+            }
+        }
+    }
+
+    fn set_definition_numbers(blocks: &mut [Block], numbering: &HashMap<String, usize>) {
+        for block in blocks {
+            match block {
+                Block::FootnoteDefinition {
+                    label,
+                    number,
+                    blocks,
+                    ..
+                } => {
+                    *number = numbering.get(&normalize_footnote_label(label)).copied();
+                    set_definition_numbers(blocks, numbering);
+                }
+                Block::BlockQuote { blocks, .. } => set_definition_numbers(blocks, numbering),
+                Block::List { items, .. } => {
+                    for item in items {
+                        set_definition_numbers(&mut item.blocks, numbering);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let mut defined = HashSet::new();
+    collect_definitions(blocks, &mut defined);
+    let mut numbering = HashMap::new();
+    number_blocks(blocks, &defined, &mut numbering);
+    set_definition_numbers(blocks, &numbering);
+}
+
+/// Keep the original source spelling of an inline image destination when
+/// CommonMark decoding changes it.///
 /// Windows users commonly write `C:\tmp\.hidden\a.png`; CommonMark treats
 /// `\.` as an escaped period and the decoded destination loses the path
 /// separator. The app layer can retry this raw spelling when the decoded local

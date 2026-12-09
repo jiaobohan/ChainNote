@@ -81,6 +81,15 @@ fn fixture_ranges_are_valid() {
                 check(&source, &run.range, name);
             }
         });
+        for definition in doc.reference_definitions() {
+            check(&source, &definition.range, name);
+            assert!(
+                source
+                    .get(definition.range.clone())
+                    .is_some_and(|text| text.starts_with('[') && text.contains("]:")),
+                "{name}: definition range must cover `[label]:`"
+            );
+        }
     }
 }
 

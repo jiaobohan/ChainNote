@@ -13,9 +13,9 @@ mod table;
 
 pub use front_matter::front_matter_range;
 pub use model::{
-    Block, ImageInfo, LinkKind, LinkTarget, ListItem, MarkdownDoc, StyledRun, TableAlignment,
-    TableCell, classify_link, has_uri_scheme, is_allowed_link, link_destination_at, plain_text,
-    split_fragment, styled_markdown,
+    Block, FootnoteRef, ImageInfo, LinkKind, LinkTarget, ListItem, MarkdownDoc,
+    ReferenceDefinition, StyledRun, TableAlignment, TableCell, classify_link, has_uri_scheme,
+    is_allowed_link, link_destination_at, plain_text, split_fragment, styled_markdown,
 };
 pub use parse::parse;
 pub use table::{
@@ -29,13 +29,17 @@ use std::ops::Range;
 
 /// The v0.1 CommonMark + GFM subset.
 ///
-/// Smart punctuation, footnotes, math, metadata blocks and GFM alerts stay
-/// disabled. Tables, strikethrough and task lists are enabled.
+/// Smart punctuation, math, metadata blocks and GFM alerts stay disabled.
+/// Tables, strikethrough, task lists and GFM footnotes are enabled. Footnote
+/// references to undefined labels are lowered back to literal text by the
+/// parser, so enabling the option does not hide hand-written `[^x]` in older
+/// documents.
 pub fn options() -> Options {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
+    options.insert(Options::ENABLE_FOOTNOTES);
     options
 }
 
@@ -92,6 +96,134 @@ mod tests {
         assert!(doc.blocks.is_empty());
         assert_eq!(doc.source_len, 0);
         assert_eq!(doc.block_count(), 0);
+    }
+
+    #[test]
+    fn reference_definitions_are_recorded_with_source_ranges() {
+        let source = "[引用][ref] 与 [ref]\n\n[ref]: https://example.com/ref \"标题\"\n";
+        let doc = parse(source);
+        let definition = doc.reference_definitions().first().expect("definition");
+        assert_eq!(definition.label, "ref");
+        assert_eq!(definition.destination, "https://example.com/ref");
+        assert_eq!(definition.title.as_deref(), Some("标题"));
+        assert_eq!(
+            source.get(definition.range.clone()),
+            Some("[ref]: https://example.com/ref \"标题\"")
+        );
+        assert_eq!(
+            doc.reference_definition_at(definition.range.start + 1),
+            Some(definition)
+        );
+        assert!(doc.reference_definition_at(0).is_none());
+    }
+
+    #[test]
+    fn definition_syntax_in_a_paragraph_continuation_is_not_a_definition() {
+        let source = "foo\n[bar]: https://example.com\n";
+        let doc = parse(source);
+        assert!(doc.reference_definitions().is_empty());
+        assert_eq!(doc.blocks.len(), 1);
+        assert!(matches!(doc.blocks[0], Block::Paragraph { .. }));
+    }
+
+    #[test]
+    fn footnote_references_are_numbered_in_first_reference_order() {
+        let source = "alpha[^b] beta[^a] gamma[^b]\n\n[^a]: note a\n[^b]: note b\n";
+        let doc = parse(source);
+        let Block::Paragraph { runs, .. } = &doc.blocks[0] else {
+            panic!("expected paragraph");
+        };
+        let refs: Vec<_> = runs
+            .iter()
+            .filter_map(|run| run.footnote.as_deref())
+            .collect();
+        assert_eq!(refs.len(), 3);
+        assert_eq!((refs[0].label.as_str(), refs[0].number), ("b", 1));
+        assert_eq!((refs[1].label.as_str(), refs[1].number), ("a", 2));
+        assert_eq!((refs[2].label.as_str(), refs[2].number), ("b", 1));
+
+        let definitions: Vec<_> = doc
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::FootnoteDefinition { label, number, .. } => Some((label.as_str(), *number)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(definitions, vec![("a", Some(2)), ("b", Some(1))]);
+    }
+
+    #[test]
+    fn undefined_footnote_reference_stays_literal_text() {
+        let source = "text[^missing] and [^used]\n\n[^used]: body\n";
+        let doc = parse(source);
+        let Block::Paragraph { runs, .. } = &doc.blocks[0] else {
+            panic!("expected paragraph");
+        };
+        assert_eq!(plain_text(runs), "text[^missing] and [^used]");
+        let footnote_runs: Vec<_> = runs.iter().filter(|run| run.footnote.is_some()).collect();
+        assert_eq!(footnote_runs.len(), 1);
+        assert_eq!(footnote_runs[0].footnote.as_ref().unwrap().label, "used");
+    }
+
+    #[test]
+    fn footnote_definition_prefix_excludes_the_body_and_whitespace() {
+        let source = "[^a]: note\n";
+        let doc = parse(source);
+        let Block::FootnoteDefinition {
+            label,
+            number,
+            prefix,
+            blocks,
+            ..
+        } = &doc.blocks[0]
+        else {
+            panic!("expected footnote definition");
+        };
+        assert_eq!(label, "a");
+        assert_eq!(*number, None);
+        assert_eq!(source.get(prefix.clone()), Some("[^a]:"));
+        assert_eq!(
+            source.get(blocks[0].range()).map(str::trim_end),
+            Some("note")
+        );
+    }
+
+    #[test]
+    fn reference_style_image_resolves_to_an_image_block() {
+        let source = "![青子][青子链接]\n\n[青子链接]: ./picture.jpg\n";
+        let doc = parse(source);
+        let Block::Image {
+            alt,
+            destination,
+            range,
+            ..
+        } = &doc.blocks[0]
+        else {
+            panic!("expected a resolved image block");
+        };
+        assert_eq!(alt, "青子");
+        assert_eq!(destination, "./picture.jpg");
+        assert_eq!(source.get(range.clone()), Some("![青子][青子链接]"));
+        assert_eq!(doc.reference_definitions().len(), 1);
+    }
+
+    #[test]
+    fn styled_markdown_keeps_resolved_footnote_references() {
+        let source = "see[^a]\n\n[^a]: note\n";
+        let doc = parse(source);
+        let Block::Paragraph { runs, .. } = &doc.blocks[0] else {
+            panic!("expected paragraph");
+        };
+        assert_eq!(styled_markdown(runs), "see[^a]");
+    }
+
+    #[test]
+    fn footnote_body_text_counts_as_document_text() {
+        let source = "[^a]: note body\n";
+        let doc = parse(source);
+        let analysis = crate::core::analysis::analyze(&doc);
+        assert!(analysis.stats.words > 0);
     }
 
     #[test]

@@ -454,8 +454,8 @@ fn zh_cn(source: &'static str) -> &'static str {
         "The target folder note is already open in a tab; close it before creating a child node." => {
             "目标文件夹笔记已在标签中打开，请先关闭它再创建子节点。"
         }
-        "This block is read-only; switch to Source to edit front matter, reference definitions, tables, or HTML." => {
-            "该块为只读占位；请切换到源码模式编辑 front matter、引用定义、表格或 HTML。"
+        "This block is read-only; switch to Source to edit front matter or tables." => {
+            "该块为只读占位；请切换到源码模式编辑 front matter 或表格。"
         }
         "This is a directory and cannot be opened as a document: {path}" => {
             "这是一个目录，无法作为文档打开：{path}"

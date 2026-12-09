@@ -21,6 +21,13 @@ pub struct MarkdownDoc {
     /// scan result that lets the outline, word statistics and Wysiwyg layout
     /// agree on which bytes are document metadata. It is never a block.
     pub(crate) front_matter: Option<Range<usize>>,
+    /// Link reference definitions in source order.
+    ///
+    /// `pulldown-cmark` consumes definitions without emitting events, so this
+    /// table (built from the parser's reference map) is the only record of
+    /// them. `range` starts at the opening `[` and ends after the destination
+    /// or title; container prefixes (`> `, `- `) stay outside it.
+    pub reference_definitions: Vec<ReferenceDefinition>,
 }
 
 /// Block-level rendering model. Nested containers keep their children.
@@ -79,6 +86,38 @@ pub enum Block {
         raw_destination: Option<String>,
         range: Range<usize>,
     },
+    /// Footnote definition rendered in place (`[^label]: body`).
+    ///
+    /// `prefix` covers the definition marker (`[^label]:` plus the separating
+    /// whitespace) on the first line; it is the only part of the definition
+    /// that cannot be edited. `number` is assigned after parsing by
+    /// [`super::parse`] in first-reference order, so an unreferenced definition
+    /// keeps `None`.
+    FootnoteDefinition {
+        label: String,
+        number: Option<usize>,
+        prefix: Range<usize>,
+        blocks: Vec<Block>,
+        range: Range<usize>,
+    },
+}
+
+/// One link reference definition (`[label]: destination "title"`).
+///
+/// Definitions are metadata, not blocks: they produce no parser events and
+/// are never edited as prose. The Wysiwyg layout keeps their source lines
+/// visible and read-only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferenceDefinition {
+    /// Label as the parser resolved it (case preserved, no brackets).
+    pub label: String,
+    /// Decoded destination, empty when the definition has no usable target.
+    pub destination: String,
+    /// Decoded title, if the definition has one.
+    pub title: Option<String>,
+    /// Source range from the opening `[` through the destination/title.
+    /// A title on the following line extends the range across the newline.
+    pub range: Range<usize>,
 }
 
 /// One table cell with its padded source range.
@@ -318,7 +357,21 @@ pub struct StyledRun {
     /// Standalone image blocks are stored as [`Block::Image`]; inline images
     /// keep one run whose range covers the whole image syntax.
     pub image: Option<Arc<ImageInfo>>,
+    /// Footnote reference when this run is one (`[^label]`).
+    ///
+    /// Only defined labels keep this value; references to undefined labels are
+    /// cleared after parsing so their source stays literal text.
+    pub footnote: Option<Arc<FootnoteRef>>,
     pub range: Range<usize>,
+}
+
+/// One inline footnote reference resolved against a definition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FootnoteRef {
+    /// Label as written in the reference (brackets and `^` removed).
+    pub label: String,
+    /// 1-based number in first-reference order.
+    pub number: usize,
 }
 
 impl Block {
@@ -333,7 +386,8 @@ impl Block {
             | Block::Table { range, .. }
             | Block::Rule { range }
             | Block::RawHtml { range, .. }
-            | Block::Image { range, .. } => range.clone(),
+            | Block::Image { range, .. }
+            | Block::FootnoteDefinition { range, .. } => range.clone(),
         }
     }
 
@@ -349,6 +403,7 @@ impl Block {
             Block::Rule { .. } => "rule",
             Block::RawHtml { .. } => "raw-html",
             Block::Image { .. } => "image",
+            Block::FootnoteDefinition { .. } => "footnote-definition",
         }
     }
 }
@@ -369,6 +424,23 @@ impl MarkdownDoc {
     /// paragraphs and headings inside the block.
     pub fn body_start(&self) -> usize {
         self.front_matter.as_ref().map_or(0, |range| range.end)
+    }
+
+    /// Link reference definitions in source order.
+    pub fn reference_definitions(&self) -> &[ReferenceDefinition] {
+        &self.reference_definitions
+    }
+
+    /// Definition whose source range contains `offset`.
+    ///
+    /// A title on the line after the destination extends the range, so the
+    /// continuation line also resolves to the same definition.
+    pub fn reference_definition_at(&self, offset: usize) -> Option<&ReferenceDefinition> {
+        let index = self
+            .reference_definitions
+            .partition_point(|definition| definition.range.start <= offset);
+        let definition = self.reference_definitions.get(index.checked_sub(1)?)?;
+        (definition.range.end > offset).then_some(definition)
     }
 
     /// Number of blocks including nested blocks.
@@ -396,6 +468,17 @@ impl MarkdownDoc {
         let _ = writeln!(out, "source_len={}", self.source_len);
         for block in &self.blocks {
             write_block(&mut out, block, 0);
+        }
+        for definition in &self.reference_definitions {
+            let _ = writeln!(
+                out,
+                "ref-def range={}..{} label={:?} dest={:?} title={:?}",
+                definition.range.start,
+                definition.range.end,
+                definition.label,
+                definition.destination,
+                definition.title
+            );
         }
         out
     }
@@ -484,6 +567,24 @@ fn write_block(out: &mut String, block: &Block, depth: usize) {
                 let _ = writeln!(out, "{indent}  raw_destination={raw:?}");
             }
         }
+        Block::FootnoteDefinition {
+            label,
+            number,
+            prefix,
+            blocks,
+            ..
+        } => {
+            let _ = writeln!(out, "{indent}  label={label:?}");
+            let _ = writeln!(
+                out,
+                "{indent}  number={}",
+                number.map_or("-".to_owned(), |number| number.to_string())
+            );
+            let _ = writeln!(out, "{indent}  prefix={}..{}", prefix.start, prefix.end);
+            for block in blocks {
+                write_block(out, block, depth + 1);
+            }
+        }
     }
 }
 
@@ -498,7 +599,7 @@ fn write_cells(out: &mut String, cells: &[TableCell], depth: usize) {
 fn write_runs(out: &mut String, runs: &[StyledRun], depth: usize) {
     let indent = "  ".repeat(depth);
     for run in runs {
-        let _ = writeln!(
+        let _ = write!(
             out,
             "{indent}run text={:?} bold={} italic={} strike={} code={} link={} range={}..{}",
             run.text,
@@ -513,6 +614,10 @@ fn write_runs(out: &mut String, runs: &[StyledRun], depth: usize) {
             run.range.start,
             run.range.end
         );
+        if let Some(footnote) = &run.footnote {
+            let _ = write!(out, " footnote={:?}:{}", footnote.label, footnote.number);
+        }
+        let _ = writeln!(out);
     }
 }
 
@@ -533,6 +638,12 @@ pub fn styled_markdown(runs: &[StyledRun]) -> String {
     let mut out = String::new();
     for run in runs {
         if run.text.is_empty() {
+            continue;
+        }
+        if run.footnote.is_some() {
+            // The run text is the reference syntax itself (`[^label]`);
+            // escaping it would turn a live footnote into literal text.
+            out.push_str(&run.text);
             continue;
         }
         let link_open = run.link.as_ref().map(|_| '[');
@@ -720,6 +831,7 @@ mod tests {
             link: link.map(|url| Arc::new(LinkTarget::external(url))),
             link_syntax: link.is_some(),
             image: None,
+            footnote: None,
             range: 0..text.len(),
         }
     }

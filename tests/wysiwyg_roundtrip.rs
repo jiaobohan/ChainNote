@@ -127,19 +127,21 @@ fn invalid_source_ranges_are_noops() {
 }
 
 #[test]
-fn readonly_layout_blocks_table_chrome_and_html_edits_but_not_images() {
+fn readonly_layout_blocks_table_chrome_but_not_html_or_images() {
     let (_directory, target, controller) = open_fixture("kitchen-sink.md");
     let source = controller.document().text().to_owned();
     let layout = layout(&controller);
-    for needle in ["| 左对齐", "<div class"] {
-        let offset = source.find(needle).unwrap();
-        let row = layout.row_for_offset(offset);
-        assert!(
-            layout.rows[row].readonly,
-            "row should be readonly for {needle}"
-        );
-        assert!(!layout.is_editable_range(&(offset..offset + 1)));
-    }
+    let table = source.find("| 左对齐").unwrap();
+    let table_row = layout.row_for_offset(table);
+    assert!(layout.rows[table_row].readonly, "table rows stay read-only");
+    assert!(!layout.is_editable_range(&(table..table + 1)));
+
+    // Raw HTML is literal text now: visible and editable, never executed.
+    let html = source.find("<div class").unwrap();
+    let html_row = layout.row_for_offset(html);
+    assert!(!layout.rows[html_row].readonly);
+    assert!(layout.is_editable_range(&(html..html + 1)));
+    assert!(!layout.is_readonly_at(html));
     let image = source.find("![架构示意图]").unwrap();
     let image_row = layout.row_for_offset(image);
     assert_eq!(

@@ -20,8 +20,8 @@ use unicode_width::UnicodeWidthChar;
 use super::document::LineIndex;
 pub use super::markdown::ImageInfo;
 use super::markdown::{
-    Block, LinkTarget, MarkdownDoc, StyledRun, TableAlignment, TableCellInfo, TableGrid,
-    TableRowKind,
+    Block, FootnoteRef, LinkTarget, MarkdownDoc, ReferenceDefinition, StyledRun, TableAlignment,
+    TableCellInfo, TableGrid, TableRowKind,
 };
 
 /// Horizontal padding inside the editor content area.
@@ -288,6 +288,16 @@ pub enum RowKind {
     /// Leading YAML front matter shown as a literal metadata card.
     FrontMatter,
     RawHtml,
+    /// Link reference definition (`[label]: destination`).
+    ///
+    /// Definitions produce no parser events, so the model records their source
+    /// spans; the line stays visible and read-only.
+    ReferenceDefinition,
+    /// First line of an in-place footnote definition.
+    ///
+    /// Only the `[^label]:` prefix is protected; the body and the following
+    /// lines are ordinary editable prose.
+    FootnoteDefinition,
     Rule,
     Blank,
 }
@@ -305,6 +315,8 @@ impl RowKind {
             Self::Image => "image",
             Self::FrontMatter => "front-matter",
             Self::RawHtml => "raw-html",
+            Self::ReferenceDefinition => "reference-definition",
+            Self::FootnoteDefinition => "footnote-definition",
             Self::Rule => "rule",
             Self::Blank => "blank",
         }
@@ -315,7 +327,7 @@ impl RowKind {
     /// Image rows are not read-only: their thumbnail is the inactive render,
     /// and the caret reveals an editable raw Markdown line.
     pub fn is_readonly(self) -> bool {
-        matches!(self, Self::Table | Self::FrontMatter | Self::RawHtml)
+        matches!(self, Self::Table | Self::FrontMatter)
     }
 }
 
@@ -506,6 +518,17 @@ struct WrapMask {
     break_anywhere: Vec<Range<usize>>,
 }
 
+/// Footnote metadata for the first line of an in-place definition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FootnoteRowInfo {
+    /// Definition label as written (no brackets or `^`).
+    pub label: String,
+    /// First-reference number; `None` when nothing references the definition.
+    pub number: Option<usize>,
+    /// Protected `[^label]:` marker on the definition's first line.
+    pub prefix: Range<usize>,
+}
+
 /// A source line ready for rich rendering.
 #[derive(Debug, Clone)]
 pub struct Row {
@@ -525,6 +548,11 @@ pub struct Row {
     /// caret/selection mapping stays byte-exact, but they contribute no visual
     /// height and are never hit-tested.
     pub hidden: bool,
+    /// Footnote definition metadata for the first line of a definition.
+    ///
+    /// The marker (`[^label]:`) is a hidden, read-only prefix; the bridge
+    /// paints the number in the indent column so the body reads as content.
+    pub footnote: Option<Arc<FootnoteRowInfo>>,
     /// True for the plain Source-mode layout. Such rows are always editable
     /// prose; marker/blank-line heuristics from Markdown layout must not force
     /// a full-document rebuild after every keystroke.
@@ -2006,6 +2034,8 @@ pub struct WysiwygLayout {
     read_only: bool,
     /// Leading YAML front-matter card state, when the document has one.
     metadata: Option<MetadataInfo>,
+    /// Protected `[^label]:` prefixes of in-place footnote definitions.
+    footnote_prefixes: Vec<Range<usize>>,
 }
 
 impl WysiwygLayout {
@@ -2047,11 +2077,11 @@ impl WysiwygLayout {
         metrics: FontMetrics,
         wrap_width: Option<f32>,
     ) -> Self {
-        let block_spans = layout_parts(source, doc);
+        let parts = layout_parts(source, doc);
         Self::from_parts(
             source,
             doc.front_matter(),
-            block_spans,
+            parts,
             font_scale,
             metrics,
             wrap_width,
@@ -2084,15 +2114,8 @@ impl WysiwygLayout {
         wrap_width: Option<f32>,
     ) -> Self {
         let front_matter = doc.front_matter();
-        let block_spans = layout_parts_owned(source, doc);
-        Self::from_parts(
-            source,
-            front_matter,
-            block_spans,
-            font_scale,
-            metrics,
-            wrap_width,
-        )
+        let parts = layout_parts_owned(source, doc);
+        Self::from_parts(source, front_matter, parts, font_scale, metrics, wrap_width)
     }
 
     /// Build a plain source layout without parsing Markdown.
@@ -2167,6 +2190,7 @@ impl WysiwygLayout {
                 list_depth: 0,
                 readonly: false,
                 hidden: false,
+                footnote: None,
                 plain: true,
                 font_size,
                 font_scale,
@@ -2205,17 +2229,23 @@ impl WysiwygLayout {
             active: None,
             read_only: false,
             metadata: None,
+            footnote_prefixes: Vec::new(),
         }
     }
 
     fn from_parts(
         source: &str,
         front_matter: Option<Range<usize>>,
-        mut block_spans: Vec<BlockSpan>,
+        parts: LayoutParts,
         font_scale: f32,
         metrics: FontMetrics,
         wrap_width: Option<f32>,
     ) -> Self {
+        let LayoutParts {
+            mut block_spans,
+            footnotes,
+            reference_definitions,
+        } = parts;
         let font_scale = if font_scale.is_finite() && font_scale > 0.0 {
             font_scale
         } else {
@@ -2247,6 +2277,16 @@ impl WysiwygLayout {
             .filter_map(|(index, span)| span.image.is_some().then_some(index))
             .collect();
         let mut image_cursor = 0usize;
+        // Link reference definitions are not blocks; their spans are matched
+        // against each source line in source order.
+        let mut definition_cursor = 0usize;
+        // Footnote definitions are matched the same way; only their first line
+        // carries the marker, while the body rows stay ordinary editable prose.
+        let mut footnote_cursor = 0usize;
+        let footnote_prefixes: Vec<Range<usize>> = footnotes
+            .iter()
+            .map(|(_, info)| info.prefix.clone())
+            .collect();
         let mut previous: Option<BlockSpan> = None;
         let wrap_width = wrap_width.filter(|width| width.is_finite() && *width > 1.0);
         let right_padding = PADDING_X * font_scale;
@@ -2343,17 +2383,50 @@ impl WysiwygLayout {
                 .max()
                 .unwrap_or(context.list);
 
-            let literal_placeholder = in_front_matter || is_reference_definition_line(&text);
+            let literal_placeholder = in_front_matter;
+            while reference_definitions
+                .get(definition_cursor)
+                .is_some_and(|definition| definition.range.end <= start)
+            {
+                definition_cursor += 1;
+            }
+            // A title on the following line extends the span, so both lines
+            // stay metadata. Blank lines never match (`end == start`).
+            let reference_definition = reference_definitions
+                .get(definition_cursor)
+                .filter(|definition| definition.range.start < end && definition.range.end > start);
+            let reference_definition_line = reference_definition.is_some();
             let line_prefix = content_block_prefix(&text);
+            while footnotes
+                .get(footnote_cursor)
+                .is_some_and(|(range, _)| range.end <= start)
+            {
+                footnote_cursor += 1;
+            }
+            // Only the line that owns the protected prefix is the definition
+            // row; the rest of the body stays ordinary prose.
+            let footnote_line = footnotes
+                .get(footnote_cursor)
+                .filter(|(_, info)| info.prefix.start >= start && info.prefix.start < end)
+                .map(|(_, info)| info.clone());
+            let mut row_footnote = None;
             let mut kind = if in_front_matter {
                 // Front matter is metadata, not the paragraph/heading the
                 // Markdown parser may see. Keep it visible and read-only
                 // instead of hiding unmatched marker characters or rewriting
                 // the block; the bridge paints it as a metadata card.
                 RowKind::FrontMatter
-            } else if is_reference_definition_line(&text) {
-                // Reference/footnote definitions are line-level metadata.
-                RowKind::RawHtml
+            } else if reference_definition_line {
+                // Link reference definitions are metadata. They have no text
+                // runs, so rendering them as prose would hide the brackets as
+                // unmatched markers; keep the source line visible instead.
+                RowKind::ReferenceDefinition
+            } else if let Some(info) = footnote_line {
+                // The definition marker is a hidden, protected prefix; the
+                // body (child blocks) stays editable. The kind lets the bridge
+                // paint the footnote number in the indent column.
+                row_footnote = Some(info);
+                RowKind::FootnoteDefinition
             } else if text.trim().is_empty()
                 && !(matches!(
                     context.kind,
@@ -2395,7 +2468,11 @@ impl WysiwygLayout {
                     | RowKind::RawHtml
                     | RowKind::Image
                     | RowKind::List => line_prefix,
-                    RowKind::Paragraph | RowKind::ListItem | RowKind::Blank => context.kind,
+                    RowKind::Paragraph
+                    | RowKind::ListItem
+                    | RowKind::Blank
+                    | RowKind::ReferenceDefinition
+                    | RowKind::FootnoteDefinition => context.kind,
                 }
             } else {
                 context.kind
@@ -2596,13 +2673,17 @@ impl WysiwygLayout {
                     || kind.is_readonly()
                     || literal_placeholder
             };
-            let spans = style_line(
-                &text,
-                kind,
-                readonly && kind != RowKind::Table,
-                start,
-                line_runs.as_deref().unwrap_or(&[]),
-            );
+            let spans = if let Some(definition) = reference_definition {
+                reference_definition_spans(&text, start, definition)
+            } else {
+                style_line(
+                    &text,
+                    kind,
+                    readonly && kind != RowKind::Table,
+                    start,
+                    line_runs.as_deref().unwrap_or(&[]),
+                )
+            };
             let raw_columns = columns_of(&text, &metrics);
             let mut row = Row {
                 source_start: start,
@@ -2617,6 +2698,7 @@ impl WysiwygLayout {
                 list_depth,
                 readonly,
                 hidden: false,
+                footnote: row_footnote.take(),
                 plain: false,
                 font_size,
                 font_scale,
@@ -2681,6 +2763,7 @@ impl WysiwygLayout {
             active: None,
             read_only: false,
             metadata,
+            footnote_prefixes,
         }
     }
 
@@ -3068,6 +3151,15 @@ impl WysiwygLayout {
                 })
             })
             .flatten();
+        // `[label]: destination` hides the suffix as a marker while the row is
+        // inactive. Editing the destination is still a plain text edit; keep it
+        // off the full-rebuild path instead of letting the generic marker rules
+        // reject it.
+        let definition_marker_edit = (row.kind == RowKind::ReferenceDefinition)
+            .then(|| {
+                plan_definition_marker_edit(&row.spans, marker_local.clone(), replacement.len())
+            })
+            .flatten();
         // Rich rows treat Markdown markers as structural. Plain Source rows
         // accept every printable character so typing `#`, `*` or `|` stays on
         // the incremental path instead of rebuilding a large document.
@@ -3079,7 +3171,7 @@ impl WysiwygLayout {
             || (empty_marker_spans.is_none()
                 && matches!(
                     row.kind,
-                    RowKind::Rule | RowKind::Image | RowKind::FrontMatter | RowKind::RawHtml
+                    RowKind::Rule | RowKind::Image | RowKind::FrontMatter
                 ))
         {
             return None;
@@ -3185,7 +3277,7 @@ impl WysiwygLayout {
         {
             return None;
         }
-        if !row.plain && replaced && !whole_plain {
+        if !row.plain && replaced && !whole_plain && definition_marker_edit.is_none() {
             // A replacement inside one styled run keeps that run's style;
             // replacing across runs or markers needs the full parser.
             let inside_one = row.spans.iter().any(|span| {
@@ -3203,7 +3295,9 @@ impl WysiwygLayout {
         } else {
             row.kind
         };
-        let new_spans = if let Some(spans) = empty_marker_spans {
+        let new_spans = if let Some(spans) = definition_marker_edit {
+            spans
+        } else if let Some(spans) = empty_marker_spans {
             spans
         } else if row.plain
             || blank_first
@@ -3515,7 +3609,7 @@ impl WysiwygLayout {
                     || content_block_prefix(&second_text) != RowKind::Paragraph
                     || line_layout(&second_text).content_start > 3
                     || second_text.trim_start_matches(' ').starts_with('\t')
-                    || is_reference_definition_line(&second_text))
+                    || starts_reference_definition(&second_text))
             {
                 return None;
             }
@@ -3677,7 +3771,7 @@ impl WysiwygLayout {
     /// not need to rebuild the whole layout just to reject table/HTML/front
     /// matter placeholder rows.
     pub fn readonly_ranges(&self) -> Vec<Range<usize>> {
-        let mut ranges: Vec<Range<usize>> = Vec::new();
+        let mut ranges: Vec<Range<usize>> = self.footnote_prefixes.clone();
         for row in &self.rows {
             if row.table.is_some() {
                 let Some(info) = row.table.as_ref() else {
@@ -3721,7 +3815,14 @@ impl WysiwygLayout {
                 );
             }
         }
-        ranges
+        // Prefix ranges were prepended out of row order; merge them with the
+        // row ranges so controllers see one sorted list.
+        ranges.sort_by_key(|range| (range.start, range.end));
+        let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            push_readonly_range(&mut merged, range);
+        }
+        merged
     }
 
     /// Plain text that is actually painted for a source selection.
@@ -4220,9 +4321,33 @@ impl WysiwygLayout {
             .is_some_and(|text| row.plain || text.chars().all(is_plain_insert_char))
     }
 
+    /// Whether `offset` sits inside a protected footnote marker.
+    fn footnote_prefix_at(&self, offset: usize) -> bool {
+        let index = self
+            .footnote_prefixes
+            .partition_point(|prefix| prefix.end <= offset);
+        self.footnote_prefixes
+            .get(index)
+            .is_some_and(|prefix| prefix.start <= offset)
+    }
+
+    /// Whether `range` overlaps a protected footnote marker.
+    ///
+    /// A caret exactly at the prefix end (the body start) stays editable.
+    fn range_touches_footnote_prefix(&self, range: &Range<usize>) -> bool {
+        let end = range.end.max(range.start);
+        self.footnote_prefixes
+            .iter()
+            .any(|prefix| prefix.start < end && prefix.end > range.start)
+            || (range.is_empty() && self.footnote_prefix_at(range.start))
+    }
+
     /// Whether an edit range is allowed in WYSIWYG mode.
     pub fn is_editable_range(&self, range: &Range<usize>) -> bool {
         if self.rows.is_empty() {
+            return false;
+        }
+        if self.range_touches_footnote_prefix(range) {
             return false;
         }
         if range.is_empty() {
@@ -4264,6 +4389,9 @@ impl WysiwygLayout {
 
     /// Whether the row at a source offset is read-only.
     pub fn is_readonly_at(&self, offset: usize) -> bool {
+        if self.footnote_prefix_at(offset) {
+            return true;
+        }
         let Some(row) = self.rows.get(self.row_for_offset(offset)) else {
             return false;
         };
@@ -4291,6 +4419,38 @@ impl WysiwygLayout {
             .iter()
             .find(|span| span.range.contains(&local))
             .and_then(|span| span.url.as_deref())
+    }
+
+    /// Footnote label when `offset` is inside a `[^label]` reference.
+    ///
+    /// Footnote references are ordinary runs whose marker bytes stay in the
+    /// row text, so pointer navigation can recover the label from the source
+    /// without storing it per span. An escaped `\[^label]` is not a reference.
+    pub fn footnote_label_at(&self, offset: usize) -> Option<&str> {
+        let row = self.rows.get(self.row_for_offset(offset))?;
+        let local = offset.saturating_sub(row.source_start).min(row.text.len());
+        // Include the caret byte and the next one so a reference starting at
+        // the click offset (`[^a]`, caret on `[` or `^`) still resolves.
+        let probe_end = (local + 2).min(row.text.len());
+        let before = row.text.get(..probe_end)?;
+        let open = before.rfind("[^")?;
+        if open > local || before.get(..open).is_some_and(|text| text.ends_with('\\')) {
+            return None;
+        }
+        let close = open + 2 + row.text.get(open + 2..)?.find(']')?;
+        (local <= close)
+            .then(|| row.text.get(open + 2..close))
+            .flatten()
+            .filter(|label| !label.is_empty())
+    }
+
+    /// Source offset of the first line of `label`'s in-place definition.
+    pub fn footnote_definition_offset(&self, label: &str) -> Option<usize> {
+        self.rows.iter().find_map(|row| {
+            let info = row.footnote.as_ref()?;
+            (info.label == label || info.label.eq_ignore_ascii_case(label))
+                .then_some(info.prefix.end)
+        })
     }
 
     /// Column in an adjacent visual line that keeps the caret's horizontal
@@ -4827,6 +4987,18 @@ pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usi
     let block_prefix = block_prefix_span_index(row);
     let mut visible = Vec::new();
 
+    // A reference definition collapses to `[label]` while inactive. Once the
+    // caret is on the row, show the complete `[label]: destination` source so
+    // the hidden part is editable like any other revealed marker.
+    if row.kind == RowKind::ReferenceDefinition {
+        visible.extend(
+            row.spans
+                .iter()
+                .filter(|span| span.marker)
+                .map(|span| span.range.clone()),
+        );
+    }
+
     if let Some(index) = block_prefix {
         // The caret row shows its real block prefix. Quote bars and list
         // bullets are hidden by the UI while the literal marker is visible,
@@ -4841,7 +5013,13 @@ pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usi
         let task_prefix = prefix_text.contains("[ ]")
             || prefix_text.contains("[x]")
             || prefix_text.contains("[X]");
-        if !task_prefix || span.range.contains(&caret_local) || caret_local == span.range.start {
+        if row.kind == RowKind::FootnoteDefinition {
+            // The footnote marker is chrome: keep `[^label]:` hidden while the
+            // caret edits the body, matching the rendered definition.
+        } else if !task_prefix
+            || span.range.contains(&caret_local)
+            || caret_local == span.range.start
+        {
             visible.push(span.range.clone());
         }
     }
@@ -4919,6 +5097,19 @@ fn previous_non_marker_span(row: &Row, index: usize, block_prefix: Option<usize>
 /// Shared by caret marker reveal and wrapping: neither may pull the prefix
 /// into a link source range.
 fn block_prefix_span_index(row: &Row) -> Option<usize> {
+    if row.kind == RowKind::FootnoteDefinition {
+        // The footnote marker can sit after a quote/list prefix, so it is not
+        // always the leading marker span. Return the marker that covers the
+        // protected prefix: reveal helpers treat it as a barrier, and the
+        // caret row never paints it.
+        let prefix = row.footnote.as_ref()?.prefix.clone();
+        let start = prefix.start.checked_sub(row.source_start)?;
+        let end = prefix.end.checked_sub(row.source_start)?;
+        return row
+            .spans
+            .iter()
+            .position(|span| span.marker && span.range.start <= start && span.range.end >= end);
+    }
     if matches!(
         row.kind,
         RowKind::Heading(_)
@@ -6704,6 +6895,7 @@ fn literal_block_ranges(source: &str) -> Vec<Range<usize>> {
                 | Block::RawHtml { range, .. }
                 | Block::Image { range, .. } => out.push(range.clone()),
                 Block::BlockQuote { blocks, .. } => collect(blocks, out),
+                Block::FootnoteDefinition { blocks, .. } => collect(blocks, out),
                 Block::List { items, .. } => {
                     for item in items {
                         collect(&item.blocks, out);
@@ -7407,6 +7599,11 @@ fn collect_styled_runs(block: &Block, out: &mut Vec<StyledRun>) {
                 }
             }
         }
+        Block::FootnoteDefinition { blocks, .. } => {
+            for child in blocks {
+                collect_styled_runs(child, out);
+            }
+        }
         Block::CodeBlock { .. }
         | Block::Rule { .. }
         | Block::RawHtml { .. }
@@ -7444,6 +7641,8 @@ struct LayoutInline {
     link_syntax: bool,
     /// Inline image metadata (`![alt](url)`); `None` for ordinary runs.
     image: Option<Arc<ImageInfo>>,
+    /// Resolved footnote reference (`[^label]`), if this run is one.
+    footnote: Option<Arc<FootnoteRef>>,
 }
 
 impl From<&StyledRun> for LayoutInline {
@@ -7457,17 +7656,33 @@ impl From<&StyledRun> for LayoutInline {
             link: run.link.clone(),
             link_syntax: run.link_syntax,
             image: run.image.clone(),
+            footnote: run.footnote.clone(),
         }
     }
 }
 
-fn layout_parts(source: &str, doc: &MarkdownDoc) -> Vec<BlockSpan> {
-    let mut block_spans = Vec::new();
+/// Blocks and footnote metadata extracted from one parsed document.
+struct LayoutParts {
+    block_spans: Vec<BlockSpan>,
+    /// Definition range and first-line metadata, sorted by definition start.
+    footnotes: Vec<(Range<usize>, Arc<FootnoteRowInfo>)>,
+    /// Link reference definitions in source order.
+    reference_definitions: Vec<ReferenceDefinition>,
+}
+
+fn layout_parts(source: &str, doc: &MarkdownDoc) -> LayoutParts {
+    let mut parts = LayoutParts {
+        block_spans: Vec::new(),
+        footnotes: Vec::new(),
+        reference_definitions: doc.reference_definitions().to_vec(),
+    };
     for block in &doc.blocks {
-        collect_block_spans(source, block, 0, 0, &mut block_spans);
+        collect_block_spans(source, block, 0, 0, &mut parts);
     }
-    block_spans.sort_by_key(|span| (span.range.start, std::cmp::Reverse(span.range.end)));
-    block_spans
+    parts
+        .block_spans
+        .sort_by_key(|span| (span.range.start, std::cmp::Reverse(span.range.end)));
+    parts
 }
 
 /// Consume the parsed document one top-level block at a time.
@@ -7476,13 +7691,19 @@ fn layout_parts(source: &str, doc: &MarkdownDoc) -> Vec<BlockSpan> {
 /// layout input grows: for 10 MB that is ~220 MB of parsed blocks plus the
 /// block/run spans. Moving each block out of the document lets its strings and
 /// child vectors drop as soon as its spans are collected.
-fn layout_parts_owned(source: &str, doc: MarkdownDoc) -> Vec<BlockSpan> {
-    let mut block_spans = Vec::new();
+fn layout_parts_owned(source: &str, doc: MarkdownDoc) -> LayoutParts {
+    let mut parts = LayoutParts {
+        block_spans: Vec::new(),
+        footnotes: Vec::new(),
+        reference_definitions: doc.reference_definitions().to_vec(),
+    };
     for block in doc.blocks {
-        collect_block_spans(source, &block, 0, 0, &mut block_spans);
+        collect_block_spans(source, &block, 0, 0, &mut parts);
     }
-    block_spans.sort_by_key(|span| (span.range.start, std::cmp::Reverse(span.range.end)));
-    block_spans
+    parts
+        .block_spans
+        .sort_by_key(|span| (span.range.start, std::cmp::Reverse(span.range.end)));
+    parts
 }
 
 #[derive(Debug, Clone)]
@@ -7505,10 +7726,10 @@ fn collect_block_spans(
     block: &Block,
     quote: usize,
     list: usize,
-    out: &mut Vec<BlockSpan>,
+    parts: &mut LayoutParts,
 ) {
     match block {
-        Block::Heading { level, range, .. } => out.push(BlockSpan {
+        Block::Heading { level, range, .. } => parts.block_spans.push(BlockSpan {
             range: range.clone(),
             kind: RowKind::Heading(*level),
             quote,
@@ -7518,7 +7739,7 @@ fn collect_block_spans(
             image: None,
             runs: block_inline_runs(block),
         }),
-        Block::Paragraph { range, .. } => out.push(BlockSpan {
+        Block::Paragraph { range, .. } => parts.block_spans.push(BlockSpan {
             range: range.clone(),
             kind: RowKind::Paragraph,
             quote,
@@ -7528,7 +7749,7 @@ fn collect_block_spans(
             image: None,
             runs: block_inline_runs(block),
         }),
-        Block::CodeBlock { range, .. } => out.push(BlockSpan {
+        Block::CodeBlock { range, .. } => parts.block_spans.push(BlockSpan {
             range: range.clone(),
             kind: RowKind::CodeBlock,
             quote,
@@ -7539,7 +7760,7 @@ fn collect_block_spans(
             runs: None,
         }),
         Block::BlockQuote { blocks, range } => {
-            out.push(BlockSpan {
+            parts.block_spans.push(BlockSpan {
                 range: range.clone(),
                 kind: RowKind::BlockQuote,
                 quote,
@@ -7550,11 +7771,11 @@ fn collect_block_spans(
                 runs: None,
             });
             for child in blocks {
-                collect_block_spans(source, child, quote + 1, list, out);
+                collect_block_spans(source, child, quote + 1, list, parts);
             }
         }
         Block::List { items, range, .. } => {
-            out.push(BlockSpan {
+            parts.block_spans.push(BlockSpan {
                 range: range.clone(),
                 kind: RowKind::List,
                 quote,
@@ -7565,7 +7786,7 @@ fn collect_block_spans(
                 runs: None,
             });
             for item in items {
-                out.push(BlockSpan {
+                parts.block_spans.push(BlockSpan {
                     range: item.range.clone(),
                     kind: RowKind::ListItem,
                     quote,
@@ -7576,11 +7797,11 @@ fn collect_block_spans(
                     runs: None,
                 });
                 for child in &item.blocks {
-                    collect_block_spans(source, child, quote, list + 1, out);
+                    collect_block_spans(source, child, quote, list + 1, parts);
                 }
             }
         }
-        Block::Table { range, .. } => out.push(BlockSpan {
+        Block::Table { range, .. } => parts.block_spans.push(BlockSpan {
             range: range.clone(),
             kind: RowKind::Table,
             quote,
@@ -7590,7 +7811,7 @@ fn collect_block_spans(
             image: None,
             runs: block_inline_runs(block),
         }),
-        Block::Rule { range } => out.push(BlockSpan {
+        Block::Rule { range } => parts.block_spans.push(BlockSpan {
             range: range.clone(),
             kind: RowKind::Rule,
             quote,
@@ -7600,12 +7821,13 @@ fn collect_block_spans(
             image: None,
             runs: None,
         }),
-        Block::RawHtml { range, .. } => out.push(BlockSpan {
+        Block::RawHtml { range, .. } => parts.block_spans.push(BlockSpan {
             range: range.clone(),
             kind: RowKind::RawHtml,
             quote,
             list,
-            readonly: true,
+            // HTML is literal text: visible and editable, never executed.
+            readonly: false,
             table: None,
             image: None,
             runs: None,
@@ -7616,7 +7838,7 @@ fn collect_block_spans(
             title,
             raw_destination,
             range,
-        } => out.push(BlockSpan {
+        } => parts.block_spans.push(BlockSpan {
             range: range.clone(),
             kind: RowKind::Image,
             quote,
@@ -7633,6 +7855,25 @@ fn collect_block_spans(
             })),
             runs: block_inline_runs(block),
         }),
+        Block::FootnoteDefinition {
+            label,
+            number,
+            prefix,
+            blocks,
+            range,
+        } => {
+            parts.footnotes.push((
+                range.clone(),
+                Arc::new(FootnoteRowInfo {
+                    label: label.clone(),
+                    number: *number,
+                    prefix: prefix.clone(),
+                }),
+            ));
+            for child in blocks {
+                collect_block_spans(source, child, quote, list, parts);
+            }
+        }
     }
 }
 
@@ -7669,6 +7910,7 @@ fn block_inline_runs(block: &Block) -> Option<Arc<[LayoutInline]>> {
             code: false,
             link: None,
             link_syntax: false,
+            footnote: None,
             image: Some(Arc::new(ImageInfo {
                 alt: alt.clone(),
                 destination: destination.clone(),
@@ -7681,12 +7923,14 @@ fn block_inline_runs(block: &Block) -> Option<Arc<[LayoutInline]>> {
     (!runs.is_empty()).then(|| Arc::from(runs))
 }
 
-/// Reference-style link or footnote definition (`[label]: ...`).
+/// Whether `text` could start a link reference definition.
 ///
-/// These lines are metadata rather than editable prose. Keeping them visible
-/// as read-only placeholders avoids the old fallback where every unmatched
-/// byte was treated as a hidden Markdown marker.
-fn is_reference_definition_line(text: &str) -> bool {
+/// This is a conservative text guard for the incremental newline path: a
+/// split whose second half would start a definition must take the full parse
+/// path because the row kind changes. It is deliberately **not** used to
+/// classify layout rows; those use [`MarkdownDoc::reference_definitions`],
+/// which excludes definitions inside paragraph continuations.
+fn starts_reference_definition(text: &str) -> bool {
     let trimmed = text.trim_start_matches([' ', '\t']);
     let Some(rest) = trimmed.strip_prefix('[') else {
         return false;
@@ -7759,10 +8003,99 @@ fn content_block_prefix(text: &str) -> RowKind {
     if rest.starts_with('|') {
         return RowKind::Table;
     }
-    if rest.starts_with('<') {
+    if rest.starts_with('<') && starts_html_block(rest) {
         return RowKind::RawHtml;
     }
     innermost
+}
+
+/// Whether a line beginning with `<` starts an HTML *block*.
+///
+/// This is only a layout recovery hint: the Markdown model already owns the
+/// real block ranges. Using it keeps inline HTML at the start of a paragraph
+/// (`<span>x</span>`) from turning the whole line into a literal HTML row.
+/// The tag list mirrors CommonMark HTML block types 1 and 6.
+fn starts_html_block(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix('<') else {
+        return false;
+    };
+    if rest.starts_with('!') || rest.starts_with('?') {
+        return true;
+    }
+    let name: String = rest
+        .chars()
+        .take_while(|character| character.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    matches!(
+        name.as_str(),
+        "address"
+            | "article"
+            | "aside"
+            | "base"
+            | "basefont"
+            | "blockquote"
+            | "body"
+            | "caption"
+            | "center"
+            | "col"
+            | "colgroup"
+            | "dd"
+            | "details"
+            | "dialog"
+            | "dir"
+            | "div"
+            | "dl"
+            | "dt"
+            | "fieldset"
+            | "figcaption"
+            | "figure"
+            | "footer"
+            | "form"
+            | "frame"
+            | "frameset"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "head"
+            | "header"
+            | "hr"
+            | "html"
+            | "iframe"
+            | "legend"
+            | "li"
+            | "link"
+            | "main"
+            | "menu"
+            | "menuitem"
+            | "nav"
+            | "noframes"
+            | "ol"
+            | "optgroup"
+            | "option"
+            | "p"
+            | "param"
+            | "pre"
+            | "script"
+            | "search"
+            | "section"
+            | "style"
+            | "summary"
+            | "table"
+            | "tbody"
+            | "td"
+            | "textarea"
+            | "tfoot"
+            | "th"
+            | "thead"
+            | "title"
+            | "tr"
+            | "track"
+            | "ul"
+    )
 }
 
 fn strip_list_prefix(text: &str) -> Option<(RowKind, &str)> {
@@ -7860,9 +8193,10 @@ fn inline_edit_needs_reparse(
     replacement: &str,
     new_text: &str,
 ) -> bool {
-    // Code-block content is literal, and fenced markers are already protected
-    // by the marker-span checks in `plan_*_spans`.
-    if row.kind == RowKind::CodeBlock {
+    // Code-block and raw-HTML content is literal; fenced markers are already
+    // protected by the marker-span checks in `plan_*_spans`, and HTML tag
+    // characters must not force a full parse on every keystroke.
+    if matches!(row.kind, RowKind::CodeBlock | RowKind::RawHtml) {
         return false;
     }
     let syntax = |text: &str| text.chars().any(is_inline_syntax_char);
@@ -7995,6 +8329,12 @@ fn prefix_matches_row(old_kind: RowKind, prefix: RowKind) -> bool {
         (RowKind::Table, RowKind::Table) => true,
         (RowKind::Image, RowKind::Image) => true,
         (RowKind::RawHtml, RowKind::RawHtml) => true,
+        // A definition's source prefix is ordinary text (`[label]: url`), so
+        // typing in it keeps the row kind until the next full rebuild.
+        (RowKind::ReferenceDefinition, RowKind::ReferenceDefinition | RowKind::Paragraph) => true,
+        // A footnote definition body starts with plain prose after the hidden
+        // marker, so the line's textual prefix stays Paragraph.
+        (RowKind::FootnoteDefinition, RowKind::Paragraph | RowKind::FootnoteDefinition) => true,
         _ => false,
     }
 }
@@ -8362,6 +8702,41 @@ fn plan_replace_spans(
 }
 
 /// Update spans for a plain-text insertion at a row-local byte offset.
+/// Keep a plain insert/delete inside a hidden reference-definition suffix on
+/// the incremental edit path.
+///
+/// The suffix (`]: destination "title"`) is a marker span so the inactive row
+/// collapses to `[label]`. [`plan_insert_spans`] and [`plan_delete_spans`]
+/// reject marker interiors because normal markers are structural syntax; this
+/// branch treats the suffix as editable prose. Edits that would touch the
+/// leading `]:` or the whole suffix still fall back to a full parse.
+fn plan_definition_marker_edit(
+    spans: &[StyleSpan],
+    local: Range<usize>,
+    replacement_len: usize,
+) -> Option<Box<[StyleSpan]>> {
+    // Only the trailing `]: destination` marker is editable prose. The leading
+    // marker (container prefix + `[`) must keep its structural rules.
+    let index = spans.len().checked_sub(1)?;
+    let span = &spans[index];
+    if !span.marker || span.range.start >= local.start || local.end > span.range.end {
+        return None;
+    }
+    if index > 0 && spans[index - 1].marker {
+        return None;
+    }
+    let removed = local.end.saturating_sub(local.start);
+    let delta = replacement_len as isize - removed as isize;
+    let new_end = (span.range.end as isize + delta).max(span.range.start as isize) as usize;
+    let mut out = spans.to_vec();
+    out[index].range.end = new_end;
+    for later in &mut out[index + 1..] {
+        later.range.start = later.range.start.saturating_add_signed(delta);
+        later.range.end = later.range.end.saturating_add_signed(delta);
+    }
+    Some(out.into_boxed_slice())
+}
+
 fn plan_insert_spans(spans: &[StyleSpan], at: usize, len: usize) -> Option<Box<[StyleSpan]>> {
     if len == 0 {
         return None;
@@ -8558,12 +8933,16 @@ fn row_metrics(kind: RowKind) -> (f32, f32) {
         RowKind::Heading(_) => (14.0, 22.0),
         RowKind::CodeBlock => (13.0, 19.0),
         RowKind::Table => (14.0, 30.0),
-        RowKind::Image | RowKind::FrontMatter | RowKind::RawHtml => (13.0, 20.0),
+        RowKind::Image | RowKind::FrontMatter | RowKind::ReferenceDefinition => (13.0, 20.0),
         RowKind::Rule => (12.0, 18.0),
+        // Raw HTML is literal prose: same metrics as a paragraph so it does
+        // not read as a code card.
         RowKind::Paragraph
         | RowKind::List
         | RowKind::ListItem
         | RowKind::BlockQuote
+        | RowKind::RawHtml
+        | RowKind::FootnoteDefinition
         | RowKind::Blank => (14.0, 21.0),
     }
 }
@@ -8579,6 +8958,22 @@ fn style_line(
         return Box::new([]);
     }
     if readonly {
+        return vec![StyleSpan {
+            range: 0..text.len(),
+            bold: false,
+            italic: false,
+            strikethrough: false,
+            code: false,
+            link: false,
+            url: None,
+            marker: false,
+        }]
+        .into_boxed_slice();
+    }
+    if kind == RowKind::RawHtml {
+        // Raw HTML is plain editable text: no tag parsing, no hidden marker
+        // bytes. It has no inline runs, so leaving it to the generic path
+        // would hide every byte as an unmatched Markdown marker.
         return vec![StyleSpan {
             range: 0..text.len(),
             bold: false,
@@ -8630,17 +9025,16 @@ fn style_line(
         && run.range.end >= line_end
         && !run.code
     {
-        let mut spans = vec![StyleSpan {
+        let spans = vec![StyleSpan {
             range: 0..text.len(),
             bold: run.bold,
             italic: run.italic,
             strikethrough: run.strikethrough,
             code: false,
-            link: run.link_syntax,
+            link: run.link_syntax || run.footnote.is_some(),
             url: run.link.clone(),
             marker: false,
         }];
-        unmark_footnote_reference_markers(&mut spans, text);
         return spans.into_boxed_slice();
     }
     let mut run_index = runs.partition_point(|run| run.range.end <= line_start);
@@ -8663,7 +9057,7 @@ fn style_line(
                     italic: run.italic,
                     strikethrough: run.strikethrough,
                     code: run.code,
-                    link: run.link_syntax,
+                    link: run.link_syntax || run.footnote.is_some(),
                     url: run.link.clone(),
                     marker: false,
                 },
@@ -8715,7 +9109,66 @@ fn style_line(
     let mut spans = split_inline_code_markers(spans, text, kind);
     unmark_trailing_whitespace_markers(&mut spans, text);
     unmark_empty_heading_markers(&mut spans, text, kind);
-    unmark_footnote_reference_markers(&mut spans, text);
+    spans.into_boxed_slice()
+}
+
+/// Spans for one link reference definition line.
+///
+/// Only the label text stays visible (link colour plus the bridge underline
+/// when the destination is openable); brackets, colon, destination and title
+/// become hidden markers, so the row reads exactly like a link label. Moving
+/// the caret onto the row reveals the full source for editing (see
+/// [`visible_markers_for_caret`]). A container prefix (`> `, `- `) is part of
+/// the leading marker so a definition inside a quote/list matches its
+/// surroundings.
+fn reference_definition_spans(
+    text: &str,
+    line_start: usize,
+    definition: &ReferenceDefinition,
+) -> Box<[StyleSpan]> {
+    if text.is_empty() {
+        return Box::new([]);
+    }
+    let target = super::markdown::classify_link(&definition.destination).map(Arc::new);
+    let span = |range: Range<usize>, marker: bool| StyleSpan {
+        range,
+        bold: false,
+        italic: false,
+        strikethrough: false,
+        code: false,
+        link: !marker,
+        url: if marker { None } else { target.clone() },
+        marker,
+    };
+    let open = definition
+        .range
+        .start
+        .saturating_sub(line_start)
+        .min(text.len());
+    // A title continued on the next line has no `]:` on this line; keep the
+    // whole line visible so the title is not silently hidden.
+    let Some(separator) = text
+        .get(open..)
+        .and_then(|rest| rest.find("]:"))
+        .map(|index| open + index)
+    else {
+        return if open < text.len() {
+            vec![span(open..text.len(), false)].into_boxed_slice()
+        } else {
+            Box::new([])
+        };
+    };
+    let mut spans = Vec::with_capacity(3);
+    // Container prefix and the opening `[` hide together.
+    if separator > 0 {
+        spans.push(span(0..open + 1, true));
+    }
+    if separator > open + 1 {
+        spans.push(span(open + 1..separator, false));
+    }
+    if separator < text.len() {
+        spans.push(span(separator..text.len(), true));
+    }
     spans.into_boxed_slice()
 }
 
@@ -8751,32 +9204,6 @@ fn unmark_empty_heading_markers(spans: &mut [StyleSpan], text: &str, kind: RowKi
     }
     for span in spans.iter_mut().filter(|span| span.marker) {
         span.marker = false;
-    }
-}
-
-/// Keep footnote reference syntax visible instead of treating unmatched `[`/`]`
-/// as hidden Markdown markers.
-///
-/// Footnote rendering is not implemented, but the source must not appear to
-/// lose `[^1]` on an inactive line.
-fn unmark_footnote_reference_markers(spans: &mut [StyleSpan], text: &str) {
-    let mut search = 0usize;
-    while let Some(relative) = text.get(search..).and_then(|rest| rest.find("[^")) {
-        let start = search + relative;
-        let Some(close) = text.get(start + 2..).and_then(|rest| rest.find(']')) else {
-            break;
-        };
-        if close == 0 {
-            search = start + 3;
-            continue;
-        }
-        let end = start + 2 + close + 1;
-        for span in spans.iter_mut() {
-            if span.marker && span.range.start >= start && span.range.end <= end {
-                span.marker = false;
-            }
-        }
-        search = end;
     }
 }
 
@@ -10451,6 +10878,356 @@ mod tests {
         assert!(!layout.is_editable_range(&(table_start..table_end)));
         let text_start = source.find("text").unwrap();
         assert!(layout.is_editable_range(&(text_start..text_start)));
+    }
+
+    #[test]
+    fn reference_definition_lines_render_like_links_and_stay_editable() {
+        let source = "[ref]: https://example.com/ref \"标题\"\n\nbody\n";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        assert_eq!(row.kind, RowKind::ReferenceDefinition);
+        assert!(!row.readonly);
+        let label = row
+            .spans
+            .iter()
+            .find(|span| !span.marker)
+            .expect("label span");
+        assert!(label.link);
+        assert_eq!(row.text.get(label.range.clone()), Some("ref"));
+        let target = label.url.as_ref().expect("classified target");
+        assert_eq!(target.destination.as_ref(), "https://example.com/ref");
+        let hidden: String = row
+            .spans
+            .iter()
+            .filter(|span| span.marker)
+            .map(|span| row.text.get(span.range.clone()).unwrap_or_default())
+            .collect();
+        assert_eq!(hidden, "[]: https://example.com/ref \"标题\"");
+        assert!(layout.is_editable_range(&(0..1)));
+    }
+
+    #[test]
+    fn reference_definition_collapses_to_its_label() {
+        let source = "[青子链接]: ./picture.jpg\n\nbody\n";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        assert!(!row.readonly);
+        let visible: String = row
+            .spans
+            .iter()
+            .filter(|span| !span.marker)
+            .map(|span| row.text.get(span.range.clone()).unwrap_or_default())
+            .collect();
+        assert_eq!(visible, "青子链接");
+        let hidden: String = row
+            .spans
+            .iter()
+            .filter(|span| span.marker)
+            .map(|span| row.text.get(span.range.clone()).unwrap_or_default())
+            .collect();
+        assert_eq!(hidden, "[]: ./picture.jpg");
+        let label = row.spans.iter().find(|span| !span.marker).unwrap();
+        assert!(label.link);
+        let target = label.url.as_ref().expect("local target");
+        assert_eq!(target.kind, markdown::LinkKind::Local);
+        assert_eq!(target.destination.as_ref(), "./picture.jpg");
+    }
+
+    #[test]
+    fn reference_definition_reveals_its_target_on_the_caret_row() {
+        let source = "[ref]: ./a.md\n\nbody\n";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        let suffix = row.spans.last().expect("suffix marker");
+        assert!(suffix.marker);
+        assert!(
+            visible_markers_for_caret(row, 1).contains(&suffix.range),
+            "the hidden destination must reveal while the caret edits the row"
+        );
+    }
+
+    #[test]
+    fn reference_definition_takes_the_incremental_edit_path() {
+        let source = "[ref]: https://example.com\n\nbody\n";
+        let mut layout = layout(source);
+        let at = source.find("example").unwrap();
+        let edit = layout
+            .apply_local_edit(at..at, "www.")
+            .expect("the definition must stay on the incremental path");
+        assert_eq!(edit.byte_delta, 4);
+        assert_eq!(layout.rows[0].kind, RowKind::ReferenceDefinition);
+        assert_eq!(layout.rows[0].text, "[ref]: https://www.example.com");
+        assert!(
+            layout.rows[0]
+                .spans
+                .iter()
+                .any(|span| span.link && !span.marker)
+        );
+        assert!(layout.is_editable_range(&(0..1)));
+    }
+
+    #[test]
+    fn reference_definition_suffix_edits_stay_incremental() {
+        let source = "[ref]: https://example.com/a\n\nbody\n";
+        let mut layout = layout(source);
+        let at = source.find("example").unwrap();
+        let edit = layout
+            .apply_local_edit(at..at + 7, "")
+            .expect("delete inside the destination");
+        assert_eq!(edit.byte_delta, -7);
+        assert_eq!(layout.rows[0].text, "[ref]: https://.com/a");
+
+        let end = layout.rows[0].source_end;
+        let edit = layout
+            .apply_local_edit(end..end, "b")
+            .expect("append to the destination");
+        assert_eq!(edit.byte_delta, 1);
+        assert_eq!(layout.rows[0].text, "[ref]: https://.com/ab");
+
+        // Inserting at the closing bracket extends the visible label.
+        let label_end =
+            layout.rows[0].source_start + layout.rows[0].spans.last().unwrap().range.start;
+        let edit = layout
+            .apply_local_edit(label_end..label_end, "x")
+            .expect("insert before the closing bracket");
+        assert_eq!(edit.byte_delta, 1);
+        assert_eq!(layout.rows[0].text, "[refx]: https://.com/ab");
+    }
+
+    #[test]
+    fn quoted_reference_definition_hides_its_container_prefix() {
+        let source = "> [ref]: ./a.md\n\nbody\n";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        assert!(!row.readonly);
+        assert_eq!(row.quote_depth, 1);
+        assert!(
+            row.spans.iter().any(|span| {
+                span.marker
+                    && row
+                        .text
+                        .get(span.range.clone())
+                        .is_some_and(|text| text.starts_with("> "))
+            }),
+            "the quote marker must stay a hidden marker: {:?}",
+            row.spans
+        );
+    }
+
+    #[test]
+    fn definition_like_paragraph_continuation_stays_editable() {
+        // A link reference definition cannot interrupt a paragraph, so this
+        // second line is prose. The old line-based heuristic made it a
+        // read-only placeholder.
+        let source = "foo\n[bar]: baz\n";
+        let layout = layout(source);
+        assert_eq!(layout.rows[0].kind, RowKind::Paragraph);
+        assert_eq!(layout.rows[1].kind, RowKind::Paragraph);
+        assert!(!layout.rows[1].readonly);
+        assert!(layout.is_editable_range(&(4..5)));
+    }
+
+    #[test]
+    fn reference_definition_title_on_the_next_line_renders_as_a_link() {
+        let source = "[ref]: https://example.com\n  \"标题\"\n\nbody\n";
+        let doc = markdown::parse(source);
+        assert_eq!(doc.reference_definitions().len(), 1);
+        assert_eq!(
+            doc.reference_definitions()[0].title.as_deref(),
+            Some("标题")
+        );
+        let layout = WysiwygLayout::build(source, &doc);
+        assert_eq!(layout.rows[0].kind, RowKind::ReferenceDefinition);
+        assert_eq!(layout.rows[1].kind, RowKind::ReferenceDefinition);
+        assert!(!layout.rows[1].readonly);
+        assert!(layout.rows[1].spans.iter().all(|span| span.link));
+    }
+
+    #[test]
+    fn reference_definition_inside_quote_keeps_the_quote_depth() {
+        let source = "> [ref]: https://example.com\n\nbody\n";
+        let layout = layout(source);
+        assert_eq!(layout.rows[0].kind, RowKind::ReferenceDefinition);
+        assert!(!layout.rows[0].readonly);
+        assert_eq!(layout.rows[0].quote_depth, 1);
+    }
+
+    #[test]
+    fn definition_syntax_inside_a_code_fence_is_not_metadata() {
+        let source = "```\n[ref]: https://example.com\n```\n";
+        let layout = layout(source);
+        assert_eq!(layout.rows[1].kind, RowKind::CodeBlock);
+        assert!(!layout.rows[1].readonly);
+    }
+
+    #[test]
+    fn footnote_definition_renders_in_place_with_an_editable_body() {
+        let source = "[^a]: note body\n\nref[^a]\n";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        assert_eq!(row.kind, RowKind::FootnoteDefinition);
+        assert!(!row.readonly);
+        let info = row.footnote.as_ref().expect("footnote info");
+        assert_eq!(info.number, Some(1));
+        assert_eq!(source.get(info.prefix.clone()), Some("[^a]:"));
+
+        // The marker is protected; the body is ordinary editable prose.
+        assert!(!layout.is_editable_range(&(0..1)));
+        assert!(layout.is_readonly_at(2));
+        assert!(!layout.is_readonly_at(source.find("note").unwrap()));
+        let body = source.find("note").unwrap();
+        assert!(layout.is_editable_range(&(body..body)));
+        assert!(layout.is_editable_range(&(body..body + 1)));
+
+        // The marker is chrome: it never appears on the caret row.
+        let markers = visible_markers_for_caret(row, body);
+        assert!(markers.iter().all(|range| range.start >= body));
+        let markers = visible_markers_for_caret(row, info.prefix.end - row.source_start);
+        assert!(markers.iter().all(|range| range.start >= body));
+    }
+
+    #[test]
+    fn footnote_definition_continuation_lines_stay_editable_prose() {
+        let source = "[^a]: first\n  second\n\nref[^a]\n";
+        let layout = layout(source);
+        assert_eq!(layout.rows[0].kind, RowKind::FootnoteDefinition);
+        assert_eq!(layout.rows[1].kind, RowKind::Paragraph);
+        let second = source.find("second").unwrap();
+        assert!(layout.is_editable_range(&(second..second + 1)));
+    }
+
+    #[test]
+    fn footnote_definition_in_a_quote_keeps_the_marker_hidden() {
+        let source = "> [^a]: note\n\nref[^a]\n";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        assert_eq!(row.kind, RowKind::FootnoteDefinition);
+        assert_eq!(row.quote_depth, 1);
+        let info = row.footnote.as_ref().expect("footnote info");
+        let body = source.find("note").unwrap();
+        let markers = visible_markers_for_caret(row, info.prefix.end - row.source_start);
+        assert!(
+            markers
+                .iter()
+                .all(|range| range.start >= body - row.source_start),
+            "the definition marker must not be revealed: {markers:?}"
+        );
+    }
+
+    #[test]
+    fn raw_html_rows_use_the_normal_text_metrics() {
+        assert_eq!(
+            row_metrics(RowKind::RawHtml),
+            row_metrics(RowKind::Paragraph),
+            "literal HTML must not read as a code card"
+        );
+    }
+
+    #[test]
+    fn footnote_body_takes_the_incremental_edit_path() {
+        let source = "[^a]: note\n\nref[^a]\n";
+        let mut layout = layout(source);
+        let body = source.find("note").unwrap();
+        let edit = layout
+            .apply_local_edit(body..body, "x")
+            .expect("the body must stay on the incremental path");
+        assert_eq!(edit.byte_delta, 1);
+        assert_eq!(layout.rows[0].text, "[^a]: xnote");
+        assert_eq!(layout.rows[0].kind, RowKind::FootnoteDefinition);
+        assert!(!layout.is_editable_range(&(0..1)));
+    }
+
+    #[test]
+    fn footnote_label_and_definition_offsets_resolve() {
+        let source = "ref[^a]\n\n[^a]: note\n";
+        let first = layout(source);
+        let at = source.find("[^a]").unwrap() + 2;
+        assert_eq!(first.footnote_label_at(at), Some("a"));
+        assert_eq!(first.footnote_label_at(at + 1), Some("a"));
+        assert_eq!(first.footnote_label_at(at - 1), Some("a"));
+        assert_eq!(first.footnote_label_at(0), None);
+        assert_eq!(
+            first.footnote_definition_offset("a"),
+            Some(source.rfind("[^a]").unwrap() + "[^a]:".len())
+        );
+        assert_eq!(first.footnote_definition_offset("missing"), None);
+
+        // A reference at the very start of the line still resolves.
+        let leading = "[^a] start\n\n[^a]: note\n";
+        let leading = layout(leading);
+        assert_eq!(leading.footnote_label_at(0), Some("a"));
+        assert_eq!(leading.footnote_label_at(1), Some("a"));
+    }
+
+    #[test]
+    fn escaped_footnote_syntax_is_not_a_reference() {
+        let source = "literal \\[^a] text\n";
+        let layout = layout(source);
+        let at = source.find("[^a]").unwrap() + 2;
+        assert_eq!(layout.footnote_label_at(at), None);
+    }
+
+    #[test]
+    fn unreferenced_footnote_definition_keeps_no_number() {
+        let source = "[^a]: orphan note\n";
+        let layout = layout(source);
+        let info = layout.rows[0].footnote.as_ref().expect("footnote info");
+        assert_eq!(info.number, None);
+    }
+
+    #[test]
+    fn footnote_definition_inside_a_code_fence_is_not_metadata() {
+        let source = "```\n[^a]: note\n```\n";
+        let layout = layout(source);
+        assert_eq!(layout.rows[1].kind, RowKind::CodeBlock);
+        assert!(layout.rows[1].footnote.is_none());
+    }
+
+    #[test]
+    fn raw_html_rows_are_visible_editable_text() {
+        let source = "<div>raw</div>\n\n<span>inline</span>\n\n<script>alert(1)</script>\n";
+        let layout = layout(source);
+        let html = layout
+            .rows
+            .iter()
+            .find(|row| row.text == "<div>raw</div>")
+            .unwrap();
+        assert_eq!(html.kind, RowKind::RawHtml);
+        assert!(!html.readonly);
+        assert!(html.spans.iter().all(|span| !span.marker));
+        assert!(layout.is_editable_range(&(html.source_start..html.source_start + 1)));
+
+        // Inline HTML at the start of a paragraph must not turn the line into
+        // a literal HTML row.
+        let inline = layout
+            .rows
+            .iter()
+            .find(|row| row.text == "<span>inline</span>")
+            .unwrap();
+        assert_eq!(inline.kind, RowKind::Paragraph);
+        assert!(layout.is_editable_range(&(inline.source_start..inline.source_start + 1)));
+
+        // Script content stays visible source text and is never executed.
+        assert!(
+            layout
+                .rows
+                .iter()
+                .any(|row| row.text == "<script>alert(1)</script>" && !row.readonly)
+        );
+    }
+
+    #[test]
+    fn raw_html_inside_a_quote_keeps_the_quote_depth() {
+        let source = "> <div>x</div>\n\nafter\n";
+        let layout = layout(source);
+        let row = layout
+            .rows
+            .iter()
+            .find(|row| row.text == "> <div>x</div>")
+            .unwrap();
+        assert_eq!(row.kind, RowKind::RawHtml);
+        assert_eq!(row.quote_depth, 1);
+        assert!(!row.readonly);
     }
 
     #[test]
@@ -13898,7 +14675,6 @@ plain";
         let mut spans = split_inline_code_markers(spans, text, kind);
         unmark_trailing_whitespace_markers(&mut spans, text);
         unmark_empty_heading_markers(&mut spans, text, kind);
-        unmark_footnote_reference_markers(&mut spans, text);
         spans.into_boxed_slice()
     }
 
@@ -13917,6 +14693,7 @@ plain";
             let layout = WysiwygLayout::build(source, &doc);
             for row in &layout.rows {
                 let line_runs = block_spans
+                    .block_spans
                     .iter()
                     .filter(|span| {
                         span.range.start <= row.source_end && span.range.end > row.source_start
@@ -13955,6 +14732,7 @@ plain";
             code,
             link: url.map(|url| Arc::new(LinkTarget::external(url))),
             link_syntax,
+            footnote: None,
             image: None,
         };
         let cases: Vec<(&str, usize, Vec<LayoutInline>)> = vec![

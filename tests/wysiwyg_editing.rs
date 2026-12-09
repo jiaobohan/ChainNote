@@ -142,7 +142,7 @@ fn consecutive_typing_merges_into_one_undo() {
 }
 
 #[test]
-fn find_replace_edits_table_cells_and_images_but_skips_readonly_placeholders() {
+fn find_replace_edits_cells_images_and_html_but_skips_table_chrome() {
     let source =
         "| a | b |\n| - | - |\n| 1 | 2 |\n\nparagraph a\n\n![x](y.png)\n\n<div>raw y</div>\n";
     let mut controller = controller_with(source);
@@ -154,12 +154,18 @@ fn find_replace_edits_table_cells_and_images_but_skips_readonly_placeholders() {
         "| x | b |\n| - | - |\n| 1 | 2 |\n\nparagraph x\n\n![x](y.png)\n\n<div>raw y</div>\n"
     );
 
-    // Image source is editable now, so replace hits the destination before
-    // the raw-HTML placeholder that remains readonly.
+    // Image source is editable, so the first match is the destination.
     controller.set_search_query("y".to_owned(), false, false);
     assert_eq!(controller.replace_current("z"), 1);
     assert!(controller.document().text().contains("![x](z.png)"));
-    assert_eq!(controller.replace_current("z"), 0);
+
+    // Raw HTML is literal, editable text now.
+    assert_eq!(controller.replace_current("z"), 1);
+    assert!(controller.document().text().contains("<div>raw z</div>"));
+
+    // Table delimiter chrome stays read-only.
+    controller.set_search_query("-".to_owned(), false, false);
+    assert_eq!(controller.replace_current("+"), 0);
     assert!(
         controller
             .error_message()
@@ -167,9 +173,14 @@ fn find_replace_edits_table_cells_and_images_but_skips_readonly_placeholders() {
     );
 
     assert!(controller.set_view_mode(ViewMode::Source));
-    controller.set_search_query("y".to_owned(), false, true);
-    assert!(controller.replace_all("z") > 0);
-    assert!(controller.document().text().contains("<div>raw z</div>"));
+    controller.set_search_query("<div>".to_owned(), false, false);
+    assert!(controller.replace_all("<section>") > 0);
+    assert!(
+        controller
+            .document()
+            .text()
+            .contains("<section>raw z</div>")
+    );
 }
 
 #[test]
@@ -528,6 +539,17 @@ fn rejected_links_stay_styled_but_only_classified_targets_are_openable() {
     let rel = layout.link_at(row.text.find("rel").unwrap()).unwrap();
     assert_eq!(rel.kind, markdown::LinkKind::Local);
     assert_eq!(rel.destination.as_ref(), "./picture.jpg");
+}
+
+#[test]
+fn raw_html_rows_use_the_normal_text_background() {
+    let ui = include_str!("../ui/app-window.slint");
+    // Raw HTML is literal prose: no code-card background (and no other
+    // per-kind visual), so it reads exactly like the surrounding text.
+    assert!(
+        !ui.contains("\"raw-html\""),
+        "raw HTML must not have a kind-specific row visual"
+    );
 }
 
 #[test]
@@ -903,11 +925,11 @@ fn ordered_list_enter_renumbers_following_siblings() {
 }
 
 #[test]
-fn front_matter_and_reference_definitions_are_visible_readonly_placeholders() {
+fn front_matter_is_readonly_while_reference_definitions_edit_like_links() {
     use chainnote::core::markdown;
-    use chainnote::core::wysiwyg::WysiwygLayout;
+    use chainnote::core::wysiwyg::{RowKind, WysiwygLayout};
 
-    let source = "---\ntitle: Demo\n---\n\n[ref]: https://example.com\n[^1]: note\n\nbody\n";
+    let source = "---\ntitle: Demo\n---\n\n[ref]: https://example.com\n\nbody\n";
     let layout = WysiwygLayout::build(source, &markdown::parse(source));
     let row = |text: &str| {
         layout
@@ -917,12 +939,8 @@ fn front_matter_and_reference_definitions_are_visible_readonly_placeholders() {
             .unwrap_or_else(|| panic!("missing row {text:?}"))
     };
 
-    for text in [
-        "---",
-        "title: Demo",
-        "[ref]: https://example.com",
-        "[^1]: note",
-    ] {
+    // Front matter stays a readonly metadata card.
+    for text in ["---", "title: Demo"] {
         let info = row(text);
         assert!(info.readonly, "{text:?} should be a readonly placeholder");
         assert!(
@@ -931,10 +949,97 @@ fn front_matter_and_reference_definitions_are_visible_readonly_placeholders() {
         );
         assert!(!layout.is_editable_range(&(info.source_start..info.source_start + 1)));
     }
+
+    // A reference definition is editable prose: only `[ref]` shows while the
+    // caret is elsewhere; the label renders like a link.
+    let definition = row("[ref]: https://example.com");
+    assert_eq!(definition.kind, RowKind::ReferenceDefinition);
+    assert!(!definition.readonly);
+    let visible: String = definition
+        .spans
+        .iter()
+        .filter(|span| !span.marker)
+        .map(|span| definition.text.get(span.range.clone()).unwrap_or_default())
+        .collect();
+    assert_eq!(visible, "ref");
+    assert!(
+        definition
+            .spans
+            .iter()
+            .any(|span| span.link && !span.marker)
+    );
+    assert!(layout.is_editable_range(&(definition.source_start..definition.source_start + 1)));
+
     assert!(!row("body").readonly);
     assert!(
         layout.is_editable_range(&(source.find("body").unwrap()..source.find("body").unwrap() + 4))
     );
+}
+
+#[test]
+fn reference_definition_edits_apply_like_prose() {
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::WysiwygLayout;
+
+    let source = "see [text][ref]\n\n[ref]: https://example.com/a\n";
+    let mut controller = controller_with(source);
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    controller.set_wysiwyg_readonly_ranges(layout.readonly_ranges());
+
+    let at = source.find("example.com").unwrap();
+    assert!(layout.is_editable_range(&(at..at + 1)));
+    controller.update_cursor(at, at);
+    assert!(controller.replace_source_range(at..at, "www.", at + 4, at + 4));
+    assert_eq!(
+        controller.document().text(),
+        "see [text][ref]\n\n[ref]: https://www.example.com/a\n"
+    );
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+}
+
+#[test]
+fn definition_like_paragraph_lines_stay_editable_prose() {
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::{RowKind, WysiwygLayout};
+
+    // A link reference definition cannot interrupt a paragraph; the second
+    // line is prose even though it looks like `[label]: destination`.
+    let source = "foo\n[bar]: https://example.com\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    assert_eq!(layout.rows[0].kind, RowKind::Paragraph);
+    assert_eq!(layout.rows[1].kind, RowKind::Paragraph);
+    assert!(!layout.rows[1].readonly);
+    assert!(layout.is_editable_range(&(4..5)));
+}
+
+#[test]
+fn footnote_body_edits_are_editable_while_the_marker_is_not() {
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::WysiwygLayout;
+
+    let source = "ref[^a]\n\n[^a]: note\n";
+    let mut controller = controller_with(source);
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    controller.set_wysiwyg_readonly_ranges(layout.readonly_ranges());
+
+    // The `[^a]:` marker is protected: formatting it is rejected.
+    let marker = source.rfind("[^a]:").unwrap();
+    controller.update_cursor(marker + 1, marker);
+    assert!(!controller.toggle_inline_style(InlineStyle::Bold));
+    assert!(
+        controller
+            .error_message()
+            .is_some_and(|message| message.contains("只读占位"))
+    );
+
+    // The body is ordinary editable prose and shares the document history.
+    let body = source.find("note").unwrap();
+    controller.update_cursor(body + 4, body + 4);
+    assert!(controller.replace_source_range(body..body + 4, "updated", body + 7, body + 7));
+    assert_eq!(controller.document().text(), "ref[^a]\n\n[^a]: updated\n");
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
 }
 
 #[test]

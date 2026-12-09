@@ -309,6 +309,64 @@ fn rewrap_1mb() {
     assert!(p95 < 50.0, "1 MB rewrap p95 exceeded 50 ms: {p95:.3} ms");
 }
 
+/// 1 MB sample for W5: footnotes, reference definitions and raw HTML blocks.
+fn sample_footnote_html() -> String {
+    let mut source = String::with_capacity(TARGET_BYTES + 1024);
+    let mut index = 0usize;
+    while source.len() < TARGET_BYTES {
+        let _ = write!(
+            source,
+            "# 标题 {index}\n\n\
+             正文引用[^n{index}] 与 [链接][r{index}]，还有 **粗体** 和 `代码`。\n\n\
+             <div class=\"note-{index}\">HTML 行 {index}，<span>内联</span>。</div>\n\n\
+             [^n{index}]: 脚注正文 {index}，续行仍可编辑。\n\n\
+             [r{index}]: https://example.com/{index}\n\n"
+        );
+        index += 1;
+    }
+    source
+}
+
+#[test]
+#[ignore = "manual release benchmark; not part of the default gate"]
+fn rewrap_1mb_footnotes_and_html() {
+    const WRAP_A: f32 = 420.0;
+    const WRAP_B: f32 = 380.0;
+    let source = sample_footnote_html();
+    let doc = markdown::parse(&source);
+    assert!(
+        doc.reference_definitions().len() > 100,
+        "fixture must contain link definitions"
+    );
+    let mut layout = WysiwygLayout::build_with_font_wrap(
+        &source,
+        &doc,
+        1.0,
+        FontMetrics::default(),
+        Some(WRAP_A),
+    );
+    assert!(
+        layout.rows.iter().any(|row| row.footnote.is_some()),
+        "fixture must contain footnote definitions"
+    );
+    let mut samples = Vec::with_capacity(SAMPLES);
+    for index in 0..SAMPLES {
+        let width = if index % 2 == 0 { WRAP_B } else { WRAP_A };
+        let started = Instant::now();
+        assert!(layout.rewrap(Some(width)));
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let median = samples[samples.len() / 2];
+    let p95 = samples[(samples.len() * 95 / 100).min(samples.len() - 1)];
+    println!(
+        "w5_rewrap_1mb_footnotes_html: samples={} median_ms={median:.3} p95_ms={p95:.3} visual_lines={}",
+        samples.len(),
+        layout.visual_line_count()
+    );
+    assert!(p95 < 50.0, "W5 1 MB rewrap p95 exceeded 50 ms: {p95:.3} ms");
+}
+
 fn plain_paragraph_position(layout: &WysiwygLayout) -> usize {
     layout
         .rows

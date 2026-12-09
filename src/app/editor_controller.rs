@@ -30,14 +30,12 @@ pub const DEFAULT_WINDOW_OVERLAP_LINES: usize = 20;
 
 /// Error shown when a Wysiwyg edit touches a read-only placeholder block.
 ///
-/// Tables, raw HTML, YAML front matter and reference/footnote definitions are
-/// all edited in Source mode. Keeping one string here stops the controller and
-/// the UI bridge from describing the same rejection differently. Image rows are
-/// editable Wysiwyg lines, so they are not part of this guard.
+/// Tables and YAML front matter are edited in Source mode. Keeping one string
+/// here stops the controller and the UI bridge from describing the same
+/// rejection differently. Image, raw HTML, reference-definition and footnote
+/// rows are editable Wysiwyg lines, so they are not part of this guard.
 pub fn readonly_block_error() -> &'static str {
-    i18n::tr(
-        "This block is read-only; switch to Source to edit front matter, reference definitions, tables, or HTML.",
-    )
+    i18n::tr("This block is read-only; switch to Source to edit front matter or tables.")
 }
 
 /// UI-facing status values derived from the document and cursor.
@@ -2088,7 +2086,7 @@ mod tests {
 
     #[test]
     fn readonly_cache_includes_line_end_and_excludes_next_line_start() {
-        let source = "text\n\n<div>raw</div>\n\nnext\n";
+        let source = "---\ntitle: raw\n---\n\nnext\n";
         let layout = wysiwyg::WysiwygLayout::build(source, &markdown::parse(source));
         let readonly = layout.readonly_ranges();
         assert_eq!(readonly.len(), 1);
@@ -2103,10 +2101,6 @@ mod tests {
         assert!(
             controller.wysiwyg_range_editable(&(block.end..block.end)),
             "the line after a readonly block must stay editable"
-        );
-        assert!(
-            controller.wysiwyg_range_editable(&(block.start - 1..block.start - 1)),
-            "the line before a readonly block must stay editable"
         );
         assert!(!controller.wysiwyg_range_editable(&(block.start..block.start + 1)));
     }
@@ -2141,9 +2135,9 @@ mod tests {
 
     #[test]
     fn readonly_cache_shifts_after_a_local_edit() {
-        let source = "text
-
-<div>raw</div>
+        let source = "---
+title: raw
+---
 
 next
 ";
@@ -2156,8 +2150,8 @@ next
 
         controller.shift_wysiwyg_readonly_cache(0, 2);
         assert!(
-            controller.wysiwyg_range_editable(&(block.start - 1..block.start - 1)),
-            "text before the readonly block stays editable"
+            controller.wysiwyg_range_editable(&(1..1)),
+            "text before the shifted block stays editable"
         );
         assert!(
             !controller.wysiwyg_range_editable(&(block.start + 2..block.start + 2)),

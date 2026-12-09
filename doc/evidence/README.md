@@ -208,6 +208,22 @@ Wysiwyg 表格渲染
 - 结果：隐藏标记、保持图片/表格渲染、拒绝编辑。
 - 原始数据：历史记录见 Git/CHANGELOG。
 
+## W5
+
+脚注、HTML 文本化与引用定义行
+
+- 结果（2026-12-09，当前开发平台自动化）：引用定义行默认折叠为 label 文本、光标行显示完整源码并可编辑，段落续行保持可编辑；
+  脚注定义原地渲染、`[^label]:` 前缀只读、正文可编辑、引用 `Primary+Click` 跳转；
+  原始 HTML 作为可编辑纯文本，不渲染/不执行/不加载资源。
+- 门禁：`cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、
+  `cargo test --all-targets`、`cargo build --release` 均通过。
+- 待补 W5-AC10 与 W5-AC11。
+- W5-AC10（当前开发平台，release，`cargo test --release --test wysiwyg_performance
+  rewrap_1mb_footnotes_and_html -- --ignored --nocapture`）：1 MB（脚注 + 引用定义 +
+  HTML 块）rewrap 100 samples，median 5.467 ms，p95 5.918 ms，visual_lines 46586；
+  阈值 50 ms（W2 基线 43.10 ms）。
+- 待补：W5-AC11（Windows 11 amd64 + Debian 13 amd64 人工 GUI/IME 验收），完成后在此
+  记录结论。
 ## UI
 
 UI follow-up（活动栏/缩略图/主题/节点标题等）

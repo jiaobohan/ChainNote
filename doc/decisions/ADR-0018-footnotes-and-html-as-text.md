@@ -1,0 +1,114 @@
+# ADR-0018：脚注渲染、HTML 作为纯文本、引用定义行模型化
+
+| 项目 | 内容 |
+| --- | --- |
+| 状态 | 已接受（2026-12-09 项目所有者确认进入 v1.0） |
+| 日期 | 2026-12-09 |
+| 决策门 | 重开 G4 Markdown 子集 |
+| 关联路标 | W5、M9 |
+| 关联决策 | ADR-0006（WYSIWYG 架构）、ADR-0007（软换行）、ADR-0015（本地链接）、ADR-0016（标题锚点） |
+
+## 1. 背景
+
+项目所有者要求 Wysiwyg 支持原始 HTML、引用式链接、脚注定义行和脚注，并确认：
+
+1. 目标版本为 **v1.0**；
+2. 脚注定义正文必须能在 Wysiwyg 中直接书写；
+3. 脚注定义在**原地**渲染，不采用 GitHub 式文档末尾脚注区；
+4. **HTML 作为文本处理**，不做渲染。
+
+当前状态：原始 HTML、引用/脚注定义行都是 `RowKind::RawHtml` 只读占位；脚注语法未启用
+（`Options::ENABLE_FOOTNOTES` 关闭）；引用式链接的**链接本体**已被 `pulldown-cmark`
+解析并可打开，但定义行靠行首字符串启发式判定（`is_reference_definition_line`），
+会把段落续行 `foo\n[bar]: baz` 误判成只读块。
+
+`doc/README.md` 3.4 原先把脚注列为 v1.0 非目标，本 ADR 是将其移出非目标的依据。
+
+## 2. 决策
+
+### 2.1 HTML 作为纯文本
+
+- 原始 HTML **不渲染**：不解析标签、不解析属性、不解码实体、不执行脚本、不加载
+  任何资源（`img`/`link`/`style`/`script` 一视同仁）。
+- HTML 块与行内 HTML 都按源码文本显示，**可编辑**（`RowKind::RawHtml` 从只读集合
+  移除）。HTML 是文档字节的一部分，不是只读占位。
+- 不新增 HTML 解析依赖。`pulldown-cmark` 继续只负责识别 HTML 块/行内 HTML 的边界，
+  文本原样进入模型。
+- HTML 行与正文使用相同的背景、字号和行高，不显示“只读”警示条；标签始终以
+  源码文本出现，因此不会被误认为已生效。
+
+### 2.2 脚注
+
+- 打开 `Options::ENABLE_FOOTNOTES`，模型新增：
+
+  ```rust
+  Block::FootnoteDefinition {
+      label: String,
+      number: Option<usize>,   // 未被引用时 None
+      prefix: Range<usize>,    // 含缩进的 `[^label]: `
+      blocks: Vec<Block>,      // 正文，可含列表/代码/引用
+      range: Range<usize>,
+  }
+  ```
+
+  行内 `StyledRun` 增加 `footnote: Option<Arc<FootnoteRef>>`（label、number）。
+- **编号唯一实现放在 `core::markdown`**：按引用在文档中首次出现顺序编号；重复引用
+  同号；未被引用的定义不编号。编号在解析后的单次回填中完成，布局与统计只读取。
+- **未定义 label 必须回退为普通文本**：`Event::FootnoteReference` 对未定义 label
+  也会发出事件；回退保证旧文档里手写的 `[^1]` 不会被静默隐藏或改写。
+- **定义原地渲染，不重排到文末**：Wysiwyg 的一行对应源码一行，`row_for_offset`、
+  选区、IME、查找、撤销都依赖这个不变量；文末脚注区会破坏映射，否决。
+- **正文可编辑，前缀不可落光标**：`[^label]: ` 作为 marker 前缀（与 `- `、`> `
+  同机制）；只读保护从“整行”收窄为“前缀字节范围”，由 `is_readonly_at` 与
+  `readonly_ranges()` 按字节范围报告。正文首行、续行、嵌套块均可编辑。
+- 修改 label 不会联动改写引用（写入已知限制）；整行/整块删除按普通结构编辑处理。
+- 脚注引用 v1 **保持源码 `[^label]` 可见**，用链接式色调和下划线区分，点击跳转到
+  定义行，定义行首行提供跳回。原因：`RichSpan` 没有 per-span 字号，改为上标数字
+  需要零宽 marker + 行内 overlay 自绘，跨软换行边界的光标/命中几何风险高；
+  列为 W5 后续项，不阻塞正文编辑。
+
+### 2.3 引用式链接定义行
+
+- 定义行由模型驱动，不再用行首字符串猜：`MarkdownDoc` 新增
+  `reference_definitions: Vec<ReferenceDefinition { label, destination, title, range }>`，
+  在解析后用 `Parser::reference_definitions()` 校验 label，避免把段落续行、代码块、
+  表格单元格里的 `[x]:` 误判为定义。
+- 新增 `RowKind::ReferenceDefinition`：默认只绘制 label 文本（accent 色；目标可分类
+  时由 bridge 画下划线），方括号与 `]: destination "title"` 作为隐藏 marker；光标进入该行时
+  完整显示源码，可直接编辑，不再要求切到 Source。`Primary+Click` 走现有链接打开
+  规则。
+- 定义 span 覆盖解析器给出的完整范围（含换行到下一行的 title），因此续行同样按链接
+  行显示并可编辑；更复杂的跨行 destination 不作为定义行识别。
+
+## 3. 分层
+
+| 层 | 职责 |
+| --- | --- |
+| `core::markdown` | 脚注块/引用/编号、定义行扫描与校验、`Block`/`StyledRun` 扩展 |
+| `core::wysiwyg` | `RowKind` 扩展、前缀只读范围、HTML 行纯文本化、`style_line` 的 literal 分支 |
+| `app::editor_controller` | 只读缓存按字节范围工作，错误文案复用 `readonly_block_error()` |
+| `ui_bridge` | 定义行/脚注行 badge、脚注引用命中与跳转、HTML 行配色 |
+| `ui/app-window.slint` | `RichRow` 展示字段（仅视觉，不承载业务状态） |
+
+## 4. 备选方案
+
+| 方案 | 结论 |
+| --- | --- |
+| 渲染 HTML（标签/属性/CSS 子集） | 需要 HTML5 解析 + UA 样式 + 布局引擎，量级约 4–6 个 W3；与“无 WebView、一行一源码行”冲突，否决 |
+| 用 `html5ever`/`html5gum` 解析 HTML | HTML 已按文本处理，解析结果无处可用；新增依赖无收益，否决 |
+| GitHub 式文末脚注区 | 打乱行↔源码一一映射，破坏选区/IME/查找/撤销，否决 |
+| 脚注定义整行只读 | 不满足“正文必须可写”，否决 |
+| 脚注引用渲染为上标数字 | `RichSpan` 无 per-span 字号；overlay 在软换行/选区/命中上风险高，v1 延后 |
+| 引用定义行可编辑 | 与脚注正文性质不同，且会引入“编辑 URL 是否需要校验”的新问题，v1 不做 |
+
+## 5. 后果
+
+- v1.0 范围扩大：W5 必须早于 M9 发布收尾，Windows 11 amd64 与 Debian 13 amd64
+  人工验收需在 W5 完成后重跑。
+- 与既有约束一致：仍无 WebView、无 HTML 执行、无远程资源、无实体解码；安全面不变。
+- 脚注编号、HTML 文本化会改变部分旧文档的 Wysiwyg 外观（`[^1]` 从纯文本变为脚注
+  引用、HTML 块从只读警示条变为普通 HTML 文本），但**不改字节、不改保存结果**。
+- 已知限制需同步：未定义 label 保持原文、改 label 不联动、多行链接定义只读、
+  HTML 不渲染/CSS 不生效、脚注引用仍是源码 `[^1]`。
+- 文档同步：`doc/README.md` 3.4 移除脚注非目标并显式声明“HTML/CSS 渲染”为非目标；
+  `doc/user-guide.md`、`doc/known-limitations.md` 在交付时更新。

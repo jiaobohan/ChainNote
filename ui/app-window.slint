@@ -118,7 +118,6 @@ export struct RichRow {
     quote: int,
     quote-bars: [length],
     readonly: bool,
-    show-badge: bool,
     // Leading YAML front matter card. `metadata-first` paints the label and
     // actions, `metadata-last` the bottom hairline; collapsed trailing rows
     // have zero height. The x fields are the same content-space geometry the
@@ -2359,7 +2358,7 @@ export component AppWindow inherits Window {
                             height: parent.height;
                             background: row.metadata-first && row-touch.has-hover
                                 ? Theme.color.surface-muted
-                                : ((row.table || row.image-row) ? Theme.color.editor-background : ((row.readonly && !row.metadata) ? Theme.color.readonly-background : (row.code-block ? Theme.color.code-background : (row.quote > 0 ? Theme.color.surface-alt : transparent))));
+                                : ((row.table || row.image-row) ? Theme.color.editor-background : ((row.readonly && !row.metadata) ? Theme.color.readonly-background : (row.code-block ? Theme.color.code-background : ((row.kind == "footnote-definition" || row.quote > 0) ? Theme.color.surface-alt : transparent))));
                         }
 
                         if row.sel-visible
@@ -2864,18 +2863,6 @@ export component AppWindow inherits Window {
                                 commands: row.metadata-collapsed ? Icons.chevron-right : Icons.chevron-down;
                                 color: row-touch.has-hover ? Theme.color.text-muted : Theme.color.text-subtle;
                             }
-                        }
-
-                        if row.show-badge : Text {
-                            x: parent.width - 190px;
-                            y: 0px;
-                            width: 182px;
-                            height: parent.height;
-                            text: @tr("Read-only placeholder · switch to Source to edit");
-                            color: Theme.color.text-subtle;
-                            font-size: Theme.font.small-size;
-                            horizontal-alignment: right;
-                            vertical-alignment: center;
                         }
 
                         if index == root.caret-row

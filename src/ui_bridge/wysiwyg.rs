@@ -4226,6 +4226,20 @@ pub(crate) fn handle_row_pointer(
         return;
     }
 
+    // Primary+Click on `[^label]` jumps to its in-place definition.
+    if control
+        && let Some(target) = {
+            let state = shared.wysiwyg.borrow();
+            state.layout.as_ref().and_then(|layout| {
+                let label = layout.footnote_label_at(offset)?;
+                layout.footnote_definition_offset(label)
+            })
+        }
+    {
+        super::jump_to_source_offset(ui, shared, target);
+        return;
+    }
+
     // A pointer gesture moves the caret/selection away from the composition
     // anchor; drop the hidden replacement instead of restoring the old
     // selection later.
@@ -4916,8 +4930,9 @@ pub(crate) fn handle_row_hover(ui: &AppWindow, shared: &Shared, row: i32, x: f32
         .borrow()
         .layout
         .as_ref()
-        .and_then(|layout| layout.link_at(offset))
-        .is_some();
+        .is_some_and(|layout| {
+            layout.link_at(offset).is_some() || layout.footnote_label_at(offset).is_some()
+        });
     ui.set_link_hover_row(if is_link { row as i32 } else { -1 });
 }
 
@@ -7153,7 +7168,13 @@ fn build_row_with_preedit(
         && matches!(row.kind, RowKind::List | RowKind::ListItem)
         && leading_block_marker_visible(row, &visible_markers);
     let bullet = if first_line && !raw_prefix_visible {
-        if row.kind == RowKind::Table
+        if let Some(footnote) = row.footnote.as_ref() {
+            // The definition marker stays hidden, so the number is the only
+            // visible cue that this line starts a footnote.
+            footnote
+                .number
+                .map_or_else(|| "·".to_owned(), |number| number.to_string())
+        } else if row.kind == RowKind::Table
             && row.list_depth > 0
             && row
                 .table
@@ -7243,16 +7264,14 @@ fn build_row_with_preedit(
         text_top: text_top_for_row(row),
         indent: row.content_x,
         prefix_start,
-        bullet_offset: row.list_indent(),
+        bullet_offset: if row.footnote.is_some() {
+            16.0
+        } else {
+            row.list_indent()
+        },
         quote: row.quote_depth as i32,
         quote_bars: ModelRc::new(VecModel::from(quote_bars)),
         readonly: row.readonly,
-        show_badge: first_line
-            && row.readonly
-            && table.is_none()
-            && row.kind != RowKind::Image
-            && metadata.is_none()
-            && (index == 0 || !layout.rows[index - 1].readonly),
         metadata: metadata.is_some(),
         metadata_first,
         metadata_last,
@@ -8587,7 +8606,6 @@ second
         );
         assert!(header.table);
         assert!(header.table_header);
-        assert!(!header.show_badge);
         assert!(!header.sel_visible);
         let cells: Vec<_> = header.table_cells.iter().collect();
         assert_eq!(cells.len(), 2);

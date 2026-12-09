@@ -376,9 +376,6 @@ msgid "Click this line to edit Markdown"
 msgstr "点击此行编辑 Markdown"
 
 #: ui/app-window.slint
-msgid "Read-only placeholder · switch to Source to edit"
-msgstr "只读占位 · 切到源码编辑"
-
 #: ui/app-window.slint
 msgid "Add column to the right"
 msgstr "在右侧新增列"
