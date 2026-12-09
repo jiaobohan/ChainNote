@@ -8,6 +8,7 @@
 //! follow link cycles. The folder's own reserved note is hidden by default;
 //! `show_folder_notes` can expose it for users who need the physical file.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -105,6 +106,10 @@ struct Node {
     /// `None` means the directory has not been read yet. Files always use
     /// `None` and are never expanded.
     children: Option<Vec<usize>>,
+    /// Lazily probed answer to "does this directory show a child row?".
+    /// Document mode sorts parents first; the probe result is cached until the
+    /// next refresh so flattening does not read the same directory again.
+    has_children: Cell<Option<bool>>,
 }
 
 #[derive(Debug, Clone)]
@@ -170,6 +175,7 @@ impl FolderTree {
             name: String::new(),
             is_dir: true,
             children: None,
+            has_children: Cell::new(None),
         });
         self.expanded.insert(root);
         self.ensure_children(0)
@@ -245,6 +251,11 @@ impl FolderTree {
             return false;
         }
         self.show_folder_notes = show;
+        // The probe hides the reserved folder note, so cached child counts are
+        // stale even when the caller does not rescan every directory.
+        for node in &mut self.nodes {
+            node.has_children.set(None);
+        }
         true
     }
 
@@ -269,8 +280,8 @@ impl FolderTree {
     }
 
     /// Flatten currently visible rows. Tree mode keeps directories first; in
-    /// document mode all visible children are sorted by node title and each
-    /// folder's note file is hidden.
+    /// document mode nodes with visible children come first, then every node
+    /// is sorted by title and each folder's note file is hidden.
     pub fn rows(&self) -> Vec<FolderRow> {
         let mut rows = Vec::new();
         for (index, title) in self.titled_children(0) {
@@ -513,11 +524,12 @@ impl FolderTree {
         children.to_vec()
     }
 
-    /// Visible children with resolved display titles, sorted by title.
+    /// Visible children with resolved display titles, sorted for display.
     ///
-    /// Tree mode keeps directories first; document mode sorts every node by
-    /// title. Titles are compared case-sensitively and physical names break
-    /// ties so refresh order stays deterministic.
+    /// Tree mode keeps directories first. Document mode puts nodes that have a
+    /// visible child row before leaves, so a folder never falls below the
+    /// notes it contains. Titles are compared case-sensitively and physical
+    /// names break ties so refresh order stays deterministic.
     fn titled_children(&self, index: usize) -> Vec<(usize, String)> {
         let children = self.visible_children(index);
         let titles = node_title::resolve_titles(children.iter().map(|&child| {
@@ -528,16 +540,81 @@ impl FolderTree {
         titled.sort_by(|(left_index, left_title), (right_index, right_title)| {
             let left = &self.nodes[*left_index];
             let right = &self.nodes[*right_index];
-            let directory_order = if self.document_mode {
-                std::cmp::Ordering::Equal
+            let node_order = if self.document_mode {
+                // `true` (has children) must sort before `false`.
+                self.has_children(*right_index)
+                    .cmp(&self.has_children(*left_index))
             } else {
                 right.is_dir.cmp(&left.is_dir)
             };
-            directory_order
+            node_order
                 .then_with(|| left_title.cmp(right_title))
                 .then_with(|| left.name.cmp(&right.name))
         });
         titled
+    }
+
+    /// Whether one node currently shows at least one child row.
+    ///
+    /// Directories are read lazily, but document mode needs the answer for
+    /// every visible row. Unread directories are probed once and the result is
+    /// cached until the next refresh; files never have children.
+    fn has_children(&self, index: usize) -> bool {
+        let Some(node) = self.nodes.get(index) else {
+            return false;
+        };
+        if !node.is_dir {
+            return false;
+        }
+        if let Some(children) = &node.children {
+            return !children.is_empty();
+        }
+        if let Some(known) = node.has_children.get() {
+            return known;
+        }
+        let known = self.directory_has_visible_child(&node.path);
+        node.has_children.set(Some(known));
+        known
+    }
+
+    /// Probe a directory until one visible entry is found.
+    ///
+    /// Uses the scanner's visibility rules so the answer matches what
+    /// expanding the directory would show. Read errors count as "no
+    /// children"; expansion reports the real error.
+    fn directory_has_visible_child(&self, path: &Path) -> bool {
+        let Ok(reader) = fs::read_dir(path) else {
+            return false;
+        };
+        reader.flatten().any(|entry| {
+            entry
+                .file_type()
+                .ok()
+                .and_then(|file_type| self.visible_entry(path, file_type, &entry.file_name()))
+                .is_some()
+        })
+    }
+
+    /// Whether one directory entry becomes a tree row, and whether it is a
+    /// directory.
+    ///
+    /// Symlinks are skipped instead of followed so a link cycle cannot make
+    /// the lazily expanded tree recurse forever. Only the folder's own reserved
+    /// note (`.<folder-name>.md`) is hidden; other dot-prefixed files and
+    /// directories are ordinary nodes, so notes such as `.draft.md` stay
+    /// reachable. Shared by the scanner and the document-mode probe.
+    fn visible_entry(&self, folder: &Path, file_type: fs::FileType, name: &OsStr) -> Option<bool> {
+        if file_type.is_symlink() {
+            return None;
+        }
+        if file_type.is_file() && !self.show_folder_notes && is_folder_note_name(folder, name) {
+            return None;
+        }
+        if file_type.is_dir() {
+            Some(true)
+        } else {
+            file_type.is_file().then_some(false)
+        }
     }
 
     fn ensure_children(&mut self, index: usize) -> Result<(), FolderError> {
@@ -558,6 +635,7 @@ impl FolderTree {
                 name: entry.name,
                 is_dir: entry.is_dir,
                 children: None,
+                has_children: Cell::new(None),
             });
             children.push(child_index);
         }
@@ -600,35 +678,20 @@ impl FolderTree {
                 }
             };
             // Symlinks are skipped instead of followed: a link cycle must not
-            // make the lazily expanded tree recurse forever.
-            if file_type.is_symlink() {
-                continue;
-            }
-            // Only the folder's own reserved note (`.<folder-name>.md`) is
-            // hidden. Other dot-prefixed files and directories are ordinary
-            // nodes, so notes such as `.draft.md` stay reachable from the tree.
+            // make the lazily expanded tree recurse forever. Only the folder's
+            // own reserved note (`.<folder-name>.md`) is hidden. Other
+            // dot-prefixed files and directories are ordinary nodes, so notes
+            // such as `.draft.md` stay reachable from the tree. Visibility is
+            // shared with the document-mode probe via `visible_entry`.
             let file_name = entry.file_name();
-            let is_folder_note = file_type.is_file() && is_folder_note_name(path, &file_name);
-            if is_folder_note && !self.show_folder_notes {
+            let Some(is_dir) = self.visible_entry(path, file_type, &file_name) else {
                 continue;
-            }
-            let name = file_name.to_string_lossy().into_owned();
-            let file_path = entry.path();
-            if file_type.is_dir() {
-                entries.push(ScannedEntry {
-                    path: file_path,
-                    name,
-                    is_dir: true,
-                });
-            } else if file_type.is_file() {
-                entries.push(ScannedEntry {
-                    path: file_path,
-                    name,
-                    is_dir: false,
-                });
-            } else {
-                continue;
-            }
+            };
+            entries.push(ScannedEntry {
+                path: entry.path(),
+                name: file_name.to_string_lossy().into_owned(),
+                is_dir,
+            });
             if entries.len() >= MAX_DIRECTORY_ENTRIES {
                 truncated = true;
                 break;
@@ -1263,7 +1326,8 @@ mod tests {
         let rows = tree.rows();
         assert_eq!(
             rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
-            ["notes", "alpha.md", "sub", "zeta.md"]
+            ["notes", "sub", "alpha.md", "zeta.md"],
+            "a folder with visible children sorts before leaf notes"
         );
         assert!(
             rows.iter().all(|row| row.name != ".notes.md"),
@@ -1274,10 +1338,74 @@ mod tests {
             Some(folder.join(".notes.md").as_path())
         );
         assert_eq!(
-            rows[1].content_path.as_deref(),
+            rows[2].content_path.as_deref(),
             Some(folder.join("alpha.md").as_path())
         );
-        assert!(rows[2].is_dir);
+        assert!(rows[1].is_dir);
+    }
+
+    #[test]
+    fn document_mode_sorts_nodes_with_children_before_leaf_nodes() {
+        let directory = tempfile::tempdir().unwrap();
+        write(&directory.path().join("alpha.md"));
+        write(&directory.path().join("bravo/.bravo.md"));
+        write(&directory.path().join("charlie/child.md"));
+        write(&directory.path().join("delta.md"));
+        write(&directory.path().join("zulu/.zulu.md"));
+        write(&directory.path().join("zulu/deep.md"));
+        write(&directory.path().join("zulu/kid/note.md"));
+
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        tree.set_document_mode(true);
+        assert_eq!(
+            names(&tree),
+            ["charlie", "zulu", "alpha.md", "bravo", "delta.md"],
+            "nodes with visible children come first, then titles decide"
+        );
+        assert_eq!(
+            tree.children_of(directory.path())
+                .unwrap()
+                .iter()
+                .map(|row| row.name.as_str())
+                .collect::<Vec<_>>(),
+            ["charlie", "zulu", "alpha.md", "bravo", "delta.md"],
+            "the child panel uses the same order as the tree"
+        );
+        assert!(
+            names(&tree).iter().all(|name| name != "child.md"),
+            "probing for children must not expand the tree"
+        );
+
+        // A folder that only holds its own hidden note has no visible child,
+        // so it stays in the leaf group instead of floating to the top.
+        assert_eq!(
+            names(&tree).iter().position(|name| name == "bravo"),
+            Some(3)
+        );
+
+        let zulu_index = names(&tree)
+            .iter()
+            .position(|name| name == "zulu")
+            .expect("zulu row");
+        tree.toggle(zulu_index).unwrap();
+        assert_eq!(
+            names(&tree),
+            [
+                "charlie", "zulu", "kid", "deep.md", "alpha.md", "bravo", "delta.md"
+            ],
+            "nested groups use the same children-first order"
+        );
+        tree.toggle(zulu_index).unwrap();
+
+        // Showing folder notes turns `bravo`'s reserved note into a visible
+        // child, so its cached probe answer must be discarded.
+        assert!(tree.set_show_folder_notes(true));
+        assert_eq!(
+            names(&tree),
+            ["bravo", "charlie", "zulu", "alpha.md", "delta.md"],
+            "a visible folder note counts as a child"
+        );
     }
 
     #[test]
