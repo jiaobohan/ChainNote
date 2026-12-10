@@ -27,6 +27,7 @@ use thiserror::Error;
 
 use crate::app::folder_tree::folder_node_for_document;
 use crate::app::i18n;
+use crate::app::image_service::ImageError;
 use crate::app::platform::fs as platform_fs;
 use crate::core::document::{Document, LineEnding};
 
@@ -72,6 +73,10 @@ pub enum FileError {
 
     #[error("path has no usable file name: {0}")]
     InvalidPath(PathBuf),
+
+    /// A standalone image tab failed validation before decoding.
+    #[error(transparent)]
+    Image(#[from] ImageError),
 }
 
 impl FileError {
@@ -114,6 +119,7 @@ impl FileError {
                 "Invalid path: {path}",
                 &[("path", path.display().to_string())],
             ),
+            Self::Image(error) => error.user_message(),
             Self::Io { path, source } => i18n::trf(
                 "File read/write failed: {path} ({source})",
                 &[
@@ -151,6 +157,10 @@ pub enum SaveError {
     /// loaded from or last saved to. The caller must ask before overwriting.
     #[error("file changed on disk: {path}")]
     ExternalChange { path: PathBuf },
+
+    /// Image tabs are view-only and cannot be saved as text documents.
+    #[error("image tab is read-only: {path}")]
+    Image { path: PathBuf },
 
     #[error(transparent)]
     File(#[from] FileError),

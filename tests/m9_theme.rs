@@ -78,7 +78,7 @@ fn assert_contrast(palette: &BTreeMap<String, String>, fg: &str, bg: &str, minim
 fn light_and_dark_palettes_define_the_same_tokens() {
     let light = palette("global ThemeLight", "global ThemeDark");
     let dark = palette("global ThemeDark", "export global Theme");
-    assert_eq!(light.len(), 42, "light palette looks incomplete");
+    assert_eq!(light.len(), 47, "light palette looks incomplete");
     assert_eq!(
         light.keys().collect::<Vec<_>>(),
         dark.keys().collect::<Vec<_>>(),
@@ -145,6 +145,11 @@ fn body_and_status_text_meet_wcag_aa_contrast() {
         assert_contrast(&palette, "on-accent", "accent-pressed", 4.5);
         // Links and inline accents are rendered as text on the editor canvas.
         assert_contrast(&palette, "accent", "editor-background", 4.5);
+        // Footnote cards and citations use their own tokens; the reference
+        // text and the number chip must stay readable on those surfaces.
+        assert_contrast(&palette, "text", "footnote-surface", 4.5);
+        assert_contrast(&palette, "footnote-badge-text", "footnote-badge", 4.5);
+        assert_contrast(&palette, "footnote-reference", "editor-background", 4.5);
         // `AppButton.danger` paints its label on both the banner and pressed fills.
         assert_contrast(&palette, "danger", "danger-background", 4.5);
         assert_contrast(&palette, "danger", "danger-border", 4.5);

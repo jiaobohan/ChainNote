@@ -1,4 +1,4 @@
-//! Local image resolution for WYSIWYG image blocks.
+//! Local image resolution for WYSIWYG rows and standalone image tabs.
 //!
 //! Markdown image destinations are literal strings. This module is the only
 //! place that turns an image destination into a local filesystem path; the core
@@ -6,7 +6,7 @@
 //! `slint::Image` values stay in `ui_bridge`, so the app layer does not expose
 //! Slint types.
 //!
-//! Safety policy (roadmap P7, first stage):
+//! Safety policy (roadmap P7/P11):
 //! - relative destinations resolve against the Markdown file's directory;
 //! - absolute local paths are allowed;
 //! - remote URLs, `data:`, `file:`, other URI schemes, UNC paths and Windows
@@ -25,9 +25,52 @@ use crate::app::platform::paths;
 /// Upper bound for a single local image file.
 ///
 /// This limits the encoded file, not decoded pixels. Limiting the source file
-/// keeps the synchronous Slint decode bounded for ordinary documents; image
-/// dimensions, resizing and refresh are later P7 stages.
+/// keeps the synchronous Slint decode bounded for ordinary documents and image
+/// tabs; natural-size rendering, resizing and refresh remain later P7 stages.
 pub const MAX_IMAGE_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Upper bound for decoded pixels (32 MP).
+///
+/// The encoded file limit alone cannot stop a highly compressed image from
+/// allocating a huge RGBA surface. The UI bridge checks this after decoding and
+/// skips display when the limit is exceeded.
+pub const MAX_IMAGE_PIXELS: u64 = 32 * 1024 * 1024;
+
+/// Extensions accepted as local images, matched case-insensitively.
+///
+/// The paste path and the standalone image-tab path share this list so a file
+/// that can be pasted can also be opened directly.
+pub const IMAGE_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg", "svgz",
+];
+
+/// Whether `path` uses an extension that the image loader understands.
+///
+/// The check is extension-only: a corrupt or mislabeled file is accepted here
+/// and reported as a typed decode failure by the UI bridge.
+pub fn is_image_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            IMAGE_EXTENSIONS
+                .iter()
+                .any(|candidate| extension.eq_ignore_ascii_case(candidate))
+        })
+}
+
+/// Validate an already-resolved local image path without percent-decoding it.
+///
+/// Markdown destinations go through [`resolve_local_image`] because they are
+/// URL-like. A path that came from a file dialog, folder tree, session, or CLI
+/// must keep its literal spelling, including `%` characters.
+pub fn validate_image_path(path: &Path) -> Result<ResolvedImage, ImageError> {
+    let candidate = paths::storage_path(path);
+    let text = candidate.to_string_lossy();
+    if text.contains('\0') || local_path::is_unc_or_device_path(&text) {
+        return Err(ImageError::UnsupportedPath);
+    }
+    validate_image_file(candidate)
+}
 
 /// A local image destination that passed the safety checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,8 +191,10 @@ fn resolve_local_image_candidate(
         let directory = document_path.parent().ok_or(ImageError::NoDocumentPath)?;
         directory.join(raw)
     };
-    let candidate = paths::storage_path(&candidate);
+    validate_image_file(paths::storage_path(&candidate))
+}
 
+fn validate_image_file(candidate: PathBuf) -> Result<ResolvedImage, ImageError> {
     let metadata = match std::fs::metadata(&candidate) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -274,6 +319,49 @@ mod tests {
                 "{destination:?} must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn image_extensions_are_shared_and_case_insensitive() {
+        for name in [
+            "a.png", "a.JPG", "a.jpeg", "a.gif", "a.webp", "a.bmp", "a.ico", "a.svg", "a.SVGZ",
+        ] {
+            assert!(is_image_path(Path::new(name)), "{name} should be an image");
+        }
+        for name in ["a.md", "a.txt", "a.png.bak", "png"] {
+            assert!(
+                !is_image_path(Path::new(name)),
+                "{name} should not be an image"
+            );
+        }
+    }
+
+    #[test]
+    fn direct_image_paths_reject_unc_and_device_paths() {
+        for path in [
+            r"\\server\share\a.png",
+            r"\\.\PhysicalDrive0\a.png",
+            r"//server/share/a.png",
+        ] {
+            assert!(
+                matches!(
+                    validate_image_path(Path::new(path)),
+                    Err(ImageError::UnsupportedPath)
+                ),
+                "{path:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn direct_image_paths_keep_literal_percent_characters() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let image = directory.path().join("100% done.png");
+        write_file(&image, b"png");
+
+        let resolved = validate_image_path(&image).expect("literal path");
+        assert_eq!(resolved.path, paths::storage_path(&image));
+        assert!(resolved.bytes > 0);
     }
 
     #[test]

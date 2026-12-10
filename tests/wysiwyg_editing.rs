@@ -1043,6 +1043,49 @@ fn footnote_body_edits_are_editable_while_the_marker_is_not() {
 }
 
 #[test]
+fn footnote_definition_badge_jumps_back_to_the_first_citation() {
+    let ui = include_str!("../ui/app-window.slint");
+    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let mod_rs = include_str!("../src/ui_bridge/mod.rs");
+
+    // W5-AC7 needs both directions: the citation jumps to the definition and
+    // the definition's number badge jumps back to the first citation.
+    assert!(ui.contains("callback footnote-definition-clicked(int);"));
+    assert!(ui.contains("footnote-link: bool,"));
+    assert!(ui.contains("root.footnote-definition-clicked(index);"));
+    assert!(ui.contains("private property <bool> footnote-hovered:"));
+    assert!(ui.contains("row-item.footnote-hovered"));
+    assert!(bridge.contains("pub(crate) fn footnote_definition_clicked("));
+    assert!(bridge.contains("layout.footnote_reference_offset(&info.label)"));
+    assert!(mod_rs.contains("wysiwyg::footnote_definition_clicked(&ui, &shared, visual);"));
+}
+
+#[test]
+fn footnote_middle_click_jumps_references_and_definitions() {
+    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let start = bridge
+        .find("pub(crate) fn handle_row_middle_click")
+        .expect("middle-click handler");
+    let end = start + bridge[start..].find("\n}\n").expect("handler end");
+    let body = &bridge[start..end];
+    assert!(body.contains("footnote_reference_label_at"));
+    assert!(body.contains("footnote_definition_offset"));
+    assert!(body.contains("footnote_definition_label"));
+    assert!(body.contains("footnote_reference_offset"));
+    assert!(body.contains("jump_to_source_offset"));
+    // Links keep priority when both targets overlap; the citation branch runs
+    // before the definition-content branch.
+    assert!(
+        body.contains("} else if let Some(target) = footnote_at(offset)"),
+        "the citation jump must stay behind the link branch"
+    );
+    assert!(
+        body.contains("} else if let Some(target) = definition_at(offset)"),
+        "the definition jump must stay behind the citation branch"
+    );
+}
+
+#[test]
 fn front_matter_detection_requires_column_zero_fences() {
     use chainnote::core::markdown;
     use chainnote::core::wysiwyg::{RowKind, WysiwygLayout};
@@ -1182,9 +1225,9 @@ fn metadata_card_is_wired_in_the_ui() {
 }
 
 #[test]
-fn inline_footnote_reference_stays_visible() {
+fn inline_footnote_reference_is_a_superscript_on_inactive_rows() {
     use chainnote::core::markdown;
-    use chainnote::core::wysiwyg::WysiwygLayout;
+    use chainnote::core::wysiwyg::{WysiwygLayout, visible_markers_for_caret};
 
     let source = "see[^1] and [ref]\n\n[^1]: note\n[ref]: https://example.com\n";
     let layout = WysiwygLayout::build(source, &markdown::parse(source));
@@ -1193,13 +1236,31 @@ fn inline_footnote_reference_stays_visible() {
         .iter()
         .find(|row| row.text == "see[^1] and [ref]")
         .expect("paragraph row");
-    let footnote: String = row
+    let footnote = row
         .spans
         .iter()
-        .filter(|span| !span.marker && span.range.start >= 3 && span.range.end <= 7)
-        .map(|span| row.text[span.range.clone()].to_owned())
-        .collect();
-    assert_eq!(footnote, "[^1]");
+        .find(|span| span.footnote)
+        .expect("footnote reference span");
+
+    // Inactive rows paint the resolved number; the source bytes stay intact
+    // for copy/save and reappear on the caret row.
+    assert!(footnote.marker);
+    assert_eq!(footnote.footnote_number, Some(1));
+    assert_eq!(row.text.get(footnote.range.clone()), Some("[^1]"));
+    // The caret must be on the citation itself; elsewhere on the line the
+    // superscript stays rendered.
+    let far = visible_markers_for_caret(row, 0);
+    assert!(
+        !far.iter().any(|range| {
+            range.start <= footnote.range.start && range.end >= footnote.range.end
+        })
+    );
+    let visible = visible_markers_for_caret(row, footnote.range.start);
+    assert!(
+        visible.iter().any(|range| {
+            range.start <= footnote.range.start && range.end >= footnote.range.end
+        })
+    );
 }
 
 #[test]

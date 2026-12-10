@@ -20,3 +20,4 @@
 | [ADR-0016](ADR-0016-heading-anchors.md) | 文档内标题锚点 | accepted |
 | [ADR-0017](ADR-0017-supported-platforms.md) | v1.0 支持平台收窄为 Windows 11 amd64 与 Debian 13 amd64 | accepted |
 | [ADR-0018](ADR-0018-footnotes-and-html-as-text.md) | 脚注渲染、HTML 作为纯文本、引用定义行模型化 | accepted |
+| [ADR-0019](ADR-0019-image-viewer-tabs.md) | 独立图片查看页签 | accepted |

@@ -95,10 +95,16 @@ pub fn open_file(parent: Option<&dyn DialogParent>) -> Result<Option<PathBuf>, D
         return Ok(None);
     };
     Ok(dialog(parent)
-        .set_title(i18n::tr("Open Markdown file"))
+        .set_title(i18n::tr("Open file"))
         .add_filter(
             "Markdown (*.md;*.markdown;*.mdown)",
             &["md", "markdown", "mdown"],
+        )
+        .add_filter(
+            "Images (*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp;*.ico;*.svg;*.svgz)",
+            &[
+                "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg", "svgz",
+            ],
         )
         .add_filter("Text (*.txt)", &["txt"])
         .add_filter("All files (*.*)", &["*"])

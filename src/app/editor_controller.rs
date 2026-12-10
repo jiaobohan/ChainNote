@@ -11,6 +11,7 @@ use std::time::Instant;
 use crate::app::file_service::{self, FileError, SaveError};
 use crate::app::folder_tree::folder_node_for_document;
 use crate::app::i18n;
+use crate::app::image_service;
 use crate::app::link_service;
 use crate::app::node_title;
 use crate::app::platform::paths;
@@ -163,10 +164,24 @@ pub enum ReloadOutcome {
     Unchanged,
 }
 
+/// Metadata for a standalone image tab.
+///
+/// The encoded bytes stay on disk; the UI bridge resolves and decodes the path
+/// when the tab becomes active. Keeping only the path here means the app layer
+/// never holds `slint::Image` values or decoded pixel buffers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageDocument {
+    pub path: PathBuf,
+    pub bytes: u64,
+}
+
 /// Single-document editor state.
 #[derive(Debug)]
 pub struct EditorController {
     document: Document,
+    /// `Some` turns this tab into a read-only image viewer. The text document
+    /// is kept empty so cursor/search/history call sites stay valid.
+    image: Option<ImageDocument>,
     window: EditorWindow,
     window_lines: usize,
     overlap_lines: usize,
@@ -217,6 +232,7 @@ impl EditorController {
         let window = EditorWindow::at_line(&document, 1, window_lines);
         Self {
             document,
+            image: None,
             window,
             window_lines,
             overlap_lines,
@@ -245,11 +261,23 @@ impl EditorController {
     }
 
     pub fn path(&self) -> Option<&Path> {
-        self.document.path()
+        self.image
+            .as_ref()
+            .map(|image| image.path.as_path())
+            .or_else(|| self.document.path())
+    }
+
+    /// The standalone image represented by this tab, if any.
+    pub fn image(&self) -> Option<&ImageDocument> {
+        self.image.as_ref()
+    }
+
+    pub fn is_image(&self) -> bool {
+        self.image.is_some()
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.document.is_dirty()
+        !self.is_image() && self.document.is_dirty()
     }
 
     /// Whether the on-disk file has changed since the document was loaded or
@@ -258,7 +286,7 @@ impl EditorController {
     /// This only reads metadata. Callers should reload a clean document or ask
     /// the user before touching a dirty one.
     pub fn check_external_change(&self) -> Option<ExternalChange> {
-        let path = self.document.path()?;
+        let path = self.path()?;
         let current = file_service::disk_version(path);
         if current == self.disk_seen {
             return None;
@@ -277,7 +305,7 @@ impl EditorController {
     /// every tab switch. A later save still detects `disk_base != disk_seen`
     /// and asks before overwriting the external version.
     pub fn keep_local_changes(&mut self) {
-        self.disk_seen = self.document.path().map_or(
+        self.disk_seen = self.path().map_or(
             file_service::DiskVersion::Unknown,
             file_service::disk_version,
         );
@@ -289,6 +317,18 @@ impl EditorController {
     /// are clamped to the new text); undo/redo history and search state are
     /// reset because they refer to the old text.
     pub fn reload_from_disk(&mut self) -> Result<ReloadOutcome, FileError> {
+        if self.is_image() {
+            let path = self.path().map(Path::to_path_buf).unwrap_or_default();
+            let resolved = image_service::validate_image_path(&path)?;
+            self.image = Some(ImageDocument {
+                path: resolved.path.clone(),
+                bytes: resolved.bytes,
+            });
+            self.disk_base = file_service::disk_version(&resolved.path);
+            self.disk_seen = self.disk_base;
+            self.error = None;
+            return Ok(ReloadOutcome::Reloaded);
+        }
         let Some(path) = self.document.path().map(Path::to_path_buf) else {
             return Ok(ReloadOutcome::Unchanged);
         };
@@ -380,6 +420,21 @@ impl EditorController {
     }
 
     pub fn status(&self) -> EditorStatus {
+        if self.is_image() {
+            return EditorStatus {
+                path_label: self
+                    .path()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default(),
+                line: 1,
+                column: 1,
+                selection_chars: 0,
+                char_count: 0,
+                encoding: "—",
+                line_ending: "—".to_owned(),
+                dirty: false,
+            };
+        }
         let position = self.line_col();
         let line_ending = if self.document.mixed_line_endings() {
             "Mixed→LF".to_owned()
@@ -404,8 +459,7 @@ impl EditorController {
 
     /// Default file name proposed by the Save As dialog.
     pub fn save_default_name(&self) -> String {
-        self.document
-            .path()
+        self.path()
             .and_then(|path| path.file_name())
             .map(|name| name.to_string_lossy().into_owned())
             .filter(|name| !name.is_empty())
@@ -432,6 +486,9 @@ impl EditorController {
     /// Calling this is an explicit user choice, so the mode stops following
     /// the file type even when the requested mode equals the current one.
     pub fn set_view_mode(&mut self, mode: ViewMode) -> bool {
+        if self.is_image() {
+            return false;
+        }
         self.view_mode_manual = true;
         if self.view_mode == mode {
             return false;
@@ -442,6 +499,9 @@ impl EditorController {
 
     /// Toggle between Wysiwyg and Source. Returns the new mode.
     pub fn toggle_view_mode(&mut self) -> ViewMode {
+        if self.is_image() {
+            return self.view_mode;
+        }
         self.view_mode = match self.view_mode {
             ViewMode::Wysiwyg => ViewMode::Source,
             ViewMode::Source => ViewMode::Wysiwyg,
@@ -455,6 +515,11 @@ impl EditorController {
     /// `manual` records whether the user had chosen the mode explicitly; auto
     /// modes keep following the file type after a restart.
     pub fn restore_view_mode(&mut self, mode: ViewMode, manual: bool) {
+        if self.is_image() {
+            self.view_mode = ViewMode::Wysiwyg;
+            self.view_mode_manual = false;
+            return;
+        }
         self.view_mode = mode;
         self.view_mode_manual = manual;
     }
@@ -479,6 +544,10 @@ impl EditorController {
     /// document, undo history, cursor and save point untouched. Disabling it
     /// restores editing and the existing history.
     pub fn set_read_only(&mut self, read_only: bool) -> bool {
+        // Image tabs are view-only; the user cannot unlock them.
+        if self.is_image() {
+            return false;
+        }
         if self.read_only == read_only {
             return false;
         }
@@ -1510,6 +1579,9 @@ impl EditorController {
     }
 
     pub fn open_path(&mut self, path: &Path) -> Result<(), FileError> {
+        if image_service::is_image_path(path) {
+            return self.open_image(path);
+        }
         match file_service::read_with_stamp(path) {
             Ok((content, stamp)) => {
                 self.document = Document::from_file(path.to_path_buf(), content);
@@ -1520,6 +1592,36 @@ impl EditorController {
                 Ok(())
             }
             Err(error) => {
+                self.error = Some(file_error_message(&error));
+                Err(error)
+            }
+        }
+    }
+
+    /// Open a standalone image as a read-only tab.
+    ///
+    /// The path is validated here (regular file, existing, within
+    /// [`image_service::MAX_IMAGE_FILE_BYTES`]); pixel decoding stays in the UI
+    /// bridge. The text document is replaced by an empty Untitled document so
+    /// cursor and search call sites remain valid, and read-only mode prevents
+    /// every edit path from changing it.
+    fn open_image(&mut self, path: &Path) -> Result<(), FileError> {
+        match image_service::validate_image_path(path) {
+            Ok(resolved) => {
+                self.document = Document::untitled();
+                self.document_serial = self.document_serial.saturating_add(1);
+                self.reset_view();
+                self.read_only = true;
+                self.image = Some(ImageDocument {
+                    path: resolved.path.clone(),
+                    bytes: resolved.bytes,
+                });
+                self.disk_base = file_service::disk_version(&resolved.path);
+                self.disk_seen = self.disk_base;
+                Ok(())
+            }
+            Err(error) => {
+                let error = FileError::from(error);
                 self.error = Some(file_error_message(&error));
                 Err(error)
             }
@@ -1548,6 +1650,15 @@ impl EditorController {
     /// An auto view mode follows the new file type when the rename switches
     /// between Markdown and non-Markdown; a manually chosen mode is kept.
     pub fn rename_path(&mut self, path: PathBuf) {
+        if self.image.is_some() {
+            self.image = Some(ImageDocument {
+                path: path.clone(),
+                bytes: self.image.as_ref().map_or(0, |image| image.bytes),
+            });
+            self.disk_base = file_service::disk_version(&path);
+            self.disk_seen = self.disk_base;
+            return;
+        }
         let previous_kind = DocumentKind::of(self.document.path());
         // The rename/move was performed by this application, so the loaded
         // stamp carries over to the new path. A later external edit still
@@ -1567,6 +1678,11 @@ impl EditorController {
     }
 
     fn save_inner(&mut self, force: bool) -> Result<(), SaveError> {
+        if let Some(path) = self.path().map(Path::to_path_buf)
+            && self.is_image()
+        {
+            return Err(SaveError::Image { path });
+        }
         if !force && let Some(path) = self.document.path().map(Path::to_path_buf) {
             let current = file_service::disk_version(&path);
             if current != self.disk_base {
@@ -1597,6 +1713,11 @@ impl EditorController {
     }
 
     pub fn save_as(&mut self, path: &Path) -> Result<(), SaveError> {
+        if self.is_image() {
+            return Err(SaveError::Image {
+                path: self.path().map(Path::to_path_buf).unwrap_or_default(),
+            });
+        }
         if self
             .document
             .path()
@@ -1730,6 +1851,14 @@ impl EditorController {
     // -- helpers --------------------------------------------------------
 
     fn display_name(&self) -> String {
+        if let Some(image) = &self.image
+            && let Some(name) = image.path.file_name()
+        {
+            let name = node_title::node_title(&name.to_string_lossy(), false);
+            if !name.is_empty() {
+                return name;
+            }
+        }
         if let Some(path) = self.document.path()
             && let Some(folder) = folder_node_for_document(path)
             && let Some(name) = folder.file_name()
@@ -1748,6 +1877,7 @@ impl EditorController {
     }
 
     fn reset_view(&mut self) {
+        self.image = None;
         self.window = EditorWindow::at_line(&self.document, 1, self.window_lines);
         self.cursor = 0;
         self.anchor = 0;
@@ -1989,6 +2119,10 @@ fn save_error_message(error: &SaveError) -> String {
         SaveError::NoPath => i18n::tr("The document has no path yet; use Save As.").to_owned(),
         SaveError::ExternalChange { path } => i18n::trf(
             "The file changed on disk; save cancelled: {path}",
+            &[("path", path.display().to_string())],
+        ),
+        SaveError::Image { path } => i18n::trf(
+            "Image tabs are read-only and cannot be saved: {path}",
             &[("path", path.display().to_string())],
         ),
         SaveError::File(error) => file_error_message(error),

@@ -44,8 +44,6 @@ const IMAGE_CACHE_ENTRIES: usize = 8;
 /// the cache while eight entries could approach 1 GB. Count the decoded surface
 /// instead; one maximum-size image is still allowed.
 const IMAGE_CACHE_DECODED_BYTES: u64 = 128 * 1024 * 1024;
-/// Decoded-pixel limit used to reject decompression bombs after decoding.
-const IMAGE_MAX_PIXELS: u64 = 32 * 1024 * 1024;
 /// Maximum caret prefix measured by the hidden Slint layout.
 ///
 /// Measuring a very long single-line prefix on every keystroke would make the
@@ -146,13 +144,13 @@ impl ImageCache {
             Ok(image) => image,
             Err(_) => {
                 return CachedImage::failed(i18n::tr(
-                    "Could not decode image (PNG, JPEG, and SVG are supported)",
+                    "Could not decode image (PNG, JPEG, GIF, WebP, BMP, ICO, and SVG are supported)",
                 ));
             }
         };
         let size = image.size();
         let pixels = u64::from(size.width) * u64::from(size.height);
-        if pixels > IMAGE_MAX_PIXELS {
+        if pixels > image_service::MAX_IMAGE_PIXELS {
             return CachedImage::failed(i18n::tr(
                 "Image pixel dimensions are too large; display was skipped",
             ));
@@ -3034,6 +3032,9 @@ pub(crate) fn handle_key(
     if shared.tabs.borrow().is_closing() || ui.get_unsaved_visible() {
         return true;
     }
+    if shared.tabs.borrow().active().is_image() {
+        return super::handle_image_tab_key(ui, shared, text, control, shift);
+    }
     if ui.get_folder_menu_visible() && text == "\u{1b}" {
         super::dismiss_folder_menu(ui, shared);
         return true;
@@ -4231,7 +4232,7 @@ pub(crate) fn handle_row_pointer(
         && let Some(target) = {
             let state = shared.wysiwyg.borrow();
             state.layout.as_ref().and_then(|layout| {
-                let label = layout.footnote_label_at(offset)?;
+                let label = layout.footnote_reference_label_at(offset)?;
                 layout.footnote_definition_offset(label)
             })
         }
@@ -4258,6 +4259,34 @@ pub(crate) fn handle_row_pointer(
     // document while the user is inspecting a table/image/HTML placeholder.
     finish_pointer_selection(ui, shared);
     ui.set_pointer_press_selects(true);
+    ui.invoke_focus_hidden();
+}
+
+/// Jump from an in-place footnote definition back to its first citation.
+///
+/// Only the number badge on the definition's first line is clickable; the
+/// `[^label]:` marker itself stays protected chrome. Definitions without a
+/// citation keep the plain text cursor and ignore the click.
+pub(crate) fn footnote_definition_clicked(ui: &AppWindow, shared: &Shared, visual: i32) {
+    let target = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        let Some((row, line)) = layout.row_for_visual(visual.max(0) as usize) else {
+            return;
+        };
+        if line != 0 {
+            return;
+        }
+        let Some(info) = layout.rows.get(row).and_then(|row| row.footnote.as_ref()) else {
+            return;
+        };
+        layout.footnote_reference_offset(&info.label)
+    };
+    if let Some(target) = target {
+        super::jump_to_source_offset(ui, shared, target);
+    }
     ui.invoke_focus_hidden();
 }
 
@@ -4931,7 +4960,7 @@ pub(crate) fn handle_row_hover(ui: &AppWindow, shared: &Shared, row: i32, x: f32
         .layout
         .as_ref()
         .is_some_and(|layout| {
-            layout.link_at(offset).is_some() || layout.footnote_label_at(offset).is_some()
+            layout.link_at(offset).is_some() || layout.footnote_reference_label_at(offset).is_some()
         });
     ui.set_link_hover_row(if is_link { row as i32 } else { -1 });
 }
@@ -5023,13 +5052,58 @@ pub(crate) fn handle_row_middle_click(ui: &AppWindow, shared: &Shared, row: i32,
             .and_then(|layout| layout.link_at(offset))
             .cloned()
     };
-    // Do not commit an IME preview when the middle click misses a link.
-    if link_at(offset).is_none() {
+    // A citation uses the same middle-click affordance as a link: follow it
+    // without disturbing the caret or the inline source reveal.
+    let footnote_at = |offset: usize| {
+        let state = shared.wysiwyg.borrow();
+        let layout = state.layout.as_ref()?;
+        let label = layout.footnote_reference_label_at(offset)?;
+        layout.footnote_definition_offset(label)
+    };
+    // Middle-click on a definition's content jumps back to its first citation,
+    // matching the badge's left-click navigation.
+    let definition_at = |offset: usize| {
+        let state = shared.wysiwyg.borrow();
+        let layout = state.layout.as_ref()?;
+        let row = layout.row_for_offset(offset);
+        let label = footnote_definition_label(layout, row)?;
+        layout.footnote_reference_offset(label)
+    };
+    // Do not commit an IME preview when the middle click misses every target.
+    if link_at(offset).is_none() && footnote_at(offset).is_none() && definition_at(offset).is_none()
+    {
         return;
     }
     let offset = end_preedit_preview_for_offset(ui, shared, offset);
     if let Some(target) = link_at(offset) {
         open_link(ui, shared, &target);
+    } else if let Some(target) = footnote_at(offset) {
+        super::jump_to_source_offset(ui, shared, target);
+    } else if let Some(target) = definition_at(offset) {
+        super::jump_to_source_offset(ui, shared, target);
+    }
+}
+
+/// Label of the in-place definition that owns `row`.
+///
+/// The first line carries the label; continuation rows carry
+/// `footnote_body`. Blank separators are skipped while scanning up so a
+/// multi-paragraph definition still resolves.
+fn footnote_definition_label(layout: &WysiwygLayout, row: usize) -> Option<&str> {
+    let info = layout.rows.get(row)?;
+    if info.footnote.is_none() && !info.footnote_body {
+        return None;
+    }
+    let mut index = row;
+    loop {
+        let info = layout.rows.get(index)?;
+        if let Some(footnote) = info.footnote.as_ref() {
+            return Some(&footnote.label);
+        }
+        if !info.footnote_body && !info.text.trim().is_empty() {
+            return None;
+        }
+        index = index.checked_sub(1)?;
     }
 }
 
@@ -6925,53 +6999,23 @@ fn link_offset_for_row(row: &LayoutRow) -> f32 {
     offset.min(max_offset)
 }
 
-/// Horizontal segments of openable link text on one visual line.
+/// Horizontal segments of decorated runs on one visual line.
 ///
-/// Link text already uses the accent color; the underline is a second
-/// affordance that does not rely on color alone. Markers and rejected
-/// destinations stay undecorated, and the preedit box replaces the text it
-/// covers without painting a line through it.
-fn link_segments_for_line(
+/// Link underlines, strikethrough lines and footnote pills all measure the
+/// same visible-marker geometry; keeping one implementation prevents the
+/// decorations from drifting apart when the active row reveals markers or an
+/// IME composition replaces the text underneath.
+fn decorated_segments_for_line(
     row: &LayoutRow,
     line: usize,
     visible_markers: &[Range<usize>],
     ime: Option<&Range<usize>>,
+    decorated: impl Fn(&wysiwyg::StyleSpan) -> bool,
 ) -> Vec<RichStrike> {
     let visual = row.visual_line(line);
     row.spans
         .iter()
-        .filter(|span| span.link && span.url.is_some() && !span.marker)
-        .filter_map(|span| {
-            let start = span.range.start.max(visual.start);
-            let end = span.range.end.min(visual.end);
-            if start >= end {
-                return None;
-            }
-            if ime.is_some_and(|ime| ime.start < end && ime.end > start) {
-                return None;
-            }
-            let x1 = row.x_at_local_in_line_visible(start, line, visible_markers);
-            let x2 = row.x_at_local_in_line_visible(end, line, visible_markers);
-            (x2 > x1).then_some(RichStrike { x1, x2 })
-        })
-        .collect()
-}
-
-/// Horizontal segments of strikethrough runs on one visual line.
-///
-/// Slint's `Text` has no strikethrough property, so the UI paints a 1 px line
-/// over each run. Using the same visible-marker geometry as caret/selection
-/// keeps the line aligned when the active row reveals `~~` markers.
-fn strike_segments_for_line(
-    row: &LayoutRow,
-    line: usize,
-    visible_markers: &[Range<usize>],
-    ime: Option<&Range<usize>>,
-) -> Vec<RichStrike> {
-    let visual = row.visual_line(line);
-    row.spans
-        .iter()
-        .filter(|span| span.strikethrough && !span.marker)
+        .filter(|span| decorated(span))
         .filter_map(|span| {
             let start = span.range.start.max(visual.start);
             let end = span.range.end.min(visual.end);
@@ -6988,6 +7032,37 @@ fn strike_segments_for_line(
             (x2 > x1).then_some(RichStrike { x1, x2 })
         })
         .collect()
+}
+
+/// Horizontal segments of openable link text on one visual line.
+///
+/// Link text already uses the accent color; the underline is a second
+/// affordance that does not rely on color alone. Markers and rejected
+/// destinations stay undecorated.
+fn link_segments_for_line(
+    row: &LayoutRow,
+    line: usize,
+    visible_markers: &[Range<usize>],
+    ime: Option<&Range<usize>>,
+) -> Vec<RichStrike> {
+    decorated_segments_for_line(row, line, visible_markers, ime, |span| {
+        span.link && span.url.is_some() && !span.marker
+    })
+}
+
+/// Horizontal segments of strikethrough runs on one visual line.
+///
+/// Slint's `Text` has no strikethrough property, so the UI paints a 1 px line
+/// over each run.
+fn strike_segments_for_line(
+    row: &LayoutRow,
+    line: usize,
+    visible_markers: &[Range<usize>],
+    ime: Option<&Range<usize>>,
+) -> Vec<RichStrike> {
+    decorated_segments_for_line(row, line, visible_markers, ime, |span| {
+        span.strikethrough && !span.marker
+    })
 }
 
 /// Decorative quote-bar positions for one row.
@@ -7068,6 +7143,16 @@ fn build_row_with_preedit(
 ) -> RichRow {
     let row = &layout.rows[index];
     let read_only = layout.is_read_only();
+    let footnote_body = row.footnote_body;
+    // Adjacent definitions share the body flag; a row that carries its own
+    // `footnote` metadata starts a new card even when the previous row is also
+    // part of a definition.
+    let footnote_first = footnote_body
+        && (index == 0 || !layout.rows[index - 1].footnote_body || row.footnote.is_some());
+    let footnote_last = footnote_body
+        && (index + 1 == layout.rows.len()
+            || !layout.rows[index + 1].footnote_body
+            || layout.rows[index + 1].footnote.is_some());
     let visible_markers =
         visible_markers_for_row(layout, row, index, caret_row, caret_local, selection);
     let visual = row.visual_line(line_index);
@@ -7164,13 +7249,21 @@ fn build_row_with_preedit(
     let show_image = image_handle.is_some();
     let show_image_placeholder = image_info.is_some() && !image_active && !show_image;
     let task = task_state_for_row(row);
-    let raw_prefix_visible = first_line
-        && matches!(row.kind, RowKind::List | RowKind::ListItem)
-        && leading_block_marker_visible(row, &visible_markers);
+    // A revealed footnote prefix is source too: hide the decorative number
+    // chip so the caret row reads `[^label]: body`, not `1 [^label]: body`.
+    let footnote_prefix_visible = row.footnote.as_ref().is_some_and(|info| {
+        visible_markers
+            .iter()
+            .any(|range| range.start <= info.prefix.start && range.end >= info.prefix.end)
+    });
+    let raw_prefix_visible = footnote_prefix_visible
+        || (first_line
+            && matches!(row.kind, RowKind::List | RowKind::ListItem)
+            && leading_block_marker_visible(row, &visible_markers));
     let bullet = if first_line && !raw_prefix_visible {
         if let Some(footnote) = row.footnote.as_ref() {
-            // The definition marker stays hidden, so the number is the only
-            // visible cue that this line starts a footnote.
+            // Inactive definition rows use the number as the margin cue; the
+            // caret row reveals the source prefix and hides this chip.
             footnote
                 .number
                 .map_or_else(|| "·".to_owned(), |number| number.to_string())
@@ -7280,6 +7373,13 @@ fn build_row_with_preedit(
         metadata_label: metadata_label.as_str().into(),
         code_block: row.kind == RowKind::CodeBlock,
         bullet: bullet.into(),
+        footnote_link: row
+            .footnote
+            .as_ref()
+            .is_some_and(|info| info.number.is_some()),
+        footnote_body,
+        footnote_first,
+        footnote_last,
         task_x,
         task: task.is_some() && first_line,
         task_checked: task == Some(true),
@@ -7538,6 +7638,8 @@ fn rich_spans_from_runs(runs: &[markdown::StyledRun]) -> Vec<RichSpan> {
             strike: run.strikethrough,
             code: run.code,
             link: run.link_syntax,
+            footnote: run.footnote.is_some(),
+            chip: false,
             openable: run.link.is_some(),
             marker: false,
         })
@@ -7628,42 +7730,72 @@ fn ui_spans_for_range(
     range: Range<usize>,
     visible_markers: &[Range<usize>],
 ) -> Vec<RichSpan> {
-    row.spans
-        .iter()
-        .filter(|span| {
-            !span.marker
-                || visible_markers.iter().any(|visible| {
-                    visible.start <= span.range.start && visible.end >= span.range.end
-                })
-        })
-        .filter_map(|span| {
-            let start = span.range.start.max(range.start);
-            let end = span.range.end.min(range.end);
-            if start >= end {
-                return None;
+    let mut spans = Vec::new();
+    let footnote_prefix = row.footnote.as_ref().map(|info| info.prefix.clone());
+    for span in &row.spans {
+        let visible = visible_markers
+            .iter()
+            .any(|visible| visible.start <= span.range.start && visible.end >= span.range.end);
+        // The definition's revealed `[^label]:` prefix keeps the footnote
+        // accent instead of the generic marker gray.
+        let footnote_prefix_span = footnote_prefix.as_ref().is_some_and(|prefix| {
+            span.marker && span.range.start <= prefix.end && span.range.end >= prefix.start
+        });
+        let hidden = span.marker && !visible;
+        if hidden {
+            // Inactive citation rows paint the resolved number as a smaller
+            // superscript; the source bytes stay in the document.
+            if span.footnote
+                && let Some(number) = span.footnote_number
+                && span.range.start >= range.start
+                && span.range.end <= range.end
+            {
+                spans.push(RichSpan {
+                    text: number.to_string().into(),
+                    bold: false,
+                    italic: false,
+                    strike: false,
+                    code: false,
+                    link: false,
+                    footnote: true,
+                    chip: true,
+                    openable: false,
+                    marker: false,
+                });
             }
-            let text = row.text.get(start..end)?;
-            // Slint's `Text` paints a literal tab as a missing-glyph box.
-            // Source rows geometrically count a tab as four cells, so expand
-            // it for painting only; the document and hidden IME input keep the
-            // original tab byte.
-            let text: slint::SharedString = if row.plain {
-                text.replace('\t', "    ").into()
-            } else {
-                text.into()
-            };
-            Some(RichSpan {
-                text,
-                bold: span.bold,
-                italic: span.italic,
-                strike: span.strikethrough,
-                code: span.code,
-                link: span.link,
-                openable: span.url.is_some(),
-                marker: span.marker,
-            })
-        })
-        .collect()
+            continue;
+        }
+        let start = span.range.start.max(range.start);
+        let end = span.range.end.min(range.end);
+        if start >= end {
+            continue;
+        }
+        let Some(text) = row.text.get(start..end) else {
+            continue;
+        };
+        // Slint's `Text` paints a literal tab as a missing-glyph box. Source
+        // rows geometrically count a tab as four cells, so expand it for
+        // painting only; the document and hidden IME input keep the original
+        // tab byte.
+        let text: slint::SharedString = if row.plain {
+            text.replace('\t', "    ").into()
+        } else {
+            text.into()
+        };
+        spans.push(RichSpan {
+            text,
+            bold: span.bold,
+            italic: span.italic,
+            strike: span.strikethrough,
+            code: span.code,
+            link: span.link,
+            footnote: span.footnote || footnote_prefix_span,
+            chip: false,
+            openable: span.url.is_some(),
+            marker: span.marker,
+        });
+    }
+    spans
 }
 
 /// Visible list bullet/number for inactive rows (source markers are hidden).
@@ -9344,6 +9476,125 @@ second
         let active_segments = strike_segments_for_line(row, 0, &visible, None);
         assert_eq!(active_segments.len(), 1);
         assert!(active_segments[0].x2 > active_segments[0].x1);
+    }
+
+    #[test]
+    fn footnote_citations_render_as_superscript_chips_away_from_the_caret() {
+        let source = "text[^a] and [^b]\n\n[^a]: note\n\n[^b]: other\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let row = &layout.rows[0];
+        let spans = ui_spans_for_range(row, 0..row.text.len(), &[]);
+        let chips: Vec<_> = spans.iter().filter(|span| span.chip).collect();
+        assert_eq!(chips.len(), 2);
+        assert_eq!(chips[0].text.as_str(), "1");
+        assert_eq!(chips[1].text.as_str(), "2");
+
+        // The chip is narrower than the `[^a]` source it replaces.
+        let footnote = row
+            .spans
+            .iter()
+            .find(|span| span.footnote)
+            .expect("footnote span");
+        let chip = row.footnote_chip_width(footnote).expect("chip width");
+        assert!(chip > 0.0 && chip < row.char_width * 4.0);
+
+        // Only the citation under the caret reveals its source; the other
+        // stays a superscript chip.
+        let visible = wysiwyg::visible_markers_for_caret(row, footnote.range.start);
+        let spans = ui_spans_for_range(row, 0..row.text.len(), &visible);
+        assert!(
+            spans
+                .iter()
+                .any(|span| !span.chip && span.text.as_str() == "[^a]")
+        );
+        assert_eq!(spans.iter().filter(|span| span.chip).count(), 1);
+        assert_eq!(
+            spans
+                .iter()
+                .find(|span| span.chip)
+                .expect("second citation chip")
+                .text
+                .as_str(),
+            "2"
+        );
+    }
+
+    #[test]
+    fn footnote_definition_prefix_uses_the_footnote_color() {
+        let source = "ref[^a]\n\n[^a]: note\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+
+        let definition = layout
+            .rows
+            .iter()
+            .find(|row| row.footnote.is_some())
+            .expect("definition row");
+        let visible = wysiwyg::visible_markers_for_caret(definition, 0);
+        let spans = ui_spans_for_range(definition, 0..definition.text.len(), &visible);
+        let prefix = spans
+            .iter()
+            .find(|span| span.text.as_str().contains("[^a]:"))
+            .expect("definition prefix");
+        assert!(prefix.footnote);
+        assert!(!prefix.chip);
+
+        // A citation revealed by the caret uses the same footnote color.
+        let body = &layout.rows[0];
+        let citation = body
+            .spans
+            .iter()
+            .find(|span| span.footnote)
+            .expect("citation span");
+        let visible = wysiwyg::visible_markers_for_caret(body, citation.range.start);
+        let spans = ui_spans_for_range(body, 0..body.text.len(), &visible);
+        assert!(
+            spans
+                .iter()
+                .any(|span| span.footnote && !span.chip && span.text.as_str().contains("[^a]"))
+        );
+    }
+
+    #[test]
+    fn footnote_definition_label_resolves_body_and_separator_rows() {
+        let source = "[^a]: first\n    second\n\n    third\n\n[^b]: other\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        assert_eq!(footnote_definition_label(&layout, 0), Some("a"));
+        assert_eq!(footnote_definition_label(&layout, 1), Some("a"));
+        // Blank separators are not clickable content; body rows still resolve
+        // across them.
+        assert_eq!(footnote_definition_label(&layout, 2), None);
+        assert_eq!(footnote_definition_label(&layout, 3), Some("a"));
+        assert_eq!(footnote_definition_label(&layout, 5), Some("b"));
+        assert_eq!(footnote_definition_label(&layout, 6), None);
+    }
+
+    #[test]
+    fn footnote_definition_rows_form_one_card_and_split_between_definitions() {
+        let source = "[^a]: first\n    second\n\n[^b]: other\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let mut cache = ImageCache::default();
+
+        let first = build_row(&layout, 0, 0, &(0..0), 0, 0, None, &mut cache);
+        assert!(first.footnote_body);
+        assert!(first.footnote_first);
+        assert!(!first.footnote_last);
+        // The caret row reveals `[^label]:` and hides the number chip.
+        assert!(first.bullet.is_empty());
+
+        let inactive = build_row(&layout, 0, 0, &(0..0), 1, 0, None, &mut cache);
+        assert!(!inactive.bullet.is_empty());
+
+        let second = build_row(&layout, 1, 0, &(0..0), 0, 0, None, &mut cache);
+        assert!(second.footnote_body);
+        assert!(!second.footnote_first);
+        assert!(second.footnote_last);
+
+        // A new definition starts a new card even though the previous row was
+        // also part of a footnote body.
+        let next = build_row(&layout, 3, 0, &(0..0), 0, 0, None, &mut cache);
+        assert!(next.footnote_body);
+        assert!(next.footnote_first);
+        assert!(next.footnote_last);
     }
 
     #[test]

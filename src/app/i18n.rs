@@ -197,8 +197,8 @@ fn zh_cn(source: &'static str) -> &'static str {
         "Could not copy image to {path}: {source}" => "无法复制图片到 {path}：{source}",
         "Could not create image directory {path}: {source}" => "无法创建图片目录 {path}：{source}",
         "Could not create {path}: {source}" => "无法创建 {path}：{source}",
-        "Could not decode image (PNG, JPEG, and SVG are supported)" => {
-            "无法解码图片（支持 PNG、JPEG、SVG）"
+        "Could not decode image (PNG, JPEG, GIF, WebP, BMP, ICO, and SVG are supported)" => {
+            "无法解码图片（支持 PNG、JPEG、GIF、WebP、BMP、ICO、SVG）"
         }
         "Could not delete recovery snapshot: {error}" => "删除恢复快照失败：{error}",
         "Could not delete {path}: {source}" => "无法删除 {path}：{source}",
@@ -291,6 +291,9 @@ fn zh_cn(source: &'static str) -> &'static str {
         "Image file exceeds the 16 MB limit: {path}" => "图片文件超过 16 MB 上限：{path}",
         "Image file name contains control characters: {path}" => "图片文件名包含控制字符：{path}",
         "Image file name is not valid UTF-8: {path}" => "图片文件名不是合法 UTF-8：{path}",
+        "Image tabs are read-only and cannot be saved: {path}" => {
+            "图片页签为只读，不能保存：{path}"
+        }
         "Image path is empty" => "图片路径为空",
         "Image path is not a file" => "图片路径不是文件",
         "Image pixel dimensions are too large; display was skipped" => {
@@ -349,6 +352,7 @@ fn zh_cn(source: &'static str) -> &'static str {
             "只修改节点标题；扩展名 {suffix} 保持不变。"
         }
         "Open" => "打开",
+        "Open file" => "打开文件",
         "Open folder" => "打开文件夹",
         "Open Markdown file" => "打开 Markdown 文件",
         "Operation cancelled" => "操作已取消",

@@ -47,6 +47,12 @@ pub const LIST_INDENT: f32 = 30.0;
 /// The code background stays on the writing column's text edge while the
 /// source text is inset like the reference code card.
 pub const CODE_INDENT: f32 = 16.0;
+/// Superscript citation size relative to the row's editor font.
+///
+/// The source `[^1]` is replaced by a smaller raised number on inactive rows;
+/// the caret row reveals the source. Both the layout width and the painted
+/// `Text` font size use this scale.
+pub const FOOTNOTE_CHIP_SCALE: f32 = 0.7;
 /// Distance between decorative quote bars (design pixels).
 ///
 /// Matches [`QUOTE_INDENT`], so the last bar keeps a constant gap before the
@@ -346,6 +352,13 @@ pub struct StyleSpan {
     /// destinations (unsafe schemes) so link syntax stays visually distinct
     /// from plain text; local paths and heading anchors are openable.
     pub link: bool,
+    /// Resolved footnote reference (`[^label]`).
+    ///
+    /// Kept separate from `link` so the UI can paint citations with their own
+    /// color and superscript while link navigation stays unchanged.
+    pub footnote: bool,
+    /// Number rendered for a resolved footnote reference.
+    pub footnote_number: Option<usize>,
     /// Classified destination of an openable link, if any. The app layer
     /// resolves local targets; rejected links keep `None`.
     pub url: Option<Arc<LinkTarget>>,
@@ -360,6 +373,8 @@ impl StyleSpan {
             && self.strikethrough == other.strikethrough
             && self.code == other.code
             && self.link == other.link
+            && self.footnote == other.footnote
+            && self.footnote_number == other.footnote_number
             && self.url == other.url
             && self.marker == other.marker
     }
@@ -512,6 +527,9 @@ struct LinkWrapRanges {
 struct WrapMask {
     /// Markdown markers that are currently hidden and therefore zero-width.
     hidden: Vec<Range<usize>>,
+    /// Hidden footnote citations replaced by an atomic superscript chip:
+    /// source range plus the chip's display width in columns.
+    chips: Vec<(Range<usize>, f32)>,
     /// Link label prefixes that must not be split.
     atomic: Vec<Range<usize>>,
     /// Visible link destinations that may break at any grapheme boundary.
@@ -526,6 +544,9 @@ pub struct FootnoteRowInfo {
     /// First-reference number; `None` when nothing references the definition.
     pub number: Option<usize>,
     /// Protected `[^label]:` marker on the definition's first line.
+    ///
+    /// The range is relative to the row's `source_start`, so moving the row
+    /// with an incremental edit cannot leave the protection behind.
     pub prefix: Range<usize>,
 }
 
@@ -553,6 +574,10 @@ pub struct Row {
     /// The marker (`[^label]:`) is a hidden, read-only prefix; the bridge
     /// paints the number in the indent column so the body reads as content.
     pub footnote: Option<Arc<FootnoteRowInfo>>,
+    /// True for every non-blank source row inside an in-place footnote
+    /// definition. The first line also carries `footnote`; this flag lets the
+    /// bridge paint the whole definition as one card.
+    pub footnote_body: bool,
     /// True for the plain Source-mode layout. Such rows are always editable
     /// prose; marker/blank-line heuristics from Markdown layout must not force
     /// a full-document rebuild after every keystroke.
@@ -1469,7 +1494,12 @@ impl Row {
                 {
                     continue;
                 }
-                mask.hidden.push(span.range.clone());
+                if let Some(columns) = self.footnote_chip_columns(span) {
+                    mask.chips.push((span.range.clone(), columns));
+                    mask.atomic.push(span.range.clone());
+                } else {
+                    mask.hidden.push(span.range.clone());
+                }
             }
         }
         for link in self.link_wrap_ranges() {
@@ -1727,6 +1757,16 @@ impl Row {
                 continue;
             }
             if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
+                // A citation is an atomic superscript: it occupies its chip
+                // width, and offsets inside snap to its source start.
+                if let Some(chip) = self.footnote_chip_width(span) {
+                    if start >= local {
+                        break;
+                    }
+                    if local >= span.range.end {
+                        x += chip;
+                    }
+                }
                 continue;
             }
             if start >= local {
@@ -1764,6 +1804,12 @@ impl Row {
                 continue;
             }
             if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
+                if let Some(chip) = self.footnote_chip_width(span) {
+                    if target_x < x + chip {
+                        return span.range.start;
+                    }
+                    x += chip;
+                }
                 continue;
             }
             let width = self.span_display_width_range(start, end);
@@ -1786,6 +1832,14 @@ impl Row {
         let mut x = self.visible_text_start(visible_markers, 0);
         for span in &self.spans {
             if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
+                if let Some(chip) = self.footnote_chip_width(span) {
+                    if span.range.start >= local {
+                        break;
+                    }
+                    if local >= span.range.end {
+                        x += chip;
+                    }
+                }
                 continue;
             }
             if span.range.start >= local {
@@ -1821,9 +1875,28 @@ impl Row {
             return self.column_at_local(local);
         }
         let mut columns = 0.0;
+        let mut skip_until = 0;
         for (offset, grapheme) in self.text.grapheme_indices(true) {
             if offset >= local {
                 break;
+            }
+            if offset < skip_until {
+                continue;
+            }
+            if let Some(span) = self
+                .spans
+                .iter()
+                .find(|span| span.footnote && span.range.start <= offset && offset < span.range.end)
+            {
+                if offset == span.range.start {
+                    if local >= span.range.end
+                        && let Some(chip) = self.footnote_chip_columns(span)
+                    {
+                        columns += chip;
+                    }
+                    skip_until = span.range.end;
+                }
+                continue;
             }
             if self.is_marker_at(offset) {
                 continue;
@@ -1849,7 +1922,26 @@ impl Row {
         }
         let target_px = target * self.char_width();
         let mut width = 0.0;
+        let mut skip_until = 0;
         for (offset, grapheme) in self.text.grapheme_indices(true) {
+            if offset < skip_until {
+                continue;
+            }
+            if let Some(span) = self
+                .spans
+                .iter()
+                .find(|span| span.footnote && span.range.start <= offset && offset < span.range.end)
+            {
+                if offset == span.range.start {
+                    let chip = self.footnote_chip_width(span).unwrap_or(0.0);
+                    if target_px < width + chip {
+                        return span.range.start;
+                    }
+                    width += chip;
+                    skip_until = span.range.end;
+                }
+                continue;
+            }
             if hide_markers && self.is_marker_at(offset) {
                 continue;
             }
@@ -1881,6 +1973,12 @@ impl Row {
         let mut x = self.visible_text_start(visible_markers, 0);
         for span in &self.spans {
             if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
+                if let Some(chip) = self.footnote_chip_width(span) {
+                    if target_x < x + chip {
+                        return span.range.start;
+                    }
+                    x += chip;
+                }
                 continue;
             }
             let width = self.span_display_width(span);
@@ -1907,6 +2005,21 @@ impl Row {
     /// pixel like `Text.preferred-width`.
     fn span_display_width_range(&self, start: usize, end: usize) -> f32 {
         self.width_px_range(start, end).ceil()
+    }
+
+    /// Pixel width reserved for a hidden footnote citation's superscript.
+    ///
+    /// The source `[^1]` is an atomic chip on inactive rows. The width uses
+    /// the same scale as the painted smaller `Text`; `ceil` matches Slint's
+    /// preferred-width rounding.
+    pub fn footnote_chip_width(&self, span: &StyleSpan) -> Option<f32> {
+        let digits = span.footnote_number?.to_string().len() as f32;
+        Some((digits * self.char_width * FOOTNOTE_CHIP_SCALE).ceil())
+    }
+
+    fn footnote_chip_columns(&self, span: &StyleSpan) -> Option<f32> {
+        self.footnote_chip_width(span)
+            .map(|width| width / self.char_width())
     }
 
     fn is_hidden_marker_at(&self, local: usize, visible_markers: &[Range<usize>]) -> bool {
@@ -2174,6 +2287,8 @@ impl WysiwygLayout {
                     strikethrough: false,
                     code: false,
                     link: false,
+                    footnote: false,
+                    footnote_number: None,
                     url: None,
                     marker: false,
                 }]
@@ -2191,6 +2306,7 @@ impl WysiwygLayout {
                 readonly: false,
                 hidden: false,
                 footnote: None,
+                footnote_body: false,
                 plain: true,
                 font_size,
                 font_scale,
@@ -2409,6 +2525,13 @@ impl WysiwygLayout {
                 .get(footnote_cursor)
                 .filter(|(_, info)| info.prefix.start >= start && info.prefix.start < end)
                 .map(|(_, info)| info.clone());
+            // The parser's definition range covers the body rows. Blank
+            // separators stay ordinary rows so the card does not include the
+            // trailing empty line before the next block.
+            let footnote_body = !text.trim().is_empty()
+                && footnotes
+                    .get(footnote_cursor)
+                    .is_some_and(|(range, _)| range.contains(&start));
             let mut row_footnote = None;
             let mut kind = if in_front_matter {
                 // Front matter is metadata, not the paragraph/heading the
@@ -2424,8 +2547,15 @@ impl WysiwygLayout {
             } else if let Some(info) = footnote_line {
                 // The definition marker is a hidden, protected prefix; the
                 // body (child blocks) stays editable. The kind lets the bridge
-                // paint the footnote number in the indent column.
-                row_footnote = Some(info);
+                // paint the footnote number in the indent column. Store the
+                // prefix relative to this row: incremental edits move
+                // `source_start`, and the marker must follow it without
+                // rewriting shared footnote metadata.
+                row_footnote = Some(Arc::new(FootnoteRowInfo {
+                    label: info.label.clone(),
+                    number: info.number,
+                    prefix: (info.prefix.start - start)..(info.prefix.end - start),
+                }));
                 RowKind::FootnoteDefinition
             } else if text.trim().is_empty()
                 && !(matches!(
@@ -2699,6 +2829,7 @@ impl WysiwygLayout {
                 readonly,
                 hidden: false,
                 footnote: row_footnote.take(),
+                footnote_body,
                 plain: false,
                 font_size,
                 font_scale,
@@ -3330,6 +3461,7 @@ impl WysiwygLayout {
         if matches!(new_kind, RowKind::Blank) {
             row.level = 0;
             row.readonly = false;
+            row.footnote_body = false;
         }
         if blank_first || emptied {
             // Typing into the blank line after a table removes its "add row"
@@ -3372,6 +3504,9 @@ impl WysiwygLayout {
             }
             if self.table_count > 0 {
                 self.shift_tables_from(row_index + 1, byte_delta);
+            }
+            if byte_delta != 0 {
+                self.shift_footnote_prefixes_from(range.end, byte_delta);
             }
         }
         self.total_height += height_delta;
@@ -3519,6 +3654,7 @@ impl WysiwygLayout {
         }
         if byte_delta != 0 {
             self.shift_tables_from(table_end, byte_delta);
+            self.shift_footnote_prefixes_from(range.end, byte_delta);
         }
         let mut notify_end = table_end;
         if let Some(after) = self.rows.get_mut(table_end)
@@ -3649,6 +3785,7 @@ impl WysiwygLayout {
             plain_split_spans(&first.text, false)
         };
         first.source_end = first.source_start + first.text.len();
+        first.footnote_body = !first.text.is_empty() && first.footnote_body;
         first.raw_columns = columns_of(&first.text, &first.metrics);
         first.apply_wrap(self.wrap_width, self.right_padding, &[]);
         let mut second = template;
@@ -3668,6 +3805,9 @@ impl WysiwygLayout {
         };
         second.source_start = first.source_start + first.text.len() + 1;
         second.source_end = second.source_start + second.text.len();
+        // The new line starts without the definition's indentation, so it is
+        // outside the footnote body until a full rebuild proves otherwise.
+        second.footnote_body = false;
         second.raw_columns = columns_of(&second.text, &second.metrics);
         second.top = first.top + first.height;
         second.visual_start = first.visual_start + first.line_count();
@@ -3692,6 +3832,7 @@ impl WysiwygLayout {
         if self.table_count > 0 {
             self.shift_tables_from(row_index + 2, 1);
         }
+        self.shift_footnote_prefixes_from(range.start, 1);
         self.total_height += height_delta;
         self.source_len += 1;
         self.active = self.active.map(|active| {
@@ -3738,6 +3879,22 @@ impl WysiwygLayout {
             table_rows: None,
             inserted_visual,
         })
+    }
+
+    /// Shift the absolute footnote marker index after a length change.
+    ///
+    /// Row-local prefixes move with `Row::source_start`; this keeps the lookup
+    /// index used by `readonly_ranges`/`is_readonly_at` in sync.
+    fn shift_footnote_prefixes_from(&mut self, from: usize, delta: isize) {
+        if delta == 0 {
+            return;
+        }
+        for prefix in &mut self.footnote_prefixes {
+            if prefix.start >= from {
+                prefix.start = (prefix.start as isize + delta).max(0) as usize;
+                prefix.end = (prefix.end as isize + delta).max(0) as usize;
+            }
+        }
     }
 
     /// Shift every table grid after `from` by `delta` bytes.
@@ -4444,12 +4601,51 @@ impl WysiwygLayout {
             .filter(|label| !label.is_empty())
     }
 
+    /// Footnote label when `offset` is inside a rendered `[^label]` citation.
+    ///
+    /// Unlike [`Self::footnote_label_at`], the definition prefix `[^label]:`
+    /// is not a citation. Pointer navigation uses this so clicking the
+    /// definition marker cannot be mistaken for a forward reference.
+    pub fn footnote_reference_label_at(&self, offset: usize) -> Option<&str> {
+        let row = self.rows.get(self.row_for_offset(offset))?;
+        let local = offset.saturating_sub(row.source_start).min(row.text.len());
+        if !row
+            .spans
+            .iter()
+            .any(|span| span.footnote && span.range.contains(&local))
+        {
+            return None;
+        }
+        self.footnote_label_at(offset)
+    }
+
     /// Source offset of the first line of `label`'s in-place definition.
     pub fn footnote_definition_offset(&self, label: &str) -> Option<usize> {
         self.rows.iter().find_map(|row| {
             let info = row.footnote.as_ref()?;
             (info.label == label || info.label.eq_ignore_ascii_case(label))
-                .then_some(info.prefix.end)
+                .then_some(row.source_start + info.prefix.end)
+        })
+    }
+
+    /// Source offset of the first `[^label]` citation, if any.
+    ///
+    /// The definition's own `[^label]:` marker is not a citation. A reference
+    /// inside another definition's body is, so scanning resumes after the
+    /// protected prefix on definition rows.
+    pub fn footnote_reference_offset(&self, label: &str) -> Option<usize> {
+        self.rows.iter().find_map(|row| {
+            let mut from = row.footnote.as_ref().map_or(0, |info| info.prefix.end);
+            while let Some(relative) = row.text.get(from..)?.find("[^") {
+                let at = from + relative;
+                if let Some(found) = self.footnote_label_at(row.source_start + at)
+                    && found.eq_ignore_ascii_case(label)
+                {
+                    return Some(row.source_start + at);
+                }
+                from = at + 2;
+            }
+            None
         })
     }
 
@@ -5014,8 +5210,10 @@ pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usi
             || prefix_text.contains("[x]")
             || prefix_text.contains("[X]");
         if row.kind == RowKind::FootnoteDefinition {
-            // The footnote marker is chrome: keep `[^label]:` hidden while the
-            // caret edits the body, matching the rendered definition.
+            // The caret row shows the protected `[^label]:` source so the
+            // definition reads as Markdown while it is being edited. The
+            // bytes stay read-only; only the caret row reveals them.
+            visible.push(span.range.clone());
         } else if !task_prefix
             || span.range.contains(&caret_local)
             || caret_local == span.range.start
@@ -5102,13 +5300,10 @@ fn block_prefix_span_index(row: &Row) -> Option<usize> {
         // always the leading marker span. Return the marker that covers the
         // protected prefix: reveal helpers treat it as a barrier, and the
         // caret row never paints it.
-        let prefix = row.footnote.as_ref()?.prefix.clone();
-        let start = prefix.start.checked_sub(row.source_start)?;
-        let end = prefix.end.checked_sub(row.source_start)?;
-        return row
-            .spans
-            .iter()
-            .position(|span| span.marker && span.range.start <= start && span.range.end >= end);
+        let prefix = &row.footnote.as_ref()?.prefix;
+        return row.spans.iter().position(|span| {
+            span.marker && span.range.start <= prefix.start && span.range.end >= prefix.end
+        });
     }
     if matches!(
         row.kind,
@@ -8360,6 +8555,8 @@ fn plain_split_spans(text: &str, mark_leading: bool) -> Box<[StyleSpan]> {
             strikethrough: false,
             code: false,
             link: false,
+            footnote: false,
+            footnote_number: None,
             url: None,
             marker: true,
         },
@@ -8370,6 +8567,8 @@ fn plain_split_spans(text: &str, mark_leading: bool) -> Box<[StyleSpan]> {
             strikethrough: false,
             code: false,
             link: false,
+            footnote: false,
+            footnote_number: None,
             url: None,
             marker: false,
         },
@@ -8445,6 +8644,8 @@ fn empty_marker_pair_insert(
                         strikethrough: false,
                         code: false,
                         link: false,
+                        footnote: false,
+                        footnote_number: None,
                         url: None,
                         marker: false,
                     };
@@ -8566,6 +8767,8 @@ fn empty_marker_pair_insert(
         strikethrough: false,
         code: false,
         link: false,
+        footnote: false,
+        footnote_number: None,
         url: None,
         marker: false,
     };
@@ -8639,6 +8842,8 @@ fn plain_spans(text: &str) -> Box<[StyleSpan]> {
         strikethrough: false,
         code: false,
         link: false,
+        footnote: false,
+        footnote_number: None,
         url: None,
         marker: false,
     }]
@@ -8793,8 +8998,29 @@ fn plan_insert_spans(spans: &[StyleSpan], at: usize, len: usize) -> Option<Box<[
     let style = spans
         .iter()
         .find(|span| span.range.start >= at && !span.marker)
-        .or_else(|| spans.last().filter(|span| !span.marker))?
-        .clone();
+        .or_else(|| spans.last().filter(|span| !span.marker))
+        .cloned()
+        .or_else(|| {
+            // Typing at the end of a marker-only line starts a new plain run:
+            // an empty footnote definition (`[^a]:`) must accept its first
+            // body character without a full-document rebuild. Empty headings
+            // and other structural markers are rejected before this point.
+            spans
+                .last()
+                .filter(|span| span.marker && span.range.end == at)
+                .map(|_| StyleSpan {
+                    range: at..at,
+                    bold: false,
+                    italic: false,
+                    strikethrough: false,
+                    code: false,
+                    link: false,
+                    footnote: false,
+                    footnote_number: None,
+                    url: None,
+                    marker: false,
+                })
+        })?;
 
     for span in &mut spans {
         if span.range.start >= at {
@@ -8965,6 +9191,8 @@ fn style_line(
             strikethrough: false,
             code: false,
             link: false,
+            footnote: false,
+            footnote_number: None,
             url: None,
             marker: false,
         }]
@@ -8981,6 +9209,8 @@ fn style_line(
             strikethrough: false,
             code: false,
             link: false,
+            footnote: false,
+            footnote_number: None,
             url: None,
             marker: false,
         }]
@@ -8995,6 +9225,8 @@ fn style_line(
             strikethrough: false,
             code: true,
             link: false,
+            footnote: false,
+            footnote_number: None,
             url: None,
             marker,
         }]
@@ -9008,6 +9240,8 @@ fn style_line(
             strikethrough: false,
             code: false,
             link: false,
+            footnote: false,
+            footnote_number: None,
             url: None,
             marker: true,
         }]
@@ -9032,8 +9266,10 @@ fn style_line(
             strikethrough: run.strikethrough,
             code: false,
             link: run.link_syntax || run.footnote.is_some(),
+            footnote: run.footnote.is_some(),
+            footnote_number: run.footnote.as_ref().map(|footnote| footnote.number),
             url: run.link.clone(),
-            marker: false,
+            marker: run.footnote.is_some() && kind != RowKind::Table,
         }];
         return spans.into_boxed_slice();
     }
@@ -9058,8 +9294,10 @@ fn style_line(
                     strikethrough: run.strikethrough,
                     code: run.code,
                     link: run.link_syntax || run.footnote.is_some(),
+                    footnote: run.footnote.is_some(),
+                    footnote_number: run.footnote.as_ref().map(|footnote| footnote.number),
                     url: run.link.clone(),
-                    marker: false,
+                    marker: run.footnote.is_some() && kind != RowKind::Table,
                 },
             ),
             None => {
@@ -9081,6 +9319,8 @@ fn style_line(
                         strikethrough: false,
                         code: false,
                         link: false,
+                        footnote: false,
+                        footnote_number: None,
                         url: None,
                         marker: true,
                     },
@@ -9137,6 +9377,8 @@ fn reference_definition_spans(
         strikethrough: false,
         code: false,
         link: !marker,
+        footnote: false,
+        footnote_number: None,
         url: if marker { None } else { target.clone() },
         marker,
     };
@@ -9292,6 +9534,8 @@ fn marker_span(range: Range<usize>) -> StyleSpan {
         strikethrough: false,
         code: false,
         link: false,
+        footnote: false,
+        footnote_number: None,
         url: None,
         marker: true,
     }
@@ -9356,7 +9600,16 @@ fn wrap_ranges(
             let end = range.end.min(text.len()).max(start);
             columns_of(&text[start..end], metrics)
         })
-        .sum();
+        .sum::<f32>()
+        + mask
+            .chips
+            .iter()
+            .map(|(range, chip)| {
+                let start = range.start.min(text.len());
+                let end = range.end.min(text.len()).max(start);
+                columns_of(&text[start..end], metrics) - chip
+            })
+            .sum::<f32>();
     if (columns - hidden_columns).max(0.0) <= max_columns + 0.01 {
         return VisualLines::One(VisualLine {
             start: 0,
@@ -9502,19 +9755,40 @@ where
     let mut last_break: Option<(usize, f32)> = None;
     let mut previous: Option<WrapToken> = None;
     let mut hidden_index = 0usize;
+    let mut chips_index = 0usize;
     let mut atomic_index = 0usize;
     let mut anywhere_index = 0usize;
 
     for token in tokens {
-        hidden_index = advance_range_index(&mask.hidden, hidden_index, token.start);
-        let hidden_here = mask
-            .hidden
-            .get(hidden_index)
-            .is_some_and(|range| range.start <= token.start && token.end <= range.end);
-        if hidden_here {
-            continue;
+        while mask
+            .chips
+            .get(chips_index)
+            .is_some_and(|(range, _)| range.end <= token.start)
+        {
+            chips_index += 1;
         }
-        let width = token.columns;
+        let chip = mask
+            .chips
+            .get(chips_index)
+            .filter(|(range, _)| range.start <= token.start && token.start < range.end);
+        let mut width = token.columns;
+        if let Some((range, columns)) = chip {
+            // Only the first source token of a citation emits the chip; the
+            // remaining source bytes are hidden inside the chip's width.
+            if token.start > range.start {
+                continue;
+            }
+            width = *columns;
+        } else {
+            hidden_index = advance_range_index(&mask.hidden, hidden_index, token.start);
+            let hidden_here = mask
+                .hidden
+                .get(hidden_index)
+                .is_some_and(|range| range.start <= token.start && token.end <= range.end);
+            if hidden_here {
+                continue;
+            }
+        }
         atomic_index = advance_range_index(&mask.atomic, atomic_index, token.start);
         let inside_atomic = mask
             .atomic
@@ -11069,7 +11343,10 @@ mod tests {
         assert!(!row.readonly);
         let info = row.footnote.as_ref().expect("footnote info");
         assert_eq!(info.number, Some(1));
-        assert_eq!(source.get(info.prefix.clone()), Some("[^a]:"));
+        assert_eq!(
+            source.get(row.source_start + info.prefix.start..row.source_start + info.prefix.end),
+            Some("[^a]:")
+        );
 
         // The marker is protected; the body is ordinary editable prose.
         assert!(!layout.is_editable_range(&(0..1)));
@@ -11079,11 +11356,21 @@ mod tests {
         assert!(layout.is_editable_range(&(body..body)));
         assert!(layout.is_editable_range(&(body..body + 1)));
 
-        // The marker is chrome: it never appears on the caret row.
-        let markers = visible_markers_for_caret(row, body);
-        assert!(markers.iter().all(|range| range.start >= body));
-        let markers = visible_markers_for_caret(row, info.prefix.end - row.source_start);
-        assert!(markers.iter().all(|range| range.start >= body));
+        // The protected prefix is source on the caret row, but the bytes
+        // stay read-only. The reveal covers the whole row, not just the
+        // prefix bytes under the caret.
+        for caret in [body, info.prefix.end] {
+            let markers = visible_markers_for_caret(row, caret);
+            assert!(
+                markers
+                    .iter()
+                    .any(|range| range.start <= info.prefix.start && range.end >= info.prefix.end),
+                "the caret row must reveal the definition source: {markers:?}"
+            );
+        }
+        assert!(!layout.is_editable_range(
+            &(row.source_start + info.prefix.start..row.source_start + info.prefix.end)
+        ));
     }
 
     #[test]
@@ -11097,20 +11384,19 @@ mod tests {
     }
 
     #[test]
-    fn footnote_definition_in_a_quote_keeps_the_marker_hidden() {
+    fn footnote_definition_in_a_quote_reveals_the_source_on_the_caret_row() {
         let source = "> [^a]: note\n\nref[^a]\n";
         let layout = layout(source);
         let row = &layout.rows[0];
         assert_eq!(row.kind, RowKind::FootnoteDefinition);
         assert_eq!(row.quote_depth, 1);
         let info = row.footnote.as_ref().expect("footnote info");
-        let body = source.find("note").unwrap();
-        let markers = visible_markers_for_caret(row, info.prefix.end - row.source_start);
+        let markers = visible_markers_for_caret(row, info.prefix.end);
         assert!(
             markers
                 .iter()
-                .all(|range| range.start >= body - row.source_start),
-            "the definition marker must not be revealed: {markers:?}"
+                .any(|range| { range.start <= info.prefix.start && range.end >= info.prefix.end }),
+            "the caret row must reveal the definition source: {markers:?}"
         );
     }
 
@@ -11138,6 +11424,236 @@ mod tests {
     }
 
     #[test]
+    fn footnote_prefix_ranges_follow_incremental_edits() {
+        let source = "ref[^a]\n\n[^a]: note body\n";
+        let mut layout = layout(source);
+        let prefix = source.find("[^a]:").unwrap();
+        let body = source.find("note").unwrap();
+
+        // Inserting above the definition must move the protected marker and
+        // the jump target with the row. Leaving the old absolute range behind
+        // made the colon editable and put the caret one byte short.
+        layout
+            .apply_local_edit(0..0, "X")
+            .expect("incremental insert");
+        let shifted_prefix = prefix + 1;
+        assert_eq!(
+            layout.readonly_ranges(),
+            vec![shifted_prefix..shifted_prefix + 5]
+        );
+        assert!(layout.is_readonly_at(shifted_prefix));
+        assert!(layout.is_readonly_at(shifted_prefix + 4));
+        assert!(!layout.is_editable_range(&(shifted_prefix..shifted_prefix + 5)));
+        assert!(layout.is_editable_range(&(body + 1..body + 2)));
+        assert_eq!(
+            layout.footnote_definition_offset("a"),
+            Some(shifted_prefix + 5)
+        );
+        assert_eq!(
+            layout.footnote_reference_offset("a"),
+            Some(source.find("[^a]").unwrap() + 1)
+        );
+
+        // Deleting above the definition shrinks the offsets. The stale range
+        // used to cover the first body byte and reject edits there.
+        layout
+            .apply_local_edit(0..1, "")
+            .expect("incremental delete");
+        assert_eq!(layout.readonly_ranges(), vec![prefix..prefix + 5]);
+        assert!(layout.is_readonly_at(prefix + 4));
+        assert!(layout.is_editable_range(&(body - 1..body)));
+        assert!(layout.is_editable_range(&(body..body + 1)));
+        assert_eq!(layout.footnote_definition_offset("a"), Some(prefix + 5));
+        assert_eq!(
+            layout.footnote_reference_offset("a"),
+            Some(source.find("[^a]").unwrap())
+        );
+    }
+
+    #[test]
+    fn footnote_empty_body_stays_editable_after_an_edit_above() {
+        let source = "ref[^a]\n\n[^a]:\n";
+        let mut layout = layout(source);
+        let prefix = source.find("[^a]:").unwrap();
+        layout
+            .apply_local_edit(0..1, "")
+            .expect("incremental delete");
+        let body = prefix + 5 - 1;
+        assert!(layout.is_editable_range(&(body..body)));
+        layout
+            .apply_local_edit(body..body, "x")
+            .expect("the empty body must accept its first character");
+        let row = layout
+            .rows
+            .iter()
+            .find(|row| row.footnote.is_some())
+            .expect("definition row");
+        assert_eq!(row.kind, RowKind::FootnoteDefinition);
+        assert_eq!(row.text, "[^a]:x");
+        assert!(layout.is_readonly_at(prefix - 1));
+        assert_eq!(layout.footnote_definition_offset("a"), Some(body));
+    }
+
+    #[test]
+    fn footnote_prefix_shifts_after_a_table_cell_edit_above() {
+        let source = "| A | B |\n| - | - |\n| a | b |\n\n[^a]: note\n\nref[^a]\n";
+        let mut layout = layout(source);
+        let prefix = source.find("[^a]:").unwrap();
+        let cell = source.find("| a |").unwrap() + 2;
+        layout
+            .apply_local_edit(cell..cell, "X")
+            .expect("table cell edit");
+        assert_eq!(layout.readonly_ranges(), vec![prefix + 1..prefix + 6]);
+        assert!(layout.is_readonly_at(prefix + 1));
+        assert!(layout.is_editable_range(&(prefix + 6..prefix + 7)));
+        assert_eq!(layout.footnote_definition_offset("a"), Some(prefix + 6));
+    }
+
+    #[test]
+    fn footnote_prefix_shifts_when_a_newline_is_inserted_above() {
+        let source = "intro\n\n[^a]: note\n";
+        let mut layout = layout(source);
+        let prefix = source.find("[^a]:").unwrap();
+        layout
+            .apply_local_edit(5..5, "\n")
+            .expect("incremental newline");
+        assert_eq!(layout.readonly_ranges(), vec![prefix + 1..prefix + 6]);
+        assert!(layout.is_readonly_at(prefix + 1));
+        assert!(layout.is_editable_range(&(prefix + 6..prefix + 7)));
+        assert_eq!(layout.footnote_definition_offset("a"), Some(prefix + 6));
+    }
+
+    #[test]
+    fn footnote_body_rows_share_the_definition_card() {
+        let source = "[^a]: first\n    second\n\n    third\n\n[^b]: other\n";
+        let layout = layout(source);
+        let flags: Vec<(&str, bool)> = layout
+            .rows
+            .iter()
+            .map(|row| (row.text.as_str(), row.footnote_body))
+            .collect();
+        assert_eq!(
+            flags,
+            vec![
+                ("[^a]: first", true),
+                ("    second", true),
+                // Blank separators stay ordinary rows so the card does not
+                // include the trailing empty line before the next block.
+                ("", false),
+                ("    third", true),
+                ("", false),
+                ("[^b]: other", true),
+                ("", false),
+            ]
+        );
+        assert!(layout.rows[0].footnote.is_some());
+        assert!(layout.rows[5].footnote.is_some());
+    }
+
+    #[test]
+    fn footnote_reference_offset_points_at_the_first_citation() {
+        let source = "intro\n\n[^a]: note\n\ntext[^a] and [^a] again\n";
+        let first_layout = layout(source);
+        let first = source.find("text[^a]").unwrap() + "text".len();
+        assert_eq!(first_layout.footnote_reference_offset("a"), Some(first));
+        assert_eq!(first_layout.footnote_reference_offset("missing"), None);
+
+        // A reference in another definition's body is a real citation; the
+        // definition marker itself is not.
+        let nested_source = "[^a]: see [^b]\n\nref[^a]\n\n[^b]: b\n";
+        let nested_layout = layout(nested_source);
+        assert_eq!(
+            nested_layout.footnote_reference_offset("b"),
+            Some(nested_source.find("see [^b]").unwrap() + "see ".len())
+        );
+
+        // Escaped syntax stays literal text.
+        let escaped_source = "literal \\[^a] text\n\n[^a]: note\n";
+        let escaped_layout = layout(escaped_source);
+        assert_eq!(escaped_layout.footnote_reference_offset("a"), None);
+    }
+
+    #[test]
+    fn footnote_citations_use_an_atomic_superscript_chip() {
+        let source = "text[^1] after\n\n[^1]: note\n";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        let span = row
+            .spans
+            .iter()
+            .find(|span| span.footnote)
+            .expect("footnote span");
+        assert!(span.marker);
+        assert_eq!(span.footnote_number, Some(1));
+        let chip = row
+            .footnote_chip_width(span)
+            .expect("resolved citations reserve a chip");
+        assert!(chip > 0.0 && chip < row.char_width * 4.0);
+
+        // Inactive rows reserve only the superscript width; offsets inside
+        // the citation snap to its source start.
+        let start = row.x_at_local_in_line_visible(span.range.start, 0, &[]);
+        let end = row.x_at_local_in_line_visible(span.range.end, 0, &[]);
+        assert!((end - start - chip).abs() < 0.01);
+        assert_eq!(
+            row.local_at_x_in_line_visible(start + chip / 2.0, 0, &[]),
+            span.range.start
+        );
+
+        // A caret elsewhere on the line keeps the superscript chip; moving
+        // onto the citation reveals the full source width.
+        let far = visible_markers_for_caret(row, 0);
+        assert!(
+            !far.iter()
+                .any(|range| { range.start <= span.range.start && range.end >= span.range.end })
+        );
+        let visible = visible_markers_for_caret(row, span.range.start);
+        let source_end = row.x_at_local_in_line_visible(span.range.end, 0, &visible);
+        assert!(source_end > end + chip);
+
+        // Wrapping treats the citation as one atomic chip: no visual line
+        // boundary falls inside its source range.
+        let wrapped = "aaaaaaaaaa[^1]bbbbbbbbbb\n\n[^1]: note\n";
+        let wrapped = WysiwygLayout::build_with_font_wrap(
+            wrapped,
+            &markdown::parse(wrapped),
+            1.0,
+            FontMetrics::default(),
+            Some(80.0),
+        );
+        let row = &wrapped.rows[0];
+        let span = row
+            .spans
+            .iter()
+            .find(|span| span.footnote)
+            .expect("footnote span");
+        for line in 0..row.line_count() {
+            let visual = row.visual_line(line);
+            assert!(
+                !(span.range.start < visual.start && visual.start < span.range.end)
+                    && !(span.range.start < visual.end && visual.end < span.range.end),
+                "citation split across visual lines: {visual:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn footnote_references_in_table_cells_stay_source_text() {
+        let source = "| a |\n| - |\n| x[^1] |\n\n[^1]: note\n";
+        let layout = layout(source);
+        let span = layout
+            .rows
+            .iter()
+            .flat_map(|row| row.spans.iter())
+            .find(|span| span.footnote)
+            .expect("footnote span");
+        // Table cells are painted from parser runs, so the source stays
+        // visible there; only body rows become superscript chips.
+        assert!(!span.marker);
+        assert_eq!(span.footnote_number, Some(1));
+    }
+
+    #[test]
     fn footnote_label_and_definition_offsets_resolve() {
         let source = "ref[^a]\n\n[^a]: note\n";
         let first = layout(source);
@@ -11157,6 +11673,21 @@ mod tests {
         let leading = layout(leading);
         assert_eq!(leading.footnote_label_at(0), Some("a"));
         assert_eq!(leading.footnote_label_at(1), Some("a"));
+    }
+
+    #[test]
+    fn footnote_reference_lookup_skips_the_definition_prefix() {
+        let source = "ref[^a]\n\n[^a]: see [^b]\n\n[^b]: note\n";
+        let layout = layout(source);
+        let reference = source.find("ref[^a]").unwrap() + 3;
+        let prefix = source.find("[^a]:").unwrap();
+        let nested = source.find("see [^b]").unwrap() + "see ".len();
+        let plain = source.find("ref").unwrap();
+
+        assert_eq!(layout.footnote_reference_label_at(reference), Some("a"));
+        assert_eq!(layout.footnote_reference_label_at(nested), Some("b"));
+        assert_eq!(layout.footnote_reference_label_at(prefix), None);
+        assert_eq!(layout.footnote_reference_label_at(plain), None);
     }
 
     #[test]
@@ -13864,7 +14395,21 @@ plain";
                 (left.height - right.height).abs() < 0.01,
                 "row {index} height"
             );
+            match (&left.footnote, &right.footnote) {
+                (None, None) => {}
+                (Some(left), Some(right)) => {
+                    assert_eq!(left.label, right.label, "row {index} footnote label");
+                    assert_eq!(left.number, right.number, "row {index} footnote number");
+                    assert_eq!(left.prefix, right.prefix, "row {index} footnote prefix");
+                }
+                _ => panic!("row {index} footnote metadata differs"),
+            }
         }
+        assert_eq!(
+            left.readonly_ranges(),
+            right.readonly_ranges(),
+            "readonly ranges"
+        );
     }
 
     fn apply_local(source: &str, range: Range<usize>, replacement: &str) -> WysiwygLayout {
@@ -14584,6 +15129,8 @@ plain";
                 strikethrough: false,
                 code: false,
                 link: false,
+                footnote: false,
+                footnote_number: None,
                 url: None,
                 marker: false,
             }]
@@ -14599,6 +15146,8 @@ plain";
                 strikethrough: false,
                 code: true,
                 link: false,
+                footnote: false,
+                footnote_number: None,
                 url: None,
                 marker,
             }]
@@ -14612,6 +15161,8 @@ plain";
                 strikethrough: false,
                 code: false,
                 link: false,
+                footnote: false,
+                footnote_number: None,
                 url: None,
                 marker: true,
             }]
@@ -14637,6 +15188,8 @@ plain";
                     strikethrough: false,
                     code: false,
                     link: false,
+                    footnote: false,
+                    footnote_number: None,
                     url: None,
                     marker: true,
                 },
@@ -14647,8 +15200,10 @@ plain";
                     strikethrough: run.strikethrough,
                     code: run.code,
                     link: run.link_syntax,
+                    footnote: run.footnote.is_some(),
+                    footnote_number: run.footnote.as_ref().map(|footnote| footnote.number),
                     url: run.link.clone(),
-                    marker: false,
+                    marker: run.footnote.is_some() && kind != RowKind::Table,
                 },
             );
             if style.marker {
@@ -14657,6 +15212,7 @@ plain";
                 style.strikethrough = false;
                 style.code = false;
                 style.link = false;
+                style.footnote = false;
                 style.url = None;
             }
             let start = local;
@@ -15216,6 +15772,7 @@ plain";
                         hidden: vec![boundary(0)..second],
                         atomic: vec![second..third],
                         break_anywhere: vec![third..fourth],
+                        ..WrapMask::default()
                     },
                 ]
             };

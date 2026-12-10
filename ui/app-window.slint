@@ -55,6 +55,12 @@ export struct RichSpan {
     strike: bool,
     code: bool,
     link: bool,
+    // Resolved footnote citation (`[^label]`). Uses its own color and
+    // superscript rendering so it is not mistaken for a link.
+    footnote: bool,
+    // Superscript citation chip: paints the resolved number instead of the
+    // source bytes while the caret is on another row.
+    chip: bool,
     // `link` keeps rejected destinations styled; `openable` gates decoration
     // that would otherwise imply the link can be opened.
     openable: bool,
@@ -130,6 +136,15 @@ export struct RichRow {
     metadata-label: string,
     code-block: bool,
     bullet: string,
+    // First line of an in-place footnote definition that has a citation. The
+    // number badge in the indent column jumps back to that citation.
+    footnote-link: bool,
+    // In-place definition card: non-blank body rows share one tinted surface;
+    // the first/last rows paint the top/bottom hairline.
+    footnote-body: bool,
+    footnote-first: bool,
+    footnote-last: bool,
+    // (Citations are painted as superscript spans, not separate rectangles.)
     task: bool,
     task-checked: bool,
     show-task: bool,
@@ -528,6 +543,14 @@ export component AppWindow inherits Window {
 
     // W1: one page is either rich text (Wysiwyg) or Markdown source.
     in-out property <bool> source-mode: false;
+    // P11: a standalone local image tab. The editor pane is covered by a
+    // read-only image surface; the hidden input still owns keyboard focus so
+    // the normal tab/window shortcuts keep working.
+    in-out property <bool> image-tab: false;
+    in-out property <image> image-tab-picture;
+    in-out property <string> image-tab-name: "";
+    in-out property <string> image-tab-info: "";
+    in-out property <string> image-tab-error: "";
     // Per-tab read-only preview. Wysiwyg hides all Markdown markers and the
     // hidden IME input rejects text; formatting/table/task commands are no-ops.
     in-out property <bool> read-only: false;
@@ -1057,6 +1080,7 @@ export component AppWindow inherits Window {
     callback link-heading-move(int);
     callback row-pointer(int, length, length, bool, bool);
     callback task-toggle-requested(int);
+    callback footnote-definition-clicked(int);
     callback row-drag(int, length, length);
     // Extends the active pointer selection from editor-viewport coordinates.
     // Used after `ListView` recycling dropped the pressed row's mouse grab.
@@ -1725,6 +1749,7 @@ export component AppWindow inherits Window {
                 IconButton {
                     icon: Icons.save;
                     tooltip: @tr("Save document (Ctrl+S)");
+                    enabled: !root.image-tab;
                     clicked => { root.save-requested(); }
                 }
 
@@ -1737,7 +1762,7 @@ export component AppWindow inherits Window {
                 IconButton {
                     icon: Icons.format;
                     tooltip: root.format-bar-visible ? @tr("Hide formatting toolbar") : @tr("Show formatting toolbar");
-                    enabled: !root.read-only;
+                    enabled: !root.read-only && !root.image-tab;
                     checkable: true;
                     checked <=> root.format-bar-visible;
                 }
@@ -1747,6 +1772,7 @@ export component AppWindow inherits Window {
                     tooltip: root.read-only
                         ? @tr("Turn off read-only mode (restore editing and show markers near the cursor)")
                         : @tr("Turn on read-only mode");
+                    enabled: !root.image-tab;
                     checkable: true;
                     checked <=> root.read-only;
                     clicked => { root.read-only-toggled(); }
@@ -1759,6 +1785,7 @@ export component AppWindow inherits Window {
                     ghost: true;
                     width: root.compact-toolbar ? 46px : 78px;
                     button-height: Theme.metrics.icon-button-size;
+                    enabled: !root.image-tab;
                     tooltip: root.source-mode ? @tr("Switch to Wysiwyg editing") : @tr("Switch to Markdown source");
                     clicked => { root.mode-toggled(); }
                 }
@@ -2348,6 +2375,17 @@ export component AppWindow inherits Window {
                             && row-touch.has-hover
                             && row-touch.mouse-x >= row.task-x
                             && row-touch.mouse-x <= row.task-x + root.task-box-size;
+                        // The footnote number badge shares the painted box; the
+                        // same geometry drives hover and the click hit test.
+                        private property <length> bullet-box-x:
+                            max(2px, row.indent - row.bullet-offset);
+                        private property <length> bullet-box-width: 16px;
+                        private property <bool> footnote-hovered:
+                            row.footnote-link
+                            && row.bullet != ""
+                            && row-touch.has-hover
+                            && row-touch.mouse-x >= self.bullet-box-x
+                            && row-touch.mouse-x <= self.bullet-box-x + self.bullet-box-width;
                         // The writing-column background starts on the body
                         // text edge so code/quote cards line up with headings;
                         // editing markers stay inline in the text flow.
@@ -2358,7 +2396,25 @@ export component AppWindow inherits Window {
                             height: parent.height;
                             background: row.metadata-first && row-touch.has-hover
                                 ? Theme.color.surface-muted
-                                : ((row.table || row.image-row) ? Theme.color.editor-background : ((row.readonly && !row.metadata) ? Theme.color.readonly-background : (row.code-block ? Theme.color.code-background : ((row.kind == "footnote-definition" || row.quote > 0) ? Theme.color.surface-alt : transparent))));
+                                : ((row.table || row.image-row) ? Theme.color.editor-background : ((row.readonly && !row.metadata) ? Theme.color.readonly-background : (row.code-block ? Theme.color.code-background : (row.footnote-body ? Theme.color.footnote-surface : (row.quote > 0 ? Theme.color.surface-alt : transparent)))));
+                        }
+
+                        // In-place footnote definition card. Body rows share
+                        // the tinted surface; the first/last rows close it
+                        // with a hairline so it does not read as a quote.
+                        if row.footnote-first : Rectangle {
+                            x: root.editor-block-left;
+                            y: 0px;
+                            width: max(0px, parent.width - root.editor-block-left);
+                            height: Theme.border.width;
+                            background: Theme.color.footnote-border;
+                        }
+                        if row.footnote-last : Rectangle {
+                            x: root.editor-block-left;
+                            y: parent.height - Theme.border.width;
+                            width: max(0px, parent.width - root.editor-block-left);
+                            height: Theme.border.width;
+                            background: Theme.color.footnote-border;
                         }
 
                         if row.sel-visible
@@ -2530,7 +2586,7 @@ export component AppWindow inherits Window {
                                             font-size: row.font-size;
                                             font-weight: span.bold ? 600 : 400;
                                             font-italic: span.italic;
-                                            color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
+                                            color: span.chip ? Theme.color.footnote-reference : (span.footnote ? Theme.color.footnote-reference : (span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)))));
                                             wrap: TextWrap.no-wrap;
                                             vertical-alignment: center;
                                             horizontal-stretch: 0;
@@ -2570,7 +2626,7 @@ export component AppWindow inherits Window {
                                             font-size: row.font-size;
                                             font-weight: span.bold ? 600 : 400;
                                             font-italic: span.italic;
-                                            color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
+                                            color: span.chip ? Theme.color.footnote-reference : (span.footnote ? Theme.color.footnote-reference : (span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)))));
                                             wrap: TextWrap.no-wrap;
                                             vertical-alignment: center;
                                             horizontal-stretch: 0;
@@ -2596,7 +2652,7 @@ export component AppWindow inherits Window {
                                             font-size: row.font-size;
                                             font-weight: span.bold ? 600 : 400;
                                             font-italic: span.italic;
-                                            color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)));
+                                            color: span.chip ? Theme.color.footnote-reference : (span.footnote ? Theme.color.footnote-reference : (span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)))));
                                             wrap: TextWrap.no-wrap;
                                             vertical-alignment: center;
                                             horizontal-stretch: 0;
@@ -2658,9 +2714,9 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        if row.bullet != "" : Text {
-                            x: max(2px, row.indent - row.bullet-offset);
-                            width: 16px;
+                        if row.bullet != "" && row.kind != "footnote-definition" : Text {
+                            x: row-item.bullet-box-x;
+                            width: row-item.bullet-box-width;
                             y: 0px;
                             height: parent.height;
                             text: row.bullet;
@@ -2668,6 +2724,29 @@ export component AppWindow inherits Window {
                             font-size: Theme.font.ui-size;
                             horizontal-alignment: right;
                             vertical-alignment: center;
+                        }
+
+                        // Footnote definitions replace the plain margin bullet
+                        // with a chip so the number reads as a reference label.
+                        if row.kind == "footnote-definition" && row.bullet != "" : Rectangle {
+                            x: row-item.bullet-box-x + 1px;
+                            y: 3px;
+                            width: row-item.bullet-box-width - 2px;
+                            height: parent.height - 6px;
+                            border-radius: Theme.radius.xs;
+                            background: row.footnote-link ? Theme.color.footnote-badge : Theme.color.surface-muted;
+                            border-width: Theme.border.width;
+                            border-color: row-item.footnote-hovered ? Theme.color.border-strong : Theme.color.footnote-border;
+
+                            Text {
+                                text: row.bullet;
+                                color: row-item.footnote-hovered ? Theme.color.text : (row.footnote-link ? Theme.color.footnote-badge-text : Theme.color.text-subtle);
+                                font-size: Theme.font.ui-size;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                width: parent.width;
+                                height: parent.height;
+                            }
                         }
 
                         if row.show-task : Rectangle {
@@ -2740,10 +2819,10 @@ export component AppWindow inherits Window {
                             for span in row.spans : Text {
                                 text: span.text + root.baseline-sentinel;
                                 font-family: Theme.font.editor-family;
-                                font-size: row.font-size;
-                                font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
-                                font-italic: span.italic;
-                                color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : (span.italic ? Theme.color.text-muted : Theme.color.text))));
+                                font-size: span.chip ? row.font-size * 0.7 : row.font-size;
+                                font-weight: (!span.chip && (span.bold || (row.kind == "heading" && !span.marker))) ? 700 : 400;
+                                font-italic: span.chip ? false : span.italic;
+                                color: span.chip ? Theme.color.footnote-reference : (span.footnote ? Theme.color.footnote-reference : (span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : (span.italic ? Theme.color.text-muted : Theme.color.text))))));
                                 wrap: TextWrap.no-wrap;
                                 vertical-alignment: top;
                                 horizontal-stretch: 0;
@@ -2767,10 +2846,10 @@ export component AppWindow inherits Window {
                             for span in row.spans : Text {
                                 text: span.text + root.baseline-sentinel;
                                 font-family: Theme.font.editor-family;
-                                font-size: row.font-size;
-                                font-weight: (span.bold || (row.kind == "heading" && !span.marker)) ? 700 : 400;
-                                font-italic: span.italic;
-                                color: span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : (span.italic ? Theme.color.text-muted : Theme.color.text))));
+                                font-size: span.chip ? row.font-size * 0.7 : row.font-size;
+                                font-weight: (!span.chip && (span.bold || (row.kind == "heading" && !span.marker))) ? 700 : 400;
+                                font-italic: span.chip ? false : span.italic;
+                                color: span.chip ? Theme.color.footnote-reference : (span.footnote ? Theme.color.footnote-reference : (span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : (span.italic ? Theme.color.text-muted : Theme.color.text))))));
                                 wrap: TextWrap.no-wrap;
                                 vertical-alignment: top;
                                 horizontal-stretch: 0;
@@ -2885,7 +2964,9 @@ export component AppWindow inherits Window {
                         }
 
                         row-touch := TouchArea {
-                            mouse-cursor: (root.link-hover-row == index || row-item.task-hovered)
+                            mouse-cursor: (root.link-hover-row == index
+                                || row-item.task-hovered
+                                || row-item.footnote-hovered)
                                 ? MouseCursor.pointer : MouseCursor.text;
                             pointer-event(event) => {
                                 // Table content may be panned horizontally. The
@@ -2897,6 +2978,11 @@ export component AppWindow inherits Window {
                                         && self.mouse-x >= row.task-x
                                         && self.mouse-x <= row.task-x + root.task-box-size) {
                                         root.task-toggle-requested(index);
+                                    } else if (row.footnote-link
+                                        && row.bullet != ""
+                                        && self.mouse-x >= row-item.bullet-box-x
+                                        && self.mouse-x <= row-item.bullet-box-x + row-item.bullet-box-width) {
+                                        root.footnote-definition-clicked(index);
                                     } else {
                                         root.row-pointer(index, content-x, self.mouse-y, event.modifiers.shift, event.modifiers.control);
                                         if (root.pointer-press-selects) {
@@ -3243,6 +3329,64 @@ export component AppWindow inherits Window {
                 }
             }
 
+
+            // P11 standalone image surface. It sits above the editor ListView,
+            // overlays and scrollbar so a text document's selection/caret never
+            // leaks into the image view. The opaque background also captures
+            // pointer input, while keyboard focus stays on the hidden input for
+            // Ctrl+W / Ctrl+Tab / Ctrl+O and other window shortcuts.
+            if root.image-tab : Rectangle {
+                x: root.folder-offset;
+                y: root.editor-banner-height;
+                width: max(0px, root.width - root.folder-offset - root.outline-offset);
+                height: max(0px, parent.height - root.editor-banner-height);
+                background: Theme.color.editor-background;
+                clip: true;
+                z: 20;
+
+                TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    mouse-cursor: MouseCursor.default;
+                    clicked => { root.focus-editor(); }
+                }
+
+                if root.image-tab-picture.width > 0 : Image {
+                    x: Theme.space.lg;
+                    y: Theme.space.lg;
+                    width: max(0px, parent.width - 2 * Theme.space.lg);
+                    height: max(0px, parent.height - 2 * Theme.space.lg - 52px);
+                    source: root.image-tab-picture;
+                    image-fit: ImageFit.contain;
+                }
+
+                if root.image-tab-error != "" : Text {
+                    x: Theme.space.xxl;
+                    y: max(Theme.space.xxl, (parent.height - self.height) / 2);
+                    width: max(1px, parent.width - 2 * Theme.space.xxl);
+                    text: root.image-tab-error;
+                    color: Theme.color.text-muted;
+                    font-size: Theme.font.ui-size;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+
+                if root.image-tab-name != "" : Text {
+                    x: Theme.space.lg;
+                    y: max(0px, parent.height - 34px);
+                    width: max(1px, parent.width - 2 * Theme.space.lg);
+                    height: 24px;
+                    text: root.image-tab-info == ""
+                        ? root.image-tab-name
+                        : (root.image-tab-name + "  ·  " + root.image-tab-info);
+                    color: Theme.color.text-subtle;
+                    font-size: Theme.font.status-size;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    wrap: TextWrap.no-wrap;
+                }
+            }
 
         }
 
@@ -4314,6 +4458,7 @@ export component AppWindow inherits Window {
                     icon: Icons.save;
                     text: @tr("Save As…");
                     shortcut: "Ctrl+Shift+S";
+                    enabled: !root.image-tab;
                     clicked => {
                         root.more-visible = false;
                         root.save-as-requested();
@@ -4323,6 +4468,7 @@ export component AppWindow inherits Window {
                     icon: Icons.search;
                     text: @tr("Find and replace");
                     shortcut: "Ctrl+H";
+                    enabled: !root.image-tab;
                     clicked => {
                         root.more-visible = false;
                         root.find-requested(true);

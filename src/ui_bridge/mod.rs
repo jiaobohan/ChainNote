@@ -22,12 +22,13 @@ use chainnote::app::editor_controller::{
     UnsavedResolution, ViewMode,
 };
 use chainnote::app::file_ops;
-use chainnote::app::file_service::{FileError, SaveError};
+use chainnote::app::file_service::{self, DiskVersion, FileError, SaveError};
 use chainnote::app::folder_tree::{
     ActiveDirectoryCollapse, FolderActivation, FolderRow, FolderTree, folder_node_for_document,
     folder_note_path,
 };
 use chainnote::app::i18n::{self, Language};
+use chainnote::app::image_service;
 use chainnote::app::node_title;
 #[cfg(target_os = "linux")]
 use chainnote::app::platform::linux_ime::{
@@ -151,6 +152,23 @@ struct ExternalPrompt {
 const FOLDER_DROP_NONE: i32 = -1;
 const FOLDER_DROP_ROOT: i32 = -2;
 
+/// One decoded image shown by a standalone image tab.
+///
+/// Only the active image is kept: switching tabs drops the previous decoded
+/// surface, while the encoded file stays on disk. `disk` is part of the cache
+/// key so a metadata change forces a fresh decode instead of showing stale
+/// pixels.
+#[derive(Clone)]
+struct ActiveImage {
+    path: PathBuf,
+    disk: DiskVersion,
+    image: Option<slint::Image>,
+    error: Option<String>,
+    width: u32,
+    height: u32,
+    bytes: u64,
+}
+
 /// One asynchronous recovery snapshot write.
 enum RecoveryJob {
     Save {
@@ -226,6 +244,9 @@ fn clear_recovery_snapshots() {
 #[derive(Clone)]
 pub(crate) struct Shared {
     tabs: Rc<RefCell<TabManager>>,
+    /// Decoded pixels and typed failure for the active standalone image tab.
+    /// `None` while a text document is active.
+    active_image: Rc<RefCell<Option<ActiveImage>>>,
     wysiwyg: Rc<RefCell<wysiwyg::WysiwygState>>,
     outline: Rc<RefCell<Vec<OutlineItem>>>,
     outline_collapsed: Rc<RefCell<HashSet<usize>>>,
@@ -360,6 +381,7 @@ impl Shared {
     ) -> Self {
         Self {
             tabs: Rc::new(RefCell::new(tabs)),
+            active_image: Rc::new(RefCell::new(None)),
             wysiwyg: Rc::new(RefCell::new(wysiwyg::WysiwygState::new())),
             outline: Rc::new(RefCell::new(Vec::new())),
             outline_collapsed: Rc::new(RefCell::new(HashSet::new())),
@@ -1918,6 +1940,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         }
     });
 
+    ui.on_footnote_definition_clicked({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |visual| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::footnote_definition_clicked(&ui, &shared, visual);
+            }
+        }
+    });
+
     ui.on_row_drag({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -3351,17 +3383,31 @@ fn load_active_tab(ui: &AppWindow, shared: &Shared) {
     wysiwyg::reset_table_scroll_offsets(ui);
     shared.meta_key.set(None);
     shared.outline_collapsed.borrow_mut().clear();
-    let (mode, view) = {
+    let (mode, view, is_image) = {
         let tabs = shared.tabs.borrow();
-        (tabs.active().view_mode(), tabs.active_view())
+        (
+            tabs.active().view_mode(),
+            tabs.active_view(),
+            tabs.active().is_image(),
+        )
     };
-    ui.set_source_mode(mode == ViewMode::Source);
+    ui.set_image_tab(false);
+    if !is_image {
+        shared.active_image.borrow_mut().take();
+    }
+    ui.set_source_mode(!is_image && mode == ViewMode::Source);
     ui.set_outline_visible(view.outline_visible);
     if let Some(row) = refresh_folder_active(shared, false) {
         scroll_folder_to_row(ui, shared, row);
     }
     refresh_children_panel(ui, shared);
     load_window(ui, shared, ScrollTarget::Top);
+    if is_image {
+        load_image_tab(ui, shared);
+        refresh_tabs(ui, shared);
+        refresh_ui_status(ui, shared);
+        return;
+    }
     let pending_anchor = shared.tabs.borrow_mut().take_active_pending_anchor();
     let weak = ui.as_weak();
     if let Some(fragment) = pending_anchor {
@@ -3396,6 +3442,165 @@ fn load_active_tab(ui: &AppWindow, shared: &Shared) {
     }
     refresh_tabs(ui, shared);
     refresh_ui_status(ui, shared);
+}
+
+/// Decode and show the active standalone image tab.
+fn load_image_tab(ui: &AppWindow, shared: &Shared) {
+    let Some(path) = shared.tabs.borrow().path().map(Path::to_path_buf) else {
+        return;
+    };
+    let disk = file_service::disk_version(&path);
+    if let Some(cached) = shared.active_image.borrow().as_ref()
+        && cached.path == path
+        && cached.disk == disk
+    {
+        apply_image_tab(ui, shared);
+        return;
+    }
+
+    let image = decode_active_image(path, disk);
+    *shared.active_image.borrow_mut() = Some(image);
+    apply_image_tab(ui, shared);
+}
+
+fn decode_active_image(path: PathBuf, disk: DiskVersion) -> ActiveImage {
+    let resolved = match image_service::validate_image_path(&path) {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            return ActiveImage {
+                path,
+                disk,
+                image: None,
+                error: Some(error.user_message()),
+                width: 0,
+                height: 0,
+                bytes: 0,
+            };
+        }
+    };
+    let bytes = match std::fs::read(&resolved.path) {
+        Ok(bytes) if bytes.len() as u64 <= image_service::MAX_IMAGE_FILE_BYTES => bytes,
+        Ok(_) => {
+            return ActiveImage {
+                path: resolved.path,
+                disk,
+                image: None,
+                error: Some(i18n::tr("Image file exceeds the 16 MB limit").to_owned()),
+                width: 0,
+                height: 0,
+                bytes: resolved.bytes,
+            };
+        }
+        Err(error) => {
+            return ActiveImage {
+                path: resolved.path,
+                disk,
+                image: None,
+                error: Some(i18n::trf(
+                    "Could not read image file: {error}",
+                    &[("error", error.to_string())],
+                )),
+                width: 0,
+                height: 0,
+                bytes: resolved.bytes,
+            };
+        }
+    };
+    let format = resolved
+        .path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    // Decode from bytes with an explicit lowercase format so uppercase
+    // extensions (for example `.SVG`) behave like their lowercase spelling.
+    let decoded = slint::Image::load_from_data(&bytes, format.as_deref())
+        .or_else(|_| slint::Image::load_from_path(&resolved.path));
+    let image = match decoded {
+        Ok(image) => image,
+        Err(_) => {
+            return ActiveImage {
+                path: resolved.path,
+                disk,
+                image: None,
+                error: Some(
+                    i18n::tr(
+                        "Could not decode image (PNG, JPEG, GIF, WebP, BMP, ICO, and SVG are supported)",
+                    )
+                    .to_owned(),
+                ),
+                width: 0,
+                height: 0,
+                bytes: resolved.bytes,
+            };
+        }
+    };
+    let size = image.size();
+    let pixels = u64::from(size.width) * u64::from(size.height);
+    if pixels > image_service::MAX_IMAGE_PIXELS {
+        return ActiveImage {
+            path: resolved.path,
+            disk,
+            image: None,
+            error: Some(
+                i18n::tr("Image pixel dimensions are too large; display was skipped").to_owned(),
+            ),
+            width: size.width,
+            height: size.height,
+            bytes: resolved.bytes,
+        };
+    }
+    ActiveImage {
+        path: resolved.path,
+        disk,
+        image: Some(image),
+        error: None,
+        width: size.width,
+        height: size.height,
+        bytes: resolved.bytes,
+    }
+}
+
+fn apply_image_tab(ui: &AppWindow, shared: &Shared) {
+    let image = shared.active_image.borrow();
+    let Some(image) = image.as_ref() else {
+        ui.set_image_tab(false);
+        return;
+    };
+    ui.set_image_tab(true);
+    ui.set_image_tab_picture(image.image.clone().unwrap_or_default());
+    let name = image
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let info = if image.width > 0 && image.height > 0 {
+        format!(
+            "{} × {} px · {}",
+            image.width,
+            image.height,
+            human_bytes(image.bytes)
+        )
+    } else if image.bytes > 0 {
+        human_bytes(image.bytes)
+    } else {
+        String::new()
+    };
+    ui.set_image_tab_name(name.into());
+    ui.set_image_tab_info(info.into());
+    ui.set_image_tab_error(image.error.clone().unwrap_or_default().into());
+}
+
+fn human_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    let bytes = bytes as f64;
+    if bytes >= MB {
+        format!("{:.1} MB", bytes / MB)
+    } else if bytes >= KB {
+        format!("{:.1} KB", bytes / KB)
+    } else {
+        format!("{bytes:.0} B")
+    }
 }
 
 fn open_recent_folder(ui: &AppWindow, shared: &Shared, index: i32) {
@@ -3796,7 +4001,8 @@ fn resolve_external_cancel(ui: &AppWindow, shared: &Shared) {
 }
 
 pub(crate) fn save_current(ui: &AppWindow, shared: &Shared) {
-    if external_prompt_active(shared) {
+    if external_prompt_active(shared) || shared.tabs.borrow().active().is_image() {
+        ui.invoke_focus_editor();
         return;
     }
     let path = shared.tabs.borrow().path().map(Path::to_path_buf);
@@ -3864,7 +4070,11 @@ fn refresh_workspace_if_folder_note_presence_changed(
 }
 
 pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
-    if shared.tabs.borrow().is_closing() || external_prompt_active(shared) {
+    if shared.tabs.borrow().is_closing()
+        || external_prompt_active(shared)
+        || shared.tabs.borrow().active().is_image()
+    {
+        ui.invoke_focus_editor();
         return;
     }
     let id = shared.tabs.borrow().active_id();
@@ -4014,6 +4224,10 @@ fn redo(ui: &AppWindow, shared: &Shared) {
 }
 
 pub(crate) fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {
+    if shared.tabs.borrow().active().is_image() {
+        ui.invoke_focus_editor();
+        return;
+    }
     wysiwyg::hide_inline_link_completion(ui, shared);
     let was_visible = ui.get_search_visible();
     if !was_visible {
@@ -4562,6 +4776,67 @@ fn step_top_scroll(weak: slint::Weak<AppWindow>, shared: Shared, generation: u64
     ui.set_suppress_caret_scroll(false);
 }
 
+/// Keyboard commands that stay available while a read-only image tab is active.
+///
+/// Editing, search, save, mode and formatting shortcuts are intentionally
+/// omitted: the hidden input keeps focus for tab/window navigation, but an
+/// image must never reach a text edit path.
+pub(crate) fn handle_image_tab_key(
+    ui: &AppWindow,
+    shared: &Shared,
+    text: &str,
+    control: bool,
+    shift: bool,
+) -> bool {
+    if text == "\u{1b}" && ui.get_more_visible() {
+        ui.set_more_visible(false);
+        ui.invoke_focus_editor();
+        return true;
+    }
+    if text == "\u{9}" && control {
+        switch_tab(ui, shared, shift);
+        return true;
+    }
+    if !shortcut::is_primary(control) {
+        return false;
+    }
+    match text.to_lowercase().as_str() {
+        "," if !shift => {
+            open_settings(ui, shared);
+            true
+        }
+        "n" if !shift => {
+            new_tab(ui, shared);
+            true
+        }
+        "o" if shift => {
+            toggle_outline(ui);
+            true
+        }
+        "o" => {
+            request_action(ui, shared, PendingAction::Open);
+            true
+        }
+        "k" if shift => {
+            choose_workspace_folder(ui, shared);
+            true
+        }
+        "b" if shift => {
+            toggle_folder_sidebar(ui, shared);
+            true
+        }
+        "w" if !shift => {
+            request_close_active_tab(ui, shared);
+            true
+        }
+        "q" if !shift => {
+            request_window_close(ui, shared);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Shared block-format keyboard mapping for Wysiwyg and Source.
 pub(crate) fn block_shortcut(text: &str, shift: bool) -> Option<BlockStyle> {
     match (text, shift) {
@@ -4790,21 +5065,131 @@ pub(crate) fn after_edit_with_scroll_edit(
 
 pub(crate) fn refresh_ui_status(ui: &AppWindow, shared: &Shared) {
     let transient = shared.transient_error.borrow().clone();
-    let controller_error = shared.tabs.borrow().active().error_message().is_some();
+    let (is_image, controller_error) = {
+        let tabs = shared.tabs.borrow();
+        (
+            tabs.active().is_image(),
+            tabs.active().error_message().is_some(),
+        )
+    };
     if controller_error {
         // A document error is newer than the shell notice and must take over.
         clear_transient_error(shared);
     }
-    refresh_status(
-        ui,
-        &shared.tabs.borrow(),
-        if controller_error {
-            None
-        } else {
-            transient.as_deref()
-        },
-    );
+    if is_image {
+        refresh_image_status(
+            ui,
+            shared,
+            if controller_error {
+                None
+            } else {
+                transient.as_deref()
+            },
+        );
+    } else {
+        refresh_status(
+            ui,
+            &shared.tabs.borrow(),
+            if controller_error {
+                None
+            } else {
+                transient.as_deref()
+            },
+        );
+    }
     refresh_tabs(ui, shared);
+}
+
+/// Status bar and window title for a standalone image tab.
+fn refresh_image_status(ui: &AppWindow, shared: &Shared, transient_error: Option<&str>) {
+    ui.set_context_menu_visible(false);
+    let (title, path, controller_error) = {
+        let tabs = shared.tabs.borrow();
+        (
+            tabs.active().title(),
+            tabs.active()
+                .path()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
+            tabs.active().error_message().map(str::to_owned),
+        )
+    };
+    let (position, chars, encoding, image_error) = {
+        let active = shared.active_image.borrow();
+        let Some(image) = active.as_ref() else {
+            return finish_image_status(
+                ui,
+                title,
+                path,
+                String::new(),
+                String::new(),
+                String::new(),
+                controller_error.or_else(|| transient_error.map(str::to_owned)),
+            );
+        };
+        let position = if image.width > 0 && image.height > 0 {
+            format!("{} × {} px", image.width, image.height)
+        } else {
+            String::new()
+        };
+        let encoding = image
+            .path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| extension.to_ascii_uppercase())
+            .unwrap_or_default();
+        (
+            position,
+            human_bytes(image.bytes),
+            encoding,
+            image.error.clone(),
+        )
+    };
+    finish_image_status(
+        ui,
+        title,
+        path,
+        position,
+        chars,
+        encoding,
+        controller_error
+            .or(image_error)
+            .or_else(|| transient_error.map(str::to_owned)),
+    );
+}
+
+fn finish_image_status(
+    ui: &AppWindow,
+    title: String,
+    path: String,
+    position: String,
+    chars: String,
+    encoding: String,
+    error: Option<String>,
+) {
+    ui.set_window_title(title.into());
+    ui.set_status_path(path.into());
+    ui.set_status_position(position.into());
+    ui.set_status_selection("".into());
+    ui.set_status_chars(chars.into());
+    ui.set_status_encoding(encoding.into());
+    ui.set_status_line_ending("—".into());
+    ui.set_can_undo(false);
+    ui.set_can_redo(false);
+    ui.set_read_only(true);
+    ui.set_search_count("".into());
+    ui.set_status_words("".into());
+    ui.set_status_dirty(i18n::tr("Read-only").into());
+    match error {
+        Some(message) => {
+            ui.set_error_message(message.into());
+            ui.set_error_visible(true);
+        }
+        None => {
+            ui.set_error_message("".into());
+            ui.set_error_visible(false);
+        }
+    }
 }
 
 /// Show a shell-level notice that is not owned by any document tab.
@@ -7310,6 +7695,10 @@ pub(crate) fn refresh_status(
 }
 
 pub(crate) fn toggle_mode(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().active().is_image() {
+        ui.invoke_focus_editor();
+        return;
+    }
     wysiwyg::hide_inline_link_completion(ui, shared);
     let mode = shared.tabs.borrow_mut().toggle_view_mode();
     ui.set_source_mode(mode == ViewMode::Source);

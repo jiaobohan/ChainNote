@@ -4,12 +4,34 @@ All notable changes to ChainNote are recorded here. The project is pre-1.0;
 `0.1.0` is the first public release and covers the M0–M10.9 development cycle,
 including W1–W4 Wysiwyg, S1 source virtualization, P7 local images, P9
 non-Markdown defaults and P10 UI localization. The Unreleased section adds P1
-local Markdown links and P2 heading anchors. Packaging is limited to the portable
-Windows 11 amd64 ZIP and Debian 13 amd64 tar.gz; installers, code signing, macOS
-and other platforms remain out of scope, and M9 acceptance is two-platform only
-(2026-11-30 platform scope, ADR-0017).
+local Markdown links, P2 heading anchors and P11 image tabs. Packaging is
+limited to the portable Windows 11 amd64 ZIP and Debian 13 amd64 tar.gz;
+installers, code signing, macOS and other platforms remain out of scope, and M9
+acceptance is two-platform only (2026-11-30 platform scope, ADR-0017).
 
 ## [Unreleased]
+
+### 图片独立页签（2026-12-10）
+
+#### Added
+
+- 本地 `png`/`jpg`/`jpeg`/`gif`/`webp`/`bmp`/`ico`/`svg`/`svgz` 文件可从文件对话框、
+  文件夹树、命令行与会话恢复作为独立只读页签打开；页签按窗口适配显示图片，并在
+  底部显示文件名、像素尺寸和编码大小。
+- 图片页签复用标签切换/关闭/锁定/重命名、文件夹定位、外部修改检测和会话恢复；
+  应用内移动/重命名/删除图片时页签路径同步或关闭。
+- 通过 `image` crate 的 feature 合并启用 GIF/WebP/BMP/ICO 解码；WYSIWYG 图片行、
+  粘贴白名单和图片页签共享同一扩展名列表。
+- 缺失、>16 MB、>32 MP、损坏或扩展名不符的图片显示类型化错误占位，不写盘、不
+  崩溃；图片页签禁用编辑、保存、查找、格式化和模式切换，但保留窗口级快捷键。
+
+#### Known limitations
+
+- GIF/WebP 动画只显示第一帧；不支持缩放、平移、旋转、动画播放或自然尺寸切换。
+- 按扩展名识别图片；重命名为非图片扩展名后，本次会话仍按图片显示，下次会话恢复
+  按新扩展名重新分类。
+- P11 为 v1.0 后候选，自动化已通过，GUI 手工验收仍待完成；不阻塞当前 v1.0 发布
+  收尾。
 
 ### 文件结构节点模式排序（2026-12-09）
 
@@ -48,6 +70,22 @@ and other platforms remain out of scope, and M9 acceptance is two-platform only
   错误文案收窄为 front matter/表格（HTML、引用定义、脚注正文均可编辑）。
 - 修复段落续行被误判为定义行而无法编辑：只有解析器确认为定义的行才进入只读
   元数据行，`foo\n[bar]: baz` 的第二行重新回到可编辑段落。
+- 脚注视觉与链接区分：定义正文使用与窗口一致的中性卡片底色与首末行发丝线，左侧
+  编号改为中性圆角徽标；`[^label]` 引用在非光标行渲染为弱化正文色上标编号（原子 chip，
+  预留宽度参与换行/光标/选区/命中），不再复用链接的 accent 色与下划线。光标进入
+  定义行时显示只读的 `[^label]:` 源码并隐藏编号徽标；光标移到某个引用附近时只显示
+  该引用的完整 `[^label]` 源码，其他引用保持上标编号。光标行的 `[^label]` 源码使用脚注弱化色（与上标
+  编号一致），不再用红色高亮；其他 Markdown marker 仍为灰色；表格单元格内保持源码。
+- 脚注引用支持鼠标中键跳转到对应定义，脚注定义内容也支持中键跳回首个引用，和链接
+  的中键语义一致；单击仍定位光标并展开 `[^label]` 源码。
+
+#### Fixed
+
+- 脚注定义左侧编号可点击跳回首个引用，与 `Primary+Click` 的引用→定义方向组成
+  双向导航；未被引用的定义保持普通光标。
+- 脚注前缀改为按行相对存储，并在单行编辑/换行/表格编辑后平移绝对索引；修复在
+  定义上方插入或删除后正文首字符被判只读、前缀冒号可编辑、跳转目标偏移 1 字节。
+- 空脚注定义（`[^a]:`）在正文起点输入首字符不再回退到整篇重建，保持增量编辑路径。
 
 #### Tests
 

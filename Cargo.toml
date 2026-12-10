@@ -21,6 +21,11 @@ serde_json = "1"
 # settings UI can resolve a requested family to the face the renderer actually
 # uses (missing families fall back to the platform sans-serif/system UI).
 slint = { version = "1.18.1", features = ["raw-window-handle-06", "unstable-fontique-011"] }
+# Slint enables only PNG/JPEG for `image::open`; this direct dependency unions
+# in the decoders used by standalone image tabs and pasted assets. Cargo merges
+# these features with Slint's own `image` dependency, so no second copy of the
+# decoder is linked.
+image = { version = "0.25.10", default-features = false, features = ["gif", "webp", "bmp", "ico"] }
 thiserror = "2.0.21"
 # Resolve the OS locale for the "follow system" UI language setting.
 sys-locale = "0.3"

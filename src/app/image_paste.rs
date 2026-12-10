@@ -20,17 +20,11 @@ use thiserror::Error;
 
 use crate::app::file_service::{self, FileError};
 use crate::app::i18n;
-use crate::app::image_service::MAX_IMAGE_FILE_BYTES;
+use crate::app::image_service::{MAX_IMAGE_FILE_BYTES, is_image_path};
 use crate::app::local_path;
 
 /// Folder (relative to the Markdown file) that receives pasted images.
 pub const ASSETS_DIR: &str = "assets";
-
-/// Extensions accepted as pasteable images, matched case-insensitively.
-///
-/// This is a paste policy, not a decoder list: any file outside it is ignored
-/// instead of being copied into the document folder.
-const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
 
 /// Upper bound for collision suffixes (`photo-2.png` …) before giving up.
 const MAX_NAME_ATTEMPTS: u32 = 10_000;
@@ -325,13 +319,7 @@ fn validate_source(source: &Path) -> Result<&str, ImagePasteError> {
 }
 
 fn has_image_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(OsStr::to_str)
-        .is_some_and(|extension| {
-            IMAGE_EXTENSIONS
-                .iter()
-                .any(|candidate| candidate.eq_ignore_ascii_case(extension))
-        })
+    is_image_path(path)
 }
 
 /// Pick `name` or the first free `stem-N.ext` in `assets/`.
