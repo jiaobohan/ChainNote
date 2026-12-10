@@ -13,7 +13,7 @@
 > M6 源码高亮已取消，不再作为 M9 的前置。
 >
 > **范围追加（2026-12-09）**：项目所有者要求 Wysiwyg 支持脚注、引用式链接定义行
-> 与原始 HTML，并确认 HTML 按文本处理、脚注定义原地渲染且正文可编辑、目标版本
+> 与原始 HTML，并确认 HTML 按文本处理、脚注定义原地渲染且前缀与正文可编辑、目标版本
 > v1.0。新增 [W5](W5-footnotes-html-text.md)（[ADR-0018](../decisions/ADR-0018-footnotes-and-html-as-text.md)）
 > 作为 v1.0 前置：版本号/tag、同 commit 双平台产物与人工 GUI 验收在 W5 验收通过后
 > 重跑；现有 Windows 11 amd64 / Debian 13 amd64 结论不再代表最终发布形态。

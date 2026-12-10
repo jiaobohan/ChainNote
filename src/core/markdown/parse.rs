@@ -18,8 +18,8 @@ pub fn parse(source: &str) -> MarkdownDoc {
     let parser = Parser::new_ext(source, super::options());
     // Link reference definitions are consumed without events. Record their
     // resolved label/destination and source span before the event iterator
-    // takes ownership of the parser; the layout uses the span to keep those
-    // lines visible and read-only.
+    // takes ownership of the parser; the layout uses the span to classify
+    // those lines as editable definition rows.
     let mut reference_definitions: Vec<ReferenceDefinition> = parser
         .reference_definitions()
         .iter()
