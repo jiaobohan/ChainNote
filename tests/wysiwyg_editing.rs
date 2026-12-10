@@ -1014,24 +1014,29 @@ fn definition_like_paragraph_lines_stay_editable_prose() {
 }
 
 #[test]
-fn footnote_body_edits_are_editable_while_the_marker_is_not() {
+fn footnote_prefix_and_body_edits_are_editable() {
     use chainnote::core::markdown;
     use chainnote::core::wysiwyg::WysiwygLayout;
 
     let source = "ref[^a]\n\n[^a]: note\n";
-    let mut controller = controller_with(source);
     let layout = WysiwygLayout::build(source, &markdown::parse(source));
-    controller.set_wysiwyg_readonly_ranges(layout.readonly_ranges());
-
-    // The `[^a]:` marker is protected: formatting it is rejected.
     let marker = source.rfind("[^a]:").unwrap();
-    controller.update_cursor(marker + 1, marker);
-    assert!(!controller.toggle_inline_style(InlineStyle::Bold));
-    assert!(
-        controller
-            .error_message()
-            .is_some_and(|message| message.contains("只读占位"))
-    );
+
+    // The definition prefix is ordinary editable source: the whole line is
+    // editable, including the label and the `[^…]:` syntax.
+    assert!(layout.is_editable_range(&(marker..marker + 5)));
+    assert!(layout.is_editable_range(&(marker..marker)));
+    assert!(!layout.is_readonly_at(marker));
+    assert!(layout.readonly_ranges().is_empty());
+
+    // Label renames go through the same document history as body edits; the
+    // citation is not rewritten automatically.
+    let mut controller = controller_with(source);
+    controller.set_wysiwyg_readonly_ranges(layout.readonly_ranges());
+    assert!(controller.replace_source_range(marker..marker + 5, "[^b]:", marker + 5, marker + 5));
+    assert_eq!(controller.document().text(), "ref[^a]\n\n[^b]: note\n");
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
 
     // The body is ordinary editable prose and shares the document history.
     let body = source.find("note").unwrap();

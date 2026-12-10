@@ -297,12 +297,14 @@ pub enum RowKind {
     /// Link reference definition (`[label]: destination`).
     ///
     /// Definitions produce no parser events, so the model records their source
-    /// spans; the line stays visible and read-only.
+    /// spans; the line collapses to its label and becomes editable while the
+    /// caret is on it.
     ReferenceDefinition,
     /// First line of an in-place footnote definition.
     ///
-    /// Only the `[^label]:` prefix is protected; the body and the following
-    /// lines are ordinary editable prose.
+    /// The `[^label]:` prefix is hidden while the row is inactive and editable
+    /// on the caret row; the body and following lines are ordinary editable
+    /// prose.
     FootnoteDefinition,
     Rule,
     Blank,
@@ -543,10 +545,12 @@ pub struct FootnoteRowInfo {
     pub label: String,
     /// First-reference number; `None` when nothing references the definition.
     pub number: Option<usize>,
-    /// Protected `[^label]:` marker on the definition's first line.
+    /// `[^label]:` marker on the definition's first line.
     ///
     /// The range is relative to the row's `source_start`, so moving the row
-    /// with an incremental edit cannot leave the protection behind.
+    /// with an incremental edit cannot leave the marker behind. It drives the
+    /// caret-row reveal, the inactive number badge and the jump target that
+    /// skips the prefix when a citation opens its definition.
     pub prefix: Range<usize>,
 }
 
@@ -571,8 +575,10 @@ pub struct Row {
     pub hidden: bool,
     /// Footnote definition metadata for the first line of a definition.
     ///
-    /// The marker (`[^label]:`) is a hidden, read-only prefix; the bridge
-    /// paints the number in the indent column so the body reads as content.
+    /// The marker (`[^label]:`) is hidden while the row is inactive; the
+    /// bridge paints the number in the indent column so the body reads as
+    /// content. The caret row reveals the prefix so it can be edited like
+    /// ordinary source text.
     pub footnote: Option<Arc<FootnoteRowInfo>>,
     /// True for every non-blank source row inside an in-place footnote
     /// definition. The first line also carries `footnote`; this flag lets the
@@ -2147,8 +2153,6 @@ pub struct WysiwygLayout {
     read_only: bool,
     /// Leading YAML front-matter card state, when the document has one.
     metadata: Option<MetadataInfo>,
-    /// Protected `[^label]:` prefixes of in-place footnote definitions.
-    footnote_prefixes: Vec<Range<usize>>,
 }
 
 impl WysiwygLayout {
@@ -2345,7 +2349,6 @@ impl WysiwygLayout {
             active: None,
             read_only: false,
             metadata: None,
-            footnote_prefixes: Vec::new(),
         }
     }
 
@@ -2399,10 +2402,6 @@ impl WysiwygLayout {
         // Footnote definitions are matched the same way; only their first line
         // carries the marker, while the body rows stay ordinary editable prose.
         let mut footnote_cursor = 0usize;
-        let footnote_prefixes: Vec<Range<usize>> = footnotes
-            .iter()
-            .map(|(_, info)| info.prefix.clone())
-            .collect();
         let mut previous: Option<BlockSpan> = None;
         let wrap_width = wrap_width.filter(|width| width.is_finite() && *width > 1.0);
         let right_padding = PADDING_X * font_scale;
@@ -2511,7 +2510,14 @@ impl WysiwygLayout {
             let reference_definition = reference_definitions
                 .get(definition_cursor)
                 .filter(|definition| definition.range.start < end && definition.range.end > start);
-            let reference_definition_line = reference_definition.is_some();
+            // `pulldown-cmark` requires a non-empty footnote label, so an
+            // empty `[^]:` is reported as a link reference definition named
+            // `^` while the user is deleting/typing a label. Keep that line in
+            // the footnote card instead of flipping it into a link.
+            let empty_footnote = reference_definition
+                .and_then(|definition| empty_footnote_prefix(&text, start, definition));
+            let reference_definition_line =
+                reference_definition.is_some() && empty_footnote.is_none();
             let line_prefix = content_block_prefix(&text);
             while footnotes
                 .get(footnote_cursor)
@@ -2528,10 +2534,11 @@ impl WysiwygLayout {
             // The parser's definition range covers the body rows. Blank
             // separators stay ordinary rows so the card does not include the
             // trailing empty line before the next block.
-            let footnote_body = !text.trim().is_empty()
-                && footnotes
-                    .get(footnote_cursor)
-                    .is_some_and(|(range, _)| range.contains(&start));
+            let footnote_body = empty_footnote.is_some()
+                || (!text.trim().is_empty()
+                    && footnotes
+                        .get(footnote_cursor)
+                        .is_some_and(|(range, _)| range.contains(&start)));
             let mut row_footnote = None;
             let mut kind = if in_front_matter {
                 // Front matter is metadata, not the paragraph/heading the
@@ -2539,6 +2546,16 @@ impl WysiwygLayout {
                 // instead of hiding unmatched marker characters or rewriting
                 // the block; the bridge paints it as a metadata card.
                 RowKind::FrontMatter
+            } else if let Some(prefix) = empty_footnote.clone() {
+                // The label is temporarily empty but the line is being edited
+                // as a footnote; keep the card and number placeholder until a
+                // non-empty label reparses as a real GFM footnote.
+                row_footnote = Some(Arc::new(FootnoteRowInfo {
+                    label: String::new(),
+                    number: None,
+                    prefix,
+                }));
+                RowKind::FootnoteDefinition
             } else if reference_definition_line {
                 // Link reference definitions are metadata. They have no text
                 // runs, so rendering them as prose would hide the brackets as
@@ -2803,7 +2820,9 @@ impl WysiwygLayout {
                     || kind.is_readonly()
                     || literal_placeholder
             };
-            let spans = if let Some(definition) = reference_definition {
+            let spans = if let Some(prefix) = empty_footnote.as_ref() {
+                empty_footnote_spans(&text, prefix)
+            } else if let Some(definition) = reference_definition {
                 reference_definition_spans(&text, start, definition)
             } else {
                 style_line(
@@ -2894,7 +2913,6 @@ impl WysiwygLayout {
             active: None,
             read_only: false,
             metadata,
-            footnote_prefixes,
         }
     }
 
@@ -3505,9 +3523,6 @@ impl WysiwygLayout {
             if self.table_count > 0 {
                 self.shift_tables_from(row_index + 1, byte_delta);
             }
-            if byte_delta != 0 {
-                self.shift_footnote_prefixes_from(range.end, byte_delta);
-            }
         }
         self.total_height += height_delta;
         self.source_len = (self.source_len as isize + byte_delta) as usize;
@@ -3654,7 +3669,6 @@ impl WysiwygLayout {
         }
         if byte_delta != 0 {
             self.shift_tables_from(table_end, byte_delta);
-            self.shift_footnote_prefixes_from(range.end, byte_delta);
         }
         let mut notify_end = table_end;
         if let Some(after) = self.rows.get_mut(table_end)
@@ -3832,7 +3846,6 @@ impl WysiwygLayout {
         if self.table_count > 0 {
             self.shift_tables_from(row_index + 2, 1);
         }
-        self.shift_footnote_prefixes_from(range.start, 1);
         self.total_height += height_delta;
         self.source_len += 1;
         self.active = self.active.map(|active| {
@@ -3881,22 +3894,6 @@ impl WysiwygLayout {
         })
     }
 
-    /// Shift the absolute footnote marker index after a length change.
-    ///
-    /// Row-local prefixes move with `Row::source_start`; this keeps the lookup
-    /// index used by `readonly_ranges`/`is_readonly_at` in sync.
-    fn shift_footnote_prefixes_from(&mut self, from: usize, delta: isize) {
-        if delta == 0 {
-            return;
-        }
-        for prefix in &mut self.footnote_prefixes {
-            if prefix.start >= from {
-                prefix.start = (prefix.start as isize + delta).max(0) as usize;
-                prefix.end = (prefix.end as isize + delta).max(0) as usize;
-            }
-        }
-    }
-
     /// Shift every table grid after `from` by `delta` bytes.
     ///
     /// A local edit changes the document length, so absolute cell ranges of
@@ -3925,10 +3922,10 @@ impl WysiwygLayout {
     /// Read-only source ranges, merged across adjacent rows.
     ///
     /// The controller caches this per revision so formatting/link commands do
-    /// not need to rebuild the whole layout just to reject table/HTML/front
-    /// matter placeholder rows.
+    /// not need to rebuild the whole layout just to reject table/front matter
+    /// placeholder rows.
     pub fn readonly_ranges(&self) -> Vec<Range<usize>> {
-        let mut ranges: Vec<Range<usize>> = self.footnote_prefixes.clone();
+        let mut ranges: Vec<Range<usize>> = Vec::new();
         for row in &self.rows {
             if row.table.is_some() {
                 let Some(info) = row.table.as_ref() else {
@@ -4478,33 +4475,9 @@ impl WysiwygLayout {
             .is_some_and(|text| row.plain || text.chars().all(is_plain_insert_char))
     }
 
-    /// Whether `offset` sits inside a protected footnote marker.
-    fn footnote_prefix_at(&self, offset: usize) -> bool {
-        let index = self
-            .footnote_prefixes
-            .partition_point(|prefix| prefix.end <= offset);
-        self.footnote_prefixes
-            .get(index)
-            .is_some_and(|prefix| prefix.start <= offset)
-    }
-
-    /// Whether `range` overlaps a protected footnote marker.
-    ///
-    /// A caret exactly at the prefix end (the body start) stays editable.
-    fn range_touches_footnote_prefix(&self, range: &Range<usize>) -> bool {
-        let end = range.end.max(range.start);
-        self.footnote_prefixes
-            .iter()
-            .any(|prefix| prefix.start < end && prefix.end > range.start)
-            || (range.is_empty() && self.footnote_prefix_at(range.start))
-    }
-
     /// Whether an edit range is allowed in WYSIWYG mode.
     pub fn is_editable_range(&self, range: &Range<usize>) -> bool {
         if self.rows.is_empty() {
-            return false;
-        }
-        if self.range_touches_footnote_prefix(range) {
             return false;
         }
         if range.is_empty() {
@@ -4546,9 +4519,6 @@ impl WysiwygLayout {
 
     /// Whether the row at a source offset is read-only.
     pub fn is_readonly_at(&self, offset: usize) -> bool {
-        if self.footnote_prefix_at(offset) {
-            return true;
-        }
         let Some(row) = self.rows.get(self.row_for_offset(offset)) else {
             return false;
         };
@@ -5210,9 +5180,9 @@ pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usi
             || prefix_text.contains("[x]")
             || prefix_text.contains("[X]");
         if row.kind == RowKind::FootnoteDefinition {
-            // The caret row shows the protected `[^label]:` source so the
-            // definition reads as Markdown while it is being edited. The
-            // bytes stay read-only; only the caret row reveals them.
+            // The caret row shows the `[^label]:` source so the definition
+            // reads as Markdown while it is being edited. Like a heading or
+            // list prefix, only the caret row reveals it.
             visible.push(span.range.clone());
         } else if !task_prefix
             || span.range.contains(&caret_local)
@@ -5298,8 +5268,8 @@ fn block_prefix_span_index(row: &Row) -> Option<usize> {
     if row.kind == RowKind::FootnoteDefinition {
         // The footnote marker can sit after a quote/list prefix, so it is not
         // always the leading marker span. Return the marker that covers the
-        // protected prefix: reveal helpers treat it as a barrier, and the
-        // caret row never paints it.
+        // definition prefix: reveal helpers treat it as a barrier so inline
+        // source ranges cannot borrow it.
         let prefix = &row.footnote.as_ref()?.prefix;
         return row.spans.iter().position(|span| {
             span.marker && span.range.start <= prefix.start && span.range.end >= prefix.end
@@ -9414,6 +9384,66 @@ fn reference_definition_spans(
     spans.into_boxed_slice()
 }
 
+/// Source range of an empty-label footnote definition.
+///
+/// `pulldown-cmark` requires a non-empty label, so `[^]: body` (and
+/// `[^  ]: body`) parses as a link reference definition named `^`. While the
+/// user edits a label this state is transient; the Wysiwyg keeps the line in
+/// the footnote card so clearing a label does not turn it into a link.
+///
+/// The returned range covers the container prefix and `[^]:`, relative to the
+/// row. Only definitions whose raw label is `^` plus whitespace qualify; a
+/// normal link definition such as `[^a]: url` is always parsed as a GFM
+/// footnote and never reaches this fallback.
+fn empty_footnote_prefix(
+    text: &str,
+    line_start: usize,
+    definition: &ReferenceDefinition,
+) -> Option<Range<usize>> {
+    let open = definition.range.start.checked_sub(line_start)?;
+    let line = text.get(open..)?;
+    let close = line.find("]:")?;
+    let raw_label = line.get(1..close)?;
+    let rest = raw_label.strip_prefix('^')?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let end = open.checked_add(close)?.checked_add(2)?;
+    (end <= text.len()).then_some(0..end)
+}
+
+/// Spans for an empty-label footnote definition line.
+///
+/// The prefix (including any container prefix) hides as one marker; the text
+/// after `]:` is shown as plain inline content because the parser produced no
+/// runs while the label is empty.
+fn empty_footnote_spans(text: &str, prefix: &Range<usize>) -> Box<[StyleSpan]> {
+    let mut marker_end = prefix.end.min(text.len());
+    if let Some(rest) = text.get(marker_end..) {
+        let trimmed = rest.trim_start_matches([' ', '\t']);
+        marker_end += rest.len() - trimmed.len();
+    }
+    let mut spans = Vec::with_capacity(2);
+    if marker_end > 0 {
+        spans.push(marker_span(0..marker_end));
+    }
+    if marker_end < text.len() {
+        spans.push(StyleSpan {
+            range: marker_end..text.len(),
+            bold: false,
+            italic: false,
+            strikethrough: false,
+            code: false,
+            link: false,
+            footnote: false,
+            footnote_number: None,
+            url: None,
+            marker: false,
+        });
+    }
+    spans.into_boxed_slice()
+}
+
 /// Whether a row is an empty top-level ATX heading.
 ///
 /// A line that contains only `#` (or an empty closing sequence such as
@@ -11348,17 +11378,17 @@ mod tests {
             Some("[^a]:")
         );
 
-        // The marker is protected; the body is ordinary editable prose.
-        assert!(!layout.is_editable_range(&(0..1)));
-        assert!(layout.is_readonly_at(2));
+        // The whole definition line is ordinary editable source now, including
+        // the `[^label]:` prefix. The prefix only hides on inactive rows.
+        assert!(layout.is_editable_range(&(0..1)));
+        assert!(!layout.is_readonly_at(2));
         assert!(!layout.is_readonly_at(source.find("note").unwrap()));
         let body = source.find("note").unwrap();
         assert!(layout.is_editable_range(&(body..body)));
         assert!(layout.is_editable_range(&(body..body + 1)));
 
-        // The protected prefix is source on the caret row, but the bytes
-        // stay read-only. The reveal covers the whole row, not just the
-        // prefix bytes under the caret.
+        // The prefix is source on the caret row. The reveal covers the whole
+        // row, not just the prefix bytes under the caret.
         for caret in [body, info.prefix.end] {
             let markers = visible_markers_for_caret(row, caret);
             assert!(
@@ -11368,9 +11398,54 @@ mod tests {
                 "the caret row must reveal the definition source: {markers:?}"
             );
         }
-        assert!(!layout.is_editable_range(
+        assert!(layout.is_editable_range(
             &(row.source_start + info.prefix.start..row.source_start + info.prefix.end)
         ));
+    }
+
+    #[test]
+    fn empty_footnote_label_stays_in_the_footnote_card() {
+        // pulldown-cmark parses an empty footnote label as a link reference
+        // definition named `^`. While the user clears/types a label the row
+        // must keep its footnote identity instead of flipping to a link.
+        for (source, expected_prefix) in [("[^]: note\n", "[^]:"), ("[^  ]: note\n", "[^  ]:")] {
+            let built = layout(source);
+            let row = &built.rows[0];
+            assert_eq!(row.kind, RowKind::FootnoteDefinition);
+            assert!(row.footnote_body);
+            assert!(!row.readonly);
+            let info = row.footnote.as_ref().expect("synthetic footnote info");
+            assert_eq!(info.label, "");
+            assert_eq!(info.number, None);
+            assert_eq!(source.get(info.prefix.clone()), Some(expected_prefix));
+            assert!(built.is_editable_range(&(0..info.prefix.end)));
+            assert!(!built.is_readonly_at(info.prefix.start));
+            assert!(
+                visible_markers_for_caret(row, info.prefix.start + 1)
+                    .iter()
+                    .any(|range| range.start <= info.prefix.start && range.end >= info.prefix.end)
+            );
+            // Editing the label must reparse: only a full parse can turn the
+            // temporary link-definition shape back into a GFM footnote.
+            assert!(built.clone().apply_local_edit(2..2, "b").is_none());
+        }
+
+        let quoted = "> [^]: note\n";
+        let quoted_layout = layout(quoted);
+        let row = &quoted_layout.rows[0];
+        assert_eq!(row.kind, RowKind::FootnoteDefinition);
+        assert_eq!(
+            quoted.get(row.footnote.as_ref().unwrap().prefix.clone()),
+            Some("> [^]:")
+        );
+
+        // A normal link definition keeps its link row.
+        let normal = layout("[ref]: note\n");
+        assert_eq!(normal.rows[0].kind, RowKind::ReferenceDefinition);
+        // Filling the label reparses as a real footnote.
+        let filled = layout("[^b]: note\n");
+        assert_eq!(filled.rows[0].kind, RowKind::FootnoteDefinition);
+        assert_eq!(filled.rows[0].footnote.as_ref().unwrap().label, "b");
     }
 
     #[test]
@@ -11420,30 +11495,26 @@ mod tests {
         assert_eq!(edit.byte_delta, 1);
         assert_eq!(layout.rows[0].text, "[^a]: xnote");
         assert_eq!(layout.rows[0].kind, RowKind::FootnoteDefinition);
-        assert!(!layout.is_editable_range(&(0..1)));
+        assert!(layout.is_editable_range(&(0..1)));
     }
 
     #[test]
-    fn footnote_prefix_ranges_follow_incremental_edits() {
+    fn footnote_prefix_offsets_follow_incremental_edits() {
         let source = "ref[^a]\n\n[^a]: note body\n";
         let mut layout = layout(source);
         let prefix = source.find("[^a]:").unwrap();
         let body = source.find("note").unwrap();
 
-        // Inserting above the definition must move the protected marker and
-        // the jump target with the row. Leaving the old absolute range behind
-        // made the colon editable and put the caret one byte short.
+        // Inserting above the definition must move the prefix and the jump
+        // target with the row; the row-local relative prefix carries the
+        // reveal and badge geometry.
         layout
             .apply_local_edit(0..0, "X")
             .expect("incremental insert");
         let shifted_prefix = prefix + 1;
-        assert_eq!(
-            layout.readonly_ranges(),
-            vec![shifted_prefix..shifted_prefix + 5]
-        );
-        assert!(layout.is_readonly_at(shifted_prefix));
-        assert!(layout.is_readonly_at(shifted_prefix + 4));
-        assert!(!layout.is_editable_range(&(shifted_prefix..shifted_prefix + 5)));
+        assert!(layout.readonly_ranges().is_empty());
+        assert!(!layout.is_readonly_at(shifted_prefix));
+        assert!(layout.is_editable_range(&(shifted_prefix..shifted_prefix + 5)));
         assert!(layout.is_editable_range(&(body + 1..body + 2)));
         assert_eq!(
             layout.footnote_definition_offset("a"),
@@ -11454,13 +11525,13 @@ mod tests {
             Some(source.find("[^a]").unwrap() + 1)
         );
 
-        // Deleting above the definition shrinks the offsets. The stale range
-        // used to cover the first body byte and reject edits there.
+        // Deleting above the definition shrinks the offsets again.
         layout
             .apply_local_edit(0..1, "")
             .expect("incremental delete");
-        assert_eq!(layout.readonly_ranges(), vec![prefix..prefix + 5]);
-        assert!(layout.is_readonly_at(prefix + 4));
+        assert!(layout.readonly_ranges().is_empty());
+        assert!(!layout.is_readonly_at(prefix + 4));
+        assert!(layout.is_editable_range(&(prefix..prefix + 5)));
         assert!(layout.is_editable_range(&(body - 1..body)));
         assert!(layout.is_editable_range(&(body..body + 1)));
         assert_eq!(layout.footnote_definition_offset("a"), Some(prefix + 5));
@@ -11490,7 +11561,7 @@ mod tests {
             .expect("definition row");
         assert_eq!(row.kind, RowKind::FootnoteDefinition);
         assert_eq!(row.text, "[^a]:x");
-        assert!(layout.is_readonly_at(prefix - 1));
+        assert!(!layout.is_readonly_at(prefix - 1));
         assert_eq!(layout.footnote_definition_offset("a"), Some(body));
     }
 
@@ -11503,8 +11574,14 @@ mod tests {
         layout
             .apply_local_edit(cell..cell, "X")
             .expect("table cell edit");
-        assert_eq!(layout.readonly_ranges(), vec![prefix + 1..prefix + 6]);
-        assert!(layout.is_readonly_at(prefix + 1));
+        assert!(
+            layout
+                .readonly_ranges()
+                .iter()
+                .all(|range| !range.contains(&(prefix + 1)))
+        );
+        assert!(!layout.is_readonly_at(prefix + 1));
+        assert!(layout.is_editable_range(&(prefix + 1..prefix + 6)));
         assert!(layout.is_editable_range(&(prefix + 6..prefix + 7)));
         assert_eq!(layout.footnote_definition_offset("a"), Some(prefix + 6));
     }
@@ -11517,10 +11594,39 @@ mod tests {
         layout
             .apply_local_edit(5..5, "\n")
             .expect("incremental newline");
-        assert_eq!(layout.readonly_ranges(), vec![prefix + 1..prefix + 6]);
-        assert!(layout.is_readonly_at(prefix + 1));
+        assert!(layout.readonly_ranges().is_empty());
+        assert!(!layout.is_readonly_at(prefix + 1));
+        assert!(layout.is_editable_range(&(prefix + 1..prefix + 6)));
         assert!(layout.is_editable_range(&(prefix + 6..prefix + 7)));
         assert_eq!(layout.footnote_definition_offset("a"), Some(prefix + 6));
+    }
+
+    #[test]
+    fn footnote_definition_label_edit_keeps_citations_literal() {
+        // Renaming a definition label does not rewrite citations in this
+        // phase; references to the old label fall back to plain text after the
+        // full reparse, while the renamed definition keeps parsing as a card.
+        let source = "ref[^a]\n\n[^b]: note\n";
+        let layout = layout(source);
+        let row = layout
+            .rows
+            .iter()
+            .find(|row| row.text == "[^b]: note")
+            .expect("definition row");
+        let info = row.footnote.as_ref().expect("footnote info");
+        assert_eq!(info.label, "b");
+        assert_eq!(layout.footnote_reference_offset("a"), Some(3));
+        assert_eq!(layout.footnote_reference_offset("b"), None);
+        let body = source.find("note").unwrap();
+        assert_eq!(
+            layout.footnote_definition_offset("b"),
+            Some(source.find("[^b]:").unwrap() + 5)
+        );
+        assert!(layout.is_editable_range(&(body..body + 4)));
+        assert!(
+            layout.rows[0].spans.iter().all(|span| !span.footnote),
+            "an undefined citation stays literal text"
+        );
     }
 
     #[test]

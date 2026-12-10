@@ -4256,7 +4256,7 @@ pub(crate) fn handle_row_pointer(
     }
     // Read-only rows already show a persistent "只读占位" badge. Do not open
     // the error strip on click: its layout height would shift the whole
-    // document while the user is inspecting a table/image/HTML placeholder.
+    // document while the user is inspecting a table/front-matter placeholder.
     finish_pointer_selection(ui, shared);
     ui.set_pointer_press_selects(true);
     ui.invoke_focus_hidden();
@@ -4264,9 +4264,10 @@ pub(crate) fn handle_row_pointer(
 
 /// Jump from an in-place footnote definition back to its first citation.
 ///
-/// Only the number badge on the definition's first line is clickable; the
-/// `[^label]:` marker itself stays protected chrome. Definitions without a
-/// citation keep the plain text cursor and ignore the click.
+/// Only the number badge on the definition's first line is clickable; clicking
+/// the `[^label]:` text itself places a caret so the prefix can be edited.
+/// Definitions without a citation keep the plain text cursor and ignore the
+/// click.
 pub(crate) fn footnote_definition_clicked(ui: &AppWindow, shared: &Shared, visual: i32) {
     let target = {
         let state = shared.wysiwyg.borrow();
