@@ -266,7 +266,7 @@
    Compiling insta v1.49.0
    Compiling slint-build v1.18.1
    Compiling regex v1.13.1
-   Compiling chainnote v0.1.0 (D:\Code\语链\ChainNote-m85-before)
+   Compiling chainnote v0.1.0 (<repo-before>)
    Compiling slint-macros v1.18.1
    Compiling slint v1.18.1
     Finished `release` profile [optimized] target(s) in 1m 26s

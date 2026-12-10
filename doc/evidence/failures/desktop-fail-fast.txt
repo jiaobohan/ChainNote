@@ -1,5 +1,5 @@
 # fail-fast lock acquisition (2026-12-02T10:55:11Z)
-temporary HOME: /tmp/tmp.OjeApp5Z4C/home
+temporary HOME: <temp-home>
 
 ## default (no --wait): another run holds the lock
 exit_code=75 elapsed_ms=11

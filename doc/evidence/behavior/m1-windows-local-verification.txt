@@ -181,7 +181,7 @@ fmt_exit=0
     Checking i-slint-renderer-software v1.18.1
     Checking i-slint-renderer-femtovg v1.18.1
    Compiling slint-build v1.18.1
-   Compiling chainnote v0.1.0 (D:\Code\语链\ChainNote)
+   Compiling chainnote v0.1.0 (<repo>)
    Compiling slint-macros v1.18.1
     Checking slint v1.18.1
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 27.77s
@@ -355,7 +355,7 @@ clippy_exit=0
    Compiling slint-build v1.18.1
    Compiling i-slint-renderer-software v1.18.1
    Compiling i-slint-renderer-femtovg v1.18.1
-   Compiling chainnote v0.1.0 (D:\Code\语链\ChainNote)
+   Compiling chainnote v0.1.0 (<repo>)
    Compiling slint-macros v1.18.1
    Compiling slint v1.18.1
     Finished `test` profile [unoptimized + debuginfo] target(s) in 34.19s
@@ -517,7 +517,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; fini
 file_service_exit=0
 
 ## cargo test --release large_file -- --nocapture
-   Compiling chainnote v0.1.0 (D:\Code\语链\ChainNote)
+   Compiling chainnote v0.1.0 (<repo>)
     Finished `release` profile [optimized] target(s) in 0.86s
      Running unittests src\lib.rs (target\release\deps\chainnote-8ed8d1710ff61325.exe)
 

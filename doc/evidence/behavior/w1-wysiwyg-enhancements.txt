@@ -43,25 +43,23 @@ test ui_bridge::wysiwyg::tests::strike_segments_cover_only_the_styled_run ... ok
 Manual verification (Windows 11 x64, isolated APPDATA, release)
 --------------------------------------------------------------
 PASS 1. Click an unchecked task checkbox: [ ] -> [x], caret stays Ln 1 Col 1.
-       Evidence: doc/evidence/W1/task-toggle-before.png / task-toggle-after.png
+       Evidence: screenshots not archived (2026-12-07 evidence policy).
 PASS 2. Ctrl+Z after the toggle: [x] -> [ ], status returns to 已保存.
-       Evidence: doc/evidence/W1/task-toggle-undo.png
+       Evidence: screenshot not archived (2026-12-07 evidence policy).
 PASS 3. Select formatted text (**bold** and [link](url)) and copy:
        clipboard = "bold and link" (no Markdown markers).
-       Evidence: doc/evidence/W1/copy-visible-text.png
+       Evidence: screenshot not archived (2026-12-07 evidence policy).
 PASS 4. Quote rows draw one bar per nesting level. Caret in the content
        hides '>' and keeps the text indent stable; caret on the prefix shows
        '>' and hides that row's bar (no duplicate).
-       Evidence: doc/evidence/W1/quote-fix-active-nested.png /
-                 doc/evidence/W1/quote-fix-prefix-visible.png
-       (quote-fixed.png / quote-prefix-active.png are historical pre-fix shots.)
+       Evidence: screenshots not archived (2026-12-07 evidence policy).
 PASS 5. Ordered list Enter renumbers following siblings: 1,2,3,4.
-       Evidence: doc/evidence/W1/ordered-list-autonumber.png
+       Evidence: screenshot not archived (2026-12-07 evidence policy).
 PASS 6. Enter on an empty list item removes the marker and exits the list.
-       Evidence: doc/evidence/W1/empty-list-exit.png
+       Evidence: screenshot not archived (2026-12-07 evidence policy).
 PASS 7. Italic is slanted for Latin; CJK uses a muted tint; strike-through
        draws a line aligned with the styled span.
-       Evidence: doc/evidence/W1/italic-strike.png
+       Evidence: screenshot not archived (2026-12-07 evidence policy).
 PASS 8. YAML front matter and reference/footnote definitions are visible
        read-only placeholders with the Source-edit badge.
-       Evidence: doc/evidence/W1/metadata-placeholders.png
+       Evidence: screenshot not archived (2026-12-07 evidence policy).

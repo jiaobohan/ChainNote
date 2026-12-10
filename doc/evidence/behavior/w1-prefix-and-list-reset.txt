@@ -46,6 +46,6 @@ Ordered-list scans follow lazy continuation paragraphs and stop at blank-separat
 Deleting the first ordered item resets remaining siblings to 1,2,...
 Deleting a heading/paragraph before a list does not reset its numbers.
 
-GUI evidence: doc/evidence/W1/quote-prefix-and-list.png
+GUI evidence: screenshot not archived (2026-12-07 evidence policy).
 Full gate: cargo fmt --check, clippy -D warnings, cargo test --all-targets,
 cargo build --release all passed on this machine.

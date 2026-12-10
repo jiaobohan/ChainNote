@@ -13,11 +13,11 @@
 All quality gates passed.
 ==> Building ChainNote-0.1.0-win-x64 (static CRT, x86_64-pc-windows-msvc)
     Finished `release` profile [optimized] target(s) in 0.34s
-==> Staging D:\Code\语链\ChainNote\dist\ChainNote-0.1.0-win-x64
-==> Compressing D:\Code\语链\ChainNote\dist\ChainNote-0.1.0-win-x64.zip
+==> Staging <repo>\dist\ChainNote-0.1.0-win-x64
+==> Compressing <repo>\dist\ChainNote-0.1.0-win-x64.zip
 
 Portable package ready:
-  folder : D:\Code\语链\ChainNote\dist\ChainNote-0.1.0-win-x64
-  archive: D:\Code\语链\ChainNote\dist\ChainNote-0.1.0-win-x64.zip (9.3 MB)
+  folder : <repo>\dist\ChainNote-0.1.0-win-x64
+  archive: <repo>\dist\ChainNote-0.1.0-win-x64.zip (9.3 MB)
   sha256 : 0805b010d30a0f3870804e4683eb66bd98027efe796d979434ec0014ae829608
-  sums   : D:\Code\语链\ChainNote\dist\SHA256SUMS.txt
+  sums   : <repo>\dist\SHA256SUMS.txt

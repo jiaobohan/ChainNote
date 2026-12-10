@@ -1,4 +1,4 @@
-   Compiling chainnote v0.1.0 (D:\Code\语链\ChainNote)
+   Compiling chainnote v0.1.0 (<repo>)
     Finished `release` profile [optimized] target(s) in 30.80s
      Running tests\wysiwyg_performance.rs (target\release\deps\wysiwyg_performance-79a66c4d27090284.exe)
 

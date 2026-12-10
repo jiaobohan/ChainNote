@@ -14,9 +14,9 @@
 
 ## run the shipped installer into a temporary HOME
 Installed the user-level ChainNote desktop entry and icons:
-  entry : /tmp/tmp.HfzBZhIEpw/home/.local/share/applications/chainnote.desktop
-  icons : /tmp/tmp.HfzBZhIEpw/home/.local/share/icons/hicolor (8 files)
-  binary: /home/jiaobohan/code/chain-note/dist/ChainNote-0.1.0-linux-x86_64/chainnote
+  entry : <temp-home>/.local/share/applications/chainnote.desktop
+  icons : <temp-home>/.local/share/icons/hicolor (8 files)
+  binary: <repo>/dist/ChainNote-0.1.0-linux-x86_64/chainnote
 Re-run this script after moving the package; --uninstall removes them.
 
 ## second run while a lock is held: exits 75 without touching anything
@@ -26,8 +26,8 @@ pass --wait to queue behind it instead
 exit_code=75
 
 ## entry rewritten to the packaged binary
-Exec="/home/jiaobohan/code/chain-note/dist/ChainNote-0.1.0-linux-x86_64/chainnote" %F
-TryExec=/home/jiaobohan/code/chain-note/dist/ChainNote-0.1.0-linux-x86_64/chainnote
+Exec="<repo>/dist/ChainNote-0.1.0-linux-x86_64/chainnote" %F
+TryExec=<repo>/dist/ChainNote-0.1.0-linux-x86_64/chainnote
 icons: 8
 
 ## uninstall

@@ -46,6 +46,62 @@ fn relative_targets(text: &str) -> Vec<&str> {
     targets
 }
 
+/// All regular files under `dir`, recursively.
+fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_files(&path, files);
+        } else {
+            files.push(path);
+        }
+    }
+}
+
+#[test]
+fn docs_do_not_reference_paths_outside_the_repository() {
+    let mut files = Vec::new();
+    collect_files(&repo_path("doc"), &mut files);
+    for name in ["README.md", "README.en.md", "CHANGELOG.md", "AGENTS.md"] {
+        files.push(repo_path(name));
+    }
+    // Evidence logs may contain generic placeholders (<repo>, <temp>, <home>),
+    // but never a machine-specific absolute path or a user-home path.
+    let forbidden = [
+        r"D:\",
+        r"C:\",
+        "/home/",
+        "/Users/",
+        "/tmp/",
+        "/var/tmp/",
+        r"\Users\",
+        r"AppData\",
+    ];
+    let text_extensions = [
+        "md", "txt", "json", "toml", "yml", "yaml", "sh", "ps1", "slint",
+    ];
+    for path in files {
+        let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
+            continue;
+        };
+        if !text_extensions.contains(&extension) {
+            continue;
+        }
+        let bytes = fs::read(&path).expect("read doc");
+        let text = String::from_utf8_lossy(&bytes);
+        for needle in forbidden {
+            assert!(
+                !text.contains(needle),
+                "{} references a path outside the repository: {needle}",
+                path.display()
+            );
+        }
+    }
+}
+
 #[test]
 fn readme_links_point_to_packaged_docs() {
     let readme = read_text("README.md");

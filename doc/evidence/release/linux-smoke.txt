@@ -7,14 +7,14 @@
 
 # Artifact: dist/ChainNote-0.1.0-linux-x86_64.tar.gz
 # SHA-256 : e3e11e612a6b7d30985d9749c40901810c6489c73d5169b8ecad451806b64fae
-# Extraction: /var/tmp/chainnote-linux-smoke-release (outside the repository),
+# Extraction: <temp>/chainnote-linux-smoke-release (outside the repository),
 # with isolated XDG_CONFIG_HOME/XDG_DATA_HOME/XDG_CACHE_HOME/HOME.
 
 $ cd dist && sha256sum -c SHA256SUMS.txt
 ChainNote-0.1.0-linux-x86_64.tar.gz: 成功
 
-$ tar -xzf dist/ChainNote-0.1.0-linux-x86_64.tar.gz -C /var/tmp/chainnote-linux-smoke-release
-$ ls -l /var/tmp/chainnote-linux-smoke-release/ChainNote-0.1.0-linux-x86_64
+$ tar -xzf dist/ChainNote-0.1.0-linux-x86_64.tar.gz -C <temp>/chainnote-linux-smoke-release
+$ ls -l <temp>/chainnote-linux-smoke-release/ChainNote-0.1.0-linux-x86_64
 -rw-r--r-- 1 jiaobohan jiaobohan     9402 2000年 1月 1日 AGENTS.md
 -rwxr-xr-x 1 jiaobohan jiaobohan 33748928 2000年 1月 1日 chainnote
 -rw-r--r-- 1 jiaobohan jiaobohan    87921 2000年 1月 1日 CHANGELOG.md
@@ -30,22 +30,22 @@ interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.2.0, stripped
 $ ldd dist/ChainNote-0.1.0-linux-x86_64/chainnote | grep -i "not found" || echo none
 none
 
-$ XDG_CONFIG_HOME=/var/tmp/chainnote-linux-smoke-release/config \
-  XDG_DATA_HOME=/var/tmp/chainnote-linux-smoke-release/data \
-  XDG_CACHE_HOME=/var/tmp/chainnote-linux-smoke-release/cache \
-  HOME=/var/tmp/chainnote-linux-smoke-release/home \
-  ./chainnote /home/jiaobohan/code/chain-note/fixtures/markdown/kitchen-sink.md
+$ XDG_CONFIG_HOME=<temp>/chainnote-linux-smoke-release/config \
+  XDG_DATA_HOME=<temp>/chainnote-linux-smoke-release/data \
+  XDG_CACHE_HOME=<temp>/chainnote-linux-smoke-release/cache \
+  HOME=<temp>/chainnote-linux-smoke-release/home \
+  ./chainnote <repo>/fixtures/markdown/kitchen-sink.md
 pid=35817
 
 $ ps -p 35817 -o pid,stat,etime,rss,cmd
     PID STAT     ELAPSED   RSS CMD
-  35817 Sl         00:08 162596 ./chainnote /home/jiaobohan/code/chain-note/fixtures/markdown/kitchen-sink.md
+  35817 Sl         00:08 162596 ./chainnote <repo>/fixtures/markdown/kitchen-sink.md
 
-$ scripts/capture-window.sh /var/tmp/chainnote-linux-smoke-release/linux-smoke.png 800
+$ scripts/capture-window.sh <temp>/chainnote-linux-smoke-release/linux-smoke.png 800
 capturing the active window in 800 ms; focus it now
-saved /var/tmp/chainnote-linux-smoke-release/linux-smoke.png
+saved <temp>/chainnote-linux-smoke-release/linux-smoke.png
 
-# Screenshot: ../linux-smoke.png (2664x1918 PNG, 264,666 B), byte-identical to
+# Screenshot: not archived (2026-12-07 evidence policy); the capture was byte-identical to
 # the pre-release screenshot, so there is no visible UI change.
 # Window title: kitchen-sink — ChainNote. Status bar: 已保存
 # …/fixtures/markdown/kitchen-sink.md, 第 1 行, 第 1 列, 248 词, 845 字符,
@@ -56,13 +56,13 @@ process exited (status 143)
 $ ps -C chainnote
 no chainnote process
 
-$ wc -c /var/tmp/chainnote-linux-smoke-release/logs/app2.err /var/tmp/chainnote-linux-smoke-release/logs/app2.out
+$ wc -c <temp>/chainnote-linux-smoke-release/logs/app2.err <temp>/chainnote-linux-smoke-release/logs/app2.out
 0 0
 
-$ find /var/tmp/chainnote-linux-smoke-release -name panic.log
+$ find <temp>/chainnote-linux-smoke-release -name panic.log
 (no panic.log)
 
-$ find /var/tmp/chainnote-linux-smoke-release/config /var/tmp/chainnote-linux-smoke-release/data -type f
+$ find <temp>/chainnote-linux-smoke-release/config <temp>/chainnote-linux-smoke-release/data -type f
 (no settings/session files were written)
 
 # Result: PASS. The archive extracted and ran from a directory outside the
@@ -91,8 +91,8 @@ $ find /var/tmp/chainnote-linux-smoke-release/config /var/tmp/chainnote-linux-sm
 $ cd dist && sha256sum -c SHA256SUMS.txt
 ChainNote-0.1.0-linux-x86_64.tar.gz: 成功
 
-$ tar -xzf dist/ChainNote-0.1.0-linux-x86_64.tar.gz -C /var/tmp/chainnote-linux-smoke-final6
-$ ls -l /var/tmp/chainnote-linux-smoke-final6/ChainNote-0.1.0-linux-x86_64
+$ tar -xzf dist/ChainNote-0.1.0-linux-x86_64.tar.gz -C <temp>/chainnote-linux-smoke-final6
+$ ls -l <temp>/chainnote-linux-smoke-final6/ChainNote-0.1.0-linux-x86_64
 总计 33168
 -rw-r--r-- 1 jiaobohan jiaobohan     9402 2000年 1月 1日 AGENTS.md
 -rwxr-xr-x 1 jiaobohan jiaobohan 33748928 2000年 1月 1日 chainnote
@@ -124,42 +124,42 @@ GLIBC_2.39
 
 # Launch from the extracted directory. HOME/XDG dirs are isolated; the fixture
 # is the committed kitchen-sink document in the source checkout.
-$ XDG_CONFIG_HOME=/var/tmp/chainnote-linux-smoke-final6/config \
-  XDG_DATA_HOME=/var/tmp/chainnote-linux-smoke-final6/data \
-  XDG_CACHE_HOME=/var/tmp/chainnote-linux-smoke-final6/cache \
-  HOME=/var/tmp/chainnote-linux-smoke-final6/home \
-  ./chainnote /home/jiaobohan/code/chain-note/fixtures/markdown/kitchen-sink.md
+$ XDG_CONFIG_HOME=<temp>/chainnote-linux-smoke-final6/config \
+  XDG_DATA_HOME=<temp>/chainnote-linux-smoke-final6/data \
+  XDG_CACHE_HOME=<temp>/chainnote-linux-smoke-final6/cache \
+  HOME=<temp>/chainnote-linux-smoke-final6/home \
+  ./chainnote <repo>/fixtures/markdown/kitchen-sink.md
 pid=26351
 
 $ ps -p 26351 -o pid,stat,etime,rss,cmd
     PID STAT     ELAPSED   RSS CMD
-  26351 Sl         00:08 178544 ./chainnote /home/jiaobohan/code/chain-note/fixtures/markdown/kitchen-sink.md
+  26351 Sl         00:08 178544 ./chainnote <repo>/fixtures/markdown/kitchen-sink.md
 
 # Active-window capture (scripts/capture-window.sh uses KDE Spectacle).
-$ scripts/capture-window.sh /var/tmp/chainnote-linux-smoke-final6/linux-smoke.png 500
+$ scripts/capture-window.sh <temp>/chainnote-linux-smoke-final6/linux-smoke.png 500
 capturing the active window in 500 ms; focus it now
-saved /var/tmp/chainnote-linux-smoke-final6/linux-smoke.png
+saved <temp>/chainnote-linux-smoke-final6/linux-smoke.png
 
-# Screenshot: ../linux-smoke.png (2664x1918 PNG, 264,666 B).
+# Screenshot: not archived (2026-12-07 evidence policy).
 # Window title: kitchen-sink — ChainNote.
 # Visible content: Wysiwyg headings, paragraphs, quote, list; status bar shows
-# "已保存 /home/jiaobohan/code/chain-note/fixtures/markdown/kitchen-sink.md
+# "已保存 <repo>/fixtures/markdown/kitchen-sink.md
 # 第 1 行, 第 1 列 248 词 845 字符 UTF-8 LF".
 
 $ kill -TERM 26351
 process exited
 no packaged chainnote process
 
-$ cat /var/tmp/chainnote-linux-smoke-final6/logs/app.err
+$ cat <temp>/chainnote-linux-smoke-final6/logs/app.err
 (empty)
 
-$ cat /var/tmp/chainnote-linux-smoke-final6/logs/app.out
+$ cat <temp>/chainnote-linux-smoke-final6/logs/app.out
 (empty)
 
-$ find /var/tmp/chainnote-linux-smoke-final6 -name panic.log
+$ find <temp>/chainnote-linux-smoke-final6 -name panic.log
 (no panic.log)
 
-$ find /var/tmp/chainnote-linux-smoke-final6/config /var/tmp/chainnote-linux-smoke-final6/data -type f
+$ find <temp>/chainnote-linux-smoke-final6/config <temp>/chainnote-linux-smoke-final6/data -type f
 (no settings/session files were written)
 
 # Result: PASS. The archive extracted and ran from a directory outside the

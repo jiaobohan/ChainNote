@@ -1,4 +1,4 @@
-   Compiling chainnote v0.1.0 (/home/jiaobohan/code/chain-note)
+   Compiling chainnote v0.1.0 (<repo>)
     Finished `release` profile [optimized] target(s) in 0.68s
      Running `target/release/examples/m9_memprobe`
 after source: live=10.0 MB (Block=112 StyledRun=72 Range=16)

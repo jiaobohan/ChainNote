@@ -1,4 +1,4 @@
-   Compiling chainnote v0.1.0 (D:\Code\语链\ChainNote)
+   Compiling chainnote v0.1.0 (<repo>)
     Finished `release` profile [optimized] target(s) in 0.62s
      Running tests\m7_performance.rs (target\release\deps\m7_performance-c13f808fc5fad8fc.exe)
 

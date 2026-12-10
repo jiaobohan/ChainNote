@@ -1,5 +1,5 @@
 == W2 visible-marker dynamic wrap tests ==
-   Compiling chainnote v0.1.0 (D:\Code\语链\ChainNote)
+   Compiling chainnote v0.1.0 (<repo>)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 1.75s
      Running unittests src\lib.rs (target\debug\deps\chainnote-3052d4d8fa60cef9.exe)
 
@@ -37,7 +37,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 261 filtered out; fi
 
 
 == release rewrap_1mb (isolated target dir) ==
-   Compiling chainnote v0.1.0 (D:\Code\语链\ChainNote)
+   Compiling chainnote v0.1.0 (<repo>)
     Finished `release` profile [optimized] target(s) in 43.90s
      Running tests\wysiwyg_performance.rs (target/release-gate\release\deps\wysiwyg_performance-e21b8374f8ce6597.exe)
 

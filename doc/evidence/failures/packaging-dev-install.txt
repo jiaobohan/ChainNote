@@ -1,11 +1,11 @@
-临时 HOME: /tmp/tmp.Zb4cR1D6eX
+临时 HOME: <temp>
 
 === scripts/install-linux-dev.sh ===
-==> Installing desktop entry for /home/jiaobohan/code/chain-note/target/debug/chainnote
-==> Installing hicolor icons under /tmp/tmp.Zb4cR1D6eX/.local/share/icons/hicolor
+==> Installing desktop entry for <repo>/target/debug/chainnote
+==> Installing hicolor icons under <temp-home>/.local/share/icons/hicolor
 
 Installed. Panels and docks now resolve app id 'chainnote' to:
-  /tmp/tmp.Zb4cR1D6eX/.local/share/applications/chainnote.desktop
+  <temp-home>/.local/share/applications/chainnote.desktop
 
 Run the app with 'cargo run' (or launch 'ChainNote (dev)' from the app grid).
 If the old icon is still cached, log out/in or restart the shell.
@@ -16,8 +16,8 @@ Type=Application
 Name=ChainNote (dev)
 GenericName=Markdown Editor
 Comment=Local-first Markdown editor (development build)
-Exec="/home/jiaobohan/code/chain-note/target/debug/chainnote" %F
-TryExec=/home/jiaobohan/code/chain-note/target/debug/chainnote
+Exec="<repo>/target/debug/chainnote" %F
+TryExec=<repo>/target/debug/chainnote
 Icon=chainnote
 StartupWMClass=chainnote
 Terminal=false
@@ -27,14 +27,14 @@ MimeType=text/markdown;
 StartupNotify=true
 
 === 图标文件 ===
-/.local/share/icons/hicolor/128x128/apps/chainnote.png
-/.local/share/icons/hicolor/16x16/apps/chainnote.png
-/.local/share/icons/hicolor/24x24/apps/chainnote.png
-/.local/share/icons/hicolor/256x256/apps/chainnote.png
-/.local/share/icons/hicolor/32x32/apps/chainnote.png
-/.local/share/icons/hicolor/48x48/apps/chainnote.png
-/.local/share/icons/hicolor/64x64/apps/chainnote.png
-/.local/share/icons/hicolor/scalable/apps/chainnote.svg
+<home>/.local/share/icons/hicolor/128x128/apps/chainnote.png
+<home>/.local/share/icons/hicolor/16x16/apps/chainnote.png
+<home>/.local/share/icons/hicolor/24x24/apps/chainnote.png
+<home>/.local/share/icons/hicolor/256x256/apps/chainnote.png
+<home>/.local/share/icons/hicolor/32x32/apps/chainnote.png
+<home>/.local/share/icons/hicolor/48x48/apps/chainnote.png
+<home>/.local/share/icons/hicolor/64x64/apps/chainnote.png
+<home>/.local/share/icons/hicolor/scalable/apps/chainnote.svg
 
 === --uninstall ===
 removed the ChainNote development desktop entry and icons

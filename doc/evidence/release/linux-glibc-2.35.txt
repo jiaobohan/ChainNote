@@ -15,7 +15,7 @@ Ubuntu 22.04 packages downloaded from archive.ubuntu.com (jammy-updates/security
 - libpcre2-8-0 10.39-3ubuntu0.2
 
 ## Loader version
-$ /tmp/glibc-test/root/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 --version
+$ <glibc-test>/root/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 --version
 ld.so (Ubuntu GLIBC 2.35-0ubuntu3.18) stable release version 2.35.
 Copyright (C) 2022 Free Software Foundation, Inc.
 
@@ -30,23 +30,23 @@ $ objdump -T dist/ChainNote-0.1.0-linux-x86_64/chainnote | grep GLIBC_2.39
 0000000000000000  w   DF *UND*	0000000000000000 (GLIBC_2.39) pidfd_getpid
 
 ## Dependency resolution with Ubuntu 22.04 libraries
-$ /tmp/glibc-test/root/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 \
-    --library-path /tmp/glibc-test/root/lib/x86_64-linux-gnu:/tmp/glibc-test/root/usr/lib/x86_64-linux-gnu \
+$ <glibc-test>/root/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 \
+    --library-path <glibc-test>/root/lib/x86_64-linux-gnu:<glibc-test>/root/usr/lib/x86_64-linux-gnu \
     --list dist/ChainNote-0.1.0-linux-x86_64/chainnote
-dist/ChainNote-0.1.0-linux-x86_64/chainnote: /tmp/glibc-test/root/lib/x86_64-linux-gnu/libc.so.6: weak version `GLIBC_2.39' not found (required by dist/ChainNote-0.1.0-linux-x86_64/chainnote)
+dist/ChainNote-0.1.0-linux-x86_64/chainnote: <glibc-test>/root/lib/x86_64-linux-gnu/libc.so.6: weak version `GLIBC_2.39' not found (required by dist/ChainNote-0.1.0-linux-x86_64/chainnote)
 	linux-vdso.so.1 (0x00007fe3aac99000)
-	libfontconfig.so.1 => /tmp/glibc-test/root/usr/lib/x86_64-linux-gnu/libfontconfig.so.1 (0x00007fe3aac49000)
-	libgcc_s.so.1 => /tmp/glibc-test/root/lib/x86_64-linux-gnu/libgcc_s.so.1 (0x00007fe3a8be0000)
-	libm.so.6 => /tmp/glibc-test/root/lib/x86_64-linux-gnu/libm.so.6 (0x00007fe3a8af9000)
-	libc.so.6 => /tmp/glibc-test/root/lib/x86_64-linux-gnu/libc.so.6 (0x00007fe3a88d0000)
-	/lib64/ld-linux-x86-64.so.2 => /tmp/glibc-test/root/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 (0x00007fe3aac9b000)
-	libfreetype.so.6 => /tmp/glibc-test/root/usr/lib/x86_64-linux-gnu/libfreetype.so.6 (0x00007fe3a8808000)
-	libexpat.so.1 => /tmp/glibc-test/root/lib/x86_64-linux-gnu/libexpat.so.1 (0x00007fe3a87d5000)
-	libuuid.so.1 => /tmp/glibc-test/root/usr/lib/x86_64-linux-gnu/libuuid.so.1 (0x00007fe3aac3e000)
-	libpng16.so.16 => /tmp/glibc-test/root/usr/lib/x86_64-linux-gnu/libpng16.so.16 (0x00007fe3a879a000)
-	libz.so.1 => /tmp/glibc-test/root/lib/x86_64-linux-gnu/libz.so.1 (0x00007fe3a877e000)
-	libbrotlidec.so.1 => /tmp/glibc-test/root/usr/lib/x86_64-linux-gnu/libbrotlidec.so.1 (0x00007fe3a8770000)
-	libbrotlicommon.so.1 => /tmp/glibc-test/root/usr/lib/x86_64-linux-gnu/libbrotlicommon.so.1 (0x00007fe3a874d000)
+	libfontconfig.so.1 => <glibc-test>/root/usr/lib/x86_64-linux-gnu/libfontconfig.so.1 (0x00007fe3aac49000)
+	libgcc_s.so.1 => <glibc-test>/root/lib/x86_64-linux-gnu/libgcc_s.so.1 (0x00007fe3a8be0000)
+	libm.so.6 => <glibc-test>/root/lib/x86_64-linux-gnu/libm.so.6 (0x00007fe3a8af9000)
+	libc.so.6 => <glibc-test>/root/lib/x86_64-linux-gnu/libc.so.6 (0x00007fe3a88d0000)
+	/lib64/ld-linux-x86-64.so.2 => <glibc-test>/root/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 (0x00007fe3aac9b000)
+	libfreetype.so.6 => <glibc-test>/root/usr/lib/x86_64-linux-gnu/libfreetype.so.6 (0x00007fe3a8808000)
+	libexpat.so.1 => <glibc-test>/root/lib/x86_64-linux-gnu/libexpat.so.1 (0x00007fe3a87d5000)
+	libuuid.so.1 => <glibc-test>/root/usr/lib/x86_64-linux-gnu/libuuid.so.1 (0x00007fe3aac3e000)
+	libpng16.so.16 => <glibc-test>/root/usr/lib/x86_64-linux-gnu/libpng16.so.16 (0x00007fe3a879a000)
+	libz.so.1 => <glibc-test>/root/lib/x86_64-linux-gnu/libz.so.1 (0x00007fe3a877e000)
+	libbrotlidec.so.1 => <glibc-test>/root/usr/lib/x86_64-linux-gnu/libbrotlidec.so.1 (0x00007fe3a8770000)
+	libbrotlicommon.so.1 => <glibc-test>/root/usr/lib/x86_64-linux-gnu/libbrotlicommon.so.1 (0x00007fe3a874d000)
 EXIT=0
 
 ## Result

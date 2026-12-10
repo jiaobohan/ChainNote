@@ -1,4 +1,4 @@
-   Compiling chainnote v0.1.0 (D:\Code\语链\ChainNote)
+   Compiling chainnote v0.1.0 (<repo>)
     Finished `release` profile [optimized] target(s) in 0.51s
      Running tests\large_file.rs (target\release\deps\large_file-b06dd1d517e6b146.exe)
 

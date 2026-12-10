@@ -1,5 +1,5 @@
 # atomic entry replacement: can a reader observe a truncated file? (2026-12-02T09:28:48Z)
-installer: packaged install-desktop.sh in a temporary HOME (/tmp/tmp.S9crEMekKv/home)
+installer: packaged install-desktop.sh in a temporary HOME (<temp-home>)
 
 ## before: plain '> entry' writer (previous behaviour), 1500 rewrites
 reader samples=14 truncated_or_partial=4

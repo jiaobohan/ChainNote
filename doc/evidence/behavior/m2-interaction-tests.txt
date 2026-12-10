@@ -50,14 +50,14 @@ Sample: 10,000 lines / 757,780 chars / 1,077,780 bytes
 
 5) Scroll to end
    Keys: Ctrl+End
-   Evidence: doc/evidence/M2/source-editor-end.png
+   Evidence: screenshot not archived (2026-12-07 evidence policy).
    Result: lines 9961..9999 visible; scrolling in a 1 MB TextEdit works.
 
 6) TextInput byte offsets
    Prototype: examples/spike_text_input_offsets.rs
    Sample bytes: 35
    Keys: Ctrl+End
-   Evidence: doc/evidence/M2/textinput-offsets.png
+   Evidence: screenshot not archived (2026-12-07 evidence policy).
    Output on screen: cursor_byte_offset=35 anchor_byte_offset=35
    Result: TextInput exposes UTF-8 byte offsets (internal API).
 

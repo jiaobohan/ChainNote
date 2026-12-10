@@ -1,12 +1,12 @@
 # --wait lock timeout: a queued installer gives up instead of hanging (2026-12-02T10:55:56Z)
-temporary HOME: /tmp/tmp.a4r6Jp69xW/home
+temporary HOME: <temp-home>
 
 ## hold the lock for 45s and run the installer with --wait under a 35s wall clock
 exit_code=75 (75 = lock timeout) elapsed_ms=30012
 entry installed: no
 
 # holder dies while the queued --wait installer waits (2026-12-02T11:19:29Z)
-temporary HOME: /tmp/tmp.3cFVd6SVMp/home
+temporary HOME: <temp-home>
 
 ## hold the lock, start --wait, then kill the holder after 2s
 exit_code=0 elapsed_ms=2080 (lock released by the kernel on kill)
