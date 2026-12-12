@@ -11,7 +11,9 @@
 # clean Windows 10/11 machine without the Visual C++ redistributable. Icon and
 # version metadata come from packaging/windows (see build.rs); the script fails
 # when either is missing from the produced executable. The package also ships
-# `AGENTS.md` and the complete `doc/` tree so README links work offline. A failed
+# the user-facing documents listed in `packaging/docs.txt` (the manifest shared
+# with the Linux packager and `tests/m9_package_docs.rs`) so README links work
+# offline; developer docs stay in the repository. A failed
 # run leaves no zip and no checksum behind, and the zip is content-checked
 # before the checksum is written, so a partial folder can never sit next to an
 # archive that still verifies.
@@ -165,25 +167,31 @@ try {
     }
     New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
     Copy-Item $builtExe (Join-Path $stageDir "chainnote.exe")
-    foreach ($document in @("README.md", "LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md")) {
-        $source = Join-Path $repoRoot $document
-        if (-not (Test-Path $source)) {
-            throw "missing release document: $document"
+    # Ship exactly the user-facing documents listed in packaging/docs.txt, the
+    # manifest shared with the Linux packager and tests/m9_package_docs.rs.
+    # Developer docs (AGENTS.md, roadmap, ADRs, evidence, milestones) stay in the
+    # repository on purpose.
+    $docsManifest = Join-Path $repoRoot "packaging/docs.txt"
+    if (-not (Test-Path $docsManifest)) {
+        throw "missing documentation manifest: packaging/docs.txt"
+    }
+    $documents = @(Get-Content $docsManifest | ForEach-Object { $_.Trim() } |
+        Where-Object { $_ -ne "" -and -not $_.StartsWith("#") })
+    if ($documents.Count -eq 0) {
+        throw "packaging/docs.txt lists no documents"
+    }
+    foreach ($document in $documents) {
+        if ([System.IO.Path]::IsPathRooted($document) -or $document.Split('/') -contains "..") {
+            throw "packaging/docs.txt: '$document' must stay inside the repository"
         }
-        Copy-Item $source (Join-Path $stageDir $document)
+        $source = Join-Path $repoRoot $document
+        if (-not (Test-Path -LiteralPath $source)) {
+            throw "missing packaged document: $document"
+        }
+        $destination = Join-Path $stageDir $document
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+        Copy-Item -LiteralPath $source -Destination $destination
     }
-    # Ship the complete documentation tree so README links and screenshots work
-    # offline.
-    $docs = Join-Path $repoRoot "doc"
-    if (-not (Test-Path $docs)) {
-        throw "missing documentation directory: doc"
-    }
-    Copy-Item -Recurse -Path $docs -Destination (Join-Path $stageDir "doc")
-    $agents = Join-Path $repoRoot "AGENTS.md"
-    if (-not (Test-Path $agents)) {
-        throw "missing release document: AGENTS.md"
-    }
-    Copy-Item $agents (Join-Path $stageDir "AGENTS.md")
 
     # Normalise the staged text files (clone settings decide LF vs CRLF) and their
     # timestamps, so repeated runs of the same commit produce the same archive and
@@ -192,7 +200,11 @@ try {
     # ZIP stores DOS timestamps without a time zone, so entries carry local
     # midnight of the pinned date and the archive bytes match in every timezone.
     $entryTime = [DateTimeOffset][datetime]::new(2000, 1, 1)
-    foreach ($document in @("README.md", "LICENSE", "CHANGELOG.md", "THIRD_PARTY_NOTICES.md")) {
+    foreach ($document in $documents) {
+        # Screenshots are binary: rewriting them would corrupt the PNG.
+        if ($document.EndsWith(".png")) {
+            continue
+        }
         $path = Join-Path $stageDir $document
         $text = [System.IO.File]::ReadAllText($path)
         $text = $text.Replace("`r`n", "`n").Replace("`n", "`r`n")
@@ -209,17 +221,10 @@ try {
     # The folder used to be published without a content check, so a staging bug only
     # surfaced when a user opened the package.
     Write-Host "==> Verifying $zipPath"
-    $required = @(
-        "$packageName/chainnote.exe",
-        "$packageName/README.md",
-        "$packageName/LICENSE",
-        "$packageName/CHANGELOG.md",
-        "$packageName/THIRD_PARTY_NOTICES.md",
-        "$packageName/AGENTS.md",
-        "$packageName/doc/README.md",
-        "$packageName/doc/release.md",
-        "$packageName/doc/roadmap.md"
-    )
+    $required = @("$packageName/chainnote.exe")
+    foreach ($document in $documents) {
+        $required += "$packageName/$document"
+    }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zipArchive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
     try {
@@ -238,6 +243,20 @@ try {
         throw "archive is missing: $($missing -join ', ')"
     }
     Write-Host "    $($required.Count) required entries present"
+
+    # The archive must carry the manifest documents and nothing else from doc/:
+    # a stale recursive copy or a newly added developer document would otherwise
+    # ship silently.
+    $expectedDocs = @($documents | Where-Object { $_.StartsWith("doc/") } |
+        ForEach-Object { "$packageName/$_" })
+    $actualDocs = @($entries | Where-Object {
+        $_ -eq "$packageName/AGENTS.md" -or $_.StartsWith("$packageName/doc/")
+    })
+    $unexpectedDocs = @($actualDocs | Where-Object { $expectedDocs -notcontains $_ })
+    if ($unexpectedDocs.Count -gt 0) {
+        throw "unexpected documents in archive: $($unexpectedDocs -join ', ')"
+    }
+    Write-Host "    doc/ matches packaging/docs.txt ($($expectedDocs.Count) documents)"
 
     $hash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $line = "$hash  $packageName.zip"

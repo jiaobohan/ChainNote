@@ -9,9 +9,7 @@
 
 ## 背景
 
-ChainNote 直接编辑用户本地 Markdown 文件。保存过程中若崩溃、断电或替换失败，绝不能
-把原文件截断成空文件或半截内容。必须同时覆盖 Windows、macOS、Linux，并能在
-三平台 headless 测试中验证（三平台 CI 按 2026-11-02 变更暂缓，M9 前补齐）。
+ChainNote 直接编辑用户本地 Markdown 文件。保存过程中若崩溃、断电或替换失败，绝不能把原文件截断成空文件或半截内容。必须同时覆盖 Windows、macOS、Linux，并能在三平台 headless 测试中验证（三平台 CI 按 2026-11-02 变更暂缓，M9 前补齐）。
 
 M1 的约束：
 
@@ -28,27 +26,20 @@ M1 的约束：
    - 目标是目录 → `FileError::IsDirectory`；
    - 目标只读 → `FileError::ReadOnly`；
    - 父目录不存在 → 由临时文件创建失败返回类型化错误，不自动建目录。
-2. 使用 `create_new(true)` 在目标同目录创建唯一临时文件
-   （`.chainnote-tmp-<文件名>-<pid>-<counter>-<nonce>`），避免覆盖已有临时文件。
-3. 写入完整内容；若目标已存在，把原权限复制到临时文件；调用 `sync_all` 同步内容和
-   元数据，然后关闭文件句柄。
+2. 使用 `create_new(true)` 在目标同目录创建唯一临时文件（`.chainnote-tmp-<文件名>-<pid>-<counter>-<nonce>`），避免覆盖已有临时文件。
+3. 写入完整内容；若目标已存在，把原权限复制到临时文件；调用 `sync_all` 同步内容和元数据，然后关闭文件句柄。
 4. 平台替换：
    - **Windows**：`MoveFileExW(..., MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`；
    - **macOS/Linux**：同目录 `std::fs::rename`，随后 best-effort 同步父目录；
    - 其他平台：同目录 `rename`。
-5. 任一步失败：`TemporaryFileGuard` 删除临时文件并返回类型化 `FileError`；目标文件
-   保持原字节。
-6. 只有替换成功后，调用方（M3 的 `EditorController`）才执行
-   `Document::mark_saved()` / `mark_saved_as()`。
+5. 任一步失败：`TemporaryFileGuard` 删除临时文件并返回类型化 `FileError`；目标文件保持原字节。
+6. 只有替换成功后，调用方（M3 的 `EditorController`）才执行 `Document::mark_saved()` / `mark_saved_as()`。
 
 ## 失败与边界语义
 
-- Windows 的只读目标会在临时文件创建前被拒绝，避免 `MoveFileExW` 失败后留下不确定
-  状态；Unix 同样拒绝只读目标，保持三平台行为一致。
-- macOS/Linux 的目录同步失败发生在替换成功之后，此时返回“保存失败”会与磁盘内容
-  矛盾，因此目录同步为 best-effort，文件内容同步失败仍返回错误。
-- 符号链接：替换的是链接路径本身（链接会被普通文件替换），v0.1 不保证跟随链接；
-  作为已知限制记录。
+- Windows 的只读目标会在临时文件创建前被拒绝，避免 `MoveFileExW` 失败后留下不确定状态；Unix 同样拒绝只读目标，保持三平台行为一致。
+- macOS/Linux 的目录同步失败发生在替换成功之后，此时返回“保存失败”会与磁盘内容矛盾，因此目录同步为 best-effort，文件内容同步失败仍返回错误。
+- 符号链接：替换的是链接路径本身（链接会被普通文件替换），v0.1 不保证跟随链接；作为已知限制记录。
 - 临时文件命名保留原文件名，便于故障现场识别；成功/失败路径均由 guard 清理。
 
 ## 后果

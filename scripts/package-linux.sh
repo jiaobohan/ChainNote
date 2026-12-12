@@ -11,9 +11,12 @@
 # into the user data directory and points the entry at the extracted binary, so
 # the panel/dock can resolve `Icon=chainnote`; see README.md. Both installers get
 # their locking, atomic replacement and uninstall sweep from the shipped
-# `desktop-integration.sh` (also used by `scripts/install-linux-dev.sh`). It also carries
-# `AGENTS.md` and the complete `doc/` tree so README links work offline. The
-# AppImage already carries the same desktop tree plus `.DirIcon`, but not docs.
+# `desktop-integration.sh` (also used by `scripts/install-linux-dev.sh`). The
+# portable folder also carries the user-facing documents listed in
+# `packaging/docs.txt` (the manifest shared with the Windows packager and
+# `tests/m9_package_docs.rs`) so README links and screenshots work offline;
+# developer docs stay in the repository. The AppImage carries the desktop tree
+# plus `.DirIcon` only, without documents.
 #
 # Icon sizes come from `packaging/icons/sizes.txt` (the manifest shared with
 # build.rs, `scripts/gen-icon.*` and `tests/m9_icons.rs`); the installer mirrors
@@ -137,27 +140,41 @@ install -m 0755 "$binary" "$stage/chainnote"
 install -m 0755 packaging/linux/install-desktop.sh "$stage/install-desktop.sh"
 install -m 0755 packaging/linux/uninstall-desktop.sh "$stage/uninstall-desktop.sh"
 install -m 0644 packaging/linux/desktop-integration.sh "$stage/desktop-integration.sh"
-for document in README.md LICENSE CHANGELOG.md THIRD_PARTY_NOTICES.md; do
-    if [ ! -f "$document" ]; then
-        echo "missing release document: $document" >&2
-        exit 1
-    fi
-    install -m 0644 "$document" "$stage/$document"
-    # Normalise line endings so the archive does not depend on clone settings.
-    sed -i 's/\r$//' "$stage/$document"
-done
-
-# Ship the complete documentation tree so README links and screenshots work
-# offline. Normalise modes (the checkout's umask decides them otherwise) while
-# keeping the byte-exact evidence fixtures untouched.
-if [ ! -d doc ] || [ ! -f AGENTS.md ]; then
-    echo "missing documentation: doc/ or AGENTS.md" >&2
+# Ship exactly the user-facing documents listed in `packaging/docs.txt`, so the
+# package cannot drift from the set `tests/m9_package_docs.rs` checks README
+# links against. Developer docs (AGENTS.md, roadmap, ADRs, evidence, milestones)
+# stay out of the package on purpose.
+docs_manifest=packaging/docs.txt
+if [ ! -f "$docs_manifest" ]; then
+    echo "missing documentation manifest: $docs_manifest" >&2
     exit 1
 fi
-cp -a doc "$stage/"
-find "$stage/doc" -type d -exec chmod 0755 {} +
-find "$stage/doc" -type f -exec chmod 0644 {} +
-install -m 0644 AGENTS.md "$stage/AGENTS.md"
+mapfile -t documents < <(sed -e 's/[[:space:]]*$//' "$docs_manifest" | grep -v '^#' | grep -v '^$')
+if [ "${#documents[@]}" -eq 0 ]; then
+    echo "$docs_manifest lists no documents" >&2
+    exit 1
+fi
+for document in "${documents[@]}"; do
+    case "$document" in
+        /* | ../* | */../*)
+            echo "$docs_manifest: '$document' must stay inside the repository" >&2
+            exit 1
+            ;;
+    esac
+    if [ ! -f "$document" ]; then
+        echo "missing packaged document: $document" >&2
+        exit 1
+    fi
+    install -D -m 0644 "$document" "$stage/$document"
+    # Binary assets keep their bytes; text documents shed CRLF so the archive
+    # does not depend on the checkout's line-ending settings.
+    case "$document" in
+        *.png) ;;
+        *) sed -i 's/\r$//' "$stage/$document" ;;
+    esac
+done
+# Normalise directory modes (the checkout's umask decides them otherwise).
+find "$stage" -type d -exec chmod 0755 {} +
 
 # Desktop integration: without this tree a Wayland/X11 panel cannot resolve
 # `Icon=chainnote` and falls back to a generic icon.
@@ -185,20 +202,15 @@ tar -C "$work" \
 echo "==> Verifying $archive"
 required=(
     "$package/chainnote"
-    "$package/README.md"
-    "$package/LICENSE"
-    "$package/CHANGELOG.md"
-    "$package/THIRD_PARTY_NOTICES.md"
-    "$package/AGENTS.md"
-    "$package/doc/README.md"
-    "$package/doc/release.md"
-    "$package/doc/roadmap.md"
     "$package/install-desktop.sh"
     "$package/uninstall-desktop.sh"
     "$package/desktop-integration.sh"
     "$package/share/applications/chainnote.desktop"
     "$package/share/icons/hicolor/scalable/apps/chainnote.svg"
 )
+for document in "${documents[@]}"; do
+    required+=("$package/$document")
+done
 for size in "${icon_sizes[@]}"; do
     required+=("$package/share/icons/hicolor/${size}x${size}/apps/chainnote.png")
 done
@@ -214,6 +226,22 @@ if [ "$missing" -ne 0 ]; then
     exit 1
 fi
 echo "    ${#required[@]} required entries present"
+
+# The archive must carry the manifest documents and nothing else from `doc/`:
+# a stale recursive copy or a newly added developer document would otherwise
+# ship silently.
+expected_docs=$(printf '%s\n' "${documents[@]}" | grep '^doc/' | sed "s|^|$package/|" | sort || true)
+actual_docs=$(grep -F -- "$package/doc/" <<<"$listing" | grep -v '/$' | sort || true)
+if [ "$actual_docs" != "$expected_docs" ]; then
+    echo "doc/ in $archive does not match $docs_manifest:" >&2
+    diff <(printf '%s\n' "$expected_docs") <(printf '%s\n' "$actual_docs") >&2 || true
+    exit 1
+fi
+if grep -qxF -- "$package/AGENTS.md" <<<"$listing"; then
+    echo "developer document leaked into $archive: $package/AGENTS.md" >&2
+    exit 1
+fi
+echo "    doc/ matches $docs_manifest (${#documents[@]} documents)"
 
 mv -- "$stage" "$out/$package"
 

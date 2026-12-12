@@ -1,13 +1,8 @@
 # Third-Party Notices
 
-ChainNote is licensed under the GNU General Public License version 3 or
-later; see [LICENSE](LICENSE). Release binaries also contain the Rust crates
-listed below. Each row reports the license field of the crate manifest, not
-a reinterpretation of it.
+ChainNote is licensed under the GNU General Public License version 3 or later; see [LICENSE](LICENSE). Release binaries also contain the Rust crates listed below. Each row reports the license field of the crate manifest, not a reinterpretation of it.
 
-The list covers the build inputs of the Windows x64 and Linux x64 portable
-packages, including build and test dependencies, and was generated from
-Cargo.lock.
+The list covers the build inputs of the Windows x64 and Linux x64 portable packages, including build and test dependencies, and was generated from Cargo.lock.
 
 Regenerate with:
 

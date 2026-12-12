@@ -1,8 +1,6 @@
 # ChainNote 开发说明
 
-> 本文件收录从 README 下沉的开发者内容：环境依赖、构建运行、质量门禁、仓库结构。
-> 打包与版本发布见 [release.md](release.md)；门禁口径与证据规范见
-> [verification.md](verification.md)；贡献规则见 [AGENTS.md](../AGENTS.md)。
+> 本文件收录从 README 下沉的开发者内容：环境依赖、构建运行、质量门禁、仓库结构。打包与版本发布见 [release.md](release.md)；门禁口径与证据规范见 [verification.md](verification.md)；贡献规则见 [AGENTS.md](../AGENTS.md)。
 
 ## 1. 环境要求
 
@@ -12,9 +10,7 @@
 - `rustfmt` 与 `clippy` 组件（`rustup component add rustfmt clippy`）
 - 可访问 crates.io 的网络，或已配置的 Cargo 镜像/vendor 目录
 
-**Windows 11 x86_64（amd64）**：安装 Visual Studio Build Tools 2019/2022 的
-“使用 C++ 的桌面开发”工作负载（MSVC 工具链与 Windows SDK）；目标三元组为
-`x86_64-pc-windows-msvc`。
+**Windows 11 x86_64（amd64）**：安装 Visual Studio Build Tools 2019/2022 的“使用 C++ 的桌面开发”工作负载（MSVC 工具链与 Windows SDK）；目标三元组为 `x86_64-pc-windows-msvc`。
 
 **Debian 13 x86_64（amd64）**：安装 Slint 后端需要的系统库：
 
@@ -29,8 +25,7 @@ sudo apt-get install -y \
   pkg-config
 ```
 
-> macOS、Windows 10、Ubuntu/其他 Linux 发行版与非 amd64 架构不在 v1.0 支持
-> 范围（ADR-0017）；它们可能仍能构建，但不在验收与发布承诺内。
+> macOS、Windows 10、Ubuntu/其他 Linux 发行版与非 amd64 架构不在 v1.0 支持范围（ADR-0017）；它们可能仍能构建，但不在验收与发布承诺内。
 
 ## 2. 构建与运行
 
@@ -44,9 +39,7 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 
 ### Linux 开发期图标
 
-Dock/任务栏图标由桌面环境按 `.desktop` 与图标主题解析，`cargo run` 本身不安装
-它们（Wayland 没有窗口图标协议）。一次性安装到用户目录后，之后的 `cargo run`
-就会显示正确图标：
+Dock/任务栏图标由桌面环境按 `.desktop` 与图标主题解析，`cargo run` 本身不安装它们（Wayland 没有窗口图标协议）。一次性安装到用户目录后，之后的 `cargo run` 就会显示正确图标：
 
 ```bash
 scripts/install-linux-dev.sh              # 桌面条目指向 target/debug/chainnote
@@ -70,24 +63,17 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 
 ## 3. 质量门禁
 
-四个门禁命令与判定口径以 [verification.md](verification.md) 第 1 节为准；本地可用
-脚本一次跑完：
+四个门禁命令与判定口径以 [verification.md](verification.md) 第 1 节为准；本地可用脚本一次跑完：
 
 ```bash
 ./scripts/check.sh        # Windows: .\scripts\check.ps1
 ```
 
-UI 手工验收由项目所有者按路标脚本执行，并在 `doc/evidence/` 记录平台、逐项结果
-与确认日期；本仓库不保存验收截图/录屏。测试分层、证据格式与性能口径见
-[verification.md](verification.md)。CI 门禁按 2026-11-02 范围变更暂缓，开发期只在
-本机运行。
+UI 手工验收由项目所有者按路标脚本执行，并在 `doc/evidence/` 记录平台、逐项结果与确认日期；本仓库不保存验收截图/录屏。测试分层、证据格式与性能口径见 [verification.md](verification.md)。CI 门禁按 2026-11-02 范围变更暂缓，开发期只在本机运行。
 
 ### 离线或镜像环境
 
-无法访问 crates.io 时，可在 `~/.cargo/config.toml` 配置 Cargo 镜像，或使用
-`cargo vendor` 离线构建。Cargo 可能继承失效的系统代理（例如 Git 的
-`http.proxy=localhost:...`）；遇到网络错误时清除 Cargo 代理或显式指定可用代理。
-本地镜像配置不要提交到仓库。
+无法访问 crates.io 时，可在 `~/.cargo/config.toml` 配置 Cargo 镜像，或使用 `cargo vendor` 离线构建。Cargo 可能继承失效的系统代理（例如 Git 的 `http.proxy=localhost:...`）；遇到网络错误时清除 Cargo 代理或显式指定可用代理。本地镜像配置不要提交到仓库。
 
 ## 4. 仓库结构
 

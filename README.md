@@ -1,10 +1,8 @@
 # ChainNote
 
-**本地优先的 Markdown 桌面编辑器，文件始终是磁盘上的 `.md`。**
-渲染与源码随标签一键切换，界面由原生控件绘制、不嵌入浏览器；没有云同步、上传和遥测。
+**本地优先的 Markdown 桌面编辑器，文件始终是磁盘上的 `.md`。** 渲染与源码随标签一键切换，界面由原生控件绘制、不嵌入浏览器；没有云同步、上传和遥测。
 
-[下载便携包](https://gitee.com/jiaobohan/chain-note/releases) ·
-[使用指南](doc/user-guide.md) · [从源码运行](#从源码运行) ｜ 许可 GPL-3.0-only
+[下载便携包](https://gitee.com/jiaobohan/chain-note/releases) · [使用指南](doc/user-guide.md) · [从源码运行](#从源码运行) ｜ 许可 GPL-3.0-only
 
 | 渲染视图 | 源码视图 |
 | --- | --- |
@@ -57,7 +55,7 @@ Debian 包要求 glibc 2.35+，并依赖系统提供 fontconfig/freetype；文�
 | Debian Linux | 13 (trixie) x86_64（amd64）/ KDE Plasma 6 Wayland | 支持 |
 | Windows | 11 x86_64（amd64） | 支持 |
 
-正式支持范围只有 Windows 11 amd64 与 Debian 13 amd64（[ADR-0017](doc/decisions/ADR-0017-supported-platforms.md)），其他平台与架构不产出发布包。v1.0 功能范围已完成，发布收尾进行中；逐项状态与验收证据见[路标总表](doc/roadmap.md)。
+正式支持范围只有 Windows 11 amd64 与 Debian 13 amd64（ADR-0017），其他平台与架构不产出发布包。v1.0 功能范围已完成，发布收尾进行中；逐项状态与验收证据在源码仓库的 `doc/roadmap.md`。
 
 ## 设置与数据位置
 
@@ -90,18 +88,17 @@ cargo run --release
 cargo run --release -- fixtures/markdown/kitchen-sink.md
 ```
 
-构建环境、质量门禁与仓库结构见[开发说明](doc/development.md)，分层规则与完成定义见 [AGENTS.md](AGENTS.md)。
+构建环境、质量门禁与仓库结构见 `doc/development.md`，分层规则与完成定义见 `AGENTS.md`。
 
 ## 反馈与贡献
 
 - 问题与建议：[Gitee Issues](https://gitee.com/jiaobohan/chain-note/issues)
 - 变更历史：[CHANGELOG.md](CHANGELOG.md)
-- 贡献约定与分层规则：[AGENTS.md](AGENTS.md)
+- 贡献约定与分层规则：`AGENTS.md`
 
 ## 许可
 
-ChainNote 以 **GPL-3.0-only** 发布（见 [LICENSE](LICENSE)）。分发二进制时必须同时提供对应源码并保留 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-Slint 采用 GPLv3/商业双许可，本项目按 GPLv3 使用。
+ChainNote 以 **GPL-3.0-only** 发布（见 [LICENSE](LICENSE)）。分发二进制时必须同时提供对应源码并保留 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。Slint 采用 GPLv3/商业双许可，本项目按 GPLv3 使用。
 
 ## 文档地图
 
@@ -111,6 +108,6 @@ Slint 采用 GPLv3/商业双许可，本项目按 GPLv3 使用。
 | 已知限制 | [已知限制](doc/known-limitations.md) |
 | 打包、桌面集成、升级与回滚 | [发布说明](doc/release.md) |
 
-开发者入口：架构决策 [ADR 索引](doc/decisions/README.md) ｜ 路标与验收证据 [路标总表](doc/roadmap.md)、[证据索引](doc/evidence/README.md) ｜ 已交付路标 [历史索引](doc/history/delivered.md) ｜ 质量门禁 [验证规范](doc/verification.md)
+开发者入口（源码仓库）：架构决策 `doc/decisions/` ｜ 路标与验收证据 `doc/roadmap.md`、`doc/evidence/` ｜ 已交付路标 `doc/history/delivered.md` ｜ 质量门禁 `doc/verification.md`
 
-便携包附带完整的 `doc/`、`AGENTS.md`、本 README、`LICENSE`、`CHANGELOG.md` 与 `THIRD_PARTY_NOTICES.md`。
+便携包只附带本 README、`LICENSE`、`CHANGELOG.md`、`THIRD_PARTY_NOTICES.md` 与 `doc/` 下的使用指南、已知限制、发布说明及界面截图；ADR、路标、验证规范、证据与 `AGENTS.md` 只在源码仓库。

@@ -1,0 +1,19 @@
+# Documents shipped inside the portable package.
+#
+# One repository-relative path per line. Both packagers and
+# `tests/m9_package_docs.rs` read this list, so the archive, the staging code
+# and the README link check can never disagree about the shipped documents.
+#
+# User-facing documents only: developer docs (AGENTS.md, doc/README.md,
+# doc/roadmap.md, doc/verification.md, doc/development.md, doc/decisions/,
+# doc/milestones/, doc/evidence/, doc/history/) stay in the repository and are
+# linked from README through their repository URL.
+CHANGELOG.md
+LICENSE
+README.md
+THIRD_PARTY_NOTICES.md
+doc/assets/screenshot-source.png
+doc/assets/screenshot-wysiwyg.png
+doc/known-limitations.md
+doc/release.md
+doc/user-guide.md

@@ -1,8 +1,6 @@
 # 验收证据索引
 
-> 2026-12-07 起不再按路标建 47 个证据目录；这里保留结论与单向入口，
-> 原始日志按 `perf/`、`release/`、`failures/`、`behavior/`、`fixtures/` 保存。
-> 已删除的逐项 README、门禁输出与截图可从 Git 历史取回；验收由项目所有者人工确认。
+> 2026-12-07 起不再按路标建 47 个证据目录；这里保留结论与单向入口，原始日志按 `perf/`、`release/`、`failures/`、`behavior/`、`fixtures/` 保存。已删除的逐项 README、门禁输出与截图可从 Git 历史取回；验收由项目所有者人工确认。
 
 ## M0
 
@@ -99,8 +97,7 @@ UI 打磨与鼠标光标
 
 性能、可靠性与发布
 
-- 结果：设置/主题/字体/换行、性能与可靠性加固、WCAG 静态检查；10 MB 打开约
-  480–490 ms、工作集峰值约 265 MB；发布收尾见 `release/README.md`。
+- 结果：设置/主题/字体/换行、性能与可靠性加固、WCAG 静态检查；10 MB 打开约 480–490 ms、工作集峰值约 265 MB；发布收尾见 `release/README.md`。
 - 原始数据：[`perf/m9-perf-existing.txt`](perf/m9-perf-existing.txt)、[`perf/m9-perf-m9.txt`](perf/m9-perf-m9.txt)。
 
 ## M10
@@ -212,72 +209,25 @@ Wysiwyg 表格渲染
 
 脚注、HTML 文本化与引用定义行
 
-- 结果（2026-12-09，当前开发平台自动化）：引用定义行默认折叠为 label 文本、光标行显示完整源码并可编辑，段落续行保持可编辑；
-  脚注定义原地渲染、`[^label]:` 前缀只读、正文可编辑、引用 `Primary+Click` 跳转；
-  原始 HTML 作为可编辑纯文本，不渲染/不执行/不加载资源。
-- 结果（2026-12-10，Windows 11 amd64 开发机自动化）：定义行左侧编号点击跳回首个引用，与
-  引用→定义方向组成 W5-AC7 双向导航；脚注前缀改为行相对存储，并在单行编辑/
-  换行/表格编辑后平移绝对索引，修复在上方编辑后正文首字符不可编辑、前缀冒号
-  可编辑与跳转偏移 1 字节；空定义正文首字符走增量路径。
-- 结果（2026-12-10，当前开发平台自动化，取代此前“前缀只读”）：`[^label]:` 前缀
-  改为可编辑源码。非光标行仍隐藏前缀并显示编号徽标，光标行显示完整源码；label、
-  方括号/冒号前缀可直接修改，编辑回落整篇解析，旧 label 的引用回退为普通文本。
-  `core::wysiwyg` 的绝对 `footnote_prefixes` 只读索引与增量平移逻辑已移除。
-  清空 label 的 `[^]:` 行不再因解析器回退为 label `^` 的链接定义而变成链接，布局
-  继续按脚注卡片显示，补全 label 后重新解析为脚注。定向测试：
-  `cargo test --lib footnote_` 24 passed；`cargo test --test wysiwyg_editing footnote`
-  4 passed。
-- 视觉区分（2026-12-10）：脚注保持与窗口一致的中性配色。定义正文使用
-  `footnote-surface` 中性卡片底色与首末行 `footnote-border` 发丝线，左侧编号改为
-  `footnote-badge` 中性圆角徽标；`[^label]` 在非光标行渲染为 `footnote-reference`
-  色的上标编号（原子 chip，预留宽度参与换行/光标/选区/命中），链接仍为 accent 色 +
-  实线下划线。光标在定义行时显示 `[^label]:` 源码（2026-12-10 起可编辑）并隐藏徽标；光标靠近某个
-  引用时只显示该引用的 `[^label]` 源码，其他引用保持上标编号；源码中的 `[^label]` 使用脚注弱化色（与上标
-  编号一致），不再用红色高亮；其他 marker 保持灰色；表格单元格内仍按源码显示。浅色/深色新增
-  5 个主题 token，`cargo test --test m9_theme` 3 passed（含 `text`/`footnote-surface`、
-  `footnote-badge-text`/`footnote-badge`、`footnote-reference`/`editor-background`
-  的 WCAG AA 检查）。
-- 目视确认（2026-12-10，本机 release 启动，无截图归档）：引用 `[^a]`/`[^b]` 显示为
-  小号上标编号，链接保持 accent 色 + 下划线；两条脚注定义显示为中性卡片 + 中性编号
-  徽标与首末行发丝线；光标移到 `[^a]` 上时只显示 `[^a]` 源码，`[^b]` 保持上标编号；
-  鼠标中键点击引用跳到对应定义，中键点击定义内容跳回首个引用（本机 release 目视确认，
-  均跳到目标行并显示源码）；
-  光标进入定义行时显示 `[^label]:` 源码并隐藏徽标；源码中的 `[^label]` 与上标编号
-  同为脚注弱化色，不使用红色高亮，其他 marker 仍为灰色。
-- 定向测试：`cargo test --lib footnote_` 22 passed；`cargo test --bin chainnote
-  footnote` 4 passed；`cargo test --test wysiwyg_editing
-  footnote_definition_badge_jumps_back_to_the_first_citation` 与
-  `footnote_middle_click_jumps_references_and_definitions` 各 1 passed。
-- 门禁（2026-12-10，Windows 11 amd64 开发机）：`cargo fmt --all -- --check`、
-  `cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --all-targets`
-  （49 套件 1000 passed / 0 failed / 20 ignored；工作树含未提交的 P11 候选测试）、
-  `cargo build --release` 均通过。
-- W5-AC10（2026-12-10，Windows 11 amd64 开发机，release，`cargo test --release --test
-  wysiwyg_performance rewrap_1mb_footnotes_and_html -- --ignored --nocapture`）：
-  1 MB（脚注 + 引用定义 + HTML 块）rewrap 100 samples，median 5.670 ms，
-  p95 6.343 ms，visual_lines 46586；阈值 50 ms（W2 基线 43.10 ms；2026-12-09
-  Debian 13 开发机同一样本 p95 5.918 ms，均远低于阈值）。
-- 待补：W5-AC11（Windows 11 amd64 + Debian 13 amd64 人工 GUI/IME 验收），完成后在此
-  记录结论。
+- 结果（2026-12-09，当前开发平台自动化）：引用定义行默认折叠为 label 文本、光标行显示完整源码并可编辑，段落续行保持可编辑；脚注定义原地渲染、`[^label]:` 前缀只读、正文可编辑、引用 `Primary+Click` 跳转；原始 HTML 作为可编辑纯文本，不渲染/不执行/不加载资源。
+- 结果（2026-12-10，Windows 11 amd64 开发机自动化）：定义行左侧编号点击跳回首个引用，与引用→定义方向组成 W5-AC7 双向导航；脚注前缀改为行相对存储，并在单行编辑/ 换行/表格编辑后平移绝对索引，修复在上方编辑后正文首字符不可编辑、前缀冒号可编辑与跳转偏移 1 字节；空定义正文首字符走增量路径。
+- 结果（2026-12-10，当前开发平台自动化，取代此前“前缀只读”）：`[^label]:` 前缀改为可编辑源码。非光标行仍隐藏前缀并显示编号徽标，光标行显示完整源码；label、方括号/冒号前缀可直接修改，编辑回落整篇解析，旧 label 的引用回退为普通文本。`core::wysiwyg` 的绝对 `footnote_prefixes` 只读索引与增量平移逻辑已移除。清空 label 的 `[^]:` 行不再因解析器回退为 label `^` 的链接定义而变成链接，布局继续按脚注卡片显示，补全 label 后重新解析为脚注。定向测试：`cargo test --lib footnote_` 24 passed；`cargo test --test wysiwyg_editing footnote` 4 passed。
+- 视觉区分（2026-12-10）：脚注保持与窗口一致的中性配色。定义正文使用 `footnote-surface` 中性卡片底色与首末行 `footnote-border` 发丝线，左侧编号改为 `footnote-badge` 中性圆角徽标；`[^label]` 在非光标行渲染为 `footnote-reference` 色的上标编号（原子 chip，预留宽度参与换行/光标/选区/命中），链接仍为 accent 色 + 实线下划线。光标在定义行时显示 `[^label]:` 源码（2026-12-10 起可编辑）并隐藏徽标；光标靠近某个引用时只显示该引用的 `[^label]` 源码，其他引用保持上标编号；源码中的 `[^label]` 使用脚注弱化色（与上标编号一致），不再用红色高亮；其他 marker 保持灰色；表格单元格内仍按源码显示。浅色/深色新增 5 个主题 token，`cargo test --test m9_theme` 3 passed（含 `text`/`footnote-surface`、`footnote-badge-text`/`footnote-badge`、`footnote-reference`/`editor-background` 的 WCAG AA 检查）。
+- 目视确认（2026-12-10，本机 release 启动，无截图归档）：引用 `[^a]`/`[^b]` 显示为小号上标编号，链接保持 accent 色 + 下划线；两条脚注定义显示为中性卡片 + 中性编号徽标与首末行发丝线；光标移到 `[^a]` 上时只显示 `[^a]` 源码，`[^b]` 保持上标编号；鼠标中键点击引用跳到对应定义，中键点击定义内容跳回首个引用（本机 release 目视确认，均跳到目标行并显示源码）；光标进入定义行时显示 `[^label]:` 源码并隐藏徽标；源码中的 `[^label]` 与上标编号同为脚注弱化色，不使用红色高亮，其他 marker 仍为灰色。
+- 定向测试：`cargo test --lib footnote_` 22 passed；`cargo test --bin chainnote footnote` 4 passed；`cargo test --test wysiwyg_editing footnote_definition_badge_jumps_back_to_the_first_citation` 与 `footnote_middle_click_jumps_references_and_definitions` 各 1 passed。
+- 门禁（2026-12-10，Windows 11 amd64 开发机）：`cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --all-targets`（49 套件 1000 passed / 0 failed / 20 ignored；工作树含未提交的 P11 候选测试）、`cargo build --release` 均通过。
+- W5-AC10（2026-12-10，Windows 11 amd64 开发机，release，`cargo test --release --test wysiwyg_performance rewrap_1mb_footnotes_and_html -- --ignored --nocapture`）：1 MB（脚注 + 引用定义 + HTML 块）rewrap 100 samples，median 5.670 ms，p95 6.343 ms，visual_lines 46586；阈值 50 ms（W2 基线 43.10 ms；2026-12-09 Debian 13 开发机同一样本 p95 5.918 ms，均远低于阈值）。
+- 待补：W5-AC11（Windows 11 amd64 + Debian 13 amd64 人工 GUI/IME 验收），完成后在此记录结论。
 ## P11
 
 图片查看页签
 
-- 结果（2026-12-10，当前开发环境自动化）：PNG/JPEG/GIF/WebP/BMP/ICO/SVG/SVGZ
-  可作为独立只读页签打开；页签路径参与查找/重命名/删除，会话只持久化路径；
-  保存、查找、格式化和模式切换被拒绝；缺失/超限/解码失败走类型化错误。
-- 定向测试：`cargo test --test p11_image_tabs` 7 passed（打开/只读、路径同步、
-  会话往返、缺失文件、UI 接线、PNG/SVG 解码、GIF/WebP/BMP/ICO 解码）。
-- 单元测试：`cargo test --lib app::image_service` 10 passed（扩展名、字面百分号、
-  UNC/设备拒绝、缺失/超限）。
-- 门禁：`cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features
-  -- -D warnings`、`cargo test --all-targets`（exit 0）、`cargo build --release`
-  均通过。
-- 启动冒烟：release 可执行文件带 PNG/SVG/GIF 三个路径启动并保持运行 6 秒，
-  无 stderr 输出（随后手动结束进程）。
-- 待补：P11-AC1–P11-AC6、P11-AC8 的 GUI 手工验收（文件对话框、文件夹树、
-  GIF/WebP 首帧、快捷键与错误占位）；见
-  [`milestones/P11-image-viewer-tabs.md`](../milestones/P11-image-viewer-tabs.md)。
+- 结果（2026-12-10，当前开发环境自动化）：PNG/JPEG/GIF/WebP/BMP/ICO/SVG/SVGZ 可作为独立只读页签打开；页签路径参与查找/重命名/删除，会话只持久化路径；保存、查找、格式化和模式切换被拒绝；缺失/超限/解码失败走类型化错误。
+- 定向测试：`cargo test --test p11_image_tabs` 7 passed（打开/只读、路径同步、会话往返、缺失文件、UI 接线、PNG/SVG 解码、GIF/WebP/BMP/ICO 解码）。
+- 单元测试：`cargo test --lib app::image_service` 10 passed（扩展名、字面百分号、UNC/设备拒绝、缺失/超限）。
+- 门禁：`cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --all-targets`（exit 0）、`cargo build --release` 均通过。
+- 启动冒烟：release 可执行文件带 PNG/SVG/GIF 三个路径启动并保持运行 6 秒，无 stderr 输出（随后手动结束进程）。
+- 待补：P11-AC1–P11-AC6、P11-AC8 的 GUI 手工验收（文件对话框、文件夹树、GIF/WebP 首帧、快捷键与错误占位）；见 [`milestones/P11-image-viewer-tabs.md`](../milestones/P11-image-viewer-tabs.md)。
 
 ## UI
 

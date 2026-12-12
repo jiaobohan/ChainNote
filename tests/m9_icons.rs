@@ -152,12 +152,6 @@ fn linux_package_verifies_the_archive_before_publishing() {
     let script = read_text("scripts/package-linux.sh");
     for path in [
         "chainnote",
-        "README.md",
-        "LICENSE",
-        "CHANGELOG.md",
-        "THIRD_PARTY_NOTICES.md",
-        "AGENTS.md",
-        "doc/README.md",
         "install-desktop.sh",
         "uninstall-desktop.sh",
         "desktop-integration.sh",
@@ -169,6 +163,12 @@ fn linux_package_verifies_the_archive_before_publishing() {
             "the archive self-check must require {path}"
         );
     }
+    // Shipped documents come from packaging/docs.txt (shared with the Windows
+    // packager and tests/m9_package_docs.rs), not from a second literal list.
+    assert!(
+        script.contains("required+=(\"$package/$document\")"),
+        "the archive self-check must require every packaging/docs.txt entry"
+    );
     assert!(
         script.contains("\"$package/share/icons/hicolor/${size}x${size}/apps/chainnote.png\""),
         "the archive self-check must require every manifest size"

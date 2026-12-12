@@ -1,7 +1,6 @@
 # 已交付路标索引
 
-> 2026-12-07 起，已完成路标不再单独维护文档；状态以 [roadmap](../roadmap.md) 为准，
-> 设计、验收标准与逐次过程可从 Git 历史取回。证据入口见 [evidence](../evidence/README.md)。
+> 2026-12-07 起，已完成路标不再单独维护文档；状态以 [roadmap](../roadmap.md) 为准，设计、验收标准与逐次过程可从 Git 历史取回。证据入口见 [evidence](../evidence/README.md)。
 
 ## M0
 

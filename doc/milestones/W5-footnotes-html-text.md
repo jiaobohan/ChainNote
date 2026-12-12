@@ -8,15 +8,7 @@
 | 验收方式 | `cargo fmt/clippy/test/build --release` 门禁 + 双平台人工 GUI 验收 + 性能证据 |
 | 关联决策 | [ADR-0018](../decisions/ADR-0018-footnotes-and-html-as-text.md)、ADR-0006、ADR-0007 |
 
-> **范围变更（2026-12-09）**：项目所有者要求 Wysiwyg 支持原始 HTML、引用式链接、
-> 脚注定义行与脚注，并确认 HTML 按文本处理、脚注定义原地渲染且正文可编辑、
-> 目标版本 v1.0。本路标是 M9 发布收尾之前的新增前置；完成后 M9 的双平台人工
-> 验收与发布包必须重跑。
->
-> **范围变更（2026-12-10）**：项目所有者要求支持修改脚注定义前缀。`[^label]:`
-> 不再是只读标记：光标行显示完整源码，label 与前后缀语法都可直接编辑；
-> 编辑走整篇重建，由解析器重新判定定义与引用。修改 label 不联动改写引用，
-> 旧 label 的引用按既有规则回退为普通文本。
+> **范围变更（2026-12-09）**：项目所有者要求 Wysiwyg 支持原始 HTML、引用式链接、脚注定义行与脚注，并确认 HTML 按文本处理、脚注定义原地渲染且正文可编辑、目标版本 v1.0。本路标是 M9 发布收尾之前的新增前置；完成后 M9 的双平台人工验收与发布包必须重跑。**范围变更（2026-12-10）**：项目所有者要求支持修改脚注定义前缀。`[^label]:` 不再是只读标记：光标行显示完整源码，label 与前后缀语法都可直接编辑；编辑走整篇重建，由解析器重新判定定义与引用。修改 label 不联动改写引用，旧 label 的引用按既有规则回退为普通文本。
 
 ## 1. 目标
 
@@ -30,22 +22,18 @@
 
 - 只依赖 W1/W2/W3 的现有行模型、虚拟化、表格与图片路径；
 - 不依赖新的渲染内核或 HTML 解析依赖；
-- 可单独演示：打开含脚注、引用式链接、HTML 的文档，在 Wysiwyg 中阅读、编辑脚注
-  正文、跳转、保存，字节往返一致；
+- 可单独演示：打开含脚注、引用式链接、HTML 的文档，在 Wysiwyg 中阅读、编辑脚注正文、跳转、保存，字节往返一致；
 - 不验收：HTML 渲染、CSS、实体解码、文末脚注区、表格单元格内的脚注上标（仍按源码）。
 
 ## 3. 范围
 
 ### 3.1 包含
 
-- `core::markdown`：`Block::FootnoteDefinition`、`StyledRun.footnote`、
-  `MarkdownDoc.reference_definitions`、脚注编号、未定义 label 回退；
-- `core::wysiwyg`：`RowKind::{FootnoteDefinition, ReferenceDefinition}`、
-  前缀光标行显源码且可编辑、HTML 行纯文本化、`style_line` literal 分支；
+- `core::markdown`：`Block::FootnoteDefinition`、`StyledRun.footnote`、`MarkdownDoc.reference_definitions`、脚注编号、未定义 label 回退；
+- `core::wysiwyg`：`RowKind::{FootnoteDefinition, ReferenceDefinition}`、前缀光标行显源码且可编辑、HTML 行纯文本化、`style_line` literal 分支；
 - `app::editor_controller`：只读缓存按字节范围工作（`readonly_ranges`）；
 - `ui_bridge` + Slint：定义行/脚注行 badge、脚注引用命中与跳转、HTML 行配色；
-- 脚注展示与链接区分：定义卡片底色/发丝线 + 编号徽标，引用在光标未接触时显示上标
-  编号、光标靠近引用时显示该引用源码；
+- 脚注展示与链接区分：定义卡片底色/发丝线 + 编号徽标，引用在光标未接触时显示上标编号、光标靠近引用时显示该引用源码；
 - 双平台人工验收与性能证据。
 
 ### 3.2 不包含
@@ -67,35 +55,16 @@
 | W5.5 | HTML 行纯文本化（去掉只读、行首 `<` 分类修正、与正文同背景/行高） | 0.3 |
 | W5.6 | 门禁、性能、双平台人工验收与证据归档 | 0.5 |
 
-> 进度（2026-12-10）：W5.1–W5.5 已实现；`cargo fmt`/`clippy`/`test --all-targets`/
-> `build --release` 在当前开发平台通过。脚注定义前缀与正文均可编辑：非光标行隐藏
-> `[^label]:` 并显示编号徽标，光标行显示完整源码；前缀编辑由整篇重建重新解析
-> label/引用，绝对只读索引与增量平移逻辑已移除；清空 label 的 `[^]:` 行继续按脚注
-> 卡片显示，补全后恢复。引用 `Primary+Click`/中键跳定义；
-> 定义行左侧编号点击或定义内容中键跳回首个引用（W5-AC7
-> 双向）；引用定义行按链接样式显示并可编辑；HTML 已改为可编辑纯文本。空定义正文
-> 的首字符走增量路径。脚注定义
-> 使用与窗口一致的中性卡片与中性编号徽标。引用在非光标行渲染为弱化正文色的上标编号
-> （原子 chip，预留宽度参与换行/光标/选区/命中），光标移到某个引用附近时只显示
-> 该引用的完整 `[^label]` 源码（脚注弱化色，不用红色高亮），其他引用保持上标；
-> 表格单元格内保持源码。光标在定义行时仍显示只读源码（脚注弱化色）并隐藏编号徽标。
-> W5-AC10 已测：
-> 1 MB 脚注/HTML 样本 rewrap p95 6.343 ms（100 samples，release，Windows 11 amd64 开发机，
-> 阈值 50 ms）。待做：W5-AC11 双平台人工 GUI/IME 验收，以及验证 `Primary+Click`
-> 与编号跳回在真实 GUI 中的滚动定位。
+> 进度（2026-12-10）：W5.1–W5.5 已实现；`cargo fmt`/`clippy`/`test --all-targets`/ `build --release` 在当前开发平台通过。脚注定义前缀与正文均可编辑：非光标行隐藏 `[^label]:` 并显示编号徽标，光标行显示完整源码；前缀编辑由整篇重建重新解析 label/引用，绝对只读索引与增量平移逻辑已移除；清空 label 的 `[^]:` 行继续按脚注卡片显示，补全后恢复。引用 `Primary+Click`/中键跳定义；定义行左侧编号点击或定义内容中键跳回首个引用（W5-AC7 双向）；引用定义行按链接样式显示并可编辑；HTML 已改为可编辑纯文本。空定义正文的首字符走增量路径。脚注定义使用与窗口一致的中性卡片与中性编号徽标。引用在非光标行渲染为弱化正文色的上标编号（原子 chip，预留宽度参与换行/光标/选区/命中），光标移到某个引用附近时只显示该引用的完整 `[^label]` 源码（脚注弱化色，不用红色高亮），其他引用保持上标；表格单元格内保持源码。光标在定义行时仍显示只读源码（脚注弱化色）并隐藏编号徽标。W5-AC10 已测：1 MB 脚注/HTML 样本 rewrap p95 6.343 ms（100 samples，release，Windows 11 amd64 开发机，阈值 50 ms）。待做：W5-AC11 双平台人工 GUI/IME 验收，以及验证 `Primary+Click` 与编号跳回在真实 GUI 中的滚动定位。
 
 ### 4.1 必须同步的改动点
 
-新增 `Block`/`RowKind` 时按此清单逐项核对，漏一处就会出现“能显示但不可编辑/
-只读漏判/统计不对”：
+新增 `Block`/`RowKind` 时按此清单逐项核对，漏一处就会出现“能显示但不可编辑/ 只读漏判/统计不对”：
 
-- `core/markdown/model.rs`：`Block` 变体、`range()`、`label()`、`styled_markdown()`、
-  遍历与块计数；
+- `core/markdown/model.rs`：`Block` 变体、`range()`、`label()`、`styled_markdown()`、遍历与块计数；
 - `core/markdown/parse.rs`：新 tag/事件、编号回填；
 - `core/analysis.rs`：字数、大纲的块遍历；
-- `core/wysiwyg.rs`：`collect_block_spans`、`RowKind::{label,is_readonly}`、
-  `literal_block_ranges`、`block_inline_runs`、`style_line`、`row_kind_compatible`、
-  测试参考实现 `reference_style_line`；
+- `core/wysiwyg.rs`：`collect_block_spans`、`RowKind::{label,is_readonly}`、`literal_block_ranges`、`block_inline_runs`、`style_line`、`row_kind_compatible`、测试参考实现 `reference_style_line`；
 - `app/editor_controller.rs`：`readonly_block_error()` 语义、只读缓存；
 - `ui_bridge/wysiwyg.rs`：`RichRow` 展示字段、badge 文案、命中测试；
 - `ui/app-window.slint`：`RichRow` 字段与绘制；
@@ -160,6 +129,4 @@
 
 ## 8. 发布影响
 
-W5 完成前 M9 不进入版本号/tag 与双平台打包。W5 验收通过后按
-`doc/roadmap.md` 第 5 节顺序重跑 M9 收尾；Windows 11 amd64 与 Debian 13 amd64
-的人工验收结论需在 W5 之后重新确认。
+W5 完成前 M9 不进入版本号/tag 与双平台打包。W5 验收通过后按 `doc/roadmap.md` 第 5 节顺序重跑 M9 收尾；Windows 11 amd64 与 Debian 13 amd64 的人工验收结论需在 W5 之后重新确认。
