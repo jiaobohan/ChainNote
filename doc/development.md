@@ -8,6 +8,7 @@
 
 - Rust **1.99.1** 工具链（由 `rust-toolchain.toml` 固定），MSRV 1.92，edition 2024
 - `rustfmt` 与 `clippy` 组件（`rustup component add rustfmt clippy`）
+- Git（发布打包用 HEAD 的 committer date 作为归档时间戳；缺失或读取失败时回退到当前时间，此时不再保证可复现）
 - 可访问 crates.io 的网络，或已配置的 Cargo 镜像/vendor 目录
 
 **Windows 11 x86_64（amd64）**：安装 Visual Studio Build Tools 2019/2022 的“使用 C++ 的桌面开发”工作负载（MSVC 工具链与 Windows SDK）；目标三元组为 `x86_64-pc-windows-msvc`。

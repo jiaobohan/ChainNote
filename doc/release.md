@@ -31,9 +31,9 @@ SKIP_APPIMAGE=1 scripts/package-linux.sh
 暂存与归档自检：
 
 - Linux 在 `dist/.staging.XXXXXX` 里暂存整棵树，tar 完成后逐项校验归档内容（二进制、`packaging/docs.txt` 里的每个文档、`install-desktop.sh`/`uninstall-desktop.sh`/`desktop-integration.sh`、`.desktop`、每个尺寸的 PNG 与 scalable SVG），并对比归档内的 `doc/` 条目与该清单：多带文件（例如旧的完整 `doc/` 树或 `AGENTS.md`）直接失败。校验通过才把目录移入 `dist/`；任何一步失败都会删除本次产物，`dist/` 里不会出现“半成品目录 + 旧压缩包 + 旧校验和”同时可用的状态。
-- Windows 在暂存前删除旧 zip 与 `SHA256SUMS.txt`，压缩后同样校验归档内容与清单，失败时删除 zip 与暂存目录。归档由脚本用 `System.IO.Compression.ZipArchive` 逐条写入（条目名用 `/`、按序数排序、时间戳固定）：Windows PowerShell 5.1 的 `Compress-Archive` 会把条目名写成 `\` 分隔，既不符合 ZIP 规范（APPNOTE 4.4.17），又会让 Linux 上的 `unzip` 解出单个带反斜杠的文件名，因此不再使用；自检也会直接拒绝带 `\` 的条目。判断打包是否成功只看两点：`dist/` 里有没有压缩包和 `SHA256SUMS.txt`；缺任何一个说明本次打包未完成，不可发布。
+- Windows 在暂存前删除旧 zip 与 `SHA256SUMS.txt`，压缩后同样校验归档内容与清单，失败时删除 zip 与暂存目录。归档由脚本用 `System.IO.Compression.ZipArchive` 逐条写入（条目名用 `/`、按序数排序、每条时间戳取自 HEAD）：Windows PowerShell 5.1 的 `Compress-Archive` 会把条目名写成 `\` 分隔，既不符合 ZIP 规范（APPNOTE 4.4.17），又会让 Linux 上的 `unzip` 解出单个带反斜杠的文件名，因此不再使用；自检也会直接拒绝带 `\` 的条目。判断打包是否成功只看两点：`dist/` 里有没有压缩包和 `SHA256SUMS.txt`；缺任何一个说明本次打包未完成，不可发布。
 
-两个脚本都把压缩包内条目的时间戳固定为 2000-01-01；ZIP 的 DOS 时间戳不带时区，Windows 侧按本地零点写入，因此不同机器、不同时区重复打包得到相同字节。Linux 另外对 tar 条目排序、把属主写成 `0/0`（`--sort=name --mtime=... --owner=0 --group=0 --numeric-owner`），并让 gzip 头不写 mtime。因此同一提交重复打包得到相同的 SHA-256，压缩包也不会带出构建用户名。release 构建由 `Cargo.toml` 的 `[profile.release] strip = true` 剥离符号表和调试信息。
+两个脚本都用 HEAD 的 committer date 作为归档时间戳（Windows 取 `git log -1 --format=%cI`，Linux 取 `--format=%ct`），因此同一提交重复打包得到相同的 SHA-256。Windows 的 ZIP 条目使用 commit 记录的时区墙钟并截断到 DOS 的 2 秒精度；Linux 对 tar 条目排序、把属主写成 `0/0`（`--sort=name --mtime=... --owner=0 --group=0 --numeric-owner`），并让 gzip 头不写 mtime，压缩包也不会带出构建用户名。暂存目录中的文件也写入同一时间；ZIP 本身不保存“创建时间”，解压后的创建时间仍由解压工具决定。工作区有未提交改动时脚本打印警告并继续使用 HEAD；没有 Git、无法读取 HEAD 或工作区状态、提交时间超出 ZIP 支持的 1980–2107 范围时回退到当前时间，此时同一内容的重复打包不再保证相同 SHA-256。release 构建由 `Cargo.toml` 的 `[profile.release] strip = true` 剥离符号表和调试信息。
 
 `dist/` 是构建产物，不进入版本库；发布时把压缩包、`SHA256SUMS.txt` 与发布说明一起上传，并写清版本号与对应提交。
 

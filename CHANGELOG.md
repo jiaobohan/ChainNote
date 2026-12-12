@@ -4,6 +4,12 @@ All notable changes to ChainNote are recorded here. The project is pre-1.0; `0.1
 
 ## [Unreleased]
 
+### 打包时间戳跟随提交（2026-12-12）
+
+#### Changed
+
+- 两个打包脚本改用 HEAD 的 committer date 作为归档时间戳（Windows 取 `%cI` 的墙钟并截断到 DOS 的 2 秒精度，Linux 取 `%ct` 传给 tar `--mtime`）；脏工作区只打印警告并继续使用 HEAD，没有 Git、无法读取 HEAD 或工作区状态、提交时间超出 1980–2107 时回退到当前时间，此时不再保证同一内容的 SHA-256 稳定。
+
 ### 文档统一排版（2026-12-11）
 
 #### Changed

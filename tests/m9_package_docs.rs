@@ -249,6 +249,26 @@ fn packagers_stage_the_manifest_documents() {
     );
 }
 
+/// Archives follow HEAD's committer date instead of a hard-coded timestamp.
+/// Both packagers must warn about a dirty tree and fall back to the current
+/// time when Git is missing or the commit date cannot be read.
+#[test]
+fn packagers_timestamp_from_head_with_current_time_fallback() {
+    let linux = read_text("scripts/package-linux.sh");
+    assert!(linux.contains("git log -1 --format=%ct"));
+    assert!(linux.contains(r#"--mtime="@$archive_epoch""#));
+    assert!(linux.contains("git status --porcelain"));
+    assert!(linux.contains("date +%s"));
+    assert!(!linux.contains("--mtime='2000-01-01"));
+
+    let windows = read_text("scripts/package-windows.ps1");
+    assert!(windows.contains("git log -1 --format=%cI"));
+    assert!(windows.contains("-EntryTime $entryTime"));
+    assert!(windows.contains("git status --porcelain"));
+    assert!(windows.contains("[DateTimeOffset]::Now"));
+    assert!(!windows.contains("[datetime]::new(2000, 1, 1"));
+}
+
 #[test]
 fn docs_do_not_reference_paths_outside_the_repository() {
     let mut files = Vec::new();

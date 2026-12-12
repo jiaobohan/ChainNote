@@ -145,6 +145,49 @@ function New-PortableArchive {
     }
 }
 
+# Archive timestamps follow HEAD's committer date so rebuilding the same commit
+# keeps the same SHA-256. A dirty tree still uses HEAD because a published
+# package must be rebuilt from the release commit; if Git is missing or the
+# commit date cannot be read, fall back to the current time (the run is then no
+# longer reproducible).
+function Get-ArchiveTimestamp {
+    try {
+        if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+            throw "git was not found"
+        }
+        $commitIso = (& git log -1 --format=%cI 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($commitIso)) {
+            throw "git log failed (exit code $LASTEXITCODE)"
+        }
+        $commitTime = [DateTimeOffset]::Parse(
+            $commitIso, [System.Globalization.CultureInfo]::InvariantCulture)
+        # ZIP's DOS timestamp cannot represent dates outside 1980-2107.
+        if ($commitTime.Year -lt 1980 -or $commitTime.Year -gt 2107) {
+            throw "HEAD commit date '$commitIso' is outside the ZIP range 1980-2107"
+        }
+        $dirty = @(& git status --porcelain 2>$null)
+        if ($LASTEXITCODE -ne 0) {
+            throw "git status failed (exit code $LASTEXITCODE)"
+        }
+        if ($dirty.Count -gt 0) {
+            Write-Warning "working tree has uncommitted changes; archive timestamps come from HEAD ($commitIso). Rebuild from the release commit before publishing."
+        }
+        # ZIP stores a local wall clock without a zone. Keep the offset recorded
+        # in the commit instead of this machine's zone, and truncate to the DOS
+        # 2-second resolution so ZIP and tar timestamps agree.
+        $entryTime = $commitTime.AddTicks(-($commitTime.Ticks % [TimeSpan]::TicksPerSecond))
+        $entryTime = $entryTime.AddSeconds(-($entryTime.Second % 2))
+        return $entryTime
+    } catch {
+        $now = [DateTimeOffset]::Now
+        $now = $now.AddTicks(-($now.Ticks % [TimeSpan]::TicksPerSecond))
+        $now = $now.AddSeconds(-($now.Second % 2))
+        Write-Warning "cannot read HEAD commit date ($($_.Exception.Message)); using the current time for archive timestamps"
+        return $now
+    }
+}
+$entryTime = Get-ArchiveTimestamp
+
 Write-Host "==> Staging $stageDir"
 # A running copy (including the one inside dist/) locks chainnote.exe and makes
 # the staging delete fail with an obscure "access denied".
@@ -195,11 +238,7 @@ try {
 
     # Normalise the staged text files (clone settings decide LF vs CRLF) and their
     # timestamps, so repeated runs of the same commit produce the same archive and
-    # the same SHA-256.
-    $archiveTime = [datetime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
-    # ZIP stores DOS timestamps without a time zone, so entries carry local
-    # midnight of the pinned date and the archive bytes match in every timezone.
-    $entryTime = [DateTimeOffset][datetime]::new(2000, 1, 1)
+    # the same SHA-256. The files use the same wall clock as the ZIP entries.
     foreach ($document in $documents) {
         # Screenshots are binary: rewriting them would corrupt the PNG.
         if ($document.EndsWith(".png")) {
@@ -211,7 +250,7 @@ try {
         [System.IO.File]::WriteAllText($path, $text, [System.Text.UTF8Encoding]::new($false))
     }
     Get-ChildItem -LiteralPath $stageDir -Recurse -File | ForEach-Object {
-        $_.LastWriteTimeUtc = $archiveTime
+        $_.LastWriteTime = $entryTime.DateTime
     }
 
     Write-Host "==> Compressing $zipPath"

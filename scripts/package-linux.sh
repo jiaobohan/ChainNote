@@ -49,6 +49,56 @@ for argument in "$@"; do
     esac
 done
 
+# Archive timestamps follow HEAD's committer date so rebuilding the same commit
+# keeps the same SHA-256. A dirty tree still uses HEAD because a published
+# package must be rebuilt from the release commit; if Git is missing or the
+# commit date cannot be read, fall back to the current time (the run is then no
+# longer reproducible).
+current_archive_epoch() {
+    local now
+    now=$(date +%s)
+    echo $((now - now % 2))
+}
+
+resolve_archive_epoch() {
+    if ! command -v git >/dev/null 2>&1; then
+        echo "warning: git was not found; using the current time for archive timestamps" >&2
+        current_archive_epoch
+        return
+    fi
+    local commit_epoch
+    if ! commit_epoch=$(git log -1 --format=%ct 2>/dev/null); then
+        echo "warning: cannot read HEAD commit date; using the current time for archive timestamps" >&2
+        current_archive_epoch
+        return
+    fi
+    case "$commit_epoch" in
+        '' | *[!0-9]*)
+            echo "warning: HEAD commit date '$commit_epoch' is not a Unix timestamp; using the current time" >&2
+            current_archive_epoch
+            return
+            ;;
+    esac
+    # ZIP's DOS timestamp cannot represent dates outside 1980-2107; keep the
+    # same window on both packagers so their timestamps agree.
+    if [ "$commit_epoch" -lt 315532800 ] || [ "$commit_epoch" -gt 4354819199 ]; then
+        echo "warning: HEAD commit date $commit_epoch is outside the ZIP range 1980-2107; using the current time" >&2
+        current_archive_epoch
+        return
+    fi
+    local dirty
+    if ! dirty=$(git status --porcelain 2>/dev/null); then
+        echo "warning: cannot check the working tree; using the current time for archive timestamps" >&2
+        current_archive_epoch
+        return
+    fi
+    if [ -n "$dirty" ]; then
+        echo "warning: working tree has uncommitted changes; archive timestamps come from HEAD. Rebuild from the release commit before publishing." >&2
+    fi
+    # DOS has a 2-second resolution; truncating here keeps ZIP and tar in step.
+    echo $((commit_epoch - commit_epoch % 2))
+}
+
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)
 if [ -z "$version" ]; then
     echo "cannot read version from Cargo.toml" >&2
@@ -183,17 +233,23 @@ install -d "$stage/share/applications"
 install -m 0644 packaging/linux/chainnote.desktop "$stage/share/applications/chainnote.desktop"
 install_hicolor_icons "$stage/share/icons/hicolor"
 
+archive_epoch=$(resolve_archive_epoch)
+
+# The unpacked folder is published too; give it the same timestamps as the tar
+# entries so users see one consistent date.
+find "$stage" -exec touch -h -d "@$archive_epoch" {} +
+
 archive="$out/$package.tar.gz"
 echo "==> Creating $archive"
 rm -f "$archive"
 # Same commit must produce the same archive hash on every run: sort entries,
-# pin timestamps (matching the Windows script), and record root ownership
+# use the same HEAD timestamp as the Windows script, and record root ownership
 # instead of the build user. `--format=gnu` keeps the header layout stable and
 # avoids PAX atime/ctime records; gzip stores no mtime for stdin input.
 tar -C "$work" \
     --format=gnu \
     --sort=name \
-    --mtime='2000-01-01 00:00:00 UTC' \
+    --mtime="@$archive_epoch" \
     --owner=0 --group=0 --numeric-owner \
     -czf "$archive" "$package"
 
