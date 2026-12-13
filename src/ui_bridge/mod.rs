@@ -4242,18 +4242,6 @@ pub(crate) fn open_search(ui: &AppWindow, shared: &Shared, replace_mode: bool) {
         apply_search_query(ui, shared);
     }
     ui.invoke_focus_search();
-    if !was_visible {
-        // Showing the find bar changes the editor's layout. The virtualized
-        // row model already paints the controller selection; only the scroll
-        // position needs a post-layout pass.
-        let weak = ui.as_weak();
-        Timer::single_shot(Duration::from_millis(0), move || {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            ui.invoke_scroll_to_caret();
-        });
-    }
 }
 
 /// Context-menu “find selected” updates an already-open find bar instead of
@@ -4311,20 +4299,57 @@ fn step_search(ui: &AppWindow, shared: &Shared, backwards: bool) {
 /// Reveal a search selection in the current layout without rebuilding it.
 ///
 /// F3/Shift+F3 and query edits never change the document revision. Repainting
-/// the existing row model and scrolling to the caret is enough; a full rebuild
-/// would also re-parse the whole document.
+/// the existing row model is enough; a full rebuild would also re-parse the
+/// whole document.
 fn reveal_search_selection(ui: &AppWindow, shared: &Shared) {
     if shared.wysiwyg.borrow().layout.is_none() {
         load_window_with_focus(ui, shared, ScrollTarget::Caret, false);
+        // The rebuild may have scheduled a deferred restore of the viewport
+        // from before the search. The match scroll below owns the viewport, so
+        // that restore must not run afterwards.
+        shared.claim_viewport();
+        scroll_search_match_into_view(ui, shared);
         return;
     }
     // A match inside collapsed front matter would be painted on a zero-height
     // row. Expand the card first; the rebuild keeps the viewport anchored.
     wysiwyg::expand_metadata_for_selection(ui, shared);
     wysiwyg::update_selection(shared);
+    // `sync_caret` would scroll with `caret-y`, which lives in the
+    // `ListView` average-height space; tall image/table rows make that
+    // estimate drift. The match scroll below owns the viewport instead.
+    ui.set_suppress_caret_scroll(true);
     wysiwyg::sync_caret(ui, shared);
-    ui.invoke_scroll_to_caret();
+    // Moving the selection changes the active row and can reveal its Markdown
+    // markers. That rewrap makes `sync_caret` schedule a deferred restore of
+    // the pre-search viewport. Search navigation owns the viewport: without
+    // invalidating the restore, its timer runs after the reveal and pulls the
+    // viewport back to the old section, so Enter appears to do nothing even
+    // though the match is selected.
+    shared.claim_viewport();
+    scroll_search_match_into_view(ui, shared);
+    ui.set_suppress_caret_scroll(false);
     refresh_ui_status(ui, shared);
+}
+
+/// Put the current search match near the viewport top.
+///
+/// Uses the same source-row anchor as outline jumps: the target row is chosen
+/// from the real row heights and the `ListView` anchor is the average-height
+/// row index, so fixed-height image rows, tables and headings between the old
+/// and new viewport cannot push the match out of view.
+fn scroll_search_match_into_view(ui: &AppWindow, shared: &Shared) {
+    let scroll = {
+        let controller = shared.tabs.borrow();
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        let offset = controller.selection().start;
+        let row = layout.row_for_offset(offset);
+        wysiwyg::scroll_top_for_row(ui, layout, row, 120.0)
+    };
+    ui.invoke_scroll_wysiwyg_to(scroll);
 }
 
 fn close_search(ui: &AppWindow, shared: &Shared) {
@@ -7808,6 +7833,38 @@ mod viewport_ownership_tests {
             "the jump must cancel pending layout restores after sync_caret and before scrolling"
         );
     }
+
+    #[test]
+    fn search_reveal_cancels_a_pending_layout_scroll_restore() {
+        let shared = Shared::new(
+            TabManager::new(),
+            Settings::default(),
+            FolderTree::default(),
+            None,
+        );
+        // Moving the search selection to another row reveals that row's
+        // markers, so `sync_caret` schedules a restore of the pre-search
+        // viewport.
+        let pending = shared.begin_scroll_restore();
+        assert!(shared.scroll_restore_is_current(pending));
+
+        shared.claim_viewport();
+        assert!(!shared.scroll_restore_is_current(pending));
+    }
+
+    #[test]
+    fn search_reveal_claims_the_viewport_before_the_match_scroll() {
+        let source = include_str!("mod.rs");
+        let start = source.find("fn reveal_search_selection").unwrap();
+        let body = &source[start..=start + source[start..].find("\n}\n").unwrap()];
+        let sync = body.find("wysiwyg::sync_caret").unwrap();
+        let claim = sync + body[sync..].find("shared.claim_viewport()").unwrap();
+        let target = claim + body[claim..].find("scroll_search_match_into_view").unwrap();
+        assert!(
+            sync < claim && claim < target,
+            "search must cancel pending layout restores after sync_caret and before revealing the match"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -7859,6 +7916,20 @@ mod search_escape_tests {
         assert!(is_search_escape("\u{001b}", true));
         assert!(!is_search_escape("\u{001b}", false));
         assert!(!is_search_escape("f", true));
+    }
+}
+
+#[cfg(test)]
+mod search_open_tests {
+    #[test]
+    fn open_search_never_scrolls_by_itself() {
+        let source = include_str!("mod.rs");
+        let start = source.find("pub(crate) fn open_search").unwrap();
+        let body = &source[start..=start + source[start..].find("\n}\n").unwrap()];
+        assert!(
+            !body.contains("Timer::single_shot") && !body.contains("scroll_to_caret"),
+            "opening find must not move the viewport; search navigation owns scrolling"
+        );
     }
 }
 
