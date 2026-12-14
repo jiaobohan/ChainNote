@@ -1390,35 +1390,81 @@ fn current_wrap_width(ui: &AppWindow, shared: &Shared) -> Option<f32> {
 /// Forget the previous viewport-first report before the row model resets.
 ///
 /// The new rows seed the report from their first laid-out row; keeping the old
-/// document's index would make `capture_scroll_anchor` read a stale line until
-/// the user scrolls again.
+/// document's index would make the drag hit test read a stale line (and its
+/// within-row offset) until the user scrolls again.
 fn reset_first_row_report(ui: &AppWindow) {
     ui.set_editor_first_row(-1);
     ui.set_editor_first_offset(0.0);
 }
 
-fn capture_scroll_anchor(ui: &AppWindow, layout: &WysiwygLayout) -> Option<ScrollAnchor> {
-    let scroll = ui.get_editor_scroll_y();
-    if !scroll.is_finite() || scroll > -0.5 {
+/// How far the painted first row may sit from the `ListView` scroll position
+/// before the report is treated as stale.
+///
+/// The row items only notify when a row's viewport position *changes*, so a
+/// row that is already at the viewport top when `ListView` creates it never
+/// reports. A random seek (outline jump, anchor jump, scrollbar drag,
+/// `Ctrl+End`) can therefore leave `editor-first-row` pointing at the old
+/// section. `content-y` stays authoritative for the row index; the report
+/// only refines the within-row offset, which is a real pixel offset rather
+/// than an average-height multiple.
+const FIRST_ROW_REPORT_SLACK: f32 = 2.0;
+
+/// Resolve the viewport top to a visual row and its within-row offset.
+///
+/// `scroll` is the distance from the start of the `ListView` model in the
+/// average-height space the list scrolls in (that is `-content-y`),
+/// `row_height` is the same average used by [`listview_row_height`], and
+/// `reported` is the row and offset the UI last painted at the viewport top.
+///
+/// `floor(scroll / row_height)` is the offset `ListView` itself picks for a
+/// random seek, so a stale report cannot send the viewport to another
+/// section; it is ignored once it disagrees by more than
+/// [`FIRST_ROW_REPORT_SLACK`] rows.
+fn viewport_top_for(
+    scroll: f32,
+    row_height: f32,
+    reported: Option<(usize, f32)>,
+) -> Option<(usize, f32)> {
+    if !scroll.is_finite() || !row_height.is_finite() || row_height <= 0.5 || scroll < 0.0 {
         return None;
     }
-    // Use the row that Slint actually paints at the viewport top. Turning
-    // `content-y` back into a row through the real cumulative heights is not
-    // equivalent: ListView anchors rows in its average-height space, so an
-    // earlier fixed-height image or heading moves the mapping by whole rows.
-    let visual = ui.get_editor_first_row();
-    if visual < 0 {
-        // The UI has not reported a row yet (first layout pass or a reset in
-        // flight); keep the previous real-content mapping as a fallback.
-        return scroll_anchor_at_content_y(layout, -scroll);
+    let derived = (scroll / row_height).floor().max(0.0);
+    if let Some((visual, offset)) = reported
+        && offset.is_finite()
+        && (visual as f32 - derived).abs() <= FIRST_ROW_REPORT_SLACK
+    {
+        return Some((visual, offset.max(0.0)));
     }
-    scroll_anchor_for_visual(layout, visual as usize, ui.get_editor_first_offset())
+    Some((derived as usize, (scroll - row_height * derived).max(0.0)))
+}
+
+/// Viewport top for the current `ListView` state.
+fn viewport_top(ui: &AppWindow, layout: &WysiwygLayout) -> Option<(usize, f32)> {
+    let reported = ui.get_editor_first_row();
+    let reported = (reported >= 0).then(|| (reported as usize, ui.get_editor_first_offset()));
+    viewport_top_for(
+        -ui.get_editor_scroll_y(),
+        listview_row_height(ui, layout),
+        reported,
+    )
+}
+
+fn capture_scroll_anchor(ui: &AppWindow, layout: &WysiwygLayout) -> Option<ScrollAnchor> {
+    // A viewport at the very top has nothing to restore; an anchor there would
+    // fight `reset-wysiwyg-scroll` on tab loads.
+    if ui.get_editor_scroll_y() > -0.5 {
+        return None;
+    }
+    let (visual, within) = viewport_top(ui, layout)?;
+    scroll_anchor_for_visual(layout, visual, within)
 }
 
 /// Build an anchor from a flat visual row and its within-row viewport offset.
 ///
-/// The row index is what the `ListView` reports, so no average-height
-/// conversion is involved. The offset is clamped to the row's real line box.
+/// The row index and offset are the `ListView` average-height coordinates used
+/// by [`viewport_top_for`], so they round-trip through
+/// [`scroll_target_for_anchor`] without mixing in the real cumulative row tops.
+/// The offset is clamped to the row's real line box.
 fn scroll_anchor_for_visual(
     layout: &WysiwygLayout,
     visual: usize,
@@ -1467,27 +1513,6 @@ fn map_anchor_through_edit(
     ScrollAnchor { source, within }
 }
 
-/// Anchor the source position at a real-layout content offset.
-///
-/// This is only the fallback for [`capture_scroll_anchor`] when the UI has not
-/// reported a first visual row yet. The painted top follows the `ListView`'s
-/// average-height space rather than the real cumulative row tops, so using
-/// this mapping while a report exists mixes two coordinate spaces and moves
-/// the viewport by the height the two spaces disagree on.
-fn scroll_anchor_at_content_y(layout: &WysiwygLayout, top: f32) -> Option<ScrollAnchor> {
-    if !top.is_finite() || top < 0.5 {
-        return None;
-    }
-    let (row, line) = layout.visual_at_content_y(top)?;
-    let info = &layout.rows[row];
-    let visual_line = info.visual_line(line);
-    let line_top = layout.visual_top(row, line);
-    Some(ScrollAnchor {
-        source: info.source_start + visual_line.start,
-        within: (top - line_top).clamp(0.0, info.line_height),
-    })
-}
-
 /// Resolve an anchor against a layout to a `content-y` target.
 ///
 /// The source offset makes the anchor independent of row indices and of the
@@ -1523,34 +1548,31 @@ fn restore_scroll_anchor(ui: &AppWindow, shared: &Shared, anchor: ScrollAnchor) 
     }
 }
 
-/// Correct the estimate from [`restore_scroll_anchor`] against the row that
-/// Slint actually paints at the viewport top.
+/// Correct the estimate from [`restore_scroll_anchor`] against the viewport
+/// top the layout pass actually produced.
 ///
 /// The average-height target is exact for ordinary text rows, but a heading or
 /// image taller than the cached average can make `row_height * visual +
-/// within` select the next visual row. The UI reports the real first row and
-/// its within-row offset, so one correction keeps that row's relative position.
+/// within` select the next visual row. Re-reading the top in the same
+/// average-height space (see [`viewport_top`]) keeps the anchored row at its
+/// relative position without trusting a row report that a `ListView` random
+/// seek may have left on an older section.
 fn correct_scroll_anchor(ui: &AppWindow, shared: &Shared, anchor: ScrollAnchor) {
-    let desired_visual = {
+    let (desired_visual, row_height, actual) = {
         let state = shared.wysiwyg.borrow();
         let Some(layout) = state.layout.as_ref() else {
             return;
         };
-        layout.visual_for_offset(anchor.source)
-    };
-    let actual = ui.get_editor_first_row();
-    if actual < 0 {
-        return;
-    }
-    let row_height = {
-        let state = shared.wysiwyg.borrow();
-        let Some(layout) = state.layout.as_ref() else {
+        let Some(actual) = viewport_top(ui, layout) else {
             return;
         };
-        listview_row_height(ui, layout)
+        (
+            layout.visual_for_offset(anchor.source),
+            listview_row_height(ui, layout),
+            actual,
+        )
     };
-    let delta = row_height * (desired_visual as f32 - actual as f32)
-        + (anchor.within - ui.get_editor_first_offset());
+    let delta = row_height * (desired_visual as f32 - actual.0 as f32) + (anchor.within - actual.1);
     if delta.is_finite() && delta.abs() > 0.5 {
         ui.invoke_scroll_wysiwyg_to((-ui.get_editor_scroll_y() + delta).max(0.0));
     }
@@ -4895,18 +4917,18 @@ pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32,
 /// from the instantiated range. After that its row-relative mouse offset is
 /// gone, so later moves, wheel scrolls and auto-scroll ticks report the
 /// pointer in editor-viewport coordinates. Resolve the visual line through
-/// the first laid-out row instead of the average-height `content-y`.
+/// the first laid-out row (see [`viewport_top`]) instead of the real
+/// cumulative heights of `content-y`.
 pub(crate) fn handle_selection_drag_viewport(ui: &AppWindow, shared: &Shared, x: f32, y: f32) {
-    let first_visual = ui.get_editor_first_row();
-    if first_visual < 0 {
-        return;
-    }
     let target = {
         let state = shared.wysiwyg.borrow();
         let Some(layout) = state.layout.as_ref() else {
             return;
         };
-        layout.visual_at_viewport_y(first_visual as usize, ui.get_editor_first_offset(), y)
+        let Some((first_visual, first_offset)) = viewport_top(ui, layout) else {
+            return;
+        };
+        layout.visual_at_viewport_y(first_visual, first_offset, y)
     };
     let Some(target) = target else {
         return;
@@ -10194,31 +10216,62 @@ plain
     }
 
     #[test]
-    fn scroll_anchor_maps_the_top_pixel_to_a_visual_line() {
-        let source = "- one two three four five six seven eight nine ten eleven twelve\n";
-        let doc = markdown::parse(source);
-        let layout = WysiwygLayout::build_with_font_wrap(
-            source,
-            &doc,
-            1.0,
-            FontMetrics::default(),
-            Some(120.0),
-        );
-        assert!(layout.rows[0].line_count() > 1);
+    fn viewport_top_splits_the_listview_scroll_position() {
+        let average = 25.0;
+        let (visual, within) = viewport_top_for(average * 40.0 + 3.0, average, None).expect("top");
+        assert_eq!(visual, 40);
+        assert!((within - 3.0).abs() < 0.01);
 
-        let within = 3.5;
-        let top = layout.visual_top(0, 1) + within;
-        let anchor = scroll_anchor_at_content_y(&layout, top).expect("anchor");
+        // A viewport exactly on a row boundary has no within-row offset, and
+        // the top of the model is a valid viewport position.
+        assert_eq!(viewport_top_for(0.0, average, None), Some((0, 0.0)));
         assert_eq!(
-            anchor.source,
-            layout.rows[0].source_start + layout.rows[0].visual_line(1).start
+            viewport_top_for(average * 2.0, average, None),
+            Some((2, 0.0))
         );
-        assert!((anchor.within - within).abs() < 0.01);
 
-        // A viewport at the very top has nothing to restore; using an anchor
-        // there would fight `reset-wysiwyg-scroll` on tab loads.
-        assert!(scroll_anchor_at_content_y(&layout, 0.0).is_none());
-        assert!(scroll_anchor_at_content_y(&layout, f32::NAN).is_none());
+        // Degenerate inputs never produce a row: a negative or non-finite
+        // scroll position, a non-finite/zero average, or a negative report.
+        assert!(viewport_top_for(-1.0, average, None).is_none());
+        assert!(viewport_top_for(f32::NAN, average, None).is_none());
+        assert!(viewport_top_for(10.0, 0.0, None).is_none());
+        assert!(viewport_top_for(10.0, f32::NAN, None).is_none());
+    }
+
+    #[test]
+    fn stale_first_row_report_does_not_move_the_viewport_top() {
+        // The state that used to jump: a 10 MB document scrolled to the end,
+        // where `editor-first-row` still named the first section because the
+        // rows created by the `ListView` random seek were already on screen
+        // and emitted no change event.
+        let average = 20.0;
+        let scroll = average * 60.0 + 4.0;
+        let (visual, within) = viewport_top_for(scroll, average, Some((0, 0.0))).expect("top");
+        assert_eq!(visual, 60, "the scroll position names the painted row");
+        assert!((within - 4.0).abs() < 0.01);
+
+        let average_top = average * visual as f32 + within;
+        assert!(
+            (average_top - scroll).abs() < 0.01,
+            "a stale report must not change the restored top: {average_top} vs {scroll}"
+        );
+    }
+
+    #[test]
+    fn matching_first_row_report_refines_the_within_row_offset() {
+        // The painted row carries the real within-row offset, which differs
+        // from the average-space remainder when a tall row sits at the top.
+        let average = 20.0;
+        let (visual, within) =
+            viewport_top_for(average * 60.0 + 3.0, average, Some((61, 18.0))).expect("top");
+        assert_eq!(visual, 61);
+        assert!((within - 18.0).abs() < 0.01);
+
+        // Beyond the slack the report is stale again.
+        let (visual, within) =
+            viewport_top_for(average * 60.0, average, Some((0, 0.0))).expect("top");
+        assert_eq!(visual, 60);
+        assert!((within - 0.0).abs() < 0.01);
     }
 
     #[test]
@@ -10260,13 +10313,13 @@ plain
         );
 
         // Interpreting the same average-space top as a real-layout offset
-        // resolves an earlier visual line, which is the scroll jump a rebuild
-        // would show when nothing corrects the viewport (task toggles).
-        let stale = scroll_anchor_at_content_y(&layout, top).expect("stale anchor");
-        let stale_target = scroll_target_for_anchor(&layout, stale, average).expect("target");
-        assert!(
-            (stale_target - top).abs() > 1.0,
-            "content-y must not be mapped through the real row tops: {stale_target} vs {top}"
+        // resolves a different visual line, which is the scroll jump a rebuild
+        // would show if the anchor mixed the two spaces (task toggles).
+        let (row, line) = layout.visual_at_content_y(top).expect("real line");
+        let real_visual = layout.rows[row].visual_start + line;
+        assert_ne!(
+            real_visual, visual,
+            "content-y must not be mapped through the real row tops"
         );
     }
 
@@ -10326,10 +10379,12 @@ plain
                 < 0.01
         );
 
-        let stale_pixel = scroll_anchor_at_content_y(&new_layout, old.visual_top(target_row, 0))
+        let (row, line) = new_layout
+            .visual_at_content_y(old.visual_top(target_row, 0))
             .expect("stale pixel");
         assert_ne!(
-            stale_pixel.source, shifted.source,
+            new_layout.rows[row].source_start + new_layout.rows[row].visual_line(line).start,
+            shifted.source,
             "keeping the old pixel would land on a later source line"
         );
     }

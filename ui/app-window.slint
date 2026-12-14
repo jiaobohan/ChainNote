@@ -2340,6 +2340,11 @@ export component AppWindow inherits Window {
                             // Seed only the first created row while no report
                             // exists. Later rows start with y = 0 during init
                             // and would otherwise overwrite it before layout.
+                            // A `ListView` random seek can create rows that are
+                            // already on screen, so they emit no change and the
+                            // report keeps the old row; the bridge therefore
+                            // treats a report that disagrees with `content-y`
+                            // as stale (`viewport_top_for`).
                             if (self.viewport-first && root.editor-first-row < 0) {
                                 root.editor-first-row = index;
                                 root.editor-first-offset = self.viewport-first-offset;
