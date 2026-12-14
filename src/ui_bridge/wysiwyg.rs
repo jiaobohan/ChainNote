@@ -1115,11 +1115,6 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_
         shared.tabs.borrow_mut().update_cursor(cursor, anchor);
     }
     ui.set_preedit_inline(false);
-    let scroll_before = if matches!(scroll, RebuildScroll::KeepPixel) {
-        ui.get_editor_scroll_y()
-    } else {
-        0.0
-    };
     // Capture the outgoing layout's source position before building the new
     // rows. A viewport at the very top has no anchor to restore, but the
     // fallback still suppresses the caret pass so a caret below the fold
@@ -1146,6 +1141,22 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_
             source: 0,
             within: 0.0,
         }))
+    } else {
+        None
+    };
+    // `KeepPixel` must also use the visual row the `ListView` actually paints
+    // at the viewport top. Re-deriving it from `content-y` through the real
+    // cumulative row tops mixes two coordinate spaces: `ListView` scrolls in
+    // average-height space, so a tall heading/image above the viewport makes
+    // the two mappings disagree by their accumulated height. Typing hides
+    // that drift behind the caret pass, but a task checkbox toggle keeps the
+    // old caret untouched, so the mismatch surfaced as a large scroll jump.
+    let pixel_anchor = if matches!(scroll, RebuildScroll::KeepPixel) {
+        let state = shared.wysiwyg.borrow();
+        state
+            .layout
+            .as_ref()
+            .and_then(|layout| capture_scroll_anchor(ui, layout))
     } else {
         None
     };
@@ -1235,13 +1246,7 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_
         .map_or((0, 0), |position| (position.row, position.local));
     let scroll_anchor = match scroll {
         RebuildScroll::Reset => None,
-        RebuildScroll::KeepPixel => {
-            if scroll_before.is_finite() && scroll_before < -0.5 {
-                scroll_anchor_at_content_y(&layout, -scroll_before)
-            } else {
-                None
-            }
-        }
+        RebuildScroll::KeepPixel => pixel_anchor,
         RebuildScroll::KeepSource | RebuildScroll::KeepSourceEdited { .. } => source_anchor,
     };
     let tail_padding = tail_padding_for(ui, &layout);
@@ -1464,10 +1469,11 @@ fn map_anchor_through_edit(
 
 /// Anchor the source position at a real-layout content offset.
 ///
-/// `KeepPixel` uses this to preserve an established offset while only row
-/// contents move. Viewport capture for source-anchored rebuilds uses the
-/// first-row report instead, because the painted top follows the `ListView`'s
-/// average-height space rather than the real cumulative row tops.
+/// This is only the fallback for [`capture_scroll_anchor`] when the UI has not
+/// reported a first visual row yet. The painted top follows the `ListView`'s
+/// average-height space rather than the real cumulative row tops, so using
+/// this mapping while a report exists mixes two coordinate spaces and moves
+/// the viewport by the height the two spaces disagree on.
 fn scroll_anchor_at_content_y(layout: &WysiwygLayout, top: f32) -> Option<ScrollAnchor> {
     if !top.is_finite() || top < 0.5 {
         return None;
@@ -10234,6 +10240,34 @@ plain
         // The reported row wins over the real cumulative top, which is much
         // lower because of the fixed-height image row above it.
         assert!(layout.visual_top(image + 2, 0) > 100.0);
+    }
+
+    #[test]
+    fn reported_first_row_anchor_round_trips_in_listview_average_space() {
+        let source = "intro\n\n![pic](pic.png)\n\nbravo\n\ncharlie\n\ndelta\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let target = layout.rows.len() - 1;
+        let visual = layout.visual_for_row(target);
+        let within = 4.0;
+        let average = 20.0;
+        let top = average * visual as f32 + within;
+
+        let anchor = scroll_anchor_for_visual(&layout, visual, within).expect("anchor");
+        let restored = scroll_target_for_anchor(&layout, anchor, average).expect("target");
+        assert!(
+            (restored - top).abs() < 0.01,
+            "the reported row must round-trip through the ListView average space"
+        );
+
+        // Interpreting the same average-space top as a real-layout offset
+        // resolves an earlier visual line, which is the scroll jump a rebuild
+        // would show when nothing corrects the viewport (task toggles).
+        let stale = scroll_anchor_at_content_y(&layout, top).expect("stale anchor");
+        let stale_target = scroll_target_for_anchor(&layout, stale, average).expect("target");
+        assert!(
+            (stale_target - top).abs() > 1.0,
+            "content-y must not be mapped through the real row tops: {stale_target} vs {top}"
+        );
     }
 
     #[test]
