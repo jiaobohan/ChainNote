@@ -970,6 +970,13 @@ export component AppWindow inherits Window {
     in-out property <bool> link-visible: false;
     in-out property <string> link-url: "";
     out property <length> editor-content-height: editor-view.content-height;
+    // Row count the current `editor-content-height` was measured with. The
+    // `ListView` caches the average height of the rows it laid out and keeps
+    // it across a row-model reset (rewrap, active-row marker change), so the
+    // average is `editor-content-height / editor-estimate-rows`; dividing by
+    // the *current* model length mixes two estimates and offsets every anchor
+    // restore by the wrap ratio.
+    out property <int> editor-estimate-rows: 0;
     out property <length> editor-scroll-y: editor-view.content-y;
     out property <length> editor-visible-height: editor-view.visible-height;
     out property <length> wysiwyg-viewport-width: editor-view.visible-width;
@@ -2299,6 +2306,9 @@ export component AppWindow inherits Window {
                     content-width: max(self.visible-width, root.wysiwyg-content-width);
                     vertical-scrollbar-policy: ScrollBarPolicy.always-off;
 
+                    changed content-height => {
+                        root.editor-estimate-rows = root.wysiwyg-rows.length;
+                    }
                     changed width => { root.wysiwyg-resized(self.width); }
                     changed height => { root.wysiwyg-viewport-resized(self.height); }
 

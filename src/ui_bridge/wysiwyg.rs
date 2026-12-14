@@ -1746,20 +1746,47 @@ fn layout_scale(size: f32) -> f32 {
 /// describe different scroll positions and the hidden IME input can end up
 /// outside the clipped pane (which makes Slint drop keyboard focus).
 fn listview_row_height(ui: &AppWindow, layout: &WysiwygLayout) -> f32 {
-    let real_rows = layout.visual_line_count();
+    average_row_height(
+        ui.get_editor_content_height(),
+        ui.get_editor_estimate_rows(),
+        ui.get_wysiwyg_rows().row_count(),
+        layout.total_height,
+        layout.visual_line_count(),
+    )
+}
+
+/// Average row height for a `ListView` `content-height` observation.
+///
+/// `rows_at_estimate` is the model length that measurement was taken with
+/// (`editor-estimate-rows`), which is **not** always the current model length:
+/// `ListView` keeps its cached average across a row-model reset, so after a
+/// rewrap or an active-row wrap change `content-height` still describes the
+/// old row count until the next layout pass. Dividing by the current count in
+/// that window reports an average scaled by the wrap ratio; an anchor restored
+/// with it lands whole screens away from the reading position.
+///
+/// `content-height` includes the UI-only tail rows, so the divisor is the
+/// model length rather than the document line count; otherwise outline jumps
+/// and the IME anchor drift once the viewport reserves scroll-past-end space.
+fn average_row_height(
+    content_height: f32,
+    rows_at_estimate: i32,
+    model_rows: usize,
+    layout_total: f32,
+    real_rows: usize,
+) -> f32 {
     if real_rows == 0 {
         return 0.0;
     }
-    // `content-height` includes the UI-only tail rows, so the average must
-    // divide by the actual model length instead of the document line count.
-    // Otherwise every outline jump and the IME anchor would drift once the
-    // viewport reserves scroll-past-end space.
-    let model_rows = ui.get_wysiwyg_rows().row_count().max(real_rows);
-    let content_height = ui.get_editor_content_height();
+    let measured_rows = match usize::try_from(rows_at_estimate) {
+        Ok(rows) if rows > 0 => rows,
+        // The first layout pass has not reported an estimate yet.
+        _ => model_rows.max(real_rows),
+    };
     let average = if content_height > 1.0 {
-        content_height / model_rows as f32
+        content_height / measured_rows as f32
     } else {
-        layout.total_height / real_rows as f32
+        layout_total / real_rows as f32
     };
     average.max(1.0)
 }
@@ -10272,6 +10299,51 @@ plain
             viewport_top_for(average * 60.0, average, Some((0, 0.0))).expect("top");
         assert_eq!(visual, 60);
         assert!((within - 0.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn row_height_uses_the_count_the_listview_measured() {
+        // 10 MB sample after a width rewrap: the model grew to 163_114 rows
+        // while `content-height` still describes the 151_437 rows `ListView`
+        // measured, so that count is the divisor that reproduces its cached
+        // average.
+        let content_height = 3_967_809.0;
+        let rows_at_estimate = 151_437;
+        let model_rows = 163_114;
+        let layout_total = 3_700_000.0;
+        let measured = average_row_height(
+            content_height,
+            rows_at_estimate,
+            model_rows,
+            layout_total,
+            model_rows,
+        );
+        assert!((measured - 26.20).abs() < 0.01);
+
+        // The `ListView` divides the same `content-height` by the same cached
+        // count when it seeks, so its anchor target lands on the requested
+        // row instead of thousands of rows earlier.
+        let target = measured * 87_223.0;
+        assert_eq!((target / measured).round() as usize, 87_223);
+        let mixed = average_row_height(content_height, 0, model_rows, layout_total, model_rows);
+        assert!((mixed - 24.33).abs() < 0.01);
+        assert!(
+            (target / mixed) as usize - 87_223 > 6_000,
+            "dividing by the current model length lands ~6k rows early"
+        );
+
+        // Before the first estimate (or with no rows) nothing is divided by
+        // zero, and an empty layout reports no average.
+        let fallback = average_row_height(0.0, 0, 0, layout_total, model_rows);
+        assert!((fallback - layout_total / model_rows as f32).abs() < 0.01);
+        assert_eq!(
+            average_row_height(content_height, 0, 0, layout_total, 0),
+            0.0
+        );
+        // A missing (negative) report falls back to the current model length
+        // instead of dividing by zero.
+        let unset = average_row_height(content_height, -1, model_rows, layout_total, model_rows);
+        assert!((unset - mixed).abs() < 0.01);
     }
 
     #[test]
