@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Verify tag equals v + Cargo.toml version
         shell: bash
@@ -70,7 +70,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install pinned Rust toolchain
         run: rustup show
@@ -81,7 +81,7 @@ jobs:
         shell: powershell
         run: .\scripts\package-windows.ps1
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-package
           path: |
@@ -109,7 +109,7 @@ jobs:
             libxrandr-dev libxinerama-dev \
             libgl1-mesa-dev libegl1-mesa-dev libwayland-dev
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install Rust toolchain
         shell: bash
@@ -128,7 +128,7 @@ jobs:
         shell: bash
         run: SKIP_APPIMAGE=1 scripts/package-linux.sh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-package
           path: |
@@ -145,14 +145,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: windows-package
           path: downloaded/windows
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: linux-package
           path: downloaded/linux
