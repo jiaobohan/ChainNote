@@ -19,7 +19,9 @@ cargo build --release
 
 要求：
 
-- 门禁在开发机（当前平台；2026-11-22 起为 Debian 13 x86_64）执行；双平台门禁已按 2026-11-02 变更暂缓，M9 前重新评估是否恢复 CI 或改为手工/VM 流程；
+- 门禁在本地开发机与 GitHub Actions 执行：`.github/workflows/release.yml` 仅推送 `v*` tag 时触发，Windows（`windows-latest`）与 Debian 13 容器（`debian:13`）的打包脚本先调用 `scripts/check.ps1`/`scripts/check.sh` 并缓存 Cargo 依赖；GitHub Windows runner 为 Windows Server x64，不替代 Windows 11 amd64 人工验收；
+- 发布由同一工作流完成：`check-tag` job 先校验 tag 与 `Cargo.toml` 版本，归档自检后 `publish` 合并 `SHA256SUMS.txt` 并创建 GitHub Release；普通 push 与 PR 不构建；
+- `.github/workflows/sync-from-gitee.yml` 每天一次与手动触发从 Gitee 同步分支与 tag（含删除清理，GitHub 默认分支受保护；`SYNC_TOKEN` 需 Contents 与 Workflows: Read and write），不运行门禁；
 - 不允许用 `#[allow(...)]` 掩盖新警告，除非在代码注释中说明原因；
 - 测试必须可在干净 checkout 上重复运行；
 - 测试不得依赖网络、真实用户目录或未提交的本地文件；
@@ -67,7 +69,7 @@ Slint 的测试后端/窗口自动化能力取决于锁定的版本和平台。M
 
 ### 3.1 平台冒烟范围
 
-- 开发期：当前开发平台（Debian 13）跑门禁与 UI/IME/性能手工验收；M9 前补齐双平台 headless 构建与测试。
+- 开发期：当前开发平台（Debian 13）跑门禁与 UI/IME/性能手工验收；GitHub Actions 仅在 `v*` tag 上跑双平台 headless 门禁与打包（2026-12-15 恢复）；
 - M9：Windows 11 amd64 与 Debian 13 amd64 完整解压/运行/清理验收；不替代日常门禁。
 - 真实 GUI/IME 始终由项目所有者手工验收，每个证据注明平台。
 

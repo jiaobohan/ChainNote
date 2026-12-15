@@ -94,10 +94,8 @@
 
 ### 5.4 双平台自动化验证
 
-- CI 门禁在 M0–M8 已暂缓，M9 前必须重新评估：恢复 Windows 11 amd64 与 Debian 13 amd64 双平台矩阵（fmt、clippy、test、release build），或改用手工/VM 流程并记录证据；
-- 缓存依赖；失败阻断合并；
-- 发布工作流：版本标签 → 双平台构建 → 测试 → 打包 → 校验和 → 发布说明；
-- 需要真实 GUI/IME 的验收由手工发布检查表覆盖。
+- CI 门禁已于 2026-12-15 通过 GitHub Actions 恢复：`.github/workflows/release.yml` 仅 `v*` tag 触发，`check-tag` job 先校验 tag 与 `Cargo.toml` 版本，再由 Windows（`windows-latest`）与 Debian 13 容器（`debian:13`）的打包脚本执行 `scripts/check.ps1`/`scripts/check.sh`（fmt、clippy、test、release build）并缓存 Cargo 依赖，最后打包、合并校验和并创建 GitHub Release；`.github/workflows/sync-from-gitee.yml` 每天从 Gitee 同步分支与 tag（含删除清理，GitHub 默认分支受保护；`SYNC_TOKEN` 需 Contents 与 Workflows: Read and write）；普通 push 与 PR 不构建；
+- 首次实跑通过后把日志归档到 `doc/evidence/` 作为 M9-AC11 证据；真实 GUI/IME 验收仍由手工检查表覆盖，GitHub Windows runner 为 Windows Server x64。
 
 ## 6. 文档
 
@@ -127,6 +125,7 @@ README、用户指南、已知限制、发布说明/升级回滚、证据索引�
 - [ ] `CHANGELOG.md` 完成；
 - [x] `LICENSE`、`THIRD_PARTY_NOTICES` 完成且与 Slint 许可决策一致；
 - [x] 全部自动化测试/质量门禁通过（Debian 13 2026-11-27）；
+- [ ] GitHub Actions 双平台门禁实跑通过并归档运行日志（M9-AC11）；
 - [x] 性能与内存基准报告归档（口径见 `verification.md` 7.1）；
 - [ ] 干净 Windows 11 amd64 环境解压/启动/清理测试；
 - [ ] 干净 Debian 13 amd64 环境 tar.gz 运行/清理测试；可选 AppImage 首次运行测试；
@@ -145,14 +144,15 @@ README、用户指南、已知限制、发布说明/升级回滚、证据索引�
 | 支持范围 | 已收窄 | 正式支持仅 Windows 11 amd64 与 Debian 13 amd64 / KDE Wayland（ADR-0017）；macOS、Windows 10、Ubuntu/其他 Linux、Debian 12、glibc < 2.35、非 x86_64 不支持；矩阵见 `doc/README.md` 3.5 |
 | 质量门禁 | 完成 | Debian 13 运行 `bash scripts/check.sh`：46 套件 789 passed / 0 failed / 19 ignored，fmt/clippy/release/large_file 均通过；日志见 `doc/evidence/release/README.md`。Windows 11 amd64 于 2026-12-03 运行 `scripts/check.ps1`：48 套件 884 passed / 0 failed / 19 ignored，fmt/clippy/release/large_file 与 PowerShell 语法检查通过；证据见 `doc/evidence/README.md#windows-review` |
 | 性能/内存报告 | 完成 | M9、W2/PERF-phase4 证据已归档；1 MB 软换行 p95 43.10 ms、10 MB 打开 643.6 ms；Windows 11 amd64 未复测（性能证据沿用 Debian 13 记录） |
-| 许可证/第三方声明 | 完成 | GPL-3.0-only、`LICENSE`、`THIRD_PARTY_NOTICES.md`；`cargo-deny` 随 CI 恢复 |
+| 许可证/第三方声明 | 完成 | GPL-3.0-only、`LICENSE`、`THIRD_PARTY_NOTICES.md`；`cargo-deny` 尚未接入 CI，单独跟踪 |
 | Windows 11 人工 GUI 验收 | 完成 | 2026-12-07 项目所有者完成人工 GUI 验收并通过（无截图）：2026-12-03 UI 探针目视确认 + 2026-12-01～12-06 UI follow-up；Debian 13 复跑仍待发布收尾 |
 | Debian 13 便携包 | 部分完成 | 2026-11-27 从当前工作树（提交 `928831f`）重建，连续打包 SHA-256 一致（见证据日志），解压启动冒烟通过；该 tar.gz 当前不在 `dist/`，发布前需与 Windows 包一起从同一 release commit 重建；Debian 13 产物硬性要求 glibc 2.35+（2.39 为弱符号）；Ubuntu/其他发行版不在支持范围 |
 | 发布说明/升级回滚 | 部分完成 | `doc/release.md` 第 7、8 节与 README 升级/回滚入口已就绪；第 7 节仍停在 2026-11-27 口径，需合并之后的 `[Unreleased]` 并校正产物状态后才算定稿 |
 | Windows 11 便携包 | 部分完成 | `dist/` 现有 ZIP 为 2026-12-11 工作树（含未提交改动）构建，按 `packaging/docs.txt` 精简文档，哈希见 `dist/SHA256SUMS.txt`；2026-11-15 历史构建与 2026-12-03 门禁/UI 复核见证据；发布前需从同一 release commit 重建并复核 SHA-256 |
 | macOS/其他平台 | 不支持 | 按 ADR-0017 移出 v1.0，不产出发布包 |
 | 安装包/签名 | 暂缓 | 不在当前发布形态；Windows SmartScreen（带 MOTW）与可选 AppImage 权限提示未实测（M9-AC13） |
-| 双平台干净环境/CI | 暂缓 | CI 按范围变更暂缓；Windows 11 amd64 与 Debian 13 amd64 的干净环境解压/运行/清理验收未做（M9-AC8） |
+| GitHub Actions 双平台门禁 | 部分完成 | `.github/workflows/release.yml` 仅 `v*` tag 触发（`check-tag` 校验版本后先门禁再双平台打包发布），`sync-from-gitee.yml` 定时从 Gitee 同步（`SYNC_TOKEN` 需 Contents+Workflows）；待首次实跑通过并归档日志（M9-AC11） |
+| 双平台干净环境 | 未完成 | Windows 11 amd64 与 Debian 13 amd64 的干净环境解压/运行/清理验收未做（M9-AC8） |
 | 版本号/CHANGELOG/Git tag | 未完成 | 0.1.0 保持未发布；打 tag 前合并 `[Unreleased]` 并重建双平台包；`dist/` 的 Windows 包来自未提交工作树，Debian 包不在 `dist/` |
 
 ## 9. 风险与缓解
@@ -166,7 +166,7 @@ README、用户指南、已知限制、发布说明/升级回滚、证据索引�
 | Debian glibc/AppImage 依赖 | Debian 13 以外的系统无法运行或不被支持；以 Debian 13 为唯一支持基线；AppImage 仅作可选增强；不承诺 Ubuntu/其他发行版 |
 | 恢复文件泄露正文 | 用户目录、权限、清理、隐私说明；不写日志 |
 | 磁盘满/权限错误损坏文件 | M1 原子写 + M9 故障演练；保留原文件 |
-| 双平台环境差异（CI 暂缓） | Windows 11 amd64 / Debian 13 amd64 双平台；锁定依赖；发布前干净环境/VM；M9 前补齐双平台自动化验证 |
+| 双平台环境差异 | 锁定依赖；GitHub Actions 门禁（2026-12-15 恢复）与发布前干净环境/VM 验收；真实 GUI/IME 仍人工验收 |
 | 支持平台功能缺口 | 开发期 Debian 13 + M9 双平台完整验收；双平台构建须在 M9 前补齐；不允许“Windows 通过即发布” |
 | 发布前范围膨胀 | 冻结 v1.0 功能；新需求进入 roadmap 第 8 节未排期候选 |
 

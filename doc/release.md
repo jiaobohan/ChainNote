@@ -37,6 +37,10 @@ SKIP_APPIMAGE=1 scripts/package-linux.sh
 
 `dist/` 是构建产物，不进入版本库；发布时把压缩包、`SHA256SUMS.txt` 与发布说明一起上传，并写清版本号与对应提交。
 
+### GitHub Release（2026-12-15 起）
+
+推送 `v<version>` tag（如 `v1.0.0`，须等于 `v` + `Cargo.toml` 的 `version`；普通 push 与 PR 不触发）触发 `.github/workflows/release.yml`：`check-tag` job 先校验 tag 与 `Cargo.toml` 版本，不匹配则在构建前失败；通过后 Windows 与 Debian 13 容器分别运行打包脚本（内部重跑门禁与归档自检），`publish` 合并 `SHA256SUMS.txt`、`sha256sum -c` 后创建 GitHub Release，上传 ZIP、tar.gz 与校验和；说明取 `CHANGELOG.md` 中标题以 `## [<version>]` 开头的段落（可后接空格与日期，如 `## [1.0.0] — 2026-12-31`）；标题格式写错不会报错，只会回退到 GitHub 自动生成说明，因此打 tag 前必须把 `[Unreleased]` 改成该格式的版本标题。不含 AppImage，也不替代第 7 节与 M9 的人工验收。也可只在 Gitee 打 tag，由 `.github/workflows/sync-from-gitee.yml` 定时同步后触发（`SYNC_TOKEN` 需 Contents 与 Workflows: Read and write）。
+
 ## 3. 图标与桌面集成
 
 图标源是 `ui/icon.svg`，尺寸清单的唯一来源是 `packaging/icons/sizes.txt`（当前 16/24/32/48/64/128/256，一行一个、升序）：`scripts/gen-icon.ps1`（Windows）或 `scripts/gen-icon.sh`（Linux）按清单逐尺寸渲染到 `packaging/icons/`，PS1 再把同一批位图打包成 `chainnote.ico`；`ui/icon.png` 与 256 档必须字节一致。新增或删除尺寸只需改这个清单并重跑生成脚本，`build.rs`、`tests/m9_icons.rs`、`scripts/package-linux.sh`、`scripts/install-linux-dev.sh` 都读同一份清单。
@@ -68,8 +72,8 @@ powershell -ExecutionPolicy Bypass -File scripts/bump-version.ps1 <version>
 2. 把 `CHANGELOG.md` 的 `[Unreleased]` 段改成 `## [<version>] — YYYY-MM-DD`；
 3. 跑 `scripts/check.sh`/`scripts/check.ps1` 过门禁，再跑 Windows/Linux 打包脚本；
 4. 对 Linux tar.gz 做解压启动冒烟并记录 SHA-256；Windows ZIP 从同一 release commit 重新构建（不得复用旧提交产物）；
-5. 提交后打标签：`git tag -a v<version> -m "ChainNote <version>"`，并附对应源码归档；
-6. 把压缩包、`SHA256SUMS.txt` 与证据一起归档。
+5. 提交后打 tag 并推送：`git tag -a v<version> -m "ChainNote <version>"`、`git push <remote> v<version>`；推送到 GitHub（或 Gitee 后等同步）会触发 `release.yml` 重建双平台包、合并 `SHA256SUMS.txt` 并创建 GitHub Release；
+6. 核对 Release 产物与说明，把压缩包、`SHA256SUMS.txt` 与证据一起归档。
 
 ### 自检
 

@@ -22,6 +22,7 @@ ChainNote 仓库的 AI/自动化代理与贡献者约定。本文件只写可执
 | 门禁、测试分层、证据格式、性能口径 | `doc/verification.md` |
 | 构建环境与仓库结构 | `doc/development.md` |
 | 打包、图标与发布步骤 | `doc/release.md` |
+| CI/CD 工作流 | `.github/workflows/` |
 | 平台支持矩阵 | `doc/README.md` 3.5、ADR-0017 |
 | 生成物：第三方声明、图标 | `scripts/gen-notices.ps1`、`packaging/icons/sizes.txt` |
 | 包内文档清单 | `packaging/docs.txt` |
@@ -148,7 +149,7 @@ src/core/（文档模型、编辑历史、搜索、Markdown 解析、纯算法�
 
 1. 先写/更新失败测试，再实现。
 2. 一个路标一个变更；无关修复单独提交，保持提交聚焦。
-3. 不重新引入 `.github/` 或其他 CI 配置，除非用户明确要求。
+3. CI 配置只放在 `.github/workflows/`；新增或修改工作流按范围变更处理，并同步 `doc/verification.md`、`doc/development.md` 与 `doc/release.md`。
 
 修改后：
 

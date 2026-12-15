@@ -1,0 +1,204 @@
+# Builds the two supported portable packages and publishes a GitHub Release.
+#
+# The only trigger is pushing a `v*` tag (for example `v1.0.0`); ordinary pushes
+# and pull requests do not build. The `check-tag` job first requires the tag to
+# equal `v` + the `version` in `Cargo.toml`; both package jobs depend on it, so
+# a mismatched tag fails before any build or upload.
+#
+# Windows runs `scripts/package-windows.ps1`; Linux runs
+# `scripts/package-linux.sh` inside a Debian 13 container (AppImage is optional
+# and skipped). Both packagers first re-run the quality gates, then stage
+# exactly the documents listed in `packaging/docs.txt`, verify the archive and
+# write a SHA-256 file. The publish job merges the two checksum files and
+# attaches the archives plus `SHA256SUMS.txt` to the release. GUI/IME/clean-
+# environment acceptance is manual and not replaced by this workflow; see
+# doc/release.md and doc/verification.md.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  check-tag:
+    name: Check tag matches Cargo.toml
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify tag equals v + Cargo.toml version
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME:?}"
+          # Read [package].version from the TOML structure itself instead of
+          # grep/head, so dependency or workspace version lines cannot match.
+          version=$(python3 - <<'PY'
+          import tomllib
+          with open("Cargo.toml", "rb") as handle:
+              value = tomllib.load(handle).get("package", {}).get("version")
+          print(value if isinstance(value, str) else "")
+          PY
+          )
+          if [ -z "$version" ]; then
+            echo "cannot read [package].version from Cargo.toml" >&2
+            exit 1
+          fi
+          if [ "$tag" != "v$version" ]; then
+            echo "tag $tag does not match Cargo.toml version $version" >&2
+            exit 1
+          fi
+          echo "tag $tag matches Cargo.toml version $version"
+
+  windows-package:
+    name: Windows package
+    needs: check-tag
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Package (scripts/package-windows.ps1)
+        shell: powershell
+        run: .\scripts\package-windows.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-package
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  linux-package:
+    name: Debian 13 package
+    needs: check-tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    container: debian:13
+    steps:
+      - name: Install system packages
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git curl build-essential pkg-config \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libfontconfig1-dev libfreetype6-dev \
+            libx11-dev libxcb1-dev libxi-dev libxcursor-dev \
+            libxrandr-dev libxinerama-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libwayland-dev
+
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+            | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Install pinned toolchain
+        shell: bash
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Package (scripts/package-linux.sh)
+        shell: bash
+        run: SKIP_APPIMAGE=1 scripts/package-linux.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-package
+          path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: [windows-package, linux-package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-package
+          path: downloaded/windows
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-package
+          path: downloaded/linux
+
+      - name: Merge and verify checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp downloaded/windows/*.zip downloaded/linux/*.tar.gz dist/
+          cat downloaded/windows/SHA256SUMS.txt downloaded/linux/SHA256SUMS.txt \
+            | sort -k2 > dist/SHA256SUMS.txt
+          cat dist/SHA256SUMS.txt
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME:?}"
+          version="${tag#v}"
+          # Require the exact heading `## [<version>]` (optionally followed by a
+          # space and date/text); anything else is treated as missing and falls
+          # back to generated notes.
+          awk -v heading="## [${version}]" '
+            $0 == heading || index($0, heading " ") == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "::warning::CHANGELOG.md has no section headed '## [${version}]'; falling back to generated release notes"
+          fi
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME:?}"
+          title="ChainNote ${tag#v}"
+          if [ -s release-notes.md ]; then
+            gh release create "$tag" dist/*.zip dist/*.tar.gz dist/SHA256SUMS.txt \
+              --title "$title" --notes-file release-notes.md --verify-tag
+          else
+            gh release create "$tag" dist/*.zip dist/*.tar.gz dist/SHA256SUMS.txt \
+              --title "$title" --generate-notes --verify-tag
+          fi

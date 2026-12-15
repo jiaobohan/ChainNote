@@ -70,7 +70,13 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 ./scripts/check.sh        # Windows: .\scripts\check.ps1
 ```
 
-UI 手工验收由项目所有者按路标脚本执行，并在 `doc/evidence/` 记录平台、逐项结果与确认日期；本仓库不保存验收截图/录屏。测试分层、证据格式与性能口径见 [verification.md](verification.md)。CI 门禁按 2026-11-02 范围变更暂缓，开发期只在本机运行。
+UI 手工验收由项目所有者按路标脚本执行，并在 `doc/evidence/` 记录平台、逐项结果与确认日期；本仓库不保存验收截图/录屏。测试分层、证据格式与性能口径见 [verification.md](verification.md)。
+
+### GitHub Actions（2026-12-15 恢复）
+
+- `.github/workflows/release.yml`：仅推送 `v*` tag（例如 `v1.0.0`，须等于 `v` + `Cargo.toml` 版本）时触发；`check-tag` job 先校验 tag 与版本一致，通过后 Windows 在 `windows-latest` 跑 `scripts/package-windows.ps1`，Debian 13 容器在 `ubuntu-24.04` 上装第 1 节依赖后跑 `SKIP_APPIMAGE=1 scripts/package-linux.sh`；打包脚本内部先跑各自门禁，`publish` 汇总 `SHA256SUMS.txt` 并创建 GitHub Release；普通 push 与 PR 不构建。
+- `.github/workflows/sync-from-gitee.yml`：每天一次（UTC 01:17）与手动触发，镜像 Gitee 的全部分支与 tag（含删除清理；GitHub 默认分支受保护，缺失时告警跳过；不清理 GitHub Release）；需 GitHub secret `SYNC_TOKEN`（fine-grained PAT，Contents 与 Workflows 均需 Read and write；同步修改 `.github/workflows/` 时缺 Workflows 权限会被拒），默认 `GITHUB_TOKEN` 推送的 tag 不触发 `release.yml`；Gitee 地址可用仓库变量 `GITEE_REPO` 覆盖；定时任务只从默认分支运行，首次须先把 `main` 推到 GitHub，仓库 60 天无活动后会被 GitHub 停用。
+- 工作流不替代真实 GUI/IME 验收；首次实跑日志归档到 `doc/evidence/`，作为 M9-AC11 证据。
 
 ### 离线或镜像环境
 
@@ -79,6 +85,7 @@ UI 手工验收由项目所有者按路标脚本执行，并在 `doc/evidence/` 
 ## 4. 仓库结构
 
 ```text
+.github/workflows/        GitHub Actions tag 触发的门禁与发布工作流
 build.rs                  slint-build 入口 + Windows 图标/版本资源嵌入
 packaging/                Windows ico/rc 与 Linux desktop 文件
 scripts/                  门禁、打包、版本、图标、第三方 notices
