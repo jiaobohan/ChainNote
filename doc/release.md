@@ -35,11 +35,7 @@ SKIP_APPIMAGE=1 scripts/package-linux.sh
 
 两个脚本都用 HEAD 的 committer date 作为归档时间戳（Windows 取 `git log -1 --format=%cI`，Linux 取 `--format=%ct`），因此同一提交重复打包得到相同的 SHA-256。Windows 的 ZIP 条目使用 commit 记录的时区墙钟并截断到 DOS 的 2 秒精度；Linux 对 tar 条目排序、把属主写成 `0/0`（`--sort=name --mtime=... --owner=0 --group=0 --numeric-owner`），并让 gzip 头不写 mtime，压缩包也不会带出构建用户名。暂存目录中的文件也写入同一时间；ZIP 本身不保存“创建时间”，解压后的创建时间仍由解压工具决定。工作区有未提交改动时脚本打印警告并继续使用 HEAD；没有 Git、无法读取 HEAD 或工作区状态、提交时间超出 ZIP 支持的 1980–2107 范围时回退到当前时间，此时同一内容的重复打包不再保证相同 SHA-256。release 构建由 `Cargo.toml` 的 `[profile.release] strip = true` 剥离符号表和调试信息。
 
-`dist/` 是构建产物，不进入版本库；发布时把压缩包、`SHA256SUMS.txt` 与发布说明一起上传，并写清版本号与对应提交。
-
-### GitHub Release（2026-12-15 起）
-
-推送 `v<version>` tag（如 `v1.0.0`，须等于 `v` + `Cargo.toml` 的 `version`；普通 push 与 PR 不触发）触发 `.github/workflows/release.yml`：`check-tag` job 先校验 tag 与 `Cargo.toml` 版本，不匹配则在构建前失败；通过后 Windows 与 Debian 13 容器分别运行打包脚本（内部重跑门禁与归档自检），`publish` 合并 `SHA256SUMS.txt`、`sha256sum -c` 后创建 GitHub Release，上传 ZIP、tar.gz 与校验和；说明取 `CHANGELOG.md` 中标题以 `## [<version>]` 开头的段落（可后接空格与日期，如 `## [1.0.0] — 2026-12-31`）；标题格式写错不会报错，只会回退到 GitHub 自动生成说明，因此打 tag 前必须把 `[Unreleased]` 改成该格式的版本标题。不含 AppImage，也不替代第 7 节与 M9 的人工验收。也可只在 Gitee 打 tag，由 `.github/workflows/sync-from-gitee.yml` 定时同步后触发（`SYNC_TOKEN` 需 Contents 与 Workflows: Read and write）。
+`dist/` 是构建产物，不进入版本库；发布时把压缩包、`SHA256SUMS.txt` 与发布说明一起归档，并写清版本号与对应提交。
 
 ## 3. 图标与桌面集成
 
@@ -51,7 +47,7 @@ SKIP_APPIMAGE=1 scripts/package-linux.sh
 - 安装脚本镜像包内 `share/icons/hicolor` 的实际文件，不再内嵌尺寸表：包里有什么就装什么，`--uninstall` 会清理用户目录下所有 `chainnote.png`/`chainnote.svg`，因此新增尺寸或残留旧尺寸都不会漏装/漏删。`scripts/install-linux-dev.sh` 同样读尺寸清单，并用 `packaging/linux/chainnote.desktop` 模板改写 `Name`/`Exec`，开发安装与便携包不再各写一份 Desktop Entry。
 - 重复、并发运行是安全的：两个安装脚本（便携包与开发安装）和卸载共用 `desktop-integration.sh` 里的同一把 `flock`（`${XDG_DATA_HOME:-~/.local/share}/.chainnote-desktop.lock`）。默认**不排队**：发现另一个安装/卸载正在运行就提示后直接退出（退出码 75，不写任何文件），避免同一次安装被重复执行；需要等前者完成再继续时显式传 `--wait`（等待上限 30 秒，超时同样退出码 75）。每个文件先写到目标目录内的隐藏临时文件再 `mv` 替换，因此面板/图标缓存永远读不到被截断的入口，被打断的运行也不会留下半截文件；下次持锁时清理上次（如 `SIGKILL`）残留的临时文件。并发/锁行为证据见 `doc/evidence/README.md`。锁文件本身是 0 字节隐藏文件，`--uninstall` 不删除它（删掉会让后续进程锁到新 inode）。
 
-README 的相对路径链接只指向包内用户文档，因此文档可离线查看；包内附带内容见第 6 节。
+README 与 README.en.md 的相对路径链接只指向包内用户文档，因此文档可离线查看；包内附带内容见第 6 节。
 
 ## 4. 版本管理
 
@@ -72,8 +68,8 @@ powershell -ExecutionPolicy Bypass -File scripts/bump-version.ps1 <version>
 2. 把 `CHANGELOG.md` 的 `[Unreleased]` 段改成 `## [<version>] — YYYY-MM-DD`；
 3. 跑 `scripts/check.sh`/`scripts/check.ps1` 过门禁，再跑 Windows/Linux 打包脚本；
 4. 对 Linux tar.gz 做解压启动冒烟并记录 SHA-256；Windows ZIP 从同一 release commit 重新构建（不得复用旧提交产物）；
-5. 提交后打 tag 并推送：`git tag -a v<version> -m "ChainNote <version>"`、`git push <remote> v<version>`；推送到 GitHub（或 Gitee 后等同步）会触发 `release.yml` 重建双平台包、合并 `SHA256SUMS.txt` 并创建 GitHub Release；
-6. 核对 Release 产物与说明，把压缩包、`SHA256SUMS.txt` 与证据一起归档。
+5. 提交后打 tag 并推送：`git tag -a v<version> -m "ChainNote <version>"`、`git push <remote> v<version>`；
+6. 核对打包产物与说明，把压缩包、`SHA256SUMS.txt` 与证据一起归档。
 
 ### 自检
 
@@ -85,9 +81,9 @@ ChainNote 以 **GPL-3.0-only** 发布（见 `LICENSE`）。分发二进制时必
 
 ## 6. 包内附带内容
 
-包内文档的唯一清单是 `packaging/docs.txt`（两个打包脚本与 `tests/m9_package_docs.rs` 共用）。清单包含 `README.md`、`LICENSE`、`CHANGELOG.md`、`THIRD_PARTY_NOTICES.md`、`doc/user-guide.md`、`doc/known-limitations.md`、`doc/release.md` 与 `doc/assets/` 下的两张截图，共 9 个文件；其中 `doc/` 下 5 个文件约 275 KB。README 的相对链接只指向这些文件，因此可以离线打开；完整 `doc/` 树（122 个文件、约 918 KB）不随包分发。
+包内文档的唯一清单是 `packaging/docs.txt`（两个打包脚本与 `tests/m9_package_docs.rs` 共用）。清单包含 `README.md`、`README.en.md`、`LICENSE`、`CHANGELOG.md`、`THIRD_PARTY_NOTICES.md`、`doc/user-guide.md`、`doc/known-limitations.md`、`doc/release.md` 与 `doc/assets/` 下的两张截图，共 10 个文件；其中 `doc/` 下 5 个文件约 275 KB。README 与 README.en.md 的相对链接只指向这些文件，因此可以离线打开；完整 `doc/` 树（122 个文件、约 918 KB）不随包分发。
 
-`AGENTS.md`、`doc/README.md`、`doc/roadmap.md`、`doc/verification.md`、`doc/development.md`、`doc/decisions/`、`doc/milestones/`、`doc/evidence/` 与 `doc/history/` 属于开发者文档，不随包分发；包内 README 只用纯文本路径说明它们在源码仓库，不使用外部链接。打包脚本在归档自检时拒绝清单之外的 `doc/` 文件与 `AGENTS.md`，避免新增开发者文档被静默打进包里。
+`AGENTS.md`、`doc/README.md`、`doc/roadmap.md`、`doc/verification.md`、`doc/development.md`、`doc/decisions/`、`doc/milestones/`、`doc/evidence/` 与 `doc/history/` 属于开发者文档，不随包分发；包内 README 与 README.en.md 只用纯文本路径说明它们在源码仓库，不使用外部链接。打包脚本在归档自检时拒绝清单之外的 `doc/` 文件与 `AGENTS.md`，避免新增开发者文档被静默打进包里。
 
 Debian 13 包另带 `install-desktop.sh`、`uninstall-desktop.sh`、`desktop-integration.sh`、`share/applications/chainnote.desktop` 与 16–256 px hicolor 图标；Windows 的图标与版本资源嵌在 exe 内。AppImage 保持精简，只带桌面集成，不附文档。包内二进制来自 release 配置（`strip = true`，无符号表）。启动方式、数据位置与平台差异以包内 README 为准。
 

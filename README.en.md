@@ -1,116 +1,79 @@
 # ChainNote
 
-**A local-first Markdown desktop editor — your files stay plain `.md` on disk.** Switch between rendered and source view per tab, drawn with native controls instead of a browser engine; no cloud sync, no uploads, no telemetry.
+ChainNote is a local-first Markdown desktop editor that edits UTF-8 Markdown files directly. Each tab offers two modes, Wysiwyg ("Rendered") and Source, with no browser engine and no cloud service.
 
-[Download](https://gitee.com/jiaobohan/chain-note/releases) · [User guide](doc/user-guide.md) · [Build from source](#build-from-source) ｜ GPL-3.0-only
+- Local-first: documents always stay local; no uploads, telemetry, or background network requests.
+- Native desktop: Windows 11 (amd64) and Debian 13 (amd64, KDE Plasma 6 / Wayland).
+- Safe by default: raw HTML is shown only as editable plain text—nothing is rendered, no scripts run, and no remote images or other resources are loaded.
 
-> Chinese is the primary documentation language; this English README is a compact reference and the detailed docs are currently Chinese only.
+[简体中文](README.md)
+
+## Screenshots
 
 | Rendered view | Source view |
 | --- | --- |
 | ![Rendered view](doc/assets/screenshot-wysiwyg.png) | ![Source view](doc/assets/screenshot-source.png) |
 
-## Why ChainNote
+## Core features
 
-- **Your files stay plain `.md`**: open and edit the original UTF-8 file; saves are an atomic replace in the same directory, with no import/export and no proprietary format.
-- **Rendered or source, one click apart**: Markdown markers show near the caret and hide elsewhere; switch to source view when you need exact control.
-- **Native rendering, not a WebView**: the UI is drawn with native Slint controls and does not embed a browser engine.
-- **Portable by design**: run it straight from the extracted folder; settings and session live in your user directory, so deleting the folder uninstalls it.
+### Large documents stay usable
+
+- Opening, browsing, and editing large documents remains smooth: both Rendered and Source modes load only content near the current screen, large documents are never truncated, and select-all, copy, find, undo, and redo all work across the whole document.
+- Find and replace, outline, and heading-anchor jumps move directly to the target and scroll it into view.
+- Documents around 10 MB or 20,000 lines remain usable for opening, editing, and scrolling; larger files can still be opened, but no fixed performance limit is promised.
+
+### Node mode: files and folders are both notes
+
+- Files and folders are expandable nodes in the file tree, keeping the hierarchy clear; turn it off in Settings to browse like a system folder tree.
+- Every folder is itself a note: click a folder to edit its content, which is stored in a same-name note inside that folder that is hidden from the file tree by default, so it does not mix with ordinary child files.
+- Ordinary Markdown files can also have child nodes: the first time you add one, it is automatically arranged into a folder node; the title, text, tabs, and editing state you see stay the same, with no manual migration.
+- The child-node panel lists the current note's direct children with a preview of their opening content; drag the divider to adjust its height.
 
 ## Quick start
 
-1. Extract and run: `chainnote.exe` on Windows 11, `./chainnote` on Debian 13. You can pass `.md` paths as arguments.
-2. Start typing: Markdown markers appear on the line with the caret and render once you move away.
-3. `Ctrl+Shift+E` toggles rendered/source view; each tab keeps its own view.
-4. `Ctrl+S` saves atomically, keeps the original line endings and never touches the file on failure.
+1. Download the portable package for your platform from Releases and extract it; on Debian, run `./install-desktop.sh` from the package first if you want a Dock/taskbar icon.
+2. Launch `chainnote.exe` (Windows) or `chainnote` (Debian), then open or create a Markdown file; `Primary+O` opens a file and `Primary+Shift+K` opens a folder.
+3. Use `Primary+Shift+E` to switch between `Wysiwyg` and `Source`; `Primary+F` / `Primary+H` for find and replace; `Primary+,` for Settings.
+4. See the [user guide](doc/user-guide.md) for full instructions, shortcuts, and UI details.
 
-Full shortcut list: [user guide §4](doc/user-guide.md#4-快捷键) (Chinese).
+## Run from source
 
-## Features
-
-- **Two views**: each tab switches independently; bold, italic, strikethrough, inline code, links, headings, lists, tasks, quotes, code fences, Tab indent, undo/redo and find/replace.
-- **Tables**: edited as a grid with row/column insertion. See [tables](doc/user-guide.md#5-表格) (Chinese).
-- **Local links**: relative paths, in-document anchors and cross-file `a.md#heading` jump in-app, with heading and path completion while typing a target.
-- **Local images**: standalone local images render as thumbnails; pasting image files from the file manager copies them into an `assets/` folder next to the document. See [images](doc/user-guide.md#6-图片) (Chinese).
-- **Workspace**: tabs with drag reordering, batch close, a pinned lock group and optional multi-row stacking; lazy folder tree with context menus and drag-to-move; recent folders, session and crash recovery.
-- **Writing aids**: outline navigation with current-section highlight, word count and reading time, read-only preview, light/dark/system themes, font/size and word wrap.
-- **Large files**: virtualized line models in both views, covering 1 MB and 10 MB documents.
-- **UI language**: Simplified Chinese and English; follows the system locale by default and applies after restart when switched in settings.
-
-Markdown coverage is a CommonMark/GFM subset with task checkboxes, strikethrough, folded front matter and `.<folder>.md` folder notes; raw HTML renders as a read-only placeholder and never executes scripts.
-
-## Download and run
-
-Portable packages, no installation; there is no installer, file association, auto-update or code signing.
-
-- **Windows 11 amd64**: download the ZIP from [Releases](https://gitee.com/jiaobohan/chain-note/releases), extract and run `chainnote.exe`. Unsigned downloads trigger a SmartScreen prompt on first run ("More info → Run anyway").
-- **Debian 13 amd64**: extract the tar.gz and run `./chainnote`, or `chmod +x` the AppImage and run it.
-
-The Debian package requires glibc 2.35+ and relies on the system fontconfig/freetype libraries; file dialogs use xdg-desktop-portal and fail on desktops without a portal. Run `./install-desktop.sh` once so the dock and task bar can resolve the app icon (re-run after moving the folder; `./uninstall-desktop.sh` removes it) — see [user guide §12](doc/user-guide.md#12-debian-13-桌面集成) (Chinese).
-
-Settings, session, recovery drafts and `panic.log` live in your user directory (see [Settings and data](#settings-and-data)); on Windows 11 uninstalling only means deleting the program folder. To upgrade, close the app and replace the program folder while keeping the previous one; see the [release guide's upgrade and rollback section](doc/release.md#8-升级与回滚) (Chinese).
-
-## Supported systems and versions
-
-| Platform | Version | Status |
-| --- | --- | --- |
-| Debian Linux | 13 (trixie) x86_64 (amd64) / KDE Plasma 6 Wayland | Supported (current development and acceptance platform) |
-| Windows | 11 x86_64 (amd64) | Supported (portable ZIP) |
-
-v1.0 supports only Windows 11 amd64 and Debian 13 amd64 (ADR-0017); other platforms get no package. The v1.0 feature scope is complete and release wrap-up is in progress — per-item status and evidence live in `doc/roadmap.md` in the source repository.
-
-## Settings and data
-
-`config.json` stores settings only — no document text or full document paths:
-
-| Platform | Path |
-| --- | --- |
-| Windows | `%APPDATA%\ChainNote\config.json` |
-| Debian 13 | `$XDG_CONFIG_HOME/chainnote/config.json` (default `~/.config/chainnote/config.json`) |
-
-Open settings from the toolbar or with `Ctrl+,` to configure theme, font/size, word wrap, centered margins, expand-on-tab-switch, tab stacking, session restore, crash drafts and UI language. Invalid or newer data falls back to defaults with an error-bar notice, and a failed settings write never blocks editing. The app sends no telemetry and makes no automatic network requests; a crash writes `panic.log` with the panic location and message only.
-
-## Known limitations
-
-- UTF-8 only; invalid UTF-8 reports a byte offset; mixed line endings are saved as LF.
-- Accurate caret/selection geometry requires a monospace font; proportional fonts render and edit but click and drag positions are not guaranteed.
-- No file watcher: external changes are checked on tab switch, reopen and save only.
-- Links open in-app and are never handed to the OS opener; explicit `{#id}` and HTML anchors are not supported, only heading-generated anchors.
-- Only standalone local images render as thumbnails; inline images stay raw Markdown.
-- UI language is limited to Simplified Chinese and English.
-- No installer, file association, auto-update or code signing.
-
-Full list: [known limitations](doc/known-limitations.md).
-
-## Build from source
-
-Requires Rust **1.99.1** (pinned by `rust-toolchain.toml`, MSRV 1.92). Windows 11 needs MSVC Build Tools; Debian 13 needs the Slint system libraries — see `doc/development.md`.
+Requires Rust **1.99.1** (`rust-toolchain.toml` pins it; MSRV 1.92). Windows 11 needs MSVC Build Tools; Debian 13 needs Slint's system libraries. Build environment, quality gates, and repository layout are in `doc/development.md`; layering rules are in `AGENTS.md`.
 
 ```bash
 cargo run --release
 cargo run --release -- fixtures/markdown/kitchen-sink.md
 ```
 
-Gates, offline builds, the repository layout and the layering rules live in `doc/development.md` and `AGENTS.md`.
+## Settings and data
 
-## Feedback and contributing
+Settings are stored in the user configuration directory and contain no document text or full document paths; sessions and crash-recovery drafts also live in the user data directory, never in the program directory.
 
-- Questions and issues: [Gitee Issues](https://gitee.com/jiaobohan/chain-note/issues)
-- Change history: [CHANGELOG.md](CHANGELOG.md)
-- Contribution rules, layering and definition of done: `AGENTS.md`
+Available settings include UI language, theme, editor font and size, soft wrap, centered writing column, stacked tabs, node mode, show folder notes, session restore, and crash draft recovery.
 
-## License
+See the [user guide](doc/user-guide.md) and [release notes](doc/release.md) for per-platform paths, file formats, and error handling.
 
-ChainNote is released under **GPL-3.0-only** (see [LICENSE](LICENSE)). Binary distribution must include the corresponding source and keep [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); Slint is used under its GPLv3 option.
+## Known limitations
 
-## Documentation map
+- UTF-8 text files only; no encoding picker or automatic transcoding.
+- Line-ending style is preserved when possible; files with mixed line endings are normalized to LF on save.
+- Outside changes are not watched; refresh manually after external additions or deletions, and external modifications are checked when switching tabs, reopening a file, or saving.
+- Raw HTML is shown as plain text only; it is not rendered, scripts do not run, remote resources are not loaded, and HTML entities are not decoded.
+- Mouse clicks and selection positioning require a monospaced font; proportional fonts can display and edit, but interaction positioning is not guaranteed to be accurate.
+- Collaboration, accounts, cloud sync, plugins, mobile apps, PDF/Word export, math formulas, Mermaid, Wiki links, explicit anchor IDs, and Git integration are not provided.
+- See [known limitations](doc/known-limitations.md) for the full list of behavior boundaries.
 
-| Topic | Document |
-| --- | --- |
-| Features and shortcuts | [User guide](doc/user-guide.md) |
-| Known limitations | [Known limitations](doc/known-limitations.md) |
-| Packaging, desktop integration, upgrade/rollback | [Release guide](doc/release.md) |
+## Documentation
 
-For developers (source repository): architecture decisions in `doc/decisions/` ｜ roadmap and evidence in `doc/roadmap.md` and `doc/evidence/` ｜ delivered milestones in `doc/history/delivered.md` ｜ quality gates in `doc/verification.md`
+User documentation shipped with the portable package (available offline):
 
-Portable packages ship this README, `LICENSE`, `CHANGELOG.md`, `THIRD_PARTY_NOTICES.md` and the user guide, known limitations, release guide and screenshots under `doc/`; ADRs, the roadmap, verification rules, evidence and `AGENTS.md` stay in the source repository.
+- [User guide](doc/user-guide.md): UI, operations, shortcuts, tables, images, sessions, folders, and settings.
+- [Known limitations](doc/known-limitations.md): behavior boundaries and unimplemented capabilities.
+- [Release notes](doc/release.md): portable packages, packaging, icons, versioning, license, upgrade, and rollback.
+- [Changelog](CHANGELOG.md), [third-party notices](THIRD_PARTY_NOTICES.md), [license](LICENSE).
+
+## Feedback and license
+
+Report issues in the source repository's Issues tracker and include your OS version, ChainNote version, reproduction steps, and shareable sample files; do not attach sensitive document contents.
+
+ChainNote is released under **GPL-3.0-only**; see the [license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).

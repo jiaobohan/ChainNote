@@ -41,7 +41,7 @@
 - 正式支持 Windows 11 amd64 与 Debian 13 amd64；开发期在当前平台验收，M9 做双平台发布验收（ADR-0017）。
 - 禁止 WebView；WYSIWYG 使用自定义富文本编辑器。
 - 不实现协同编辑、插件系统、云同步。
-- 平台差异集中在 `app::platform`；双平台门禁与打包仅由 `.github/workflows/release.yml` 在 `v*` tag 上触发，`.github/workflows/sync-from-gitee.yml` 定时从 Gitee 同步分支与 tag。
+- 平台差异集中在 `app::platform`；双平台门禁与打包由 `v*` tag 触发的 CI 发布工作流完成，分支与 tag 由定时同步工作流镜像。
 
 ## 3. 范围
 
@@ -100,7 +100,7 @@ v1.0 是唯一发布版本，M0–M10.9 的能力全部并入。当前已交付�
 
 跨平台规则：
 
-- 双平台 CI 已于 2026-12-15 通过 GitHub Actions 恢复：`release.yml` 仅 `v*` tag 触发（先跑 `scripts/check.*` 门禁，再打包并创建 GitHub Release），`sync-from-gitee.yml` 每天从 Gitee 同步分支与 tag（含删除清理，`SYNC_TOKEN` 需 Contents 与 Workflows: Read and write）；普通 push 与 PR 不构建，真实 GUI/IME 仍人工验收；
+- 双平台 CI 已于 2026-12-15 恢复：tag 发布工作流仅 `v*` tag 触发（先跑 `scripts/check.*` 门禁，再打包并发布构建产物），镜像同步工作流每天同步分支与 tag（含删除清理，`SYNC_TOKEN` 需 Contents 与 Workflows: Read and write）；普通 push 与 PR 不构建，真实 GUI/IME 仍人工验收；
 - 平台相关代码集中在 `app::platform`，禁止在 UI 层直接调用 Windows-only API；
 - 快捷键统一写作 `Primary`：Windows 11 与 Debian 13 均为 `Ctrl`；
 - 配置/数据/恢复目录使用 `directories` 或等价抽象，不硬编码 `%APPDATA%`；

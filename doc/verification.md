@@ -1,6 +1,6 @@
 # 验证与验收规范
 
-> 状态：以 [roadmap.md](roadmap.md) 第 1、7 节为准；本文件只定义门禁、验收环境与证据口径。更新日期：2026-12-07 适用：所有路标
+> 状态：以 [roadmap.md](roadmap.md) 第 1、7 节为准；本文件只定义门禁、验收环境与证据口径。更新日期：2026-12-15 适用：所有路标
 
 本规范定义“怎样才算验证通过”。每个路标的文档只写该路标特有的验收项；通用门禁、证据格式和手工验收方法以本文为准。
 
@@ -19,9 +19,9 @@ cargo build --release
 
 要求：
 
-- 门禁在本地开发机与 GitHub Actions 执行：`.github/workflows/release.yml` 仅推送 `v*` tag 时触发，Windows（`windows-latest`）与 Debian 13 容器（`debian:13`）的打包脚本先调用 `scripts/check.ps1`/`scripts/check.sh` 并缓存 Cargo 依赖；GitHub Windows runner 为 Windows Server x64，不替代 Windows 11 amd64 人工验收；
-- 发布由同一工作流完成：`check-tag` job 先校验 tag 与 `Cargo.toml` 版本，归档自检后 `publish` 合并 `SHA256SUMS.txt` 并创建 GitHub Release；普通 push 与 PR 不构建；
-- `.github/workflows/sync-from-gitee.yml` 每天一次与手动触发从 Gitee 同步分支与 tag（含删除清理，GitHub 默认分支受保护；`SYNC_TOKEN` 需 Contents 与 Workflows: Read and write），不运行门禁；
+- 门禁在本地开发机与 CI 执行：tag 发布工作流仅推送 `v*` tag 时触发，Windows（`windows-latest`）与 Debian 13 容器（`debian:13`）的打包脚本先调用 `scripts/check.ps1`/`scripts/check.sh` 并缓存 Cargo 依赖；CI Windows runner 为 Windows Server x64，不替代 Windows 11 amd64 人工验收；
+- 发布由同一工作流完成：`check-tag` job 先校验 tag 与 `Cargo.toml` 版本，归档自检后 `publish` 合并 `SHA256SUMS.txt` 并发布构建产物；普通 push 与 PR 不构建；
+- 分支与 tag 镜像同步工作流每天一次与手动触发同步分支与 tag（含删除清理，默认分支受保护；`SYNC_TOKEN` 需 Contents 与 Workflows: Read and write），不运行门禁；
 - 不允许用 `#[allow(...)]` 掩盖新警告，除非在代码注释中说明原因；
 - 测试必须可在干净 checkout 上重复运行；
 - 测试不得依赖网络、真实用户目录或未提交的本地文件；
@@ -69,7 +69,7 @@ Slint 的测试后端/窗口自动化能力取决于锁定的版本和平台。M
 
 ### 3.1 平台冒烟范围
 
-- 开发期：当前开发平台（Debian 13）跑门禁与 UI/IME/性能手工验收；GitHub Actions 仅在 `v*` tag 上跑双平台 headless 门禁与打包（2026-12-15 恢复）；
+- 开发期：当前开发平台（Debian 13）跑门禁与 UI/IME/性能手工验收；CI 仅在 `v*` tag 上跑双平台 headless 门禁与打包（2026-12-15 恢复）；
 - M9：Windows 11 amd64 与 Debian 13 amd64 完整解压/运行/清理验收；不替代日常门禁。
 - 真实 GUI/IME 始终由项目所有者手工验收，每个证据注明平台。
 
@@ -125,6 +125,8 @@ fixtures/
 4. 已知限制与后续路标链接。
 
 证据不得只写“已验证”。本仓库不保存验收截图/录屏，验收结论由项目所有者人工确认与上述文字记录保证；可复现性由固定 fixtures、逐项结果和自动化门禁输出保证。
+
+CI 工作流的运行日志归档到 `doc/evidence/release/`，记录工作流名、触发方式、commit/tag、平台 job 与结果摘要；证据中用仓库相对路径，不写外部运行 URL。
 
 ## 6. 完成定义（DoD）
 

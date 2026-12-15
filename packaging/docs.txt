@@ -10,6 +10,7 @@
 # linked from README through their repository URL.
 CHANGELOG.md
 LICENSE
+README.en.md
 README.md
 THIRD_PARTY_NOTICES.md
 doc/assets/screenshot-source.png
