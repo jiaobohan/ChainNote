@@ -2237,6 +2237,26 @@ export component AppWindow inherits Window {
                 background: Theme.color.editor-background;
                 clip: true;
 
+                // Mouse-wheel fallback for the pane margins outside the
+                // `ListView` geometry (side padding, centered writing column
+                // and the scrollbar gutter). The list only receives wheel
+                // events inside its own bounds, so hovering near the editor
+                // edge used to drop the wheel even while the overlay scrollbar
+                // stayed visible at the pane edge. This layer sits behind the
+                // list and the scrollbar so rows and controls keep priority.
+                editor-pane-wheel := TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    enabled: !root.image-tab;
+                    scroll-event(event) => {
+                        if (event.delta-y == 0px) {
+                            return reject;
+                        }
+                        root.scroll-editor-by(event.delta-y);
+                        accept
+                    }
+                }
+
                 hidden := TextInput {
                     accessible-label: root.source-mode ? @tr("Markdown source editor") : @tr("Rich text editor");
                     // Keep the hidden IME bridge inside the clipped pane. If it
@@ -3248,6 +3268,9 @@ export component AppWindow inherits Window {
                     content-height: editor-view.content-height;
                     document-height: root.editor-scroll-content-height;
                     viewport-height: editor-view.visible-height;
+                    wheel-scrolled(delta-y) => {
+                        root.scroll-editor-by(delta-y);
+                    }
                 }
 
                 // Built-in fcitx5 candidate panel. It is positioned from the
@@ -7307,6 +7330,17 @@ export component AppWindow inherits Window {
         root.selection-drag-direction = 0;
         root.selection-drag-refresh-pending = false;
     }
+    // Vertical wheel step shared by the pane fallback, the overlay scrollbar
+    // and drag selection. `content-y` is zero at the top and negative when
+    // scrolled down; clamp to the same range the ListView itself uses.
+    function scroll-editor-by(delta-y: length) {
+        if (delta-y == 0px) {
+            return;
+        }
+        let min-y = min(0px, editor-view.visible-height - editor-view.content-height);
+        editor-view.content-y = clamp(editor-view.content-y + delta-y, min-y, 0px);
+    }
+
     // Wheel scrolling during a drag is consumed by the grabbed row's
     // `TouchArea`, so the document cannot scroll itself. Move the viewport
     // here and refresh the selection once the new row layout is available.
@@ -7315,9 +7349,8 @@ export component AppWindow inherits Window {
         if (delta-x != 0px) {
             editor-view.content-x = clamp(editor-view.content-x + delta-x, min-x, 0px);
         }
-        let min-y = min(0px, editor-view.visible-height - editor-view.content-height);
         if (delta-y != 0px) {
-            editor-view.content-y = clamp(editor-view.content-y + delta-y, min-y, 0px);
+            root.scroll-editor-by(delta-y);
         }
         root.selection-drag-refresh-pending = true;
     }

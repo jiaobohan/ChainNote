@@ -590,6 +590,70 @@ fn scrollbar_thumb_length_uses_the_stable_row_model_height() {
 }
 
 #[test]
+fn editor_wheel_scrolls_from_the_scrollbar_and_pane_edges() {
+    let ui = include_str!("../ui/app-window.slint");
+    let controls = include_str!("../ui/controls.slint");
+
+    // A `ListView` only receives wheel events inside its own geometry. The
+    // side margins, centered writing column and scrollbar gutter must still
+    // scroll the document when word wrap is on (or off) instead of dropping
+    // the wheel at the editor edge.
+    let pane_start = ui.find("wysiwyg-pane := Rectangle {").expect("editor pane");
+    let list_start = ui.find("editor-view := ListView {").expect("editor list");
+    let pane = &ui[pane_start..list_start];
+    for needle in [
+        "editor-pane-wheel := TouchArea {",
+        "enabled: !root.image-tab;",
+        "scroll-event(event) => {",
+        "if (event.delta-y == 0px)",
+        "root.scroll-editor-by(event.delta-y);",
+    ] {
+        assert!(
+            pane.contains(needle),
+            "pane wheel fallback is missing: {needle}"
+        );
+    }
+    assert!(
+        pane.find("editor-pane-wheel").unwrap() < pane.find("hidden := TextInput").unwrap(),
+        "pane fallback must sit behind the hidden input, list and scrollbar"
+    );
+
+    // Wheel over the overlay scrollbar itself must update the document scroll
+    // through the shared clamp instead of being rejected by its `TouchArea`.
+    let bar_start = controls
+        .find("export component AppScrollBar {")
+        .expect("AppScrollBar");
+    let bar_end = controls
+        .find("export component AppHScrollBar {")
+        .expect("AppHScrollBar");
+    let bar = &controls[bar_start..bar_end];
+    for needle in [
+        "callback wheel-scrolled(length);",
+        "scroll-event(event) => {",
+        "if (event.delta-y == 0px)",
+        "root.wheel-scrolled(event.delta-y);",
+    ] {
+        assert!(
+            bar.contains(needle),
+            "scrollbar wheel handling is missing: {needle}"
+        );
+    }
+    assert!(ui.contains("wheel-scrolled(delta-y) => {"));
+    assert!(ui.contains("root.scroll-editor-by(delta-y);"));
+
+    // One shared clamp keeps the list, scrollbar and drag-selection scroll in
+    // sync at both ends of the document.
+    assert!(ui.contains("function scroll-editor-by(delta-y: length)"));
+    assert!(ui.contains(
+        "let min-y = min(0px, editor-view.visible-height - editor-view.content-height);"
+    ));
+    assert!(
+        ui.contains("editor-view.content-y = clamp(editor-view.content-y + delta-y, min-y, 0px);")
+    );
+    assert!(ui.contains("root.scroll-editor-by(delta-y);"));
+}
+
+#[test]
 fn undo_change_drives_the_incremental_layout_edit() {
     let mut controller = EditorController::new();
     assert!(controller.replace_source_range(0..0, "a", 1, 1));
