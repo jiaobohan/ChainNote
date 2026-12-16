@@ -15,10 +15,11 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use crate::app::file_service;
-use crate::app::folder_tree::{folder_note_path, is_folder_note_name};
+use crate::app::folder_tree::{folder_node_for_document, folder_note_path, is_folder_note_name};
 use crate::app::i18n;
 use crate::app::platform::{paths, trash};
 use crate::app::reference_sync;
+use crate::core::document::LineEnding;
 
 /// Longest accepted single path component (characters).
 const MAX_NAME_CHARS: usize = 255;
@@ -270,23 +271,46 @@ pub fn create_child_note(source: &Path, input: &str) -> Result<CreatedChild, Fil
 /// files after the document moved one directory deeper. Unreadable or invalid
 /// UTF-8 notes keep their original bytes; such a file promotes as before.
 fn rewrite_promoted_note(old_path: &Path, note: &Path) -> Result<(), FileOpError> {
-    let Ok(content) = file_service::read(note) else {
+    let Some(prepared) = prepare_note_rewrite(note, old_path, note) else {
         return Ok(());
     };
-    let Some(text) = reference_sync::apply_promoted_document_edits(&content.text, old_path, note)
-    else {
-        return Ok(());
-    };
+    write_prepared_rewrite(note, &prepared)
+}
+
+struct PreparedNoteRewrite {
+    text: String,
+    line_ending: LineEnding,
+    has_bom: bool,
+}
+
+/// Read a note at `read_path` and compute its rewritten text for a move from
+/// `old_path` to `new_path`. Unreadable or invalid UTF-8 files return `None`
+/// so callers leave their bytes untouched.
+fn prepare_note_rewrite(
+    read_path: &Path,
+    old_path: &Path,
+    new_path: &Path,
+) -> Option<PreparedNoteRewrite> {
+    let content = file_service::read(read_path).ok()?;
+    let text = reference_sync::apply_document_move_edits(&content.text, old_path, new_path)?;
+    Some(PreparedNoteRewrite {
+        text,
+        line_ending: content.line_ending,
+        has_bom: content.has_bom,
+    })
+}
+
+fn write_prepared_rewrite(path: &Path, prepared: &PreparedNoteRewrite) -> Result<(), FileOpError> {
     file_service::write_atomic(
-        note,
+        path,
         file_service::SaveContent {
-            text: &text,
-            line_ending: content.line_ending,
-            has_bom: content.has_bom,
+            text: &prepared.text,
+            line_ending: prepared.line_ending,
+            has_bom: prepared.has_bom,
         },
     )
     .map_err(|source| FileOpError::Rewrite {
-        path: note.to_path_buf(),
+        path: path.to_path_buf(),
         source,
     })
 }
@@ -321,6 +345,140 @@ pub fn note_folder_path(note: &Path) -> Option<PathBuf> {
 pub fn promoted_note_path(note: &Path) -> Option<PathBuf> {
     let folder = note_folder_path(note)?;
     folder_note_path(&folder)
+}
+
+/// Visible sibling note restored when a folder node is demoted to a file node.
+///
+/// Inverse of [`promoted_note_path`] in path shape only: `foo/.foo.md` maps to
+/// `foo.md`. The caller still checks that the restored regular file exists.
+pub fn demoted_note_path(note: &Path) -> Option<PathBuf> {
+    let folder = folder_node_for_document(note)?;
+    let name = folder.file_name()?;
+    if name.is_empty() || name.to_string_lossy().starts_with('.') {
+        return None;
+    }
+    let mut file_name = name.to_os_string();
+    file_name.push(".md");
+    Some(folder.parent()?.join(file_name))
+}
+
+/// Result of demoting a folder node back to a file node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DemotedFolder {
+    pub folder: PathBuf,
+    pub note: PathBuf,
+    pub restored: PathBuf,
+}
+
+/// Restore a folder node to `<parent>/<folder>.md` after its last child was
+/// removed.
+///
+/// Returns `Ok(None)` when the folder must stay a folder: it is the protected
+/// workspace root or outside the root, has no hidden folder note, still
+/// contains any entry besides that note, or the restored path already exists.
+/// The workspace root is rejected even though it has a hidden root note so the
+/// note is never moved outside the workspace.
+pub fn demote_folder_after_child_delete(
+    folder: &Path,
+    workspace_root: &Path,
+) -> Result<Option<DemotedFolder>, FileOpError> {
+    if paths::path_key(folder) == paths::path_key(workspace_root)
+        || !paths::is_within(folder, workspace_root)
+    {
+        return Ok(None);
+    }
+    let metadata = match fs::symlink_metadata(folder) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(FileOpError::ReadDirectory {
+                path: folder.to_path_buf(),
+                source,
+            });
+        }
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Ok(None);
+    }
+    let Some(name) = folder.file_name() else {
+        return Ok(None);
+    };
+    if name.is_empty() || name.to_string_lossy().starts_with('.') {
+        return Ok(None);
+    }
+    let Some(note) = folder_note_path(folder) else {
+        return Ok(None);
+    };
+    let note_metadata = match fs::symlink_metadata(&note) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(FileOpError::ReadDirectory {
+                path: note.clone(),
+                source,
+            });
+        }
+    };
+    if !note_metadata.is_file() || note_metadata.file_type().is_symlink() {
+        return Ok(None);
+    }
+
+    let note_key = paths::path_key(&note);
+    let mut saw_note = false;
+    let reader = fs::read_dir(folder).map_err(|source| FileOpError::ReadDirectory {
+        path: folder.to_path_buf(),
+        source,
+    })?;
+    for entry in reader {
+        let entry = entry.map_err(|source| FileOpError::ReadDirectory {
+            path: folder.to_path_buf(),
+            source,
+        })?;
+        if !saw_note && paths::path_key(&entry.path()) == note_key {
+            saw_note = true;
+        } else {
+            return Ok(None);
+        }
+    }
+    if !saw_note {
+        return Ok(None);
+    }
+
+    let Some(parent) = folder.parent() else {
+        return Ok(None);
+    };
+    let mut restored_name = name.to_os_string();
+    restored_name.push(".md");
+    let restored = parent.join(restored_name);
+    match ensure_available(parent, &restored, None) {
+        Ok(()) => {}
+        Err(FileOpError::AlreadyExists(_)) => return Ok(None),
+        Err(error) => return Err(error),
+    }
+
+    let prepared = prepare_note_rewrite(&note, &note, &restored);
+    if let Err(source) = fs::rename(&note, &restored) {
+        return Err(FileOpError::Rename { path: note, source });
+    }
+    if let Err(source) = fs::remove_dir(folder) {
+        let _ = fs::rename(&restored, &note);
+        return Err(FileOpError::Remove {
+            path: folder.to_path_buf(),
+            source,
+        });
+    }
+    if let Some(prepared) = prepared
+        && let Err(error) = write_prepared_rewrite(&restored, &prepared)
+    {
+        let _ = fs::create_dir(folder);
+        let _ = fs::rename(&restored, &note);
+        return Err(error);
+    }
+    Ok(Some(DemotedFolder {
+        folder: folder.to_path_buf(),
+        note,
+        restored,
+    }))
 }
 
 fn promote_note_to_folder(
@@ -1207,5 +1365,101 @@ mod tests {
         assert_eq!(fs::read(&created.note).unwrap(), bytes);
         assert!(created.child.is_file());
         assert!(!source.exists());
+    }
+
+    #[test]
+    fn demoting_restores_the_hidden_note_and_rewrites_references() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let folder = root.join("topic");
+        fs::create_dir(&folder).unwrap();
+        let note = folder.join(".topic.md");
+        fs::write(
+            &note,
+            "[other](../other.md)\n[child](child.md)\n[self](.topic.md)\n",
+        )
+        .unwrap();
+
+        let demoted = demote_folder_after_child_delete(&folder, root)
+            .unwrap()
+            .expect("demoted");
+        assert_eq!(demoted.folder, folder);
+        assert_eq!(demoted.note, note);
+        assert_eq!(demoted.restored, root.join("topic.md"));
+        assert!(!folder.exists());
+        assert_eq!(
+            fs::read_to_string(&demoted.restored).unwrap(),
+            "[other](other.md)\n[child](topic/child.md)\n[self](topic.md)\n"
+        );
+    }
+
+    #[test]
+    fn demotion_skips_the_root_folders_with_extra_entries_or_conflicts() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        assert_eq!(demote_folder_after_child_delete(root, root).unwrap(), None);
+
+        let folder = root.join("topic");
+        fs::create_dir(&folder).unwrap();
+        let note = folder.join(".topic.md");
+        fs::write(&note, b"body").unwrap();
+        fs::write(folder.join("child.md"), b"child").unwrap();
+        assert_eq!(
+            demote_folder_after_child_delete(&folder, root).unwrap(),
+            None
+        );
+        assert!(note.is_file() && folder.is_dir());
+
+        fs::remove_file(folder.join("child.md")).unwrap();
+        fs::write(folder.join(".keep"), b"keep").unwrap();
+        assert_eq!(
+            demote_folder_after_child_delete(&folder, root).unwrap(),
+            None
+        );
+        fs::remove_file(folder.join(".keep")).unwrap();
+
+        let existing = root.join("topic.md");
+        fs::write(&existing, b"existing").unwrap();
+        assert_eq!(
+            demote_folder_after_child_delete(&folder, root).unwrap(),
+            None
+        );
+        assert_eq!(fs::read(&existing).unwrap(), b"existing");
+        assert!(note.is_file());
+
+        fs::remove_file(&existing).unwrap();
+        fs::remove_file(&note).unwrap();
+        assert_eq!(
+            demote_folder_after_child_delete(&folder, root).unwrap(),
+            None
+        );
+        assert!(folder.is_dir());
+    }
+
+    #[test]
+    fn demotion_preserves_bom_and_crlf_and_keeps_invalid_utf8_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let folder = root.join("topic");
+        fs::create_dir(&folder).unwrap();
+        let note = folder.join(".topic.md");
+        fs::write(&note, b"\xEF\xBB\xBF[other](../other.md)\r\n").unwrap();
+        let demoted = demote_folder_after_child_delete(&folder, root)
+            .unwrap()
+            .expect("demoted");
+        assert_eq!(
+            fs::read(&demoted.restored).unwrap(),
+            b"\xEF\xBB\xBF[other](other.md)\r\n"
+        );
+
+        let folder = root.join("bad");
+        fs::create_dir(&folder).unwrap();
+        let note = folder.join(".bad.md");
+        let bytes = b"[other](../other.md)\n\xff";
+        fs::write(&note, bytes).unwrap();
+        let demoted = demote_folder_after_child_delete(&folder, root)
+            .unwrap()
+            .expect("demoted");
+        assert_eq!(fs::read(&demoted.restored).unwrap(), bytes);
     }
 }

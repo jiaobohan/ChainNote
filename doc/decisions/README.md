@@ -22,3 +22,4 @@
 | [ADR-0018](ADR-0018-footnotes-and-html-as-text.md) | 脚注渲染、HTML 作为纯文本、引用定义行模型化 | accepted |
 | [ADR-0019](ADR-0019-image-viewer-tabs.md) | 独立图片查看页签 | accepted |
 | [ADR-0020](ADR-0020-node-reference-sync.md) | 节点提升时的文档内相对引用同步与旧路径回退解析 | accepted |
+| [ADR-0021](ADR-0021-folder-demotion.md) | 删除最后子节点时文件夹节点还原为文件节点 | accepted |

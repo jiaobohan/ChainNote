@@ -1668,21 +1668,20 @@ impl EditorController {
         self.refresh_auto_view_mode(previous_kind);
     }
 
-    /// Apply relative destination edits after a node promotion moved the
-    /// document from `old_path` to its current path.
+    /// Apply relative destination edits after a node move (promotion or
+    /// demotion) changed the document from `old_path` to its current path.
     ///
     /// The edits form one history transaction so earlier undo steps remain
     /// coherent. A clean document stays clean because the matching disk rewrite
     /// already ran; a dirty document stays dirty with its unsaved text rewritten
     /// on top. Disk stamps are refreshed for the new path so the next save does
     /// not report a false external change.
-    pub fn sync_promoted_references(&mut self, old_path: &Path) -> bool {
+    pub fn sync_node_move_references(&mut self, old_path: &Path) -> bool {
         let Some(new_path) = self.document.path().map(Path::to_path_buf) else {
             return false;
         };
         let was_clean = !self.document.is_dirty();
-        let edits =
-            reference_sync::promoted_document_edits(self.document.text(), old_path, &new_path);
+        let edits = reference_sync::document_move_edits(self.document.text(), old_path, &new_path);
         let mut applied = false;
         if !edits.is_empty() {
             let text = self.document.text();

@@ -1059,18 +1059,18 @@ impl TabManager {
         self.recent_folders.rename_paths(old_root, new_root);
     }
 
-    /// Synchronize relative references inside the open tab that was promoted
-    /// from `old_path` to `new_path`.
+    /// Synchronize relative references inside the open tab that moved from
+    /// `old_path` to `new_path` during node promotion or demotion.
     ///
-    /// Call after [`Self::rename_paths`] so the tab already points at the
-    /// promoted hidden note. Returns whether any destination was rewritten.
-    pub fn sync_promoted_references(&mut self, old_path: &Path, new_path: &Path) -> bool {
+    /// Call after [`Self::rename_paths`] so the tab already points at the new
+    /// path. Returns whether any destination was rewritten.
+    pub fn sync_node_move_references(&mut self, old_path: &Path, new_path: &Path) -> bool {
         let Some(index) = self.find_tab_by_path(new_path) else {
             return false;
         };
         self.tabs[index]
             .controller
-            .sync_promoted_references(old_path)
+            .sync_node_move_references(old_path)
     }
 
     /// Remove clean tabs at or below `root` after a successful delete.

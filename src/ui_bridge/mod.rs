@@ -6310,7 +6310,7 @@ fn confirm_node_child(
     shared
         .tabs
         .borrow_mut()
-        .sync_promoted_references(&source, &created.note);
+        .sync_node_move_references(&source, &created.note);
     refresh_workspace_folder(ui, shared);
     // The folder may have been created by this operation, so expand it only
     // after the tree has rescanned and the child row exists.
@@ -6420,16 +6420,42 @@ fn confirm_folder_delete(ui: &AppWindow, shared: &Shared) {
             for id in &removed {
                 delete_recovery_snapshot(id.value());
             }
+            let mut demoted = None;
+            if let Some(parent) = path.parent() {
+                match sync_demoted_folder_after_child_delete(shared, parent) {
+                    Ok(Some(restored)) => demoted = Some(restored),
+                    Ok(None) => {}
+                    Err(error) => {
+                        let message = i18n::trf(
+                            "Deleted, but could not restore the parent note: {error}",
+                            &[("error", error.user_message())],
+                        );
+                        warning = Some(match warning {
+                            Some(existing) => format!("{existing} {message}"),
+                            None => message,
+                        });
+                    }
+                }
+            }
+            let active_restored =
+                demoted.as_ref().is_some_and(|demoted| {
+                    shared.tabs.borrow().path().is_some_and(|path| {
+                        paths::path_key(path) == paths::path_key(&demoted.restored)
+                    })
+                });
             shared.pending_folder_delete.borrow_mut().take();
             ui.set_folder_delete_visible(false);
             ui.set_folder_delete_error("".into());
             refresh_workspace_folder(ui, shared);
             refresh_tabs(ui, shared);
             refresh_recent(shared);
-            if removed.is_empty() {
+            if removed.is_empty() && !active_restored {
                 refresh_ui_status(ui, shared);
             } else {
                 load_active_tab_keep_layout(ui, shared);
+            }
+            if demoted.is_some() {
+                schedule_recovery(ui, shared);
             }
             save_session(ui, shared);
             if let Some(warning) = warning {
@@ -6450,6 +6476,34 @@ fn cancel_folder_delete(ui: &AppWindow, shared: &Shared) {
     ui.set_folder_delete_visible(false);
     ui.set_folder_delete_error("".into());
     ui.invoke_focus_editor();
+}
+
+/// Restore the parent folder node after a child was moved to the trash, then
+/// rebase open tabs and reveal the restored file.
+///
+/// The workspace root is copied out before mutable folder access so no
+/// `RefCell` borrow is held across `reveal`.
+fn sync_demoted_folder_after_child_delete(
+    shared: &Shared,
+    parent: &Path,
+) -> Result<Option<file_ops::DemotedFolder>, file_ops::FileOpError> {
+    let root = shared.folder.borrow().root().map(Path::to_path_buf);
+    let Some(root) = root else {
+        return Ok(None);
+    };
+    let Some(demoted) = file_ops::demote_folder_after_child_delete(parent, &root)? else {
+        return Ok(None);
+    };
+    shared
+        .tabs
+        .borrow_mut()
+        .rename_paths(&demoted.note, &demoted.restored);
+    shared
+        .tabs
+        .borrow_mut()
+        .sync_node_move_references(&demoted.note, &demoted.restored);
+    shared.folder.borrow_mut().reveal(&demoted.restored);
+    Ok(Some(demoted))
 }
 
 /// Resolve a Slint drop-slot value into the directory that would receive the
@@ -8391,5 +8445,39 @@ mod tab_rename_tests {
 
         assert_eq!(tab_rename_target(&shared, untitled), None);
         assert_eq!(tab_rename_target(&shared, root), None);
+    }
+}
+
+#[cfg(test)]
+mod folder_demotion_tests {
+    use super::*;
+
+    #[test]
+    fn demotion_helper_syncs_tabs_without_refcell_borrow_conflict() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let source = root.join("topic.md");
+        std::fs::write(&source, "[other](other.md)\n").unwrap();
+        std::fs::write(root.join("other.md"), "# Other\n").unwrap();
+        let created = file_ops::create_child_note(&source, "child").unwrap();
+        let mut manager = TabManager::new();
+        manager.open_in_new_tab(&created.note).unwrap();
+        let mut tree = FolderTree::default();
+        tree.open(root).unwrap();
+        let shared = Shared::new(manager, Settings::default(), tree, None);
+        std::fs::remove_file(&created.child).unwrap();
+
+        let demoted = sync_demoted_folder_after_child_delete(&shared, &created.folder)
+            .unwrap()
+            .expect("demoted");
+        assert_eq!(demoted.restored, source);
+        assert_eq!(
+            shared.tabs.borrow().path(),
+            Some(demoted.restored.as_path())
+        );
+        assert_eq!(
+            shared.tabs.borrow().active().document().text(),
+            "[other](other.md)\n"
+        );
     }
 }

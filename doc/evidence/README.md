@@ -238,6 +238,16 @@ Wysiwyg 表格渲染
 - 门禁（2026-12-16，当前开发机）：`cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --all-targets`（exit 0）、`cargo build --release` 均通过。
 - 手工验收（2026-12-16，项目所有者确认）：P12-AC8 通过——创建子节点后原文档标签/磁盘引用可打开；其他文档旧链接点击与标题建议回退到隐藏笔记；无截图，按验收脚本目视确认。见 [`milestones/P12-node-reference-sync.md`](../milestones/P12-node-reference-sync.md)。
 
+## P13
+
+删除最后子节点时还原文件节点
+
+- 结果（2026-12-16，当前开发机自动化）：删除文件夹节点最后一个子节点后，仅剩隐藏笔记且同级 `<folder>.md` 可用时自动还原文件并删除空目录；文档内相对引用按父目录重写，BOM/CRLF/非法 UTF-8 行为与提升一致；打开标签干净/脏状态与历史同步；旧目录/隐藏笔记链接回退到还原文件并保留 fragment；根目录、额外条目与目标冲突时保持文件夹。
+- 定向测试：`cargo test --test p13_folder_demotion` 4 passed；`cargo test --lib file_ops` 32 passed；`cargo test --lib link_service` 16 passed；`cargo test --lib reference_sync` 5 passed；`cargo test --test p12_node_reference_sync` 5 passed；`cargo test --bin chainnote folder_demotion` 1 passed。
+- 崩溃回归（2026-12-16）：删除最后子节点触发还原时 `confirm_folder_delete` 在持有 `RefCell` 读取借用期间再次可变借用文件夹树导致 panic；改为先复制工作区根路径并抽出 `sync_demoted_folder_after_child_delete`，新增 `ui_bridge::folder_demotion_tests::demotion_helper_syncs_tabs_without_refcell_borrow_conflict` 覆盖。
+- 门禁（2026-12-16，当前开发机）：`cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --all-targets`（exit 0）、`cargo build --release` 均通过。
+- 手工验收（2026-12-16，项目所有者确认）：P13-AC8 通过——提升后删除最后子节点还原 `foo.md` 且旧链接/打开标签可用；有附件或同级 `foo.md` 冲突时不还原；工作区根不还原；无截图，按验收脚本目视确认。见 [`milestones/P13-folder-demotion.md`](../milestones/P13-folder-demotion.md)。
+
 ## UI
 
 UI follow-up（活动栏/缩略图/主题/节点标题等）

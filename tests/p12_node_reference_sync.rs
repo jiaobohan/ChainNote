@@ -83,7 +83,7 @@ fn clean_open_tab_stays_clean_and_keeps_history_after_promotion_sync() {
         "prefix [other](../other.md)\n"
     );
     manager.rename_paths(&source, &created.note);
-    assert!(manager.sync_promoted_references(&source, &created.note));
+    assert!(manager.sync_node_move_references(&source, &created.note));
     assert_eq!(manager.path(), Some(created.note.as_path()));
     assert_eq!(
         manager.active().document().text(),
@@ -131,7 +131,7 @@ fn dirty_open_tab_rewrites_unsaved_text_and_saves_without_external_conflict() {
         "[disk](../other.md)\n"
     );
     manager.rename_paths(&source, &created.note);
-    assert!(manager.sync_promoted_references(&source, &created.note));
+    assert!(manager.sync_node_move_references(&source, &created.note));
     assert_eq!(
         manager.active().document().text(),
         "[disk](../other.md)\n\n[unsaved](child.md)\n"
@@ -168,7 +168,7 @@ fn tab_without_rewrites_still_refreshes_disk_stamps_after_promotion() {
     manager.open_in_new_tab(&source).unwrap();
     let created = file_ops::create_child_note(&source, "child").unwrap();
     manager.rename_paths(&source, &created.note);
-    assert!(!manager.sync_promoted_references(&source, &created.note));
+    assert!(!manager.sync_node_move_references(&source, &created.note));
     assert_eq!(manager.path(), Some(created.note.as_path()));
     assert_eq!(manager.active().document().text(), "# Topic\n");
     assert!(!manager.active().is_dirty());

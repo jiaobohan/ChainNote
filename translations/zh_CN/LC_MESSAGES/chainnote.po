@@ -879,3 +879,7 @@ msgstr "显示隐藏文件夹笔记"
 #: src/app/file_ops.rs
 msgid "Could not update links in {path}: {error}"
 msgstr "无法更新 {path} 中的链接：{error}"
+
+#: src/ui_bridge/mod.rs
+msgid "Deleted, but could not restore the parent note: {error}"
+msgstr "已删除，但无法还原父笔记：{error}"

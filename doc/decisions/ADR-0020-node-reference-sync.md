@@ -18,8 +18,8 @@ ADR-0013 将文件节点首次创建子节点实现为物理提升：`<parent>/<
 
 1. **核心解析提供唯一 destination token 定位**：`core::markdown::rewrite_destinations` 使用与主解析相同的 `options()` 与 `pulldown-cmark` 偏移迭代，定位内联链接 `[text](dest)`、内联图片 `![alt](dest)`、引用式定义 `[label]: dest` 的 raw destination token 字节范围；`apply_destination_edits` 按源顺序应用替换。只编辑 destination 内容，保留标题、尖括号包围、空白、换行与其余字节；代码块、行内代码、原始 HTML、front matter 与引用式链接本体不参与。
 2. **app 层唯一重锚定算法**：`app::reference_sync` 以旧/新文档路径的父目录为基准，对相对本地目标做词法重锚定。先按 `local_path` 解码百分号转义并用 `normalize_lexical` 解析旧目标，再把旧自身文件路径映射到新隐藏笔记，最后以 `local_path::relative_path_text` 计算相对新文档目录的目标并用 `encode_destination` 写回。目标等于新文档目录时写 `.`/`./`，尾部斜杠保持。外部 URL、纯锚点、绝对路径、Windows 驱动器路径、UNC/设备路径、scheme 路径、非法 UTF-8/控制字符以及无法可靠保留 raw fragment 的写法保持原样。
-3. **磁盘写入与回滚**：`app::file_ops::create_child_note` 在提升并创建子节点后调用 `file_service::read` + `reference_sync::apply_promoted_document_edits`；仅在确有目标变化时用 `file_service::write_atomic` 写回，沿用原 BOM/行尾风格（混合行尾按现有保存规则归一化）。读取失败或非法 UTF-8 的文件保持原字节并继续完成提升，不因无法解析而阻塞文件操作；原子写失败时移除本次子节点、把隐藏笔记移回原路径并清理本次创建的空文件夹，返回类型化 `FileOpError::Rewrite`。
-4. **打开标签同步**：`TabManager::sync_promoted_references` 在 `rename_paths` 之后找到提升后的标签，由 `EditorController::sync_promoted_references` 对当前内存文本计算同一组编辑并记录为一个历史事务。干净标签保持干净并刷新磁盘版本戳；脏标签把重写叠加在未保存文本之上并保持脏状态，随后保存不会误报外部修改；已有撤销历史保持可回退，只读状态不阻止内部结构同步。新路径移动或改写后磁盘版本戳统一刷新。
+3. **磁盘写入与回滚**：`app::file_ops::create_child_note` 在提升并创建子节点后调用 `file_service::read` + `reference_sync::apply_document_move_edits`；仅在确有目标变化时用 `file_service::write_atomic` 写回，沿用原 BOM/行尾风格（混合行尾按现有保存规则归一化）。读取失败或非法 UTF-8 的文件保持原字节并继续完成提升，不因无法解析而阻塞文件操作；原子写失败时移除本次子节点、把隐藏笔记移回原路径并清理本次创建的空文件夹，返回类型化 `FileOpError::Rewrite`。
+4. **打开标签同步**：`TabManager::sync_node_move_references` 在 `rename_paths` 之后找到提升后的标签，由 `EditorController::sync_node_move_references` 对当前内存文本计算同一组编辑并记录为一个历史事务。干净标签保持干净并刷新磁盘版本戳；脏标签把重写叠加在未保存文本之上并保持脏状态，随后保存不会误报外部修改；已有撤销历史保持可回退，只读状态不阻止内部结构同步。新路径移动或改写后磁盘版本戳统一刷新。
 
 ### 2.2 其他文档指向旧文件路径时的回退解析
 
@@ -29,7 +29,7 @@ ADR-0013 将文件节点首次创建子节点实现为物理提升：`<parent>/<
 
 - 不扫描或改写工作区内其他 Markdown 文件的源码；其他文档的旧 `foo.md` 链接仅在 ChainNote 解析时回退到隐藏文件夹笔记，源码保持原样。
 - 不改写被提升文档中的绝对路径、外部 URL、纯锚点、代码块、行内代码、原始 HTML 与 front matter。
-- 不处理重命名、拖拽移动或删除子节点触发的反向转换引用同步；删除子节点不会自动降级回单文件。
+- 不处理重命名、拖拽移动的引用同步；2026-12-16 修订：删除最后子节点时的自动还原、反向引用同步与旧目录链接回退见 [ADR-0021](ADR-0021-folder-demotion.md)。
 - 回退不是跨工具兼容：其他 Markdown 编辑器、GitHub 与脚本仍看到旧链接文本；若旧路径后来被新文件占用，直接路径优先，旧链接会指向新文件。
 - 不新增工作区级事务、恢复日志或文件监视。
 

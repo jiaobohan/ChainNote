@@ -1,9 +1,9 @@
-//! Relative reference synchronization when a file node is promoted.
+//! Relative reference synchronization when a node changes location.
 //!
 //! The pure destination math lives here so disk rewrites (`file_ops`), open-tab
 //! synchronization (`EditorController`) and tests share one implementation.
 //! It never reads or writes files; callers supply the old and new document
-//! paths after the promotion move.
+//! paths after a promotion or demotion move.
 
 use std::path::Path;
 
@@ -20,11 +20,7 @@ use crate::core::markdown::{self, DestinationEdit, DestinationToken, split_fragm
 /// syntax the core parser does not expose are left untouched. Fragments keep
 /// their original spelling; titles and angle brackets are outside the edited
 /// range.
-pub fn promoted_document_edits(
-    source: &str,
-    old_path: &Path,
-    new_path: &Path,
-) -> Vec<DestinationEdit> {
+pub fn document_move_edits(source: &str, old_path: &Path, new_path: &Path) -> Vec<DestinationEdit> {
     let (Some(old_dir), Some(new_dir)) = (old_path.parent(), new_path.parent()) else {
         return Vec::new();
     };
@@ -33,15 +29,11 @@ pub fn promoted_document_edits(
     })
 }
 
-/// Apply [`promoted_document_edits`] and return the rewritten text.
+/// Apply [`document_move_edits`] and return the rewritten text.
 ///
 /// Returns `None` when no destination needs a new spelling.
-pub fn apply_promoted_document_edits(
-    source: &str,
-    old_path: &Path,
-    new_path: &Path,
-) -> Option<String> {
-    let edits = promoted_document_edits(source, old_path, new_path);
+pub fn apply_document_move_edits(source: &str, old_path: &Path, new_path: &Path) -> Option<String> {
+    let edits = document_move_edits(source, old_path, new_path);
     markdown::apply_destination_edits(source, &edits)
 }
 
@@ -127,7 +119,7 @@ mod tests {
     use super::*;
 
     fn rewrite(source: &str) -> String {
-        apply_promoted_document_edits(
+        apply_document_move_edits(
             source,
             Path::new("/workspace/topic.md"),
             Path::new("/workspace/topic/.topic.md"),
@@ -175,7 +167,7 @@ https://example.com and [web](https://example.com/a.md)
     #[test]
     fn markdown_markdown_source_maps_self_to_canonical_hidden_note() {
         let source = "[self](topic.markdown \"T\") [other](other.md)\n";
-        let rewritten = apply_promoted_document_edits(
+        let rewritten = apply_document_move_edits(
             source,
             Path::new("/workspace/topic.markdown"),
             Path::new("/workspace/topic/.topic.md"),
@@ -202,12 +194,27 @@ https://example.com and [web](https://example.com/a.md)
     #[test]
     fn returns_none_when_nothing_changes() {
         assert!(
-            apply_promoted_document_edits(
+            apply_document_move_edits(
                 "# plain\n",
                 Path::new("/workspace/topic.md"),
                 Path::new("/workspace/topic/.topic.md")
             )
             .is_none()
+        );
+    }
+
+    #[test]
+    fn demotion_rewrites_references_back_to_the_parent_directory() {
+        let source = "[other](../other.md) [sib](../shared.md#T) [child](child.md) [self](.topic.md) [folder](../) ![img](../assets/a.png)\n";
+        let rewritten = apply_document_move_edits(
+            source,
+            Path::new("/workspace/topic/.topic.md"),
+            Path::new("/workspace/topic.md"),
+        )
+        .expect("rewritten");
+        assert_eq!(
+            rewritten,
+            "[other](other.md) [sib](shared.md#T) [child](topic/child.md) [self](topic.md) [folder](./) ![img](assets/a.png)\n"
         );
     }
 }

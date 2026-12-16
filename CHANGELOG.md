@@ -4,6 +4,13 @@ All notable changes to ChainNote are recorded here. The project is pre-1.0; `0.1
 
 ## [Unreleased]
 
+### 删除最后子节点时还原文件节点（2026-12-16）
+
+#### Changed
+
+- 删除文件夹节点的最后一个子节点后，如果目录内只剩隐藏笔记 `<folder>/.<folder>.md` 且同级 `<folder>.md` 不存在，自动把隐藏笔记移回同级文件、删除空目录，并把文档内相对本地链接/图片/引用式定义按父目录重写；打开中的标签作为同一历史事务同步（干净保持干净、脏保持脏），活动标签重建、最近文件/会话/恢复快照更新。目录仍有附件/子目录/其他文件或目标冲突时保持文件夹，工作区根不还原；失败时删除仍成功并给出警告。决策见 `doc/decisions/ADR-0021-folder-demotion.md`，验收项见 `doc/milestones/P13-folder-demotion.md`。
+- 其他文档中直接路径缺失的旧目录链接 `foo`/`foo/` 与旧隐藏笔记链接 `foo/.foo.md` 在 ChainNote 解析（打开链接、标题建议与链接对话框存在检查）时回退到还原后的同级 `foo.md` 并保留 fragment；直接路径存在时优先，源码不改写。
+
 ### 节点提升时同步相对引用与旧链接回退（2026-12-16）
 
 #### Changed

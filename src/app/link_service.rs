@@ -115,6 +115,12 @@ pub fn resolve_local_link(
                     fragment,
                 });
             }
+            if let Some(restored) = demoted_file_fallback(&candidate) {
+                return Ok(ResolvedLocalLink {
+                    path: restored,
+                    fragment,
+                });
+            }
             return Err(LinkError::Missing(candidate));
         }
         Err(source) => {
@@ -161,12 +167,36 @@ pub fn resolve_local_link(
 /// Only runs after the direct candidate reported `NotFound`, so a newer
 /// `foo.md` always shadows the hidden folder note. The fallback must be a
 /// regular file; permission and metadata errors keep the original failure.
+fn existing_regular_file(path: &Path) -> Option<PathBuf> {
+    std::fs::metadata(path)
+        .ok()?
+        .is_file()
+        .then(|| paths::storage_path(&local_path::normalize_lexical(path)))
+}
+
 fn promoted_note_fallback(candidate: &Path) -> Option<PathBuf> {
     let note = file_ops::promoted_note_path(candidate)?;
-    let metadata = std::fs::metadata(&note).ok()?;
-    metadata
-        .is_file()
-        .then(|| paths::storage_path(&local_path::normalize_lexical(&note)))
+    existing_regular_file(&note)
+}
+
+/// Compatibility fallback after a folder node was demoted back to a file:
+/// old directory links (`foo`, `foo/`) and hidden-note links (`foo/.foo.md`)
+/// resolve to the restored `foo.md` when the direct candidate is missing.
+///
+/// Only extensionless candidates without a leading dot try the `foo` ->
+/// `foo.md` shape; direct paths and directories always win when they exist.
+fn demoted_file_fallback(candidate: &Path) -> Option<PathBuf> {
+    if let Some(file) = file_ops::demoted_note_path(candidate)
+        && let Some(found) = existing_regular_file(&file)
+    {
+        return Some(found);
+    }
+    let name = candidate.file_name()?;
+    if name.is_empty() || name.to_string_lossy().starts_with('.') || candidate.extension().is_some()
+    {
+        return None;
+    }
+    existing_regular_file(&candidate.with_extension("md"))
 }
 
 /// Whether a destination inserted from the link dialog is lexically a Markdown
@@ -224,7 +254,7 @@ fn is_existing_destination(document_path: Option<&Path>, path: &Path, text: &str
         directory.join(path)
     };
     let candidate = local_path::normalize_lexical(&candidate);
-    candidate.is_file() || candidate.is_dir()
+    candidate.is_file() || candidate.is_dir() || demoted_file_fallback(&candidate).is_some()
 }
 
 /// Normalize an anchor-only destination (`#heading`) for insertion.
@@ -508,6 +538,64 @@ mod tests {
         let _ = resolve_local_link(Some(&document), "other.txt").expect("text target");
         assert!(matches!(
             resolve_local_link(Some(&document), "missing.txt"),
+            Err(LinkError::Missing(_))
+        ));
+    }
+
+    #[test]
+    fn missing_demoted_folder_links_resolve_to_the_restored_file() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("doc.md");
+        let restored = directory.path().join("notes.md");
+        write_file(&document);
+        write_file(&restored);
+        let expected = paths::storage_path(&restored);
+
+        for destination in ["notes", "notes/", "notes#标题", "notes/.notes.md"] {
+            let resolved = resolve_local_link(Some(&document), destination)
+                .unwrap_or_else(|error| panic!("{destination}: {error}"));
+            assert_eq!(resolved.path, expected, "{destination}");
+        }
+        let fragment = resolve_local_link(Some(&document), "notes#标题").expect("fragment");
+        assert_eq!(fragment.fragment.as_deref(), Some("标题"));
+        assert_eq!(
+            prepare_local_link_destination_at(Some(&document), "notes").expect("folder link"),
+            "notes"
+        );
+    }
+
+    #[test]
+    fn inverse_fallback_never_shadows_existing_folders_or_other_extensions() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("doc.md");
+        let folder = directory.path().join("notes");
+        let note = folder.join(".notes.md");
+        let restored = directory.path().join("notes.md");
+        write_file(&document);
+        write_file(&note);
+        write_file(&restored);
+        assert_eq!(
+            resolve_local_link(Some(&document), "notes")
+                .expect("folder wins")
+                .path,
+            paths::storage_path(&note)
+        );
+        assert_eq!(
+            resolve_local_link(Some(&document), "notes.md")
+                .expect("file wins")
+                .path,
+            paths::storage_path(&restored)
+        );
+
+        std::fs::remove_dir_all(&folder).expect("remove folder");
+        std::fs::remove_file(&restored).expect("remove restored");
+        assert!(matches!(
+            resolve_local_link(Some(&document), "notes"),
+            Err(LinkError::Missing(_))
+        ));
+        write_file(&directory.path().join("note.txt.md"));
+        assert!(matches!(
+            resolve_local_link(Some(&document), "note.txt"),
             Err(LinkError::Missing(_))
         ));
     }
