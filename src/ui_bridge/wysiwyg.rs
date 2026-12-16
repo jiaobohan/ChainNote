@@ -6329,7 +6329,19 @@ fn delete_forward(ui: &AppWindow, shared: &Shared) {
     apply_range(ui, shared, range, "", cursor_after, cursor_after);
 }
 
+/// Normalize clipboard/IME text before computing insertion offsets.
+///
+/// The controller stores LF for every newline. Measuring the caret from the
+/// raw clipboard bytes overshoots by one byte per CRLF/CR newline when the
+/// paste lands before existing text, leaving the caret inside a following
+/// line.
+fn normalize_insert_text(text: &str) -> String {
+    file_service::normalize_newlines(text).0
+}
+
 fn insert_text(ui: &AppWindow, shared: &Shared, text: &str) {
+    let normalized = normalize_insert_text(text);
+    let text = normalized.as_str();
     let (selection, cursor) = {
         let controller = shared.tabs.borrow();
         (controller.selection(), controller.cursor())
@@ -7933,6 +7945,25 @@ fn clamp_to_char_boundary(text: &str, offset: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pasted_crlf_caret_uses_the_normalized_text_length() {
+        let mut controller = chainnote::app::editor_controller::EditorController::new();
+        assert!(controller.on_full_text_edited_with_cursor("line1\nline2\n".to_owned(), 5, 5));
+        let pasted = normalize_insert_text("a\r\nb\rc");
+        assert_eq!(pasted, "a\nb\nc");
+        let range = 5..5;
+        let cursor_after = range.start + pasted.len();
+        let applied = controller
+            .replace_source_range_applied(range, &pasted, cursor_after, cursor_after)
+            .expect("paste edit");
+        assert_eq!(applied.replacement, "a\nb\nc");
+        assert_eq!(controller.document().text(), "line1a\nb\nc\nline2\n");
+        // The caret sits after the pasted text, before the existing newline;
+        // counting raw CRLF bytes would land two bytes into "line2".
+        assert_eq!(cursor_after, 10);
+        assert_eq!((controller.cursor(), controller.anchor()), (10, 10));
+    }
 
     #[test]
     fn double_click_word_range_skips_markdown_markers() {

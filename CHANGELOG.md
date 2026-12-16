@@ -4,6 +4,16 @@ All notable changes to ChainNote are recorded here. The project is pre-1.0; `0.1
 
 ## [Unreleased]
 
+### 粘贴后光标落点不再偏移到已有行内（2026-12-16）
+
+#### Fixed
+
+- 粘贴带有 CRLF 或孤立 CR 换行的多行文本后，光标不会越过粘贴内容落入后续已有行内。粘贴文本在计算插入后光标/选区偏移前先按文档模型归一化为 LF；此前直接用剪贴板原始字节长度（每个 CRLF 多算 1 字节）计算 `cursor_after`，在文档中间粘贴时每遇到一个换行就多前进一个字节，随后把光标放进下一段已有文本。Wysiwyg 与 Source 共用这条插入路径，表格单元格的转义文本不受影响。
+
+#### Tests
+
+- `ui_bridge::wysiwyg` 新增 CRLF/CR 粘贴回归测试，校验归一化文本长度与控制器落点（`line1|line2` 中间粘贴 `a\r\nb\rc` 后光标停在 `line1a\nb\nc` 末尾，而非 `line2` 行内）。
+
 ### 删除最后子节点时还原文件节点（2026-12-16）
 
 #### Changed

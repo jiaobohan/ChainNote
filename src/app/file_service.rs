@@ -535,7 +535,7 @@ pub fn file_stamp(path: &Path) -> Option<FileStamp> {
 /// This is also used by the editor controller for text arriving from the UI
 /// (for example a clipboard paste containing CRLF), so the document model
 /// never stores carriage returns.
-pub(crate) fn normalize_newlines(text: &str) -> (String, LineEnding, bool) {
+pub fn normalize_newlines(text: &str) -> (String, LineEnding, bool) {
     let bytes = text.as_bytes();
     let mut normalized = String::with_capacity(text.len());
     let mut crlf = 0usize;
