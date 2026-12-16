@@ -6,7 +6,7 @@
 #
 # User-facing documents only: developer docs (AGENTS.md, doc/README.md,
 # doc/roadmap.md, doc/verification.md, doc/development.md, doc/decisions/,
-# doc/milestones/, doc/evidence/, doc/history/) stay in the repository and are
+# doc/milestones/, doc/history/) stay in the repository and are
 # linked from README through their repository URL.
 CHANGELOG.md
 LICENSE

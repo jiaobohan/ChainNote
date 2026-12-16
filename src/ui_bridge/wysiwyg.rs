@@ -3771,7 +3771,7 @@ fn apply_preedit_layout_edit(
     Some(edit)
 }
 
-/// Debug probe used by `CHAINNOTE_WYSIWYG_PREEDIT` evidence screenshots.
+/// Debug probe for the `CHAINNOTE_WYSIWYG_PREEDIT` layout preview.
 pub(crate) fn start_debug_preedit(ui: &AppWindow, shared: &Shared, text: &str) {
     if text.is_empty() || shared.wysiwyg.borrow().preedit_preview.is_some() {
         return;
@@ -3780,7 +3780,7 @@ pub(crate) fn start_debug_preedit(ui: &AppWindow, shared: &Shared, text: &str) {
 }
 
 /// Debug probe: commit the active preview as if the IME inserted `suffix`
-/// at the saved hidden line end. Evidence tooling only.
+/// at the saved hidden line end. Debug tooling only.
 pub(crate) fn debug_commit_preedit(ui: &AppWindow, shared: &Shared, suffix: &str) {
     let text = {
         let state = shared.wysiwyg.borrow();

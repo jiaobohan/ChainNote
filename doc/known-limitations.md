@@ -1,6 +1,6 @@
 # ChainNote 已知限制
 
-> 本文汇总当前实现的已知行为边界。逐项状态与待验收项见 `doc/roadmap.md`；操作说明见 [user-guide.md](user-guide.md)。新增限制时修改本文，不要在 README 和路标文档中重复维护。
+> 本文汇总当前实现的已知行为边界。逐项状态与验证记录见 `doc/roadmap.md`；操作说明见 [user-guide.md](user-guide.md)。新增限制时修改本文，不要在 README 和路标文档中重复维护。
 
 ## 1. 文本与编码
 
@@ -17,7 +17,7 @@
 
 - **精确光标/选区要求等宽（网格兼容）字体。** Source 与 Wysiwyg 共用同一套 `FontMetrics` 几何：软换行、选区高亮、鼠标点击/拖选仍按 ASCII cell 与 CJK/emoji 分类宽度估算。光标 x（包括表格活动单元格的原始 Markdown 前缀）使用可见/绘制前缀的 Slint 实测宽度，居中/右对齐表格列还使用整格实测宽度；Latin advance 不一致，或 space/narrow 与 cell 不一致时，点击/选区端点仍可能沿长行累计漂移，偏离实测光标数个字符。比例字体仍可显示和编辑，但不保证这些交互位置；完整比例字体排版（统一布局源，ADR-0008 第 6 节）列入 P5，未排期。
 - 软换行按实测 glyph class（ASCII/space/CJK/emoji/ZWJ/flag/VS16）宽度计算；粗体/斜体与任意 ZWJ 变体仍是近似。
-- CJK 回退字体在部分字号（尤其默认 16 px）受渲染器 hinting/整像素取整影响，同样式不同汉字的可见墨迹高度可能相差 1–3 px（例如 `没` 比 `有` 矮、`做` 偏上），但布局 advance 与行盒一致，不影响光标/选区（见 `doc/evidence/README.md#w2`）。
+- CJK 回退字体在部分字号（尤其默认 16 px）受渲染器 hinting/整像素取整影响，同样式不同汉字的可见墨迹高度可能相差 1–3 px（例如 `没` 比 `有` 矮、`做` 偏上），但布局 advance 与行盒一致，不影响光标/选区。
 - 光标高度、行内文本顶部和 Source/Wysiwyg 的行高按实测的编辑器行盒推导（主字体 natural line height，1.2 em 下限），换字体或换平台时跟随行盒。Slint 1.18 对回退字体的 run 仍套用请求字体的行高比例，因此 CJK 回退的可见墨迹仍可能超出行盒；本项只保证光标/文本顶部与行盒、基线一致，回退墨迹边界属于 P5。
 - 默认字体缺失或解析为比例字体时，编辑器自动回退到系统等宽字体（Windows 11 Consolas / Debian 13 DejaVu Sans Mono）；设置面板字体输入下方显示当前实际生效的字体，请求族不存在时按 Slint 的 SansSerif/SystemUi 顺序显示实际回退族，默认字体回退到平台等宽字体时也会标注。手动选择的非默认字体不会被强制替换。手动选择非等宽字体时会显示可关闭警告，但交互位置仍不保证，见上一条。
 - CJK 标点采用局部避头尾表，不是完整 UAX #14；泰文/高棉文等复杂上下文断行未覆盖。完整 UAX #14 会新增 URL/ASCII 符号或 Markdown 标记断点，暂缓（ADR-0007）。
@@ -110,7 +110,7 @@
 ## 6. 平台与发布
 
 - 正式支持仅 **Windows 11 x86_64（amd64）** 与 **Debian 13 x86_64（amd64）/ KDE Wayland**（ADR-0017）；macOS、Windows 10、Ubuntu/其他 Linux、Debian 12、glibc < 2.35 与非 x86_64 不支持。矩阵见 `doc/README.md` 3.5。
-- 开发期手工验收在当前平台（Debian 13）进行；Windows 11 门禁与人工 GUI 验收已在 2026-12-03/12-07 完成，Debian 13 复跑随发布收尾。
+- 功能文档的验收项只引用自动化测试、质量门禁与性能命令，并写明对应测试或命令。
 - 便携包为 Windows 11 amd64 ZIP 与 Debian 13 amd64 tar.gz，不提供安装器、文件关联、自动更新和代码签名；包状态、构建与哈希说明见[发布说明](release.md)。
 - 升级/回滚只能手动替换程序目录；设置/会话在用户目录，回滚到旧版本时更高 schema 的 `config.json` 会回退默认值，见[发布说明](release.md)第 8 节。
 - Debian 13 二进制硬性要求 glibc 2.35+；`GLIBC_2.39` 只是 Rust std 的可选弱符号。便携包不是 AppImage，依赖系统提供 fontconfig/freetype/expat 等运行库；其他 glibc ≥ 2.35 的发行版也不在支持范围。
@@ -125,4 +125,4 @@
 - 支持简体中文和英文；默认跟随系统，可在设置中切换，重启后生效。
 - 只提供这两种语言；其他语言、RTL 布局和按文档设置语言尚未支持。
 - 文件/文件夹名、路径、文档内容、Markdown 语法和第三方错误详情保持原文，不随界面语言翻译；界面语言不影响文件编码或保存行为。
-- 翻译缺失时回退英文源串；`tests/i18n_catalog.rs` 检查 `.po` 覆盖和未迁移的中文字面量。证据见 `doc/evidence/README.md#p10`。
+- 翻译缺失时回退英文源串；`tests/i18n_catalog.rs` 检查 `.po` 覆盖和未迁移的中文字面量。

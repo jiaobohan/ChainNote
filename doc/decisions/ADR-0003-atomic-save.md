@@ -56,7 +56,7 @@ M1 的约束：
 - 只读文件在 Unix 上也会被拒绝，即使用户对目录有写权限；
 - 极端情况下（进程被强杀）可能留下临时文件，M8/M9 可增加启动清理策略。
 
-## 证据
+## 测试
 
 - `tests/file_service.rs`：
   - `atomic_save_replaces_existing_file_without_leaving_temporaries`
@@ -71,5 +71,3 @@ M1 的约束：
 - `src/app/file_service.rs` 单元测试：
   - `injected_replace_failure_keeps_original_and_removes_temp`
   - `temporary_file_is_created_next_to_target_and_replaced`
-- 字节级记录：`doc/evidence/fixtures/m1-byte-level.txt`
-- 本地命令输出：`doc/evidence/behavior/m1-windows-local-verification.txt`

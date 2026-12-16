@@ -45,8 +45,6 @@ $ scripts/capture-window.sh <temp>/chainnote-linux-smoke-release/linux-smoke.png
 capturing the active window in 800 ms; focus it now
 saved <temp>/chainnote-linux-smoke-release/linux-smoke.png
 
-# Screenshot: not archived (2026-12-07 evidence policy); the capture was byte-identical to
-# the pre-release screenshot, so there is no visible UI change.
 # Window title: kitchen-sink — ChainNote. Status bar: 已保存
 # …/fixtures/markdown/kitchen-sink.md, 第 1 行, 第 1 列, 248 词, 845 字符,
 # UTF-8, LF.
@@ -140,7 +138,6 @@ $ scripts/capture-window.sh <temp>/chainnote-linux-smoke-final6/linux-smoke.png 
 capturing the active window in 500 ms; focus it now
 saved <temp>/chainnote-linux-smoke-final6/linux-smoke.png
 
-# Screenshot: not archived (2026-12-07 evidence policy).
 # Window title: kitchen-sink — ChainNote.
 # Visible content: Wysiwyg headings, paragraphs, quote, list; status bar shows
 # "已保存 <repo>/fixtures/markdown/kitchen-sink.md

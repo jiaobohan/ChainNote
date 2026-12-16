@@ -1,14 +1,14 @@
 # AGENTS.md
 
-ChainNote 仓库的 AI/自动化代理与贡献者约定。本文件只写可执行规则和稳定事实；状态、日期、性能数字与验收结论只写入“单一事实来源”表列出的文档。
+ChainNote 仓库的 AI/自动化代理与贡献者约定。本文件只写可执行规则和稳定事实；状态、日期、性能数字与验证结果只写入“单一事实来源”表列出的文档。
 
 修改本文件必须同步“单一事实来源”表。
 
 ## 0. 开工顺序
 
 1. `doc/README.md`：产品范围、架构与平台支持矩阵。
-2. `doc/roadmap.md`：当前路标、状态、待验收项与证据入口。
-3. `doc/verification.md`：门禁、测试分层、证据与性能口径。
+2. `doc/roadmap.md`：当前路标、状态与验证记录。
+3. `doc/verification.md`：门禁、测试分层与性能口径。
 4. `doc/roadmap.md` 指向的当前里程碑文档；已交付路标见 `doc/history/delivered.md`。
 5. `doc/user-guide.md` 与 `doc/known-limitations.md`：用户可见行为。
 
@@ -16,10 +16,10 @@ ChainNote 仓库的 AI/自动化代理与贡献者约定。本文件只写可执
 
 | 内容 | 唯一来源 |
 | --- | --- |
-| 路标状态、待验收项、证据 | `doc/roadmap.md` |
+| 路标状态与验证记录 | `doc/roadmap.md` |
 | 功能、快捷键、用户操作 | `doc/user-guide.md` |
 | 已知限制与行为边界 | `doc/known-limitations.md` |
-| 门禁、测试分层、证据格式、性能口径 | `doc/verification.md` |
+| 门禁、测试分层、性能口径 | `doc/verification.md` |
 | 构建环境与仓库结构 | `doc/development.md` |
 | 打包、图标与发布步骤 | `doc/release.md` |
 | CI/CD 工作流 | `.github/workflows/` |
@@ -122,17 +122,18 @@ src/core/（文档模型、编辑历史、搜索、Markdown 解析、纯算法�
 - 默认禁止 `unsafe`；必须使用时写明不变量、边界与测试。
 - 依赖优先标准库与已有 crate；新增依赖需说明用途、许可证兼容 GPL-3.0-only，并更新 `Cargo.lock`、`THIRD_PARTY_NOTICES.md`。
 - 单元测试就近放模块内；集成测试放 `tests/`；默认测试不得依赖网络、真实用户目录或未提交文件。
-- 需要真实 GUI/IME 的测试标 `#[ignore]`，并在文档写明运行方式。
+- 需要真实 GUI/IME 的测试标 `#[ignore]`，并在文档写明自动化运行命令。
 - 文件系统测试用 `tempfile::tempdir`；fixtures 字节精确，不得被换行转换破坏；行尾以 `.gitattributes` 为准。
 - 影响打开、编辑、布局或内存的热路径改动必须附 before/after，口径见 `doc/verification.md` 第 7 节。
 - 不提交 `dist/`、`target/`、日志或本地草稿。
 
-## 6. 文档与证据
+## 6. 文档与验证
 
 - 文档默认中文；`README.md` 为中文入口，`README.en.md` 为英文参考。
 - 只引用项目内文档与仓库相对路径；禁止外部托管文档链接（许可证文本除外）、仓库外文件与本机绝对路径。
-- 证据必须归档到仓库内，用仓库相对路径或通用占位符描述；逐字捕获的命令输出可保留原始路径，但不得新增指向仓库外的说明性引用。
-- 一个段落或列表项占一行，禁止在连续文本中间手动换行；表格、代码块与逐字证据保持原样。
+- 文档只引用仓库内路径；逐字捕获的命令输出可保留原始路径，但不得新增指向仓库外的说明性引用。
+- 路标与功能文档的验收项只引用自动化测试、质量门禁或性能命令，并写明对应的测试文件、测试名或命令。无法自动化的行为记入 `doc/known-limitations.md` 或先补自动化测试。
+- 一个段落或列表项占一行，禁止在连续文本中间手动换行；表格、代码块与逐字记录保持原样。
 - 生成物禁止手改：`THIRD_PARTY_NOTICES.md` 由 `scripts/gen-notices.ps1` 生成；图标由 `packaging/icons/sizes.txt` 驱动 `scripts/gen-icon.*` 生成。
 - 包内文档清单 `packaging/docs.txt` 是打包脚本与测试共用的唯一清单；增删包内文档只改这一处。
 - 用户可见字符串走 `translations/zh_CN/LC_MESSAGES/chainnote.po`（英文源 + 中文翻译），改文案时同步更新，并由 `tests/i18n_catalog.rs` 覆盖。
@@ -165,9 +166,8 @@ src/core/（文档模型、编辑历史、搜索、Markdown 解析、纯算法�
    `scripts/check.sh` / `scripts/check.ps1` 串起上述门禁，并追加 `large_file` 与脚本语法检查。
 
 2. 检查是否引入前一路标回归。
-3. 有证据才把 `doc/roadmap.md` 的状态改为“已完成”；没有证据不得改状态。
-4. 用户可见行为变化同步 `doc/user-guide.md` 与 `doc/known-limitations.md`。
-5. 检查第 6 节已满足：文档引用、证据归档、生成物与界面文案均已同步。
+3. 用户可见行为变化同步 `doc/user-guide.md` 与 `doc/known-limitations.md`。
+4. 检查第 6 节已满足：文档引用、生成物与界面文案均已同步，新增或修改的路标/功能文档的验收项均绑定具体自动化测试、质量门禁或性能命令。
 
 
 如需求与上述约束冲突，先更新文档并说明范围变化，再改代码。

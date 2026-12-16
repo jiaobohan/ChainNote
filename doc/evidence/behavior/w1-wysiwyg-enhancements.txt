@@ -39,27 +39,3 @@ test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 UI/strike unit test
 -------------------
 test ui_bridge::wysiwyg::tests::strike_segments_cover_only_the_styled_run ... ok
-
-Manual verification (Windows 11 x64, isolated APPDATA, release)
---------------------------------------------------------------
-PASS 1. Click an unchecked task checkbox: [ ] -> [x], caret stays Ln 1 Col 1.
-       Evidence: screenshots not archived (2026-12-07 evidence policy).
-PASS 2. Ctrl+Z after the toggle: [x] -> [ ], status returns to 已保存.
-       Evidence: screenshot not archived (2026-12-07 evidence policy).
-PASS 3. Select formatted text (**bold** and [link](url)) and copy:
-       clipboard = "bold and link" (no Markdown markers).
-       Evidence: screenshot not archived (2026-12-07 evidence policy).
-PASS 4. Quote rows draw one bar per nesting level. Caret in the content
-       hides '>' and keeps the text indent stable; caret on the prefix shows
-       '>' and hides that row's bar (no duplicate).
-       Evidence: screenshots not archived (2026-12-07 evidence policy).
-PASS 5. Ordered list Enter renumbers following siblings: 1,2,3,4.
-       Evidence: screenshot not archived (2026-12-07 evidence policy).
-PASS 6. Enter on an empty list item removes the marker and exits the list.
-       Evidence: screenshot not archived (2026-12-07 evidence policy).
-PASS 7. Italic is slanted for Latin; CJK uses a muted tint; strike-through
-       draws a line aligned with the styled span.
-       Evidence: screenshot not archived (2026-12-07 evidence policy).
-PASS 8. YAML front matter and reference/footnote definitions are visible
-       read-only placeholders with the Source-edit badge.
-       Evidence: screenshot not archived (2026-12-07 evidence policy).

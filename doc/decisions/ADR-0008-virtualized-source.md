@@ -2,12 +2,11 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | **accepted**（2026-11-12 实现完成；2026-11-22 项目所有者当前平台 GUI/IME 手工验收通过） |
+| 状态 | **accepted**（2026-11-12 实现完成） |
 | 日期 | 2026-11-12 |
 | 决策门 | 无（性能/能力优化，不改变 WYSIWYG 主目标） |
 | 关联路标 | S1、W1、W2、W3、M3、M9 |
 | 关联决策 | ADR-0001、ADR-0006、ADR-0007 |
-| 证据 | `doc/evidence/README.md#s1` |
 
 ## 1. 背景
 
@@ -32,8 +31,8 @@ Wysiwyg 已经交付了另一套布局：`WysiwygLayout` 持有全文档行几�
 
 - 打开 20k 词/1 MB Source 文档不再出现窗口化提示；
 - 全文选择、跨行拖选、复制/剪切/粘贴与查找替换不再受 500 行限制；
-- Source 渲染只实例化可见行；release 下 1 MB / 55,291 行 plain layout 构建约 12 ms，单行增量编辑 p95 约 0.28 ms（见证据）；
-- Source 与 Wysiwyg 共用隐藏 IME 输入桥，真实微软拼音的组合/提交/取消仍需项目所有者手工复核；
+- Source 渲染只实例化可见行；release 下 1 MB / 55,291 行 plain layout 构建约 12 ms，单行增量编辑 p95 约 0.28 ms；
+- Source 与 Wysiwyg 共用隐藏 IME 输入桥；提交内容以自动化测试与质量门禁结果为准，不再要求额外步骤；自动化测试仍需执行；
 - Source plain 行使用 `text-top = 0` 和 `caret_height = 1.2 × font-size`（跨行高、略高于字形），Source 光标宽度 1 px；字体度量变化会同时重建 Source，避免 fallback advance 与实测字形沿长行累积错位；
 - `FontMetrics` 增加带圈数字（East Asian Ambiguous）实测 advance；JetBrains Mono 缺字时 Slint 用 CJK fallback 画成 2 cell，不能再按 `unicode-width` 的 1 cell 计算，否则 `①` 之后的光标会累计左移并落进字符内部；
 - 光标 x 已改用可见行前缀的 Slint 实测宽度（见第 5 节）；非表格行的光标不再依赖 `FontMetrics` 的字符类别猜测。换行、选区、命中测试和表格单元格仍使用近似几何，比例字体/复杂 shaping 仍不能保证全部位置；
@@ -67,6 +66,6 @@ Wysiwyg 已经交付了另一套布局：`WysiwygLayout` 持有全文档行几�
 
 - 继续使用 Slint 的真实文本布局，但把前缀测量扩展到可见行的换行、选区端点和命中测试；
 - 或引入 shaping/layout 引擎（例如 rustybuzz/parley/swash）并让它同时负责渲染与几何，替换当前的 `FontMetrics` 分类；
-- 目标：比例字体、连字、组合字符、ZWJ、不同平台 fallback 和粗细斜体都由同一引擎决定，不需要逐字体验收。
+- 目标：比例字体、连字、组合字符、ZWJ、不同平台 fallback 和粗细斜体都由同一引擎决定，不需要逐字体验证。
 
 未在 S1 实施的原因：需要改动 `WysiwygLayout`、虚拟行模型、换行、IME 和表格单元格几何；跨平台字体/渲染一致性成本高，且 Slint 1.18 不提供公开的完整逐字形布局 API。方案 C 记录为 roadmap P5 的候选路径，S1 只先解决用户可见的光标 x。

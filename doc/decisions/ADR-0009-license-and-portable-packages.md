@@ -55,4 +55,4 @@ M9 的发布收尾项要求先确认许可证，再产出发布包（`M9-release
 - 需要闭源分发 → 先购买 Slint 商业许可，并重新选择项目许可证；
 - 需要 macOS 发布 → 补 `Info.plist`/Universal 构建、公证与干净环境验收；
 - 恢复 CI → 复用 `scripts/check.ps1`、`scripts/package-windows.ps1`、`scripts/package-linux.sh`，三平台矩阵与发布工作流按 M9 §5.4 重建；
-- 依赖新增/升级 → 重新运行 `scripts/gen-notices.ps1` 并更新证据。
+- 依赖新增/升级 → 重新运行 `scripts/gen-notices.ps1` 并更新声明。

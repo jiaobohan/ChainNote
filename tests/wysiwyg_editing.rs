@@ -1,7 +1,6 @@
 //! W1 rich-text editing, mode switching and formatting tests.
 //!
-//! These are headless controller tests; the Windows IME/pointer smoke script
-//! and screenshots are recorded separately in `doc/evidence/W1/`.
+//! These are headless controller tests.
 
 use chainnote::app::editor_controller::{EditorController, ViewMode};
 use chainnote::core::markdown;

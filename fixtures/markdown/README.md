@@ -1,6 +1,6 @@
 # Markdown fixtures（M5）
 
-这些夹具用于解析模型快照、预览手工验收和安全策略测试。快照位于
+这些夹具用于解析模型快照、交互检查和安全策略测试。快照位于
 `tests/snapshots/markdown_model__*.snap`；修改夹具后必须同步更新快照并解释差异。
 
 | 夹具 | 验证内容 |
@@ -13,9 +13,9 @@
 | `table-wide.md` | 自动换行时两张宽表的独立底部横向滚动条、单表平移与普通段落软换行（800×600） |
 | `code.md` | 围栏/缩进代码块、语言标签、长行、嵌套反引号围栏 |
 | `links-images.md` | 行内/引用/自动/裸 URL、图片占位、危险协议、相对链接 |
-| `local-links.md` | P1 GUI 手工验收：同目录/上级/`%2F` 编码/片段/缺失/非 Markdown/危险协议/外部链接 |
+| `local-links.md` | P1 本地链接：同目录/上级/`%2F` 编码/片段/缺失/非 Markdown/危险协议/外部链接 |
 | `local-link-target.md` | P1 本地链接跳转目标，验证标签激活与新标签 |
-| `anchors.md` | P2 GUI 手工验收：同文档/重复标题/编码 fragment/引用块标题/跨文件/缺失锚点 |
+| `anchors.md` | P2 标题锚点：同文档/重复标题/编码 fragment/引用块标题/跨文件/缺失锚点 |
 | `anchors-target.md` | P2 跨文件锚点目标与返回链接 |
 | `html-raw.md` | 块级/行内 HTML、script、img onerror、注释、自定义标签 |
 | `cjk-emoji.md` | 中文断行、emoji、ZWJ、组合字符、全角标点、中英混排 |

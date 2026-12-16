@@ -1429,7 +1429,7 @@ fn handle_key(
             } else {
                 // Selection replacement is done by the controller. Native IME
                 // composition over a cross-line selection is a known M5.5
-                // limitation (documented in the evidence).
+                // limitation (documented in known limitations).
                 insert_text(ui, state, text);
                 true
             }

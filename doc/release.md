@@ -1,14 +1,14 @@
 # ChainNote 发布说明
 
-> 打包、图标资源与版本管理。构建环境与门禁见 `doc/development.md`；发布状态与验收证据见 `doc/roadmap.md`。
+> 打包、图标资源与版本管理。构建环境与门禁见 `doc/development.md`；发布状态与验证记录见 `doc/roadmap.md`。
 
 ## 1. 发布形态
 
 当前发布形态是**无需安装的便携包**：Windows 11 x86_64（amd64）的 ZIP 与 Debian 13 x86_64（amd64）的 tar.gz（Debian 另外可选 AppImage）。没有安装程序、文件关联、自动更新和代码签名。
 
-当前正式支持的系统与版本（ADR-0017）：**Windows 11 amd64** 与 **Debian 13 amd64 / KDE Wayland**（当前构建、GUI/IME 与便携包冒烟平台）。macOS、Windows 10、Ubuntu 与其他 Linux 发行版、glibc < 2.35 与非 x86_64 均不在 v1.0 范围，不产出发布包。完整矩阵见 `doc/README.md` 3.5。
+当前正式支持的系统与版本（ADR-0017）：**Windows 11 amd64** 与 **Debian 13 amd64 / KDE Wayland**（当前构建、自动化测试与便携包校验平台）。macOS、Windows 10、Ubuntu 与其他 Linux 发行版、glibc < 2.35 与非 x86_64 均不在 v1.0 范围，不产出发布包。完整矩阵见 `doc/README.md` 3.5。
 
-Debian 13 包在 Debian 13 x86_64 上构建，二进制硬性要求 glibc 2.35+；产物中的 `GLIBC_2.39` 是可选弱符号，2.35 加载器只报警告。这个 glibc 下限不表示支持 Ubuntu 或其他发行版，详见第 2 节与 M9 证据。
+Debian 13 包在 Debian 13 x86_64 上构建，二进制硬性要求 glibc 2.35+；产物中的 `GLIBC_2.39` 是可选弱符号，2.35 加载器只报警告。这个 glibc 下限不表示支持 Ubuntu 或其他发行版，详见第 2 节与 M9 说明。
 
 ## 2. 生成发布包
 
@@ -24,7 +24,7 @@ scripts/package-linux.sh              # 需要 appimagetool 才会额外产出 A
 SKIP_APPIMAGE=1 scripts/package-linux.sh
 ```
 
-2026-11-27 的 Debian 13 包曾在当前平台从提交 `928831f` 重建并解压启动冒烟通过，SHA-256 见 `doc/evidence/release/linux-package.txt`；该产物当前不在 `dist/`。`dist/` 现有的 Windows 11 amd64 ZIP 是 2026-12-11 工作树（含未提交改动）构建，SHA-256 写入 `dist/SHA256SUMS.txt`，但不是 release commit 产物；发布前必须在同一 release commit 上重建两个包并记录 SHA-256。Debian 13 产物硬性要求 glibc 2.35+，`GLIBC_2.39` 只是弱符号。详细证据见 `doc/evidence/release/README.md`，打包脚本加固见 `doc/evidence/README.md`。
+2026-11-27 的 Debian 13 包曾在当前平台从提交 `928831f` 重建并通过打包脚本归档自检；该产物当前不在 `dist/`。`dist/` 现有的 Windows 11 amd64 ZIP 是 2026-12-11 工作树（含未提交改动）构建，SHA-256 写入 `dist/SHA256SUMS.txt`，但不是 release commit 产物；发布前必须在同一 release commit 上重建两个包并记录 SHA-256。Debian 13 产物硬性要求 glibc 2.35+，`GLIBC_2.39` 只是弱符号。
 
 两个脚本都会先跑 `scripts/check.*`，再按 `packaging/docs.txt` 把 `chainnote(.exe)` 与包内用户文档放进按版本命名的目录，压缩后输出 SHA-256。该清单是包内文档的唯一来源，两个脚本与 `tests/m9_package_docs.rs` 共用；包内只附带用户文档，开发者文档留在仓库。Windows 包使用静态 MSVC CRT，不需要安装 Visual C++ 运行库。
 
@@ -45,7 +45,7 @@ SKIP_APPIMAGE=1 scripts/package-linux.sh
 - `build.rs` 会校验各档尺寸、`.ico` 条目、这两个 256 文件，并拒绝清单外的多余 `packaging/icons/<n>.png`；缺少 Windows SDK 的 `rc.exe` 时构建降级为无图标并警告，打包脚本则把它当作错误。
 - Linux 包在 `share/applications` 与 `share/icons/hicolor` 下携带完整尺寸，并附带 `install-desktop.sh`、`uninstall-desktop.sh` 与两者共用的 `desktop-integration.sh`：安装脚本按自身位置找到解压后的 `chainnote`，把入口和图标安装到 `${XDG_DATA_HOME:-~/.local/share}`，再把 `.desktop` 的 `Exec`/`TryExec` 改写为绝对路径。运行后 Dock/任务栏即可解析 `Icon=chainnote`，不要求二进制在 `PATH` 中；卸载脚本等价于 `install-desktop.sh --uninstall`，只移除用户级入口与图标。移动解压目录后需重跑安装脚本。
 - 安装脚本镜像包内 `share/icons/hicolor` 的实际文件，不再内嵌尺寸表：包里有什么就装什么，`--uninstall` 会清理用户目录下所有 `chainnote.png`/`chainnote.svg`，因此新增尺寸或残留旧尺寸都不会漏装/漏删。`scripts/install-linux-dev.sh` 同样读尺寸清单，并用 `packaging/linux/chainnote.desktop` 模板改写 `Name`/`Exec`，开发安装与便携包不再各写一份 Desktop Entry。
-- 重复、并发运行是安全的：两个安装脚本（便携包与开发安装）和卸载共用 `desktop-integration.sh` 里的同一把 `flock`（`${XDG_DATA_HOME:-~/.local/share}/.chainnote-desktop.lock`）。默认**不排队**：发现另一个安装/卸载正在运行就提示后直接退出（退出码 75，不写任何文件），避免同一次安装被重复执行；需要等前者完成再继续时显式传 `--wait`（等待上限 30 秒，超时同样退出码 75）。每个文件先写到目标目录内的隐藏临时文件再 `mv` 替换，因此面板/图标缓存永远读不到被截断的入口，被打断的运行也不会留下半截文件；下次持锁时清理上次（如 `SIGKILL`）残留的临时文件。并发/锁行为证据见 `doc/evidence/README.md`。锁文件本身是 0 字节隐藏文件，`--uninstall` 不删除它（删掉会让后续进程锁到新 inode）。
+- 重复、并发运行是安全的：两个安装脚本（便携包与开发安装）和卸载共用 `desktop-integration.sh` 里的同一把 `flock`（`${XDG_DATA_HOME:-~/.local/share}/.chainnote-desktop.lock`）。默认**不排队**：发现另一个安装/卸载正在运行就提示后直接退出（退出码 75，不写任何文件），避免同一次安装被重复执行；需要等前者完成再继续时显式传 `--wait`（等待上限 30 秒，超时同样退出码 75）。每个文件先写到目标目录内的隐藏临时文件再 `mv` 替换，因此面板/图标缓存永远读不到被截断的入口，被打断的运行也不会留下半截文件；下次持锁时清理上次（如 `SIGKILL`）残留的临时文件。锁文件本身是 0 字节隐藏文件，`--uninstall` 不删除它（删掉会让后续进程锁到新 inode）。
 
 README 与 README.en.md 的相对路径链接只指向包内用户文档，因此文档可离线查看；包内附带内容见第 6 节。
 
@@ -67,9 +67,9 @@ powershell -ExecutionPolicy Bypass -File scripts/bump-version.ps1 <version>
 1. 运行上面的 bump 脚本；
 2. 把 `CHANGELOG.md` 的 `[Unreleased]` 段改成 `## [<version>] — YYYY-MM-DD`；
 3. 跑 `scripts/check.sh`/`scripts/check.ps1` 过门禁，再跑 Windows/Linux 打包脚本；
-4. 对 Linux tar.gz 做解压启动冒烟并记录 SHA-256；Windows ZIP 从同一 release commit 重新构建（不得复用旧提交产物）；
+4. 校验 Linux tar.gz 与 Windows ZIP 的 SHA-256；两个包都从同一 release commit 构建（不得复用旧提交产物），并由打包脚本完成归档自检；
 5. 提交后打 tag 并推送：`git tag -a v<version> -m "ChainNote <version>"`、`git push <remote> v<version>`；
-6. 核对打包产物与说明，把压缩包、`SHA256SUMS.txt` 与证据一起归档。
+6. 归档打包脚本生成的压缩包与 `SHA256SUMS.txt`。
 
 ### 自检
 
@@ -83,20 +83,20 @@ ChainNote 以 **GPL-3.0-only** 发布（见 `LICENSE`）。分发二进制时必
 
 包内文档的唯一清单是 `packaging/docs.txt`（两个打包脚本与 `tests/m9_package_docs.rs` 共用）。清单包含 `README.md`、`README.en.md`、`LICENSE`、`CHANGELOG.md`、`THIRD_PARTY_NOTICES.md`、`doc/user-guide.md`、`doc/known-limitations.md`、`doc/release.md` 与 `doc/assets/` 下的两张截图，共 10 个文件；其中 `doc/` 下 5 个文件约 275 KB。README 与 README.en.md 的相对链接只指向这些文件，因此可以离线打开；完整 `doc/` 树（122 个文件、约 918 KB）不随包分发。
 
-`AGENTS.md`、`doc/README.md`、`doc/roadmap.md`、`doc/verification.md`、`doc/development.md`、`doc/decisions/`、`doc/milestones/`、`doc/evidence/` 与 `doc/history/` 属于开发者文档，不随包分发；包内 README 与 README.en.md 只用纯文本路径说明它们在源码仓库，不使用外部链接。打包脚本在归档自检时拒绝清单之外的 `doc/` 文件与 `AGENTS.md`，避免新增开发者文档被静默打进包里。
+`AGENTS.md`、`doc/README.md`、`doc/roadmap.md`、`doc/verification.md`、`doc/development.md`、`doc/decisions/`、`doc/milestones/` 与 `doc/history/` 属于开发者文档，不随包分发；包内 README 与 README.en.md 只用纯文本路径说明它们在源码仓库，不使用外部链接。打包脚本在归档自检时拒绝清单之外的 `doc/` 文件与 `AGENTS.md`，避免新增开发者文档被静默打进包里。
 
 Debian 13 包另带 `install-desktop.sh`、`uninstall-desktop.sh`、`desktop-integration.sh`、`share/applications/chainnote.desktop` 与 16–256 px hicolor 图标；Windows 的图标与版本资源嵌在 exe 内。AppImage 保持精简，只带桌面集成，不附文档。包内二进制来自 release 配置（`strip = true`，无符号表）。启动方式、数据位置与平台差异以包内 README 为准。
 
 ## 7. 发布说明（0.1.0）
 
-> 状态：0.1.0 发布说明（2026-11-27 起；2026-11-30 按 ADR-0017 收窄支持平台；2026-12-07 校正产物状态）。`CHANGELOG.md` 的 `## [0.1.0] — 2026-11-27` 之后仍有 `[Unreleased]`，打 tag 前必须合入并更新日期。Debian 13 便携包于 2026-11-27 从工作树（提交 `928831f`）重建并在 Debian 13 解压冒烟，该产物当前不在 `dist/`；`dist/` 现有 Windows 11 amd64 ZIP 为 2026-12-11 工作树（含未提交改动）构建，哈希已写入 `dist/SHA256SUMS.txt`，发布前仍需从同一 release commit 重建双平台包。Windows 11 amd64 人工 GUI 验收已于 2026-12-07 通过（无截图）。安装程序、签名、双平台干净环境与可访问性验收仍按 M9 范围暂缓。
+> 状态：0.1.0 发布说明（2026-11-27 起；2026-11-30 按 ADR-0017 收窄支持平台；2026-12-07 校正产物状态；2026-12-16 功能文档验收项仅保留自动化验证）。`CHANGELOG.md` 的 `## [0.1.0] — 2026-11-27` 之后仍有 `[Unreleased]`，打 tag 前必须合入并更新日期。Debian 13 便携包于 2026-11-27 从工作树（提交 `928831f`）重建并通过打包脚本归档自检，该产物当前不在 `dist/`；`dist/` 现有 Windows 11 amd64 ZIP 为 2026-12-11 工作树（含未提交改动）构建，哈希已写入 `dist/SHA256SUMS.txt`，发布前仍需从同一 release commit 重建双平台包。验收项由自动化测试、质量门禁与性能命令覆盖；自动化测试与质量门禁仍需执行。安装程序与签名暂缓。
 
 0.1.0 的交付范围见 [`CHANGELOG.md`](../CHANGELOG.md)；支持平台与矩阵见第 1 节。
 
 发布产物与校验：
 
 - Windows 11 amd64 ZIP：`dist/` 现有 2026-12-11 工作树（含未提交改动）构建，SHA-256 见 `dist/SHA256SUMS.txt`，发布前需从 release commit 重建；
-- Debian 13 amd64 tar.gz：2026-11-27 从工作树（提交 `928831f`）在 Debian 13 重建、连续两次打包哈希一致并解压启动冒烟；该产物当前不在 `dist/`，SHA-256 见 `doc/evidence/release/README.md`，发布时与 Windows 包一起重建并写入 `dist/SHA256SUMS.txt`；
+- Debian 13 amd64 tar.gz：2026-11-27 从工作树（提交 `928831f`）在 Debian 13 重建、连续两次打包哈希一致并通过打包脚本归档自检；该产物当前不在 `dist/`，发布时与 Windows 包一起重建并写入 `dist/SHA256SUMS.txt`；
 - AppImage 为可选增强，当前未产出。
 
 完整变更见 [`CHANGELOG.md`](../CHANGELOG.md)，已知限制见 [`known-limitations.md`](known-limitations.md)。

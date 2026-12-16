@@ -13,7 +13,7 @@ Targets from doc/verification.md 7.1:
   1 MB / 10k lines source <=200 MB: PASS (1.1 MB fixture, 13,248 lines)
 M3-AC15 target p95 <100 ms: average 18.8-20.3 ms/key; M2 500-line window measured
 12-18 ms key->edited plus 3.6-7.3 ms edited->frame. Formal p95 instrumentation
-is still a manual follow-up; no key in this run approached 100 ms.
+is pending; no key in this run approached 100 ms.
 
 Large-document behavior:
   1.1 MB file opens and displays the first 500-line window.

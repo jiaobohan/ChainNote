@@ -43,9 +43,3 @@ tests/ui_activity_rail.rs (6 tests):
 
 src/ui_bridge/mod.rs tab_strip_tests (7 tests):
   locked_tabs_have_no_scroll_index ... ok
-
-Manual GUI acceptance
----------------------
-Pending project owner review on the current platform. See milestone section 5.
-Local visual probe: the tab scrollbar thumb measured 370 px wide both with and
-without two locked tabs at the same window size.

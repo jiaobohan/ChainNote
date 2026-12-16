@@ -9,9 +9,7 @@
 //! strip) before it ever saw a hover exit.
 //!
 //! These checks keep the stable per-source owner id, the hover-exit dismiss
-//! and the click dismiss wiring from regressing. Real window behaviour is
-//! covered by the current-platform GUI acceptance in
-//! `doc/evidence/UI-tooltip-placement/`.
+//! and the click dismiss wiring from regressing.
 
 const CONTROLS: &str = include_str!("../ui/controls.slint");
 

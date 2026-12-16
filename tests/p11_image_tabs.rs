@@ -96,6 +96,26 @@ fn missing_image_is_a_typed_error_instead_of_a_virtual_text_note() {
 const WINDOW: &str = include_str!("../ui/app-window.slint");
 const BRIDGE: &str = include_str!("../src/ui_bridge/mod.rs");
 const WYSIWYG: &str = include_str!("../src/ui_bridge/wysiwyg.rs");
+const FILE_DIALOG: &str = include_str!("../src/app/platform/file_dialog.rs");
+
+#[test]
+fn image_dialog_and_folder_tree_open_paths_are_wired() {
+    assert!(FILE_DIALOG.contains("Images ("));
+    for extension in chainnote::app::image_service::IMAGE_EXTENSIONS {
+        assert!(
+            FILE_DIALOG.contains(&format!("\"{extension}\"")),
+            "file dialog image filter must include {extension}"
+        );
+    }
+    assert!(BRIDGE.contains("fn activate_folder_row"));
+    assert!(BRIDGE.contains("open_folder_file(ui, shared, &path)"));
+    assert!(BRIDGE.contains("fn decode_active_image"));
+    assert!(BRIDGE.contains("fn apply_image_tab"));
+    assert!(WINDOW.contains("image-fit: ImageFit.contain"));
+    assert!(WINDOW.contains("root.image-tab-error"));
+    assert!(WINDOW.contains("root.image-tab-name"));
+    assert!(WINDOW.contains("root.image-tab-info"));
+}
 
 #[test]
 fn image_tab_ui_is_read_only_and_keeps_global_shortcuts() {

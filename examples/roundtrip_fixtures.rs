@@ -1,4 +1,4 @@
-//! Manual M1 evidence helper.
+//! M1 round-trip fixture helper.
 //!
 //! Reads every valid fixture through the file service, writes it back with
 //! `write_atomic`, and prints the resulting encoding metadata. The output

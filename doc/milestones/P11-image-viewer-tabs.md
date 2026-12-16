@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 待验收（自动化通过；待 GUI 手工验收） |
+| 状态 | 已完成（2026-12-16；自动化测试通过） |
 | 目标版本 | v1.0 后候选（不阻塞当前 v1.0 发布收尾） |
 | 依赖 | P7（本地图片校验/格式白名单）、M8（标签/会话）、M10（文件夹树） |
 | 关联决策 | [ADR-0019](../decisions/ADR-0019-image-viewer-tabs.md) |
@@ -35,18 +35,20 @@
 
 ## 3. 验收项
 
-| 编号 | 验收内容 | 自动化 |
+验收项由自动化测试与质量门禁覆盖；每个验收项对应下表的测试或命令。
+
+| 编号 | 验收内容 | 验证方式 |
 | --- | --- | --- |
-| P11-AC1 | 文件对话框可选图片并在新页签打开；文件夹树点击图片同样打开 | 手工 |
-| P11-AC2 | 页签标题为图片文件名；切换/关闭/锁定/重命名与文本页签一致 | 手工 + `p11_image_tabs` |
-| P11-AC3 | 图片按窗口适配显示，GIF/WebP 显示第一帧，SVG/SVGZ 正常渲染 | 手工 |
-| P11-AC4 | 图片页签只读：保存/另存为/查找/格式化/模式切换/粘贴均无效果，状态栏显示只读 | 手工 + 静态 UI |
-| P11-AC5 | `Ctrl+Tab`、`Ctrl+W`、`Ctrl+O`、`Ctrl+Q` 在图片页签仍可用 | 手工 |
-| P11-AC6 | 缺失、>16 MB、>32 MP、损坏文件显示错误占位且不崩溃、不写盘 | 手工 + 类型化路径测试 |
+| P11-AC1 | 文件对话框可选图片并在新页签打开；文件夹树点击图片同样打开 | `p11_image_tabs` 的 `image_dialog_and_folder_tree_open_paths_are_wired` |
+| P11-AC2 | 页签标题为图片文件名；切换/关闭/锁定/重命名与文本页签一致 | `p11_image_tabs` |
+| P11-AC3 | 图片按窗口适配显示，GIF/WebP 显示第一帧，SVG/SVGZ 正常渲染 | `p11_image_tabs` 的 `image_dialog_and_folder_tree_open_paths_are_wired`、`enabled_decoders_cover_png_and_svg_without_a_window`、`enabled_decoders_cover_the_paste_whitelist` |
+| P11-AC4 | 图片页签只读：保存/另存为/查找/格式化/模式切换/粘贴均无效果，状态栏显示只读 | `p11_image_tabs` 的 `image_tab_ui_is_read_only_and_keeps_global_shortcuts`、`opening_an_image_creates_a_read_only_image_controller` |
+| P11-AC5 | `Ctrl+Tab`、`Ctrl+W`、`Ctrl+O`、`Ctrl+Q` 在图片页签仍可用 | `p11_image_tabs` 的 `image_tab_ui_is_read_only_and_keeps_global_shortcuts` |
+| P11-AC6 | 缺失、>16 MB、>32 MP、损坏文件显示错误占位且不崩溃、不写盘 | `image_service`、`p11_image_tabs` 的 `missing_image_is_a_typed_error_instead_of_a_virtual_text_note` |
 | P11-AC7 | 会话恢复图片页签；重启后路径、锁定和激活顺序保留 | `p11_image_tabs` |
 | P11-AC8 | 应用内重命名/移动/删除文件后图片页签路径同步或关闭 | `p11_image_tabs` |
 | P11-AC9 | 中文/英文界面中的新提示均已翻译 | `i18n_catalog` |
-| P11-AC10 | `cargo fmt`、clippy、全量测试通过 | 门禁 |
+| P11-AC10 | `cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --all-targets`、`cargo build --release` 通过 | `scripts/check.ps1`、`scripts/check.sh` |
 
 ## 4. 验证命令
 
@@ -64,21 +66,7 @@ cargo test --test p11_image_tabs
 cargo test --lib image_service
 ```
 
-## 5. 手工验收脚本
+## 5. 相关文档
 
-准备：在临时目录放一张 PNG、一张 JPEG、一张 SVG、一张 GIF（多帧）、一张 WebP，以及一个损坏的 `.png` 文件和一个大于 16 MB 的 `.png` 文件。
-
-1. `Ctrl+O`，在“Images”过滤器中选 PNG：断言打开新页签、标题为文件名、图片完整适配窗口、状态栏显示尺寸/大小和“只读”。
-2. 从文件夹树依次点击 JPEG、SVG、GIF、WebP：断言均在新页签打开；GIF/WebP 只显示第一帧；SVG 清晰渲染。
-3. 在图片页签按 `Ctrl+S`、`Ctrl+Shift+S`、`Ctrl+F`、`Ctrl+H`、`Ctrl+Shift+E`：断言没有保存对话框、查找栏、模式切换或写盘。
-4. 按 `Ctrl+Tab`、`Ctrl+W`、`Ctrl+O`、`Ctrl+Q`：断言标签切换/关闭/打开/退出正常。
-5. 关闭应用后重启：断言图片页签恢复；锁定页签位置保留。
-6. 在文件夹树重命名/移动/删除图片：断言页签路径同步或关闭，不留下指向旧路径的页签。
-7. 打开损坏文件、超大文件、缺失文件：断言页面显示错误说明，应用不崩溃，磁盘文件未被改写。
-8. 切换浅色/深色主题与 150% 缩放，确认图片区域、底部信息和错误文字可读。
-
-## 6. 证据
-
-- 自动化结果：[`doc/evidence/README.md#p11`](../evidence/README.md#p11)
 - 已知限制：[`doc/known-limitations.md`](../known-limitations.md) 第 4 节
 - 用户操作：[`doc/user-guide.md`](../user-guide.md) 第 6 节

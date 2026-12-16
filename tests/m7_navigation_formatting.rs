@@ -1,7 +1,6 @@
 //! M7 navigation, formatting and writing-statistics tests.
 //!
-//! These are headless controller/core tests. The Windows GUI/IME smoke script
-//! is recorded separately in `doc/evidence/M7/`.
+//! These are headless controller/core tests.
 
 use chainnote::app::editor_controller::{EditorController, ViewMode};
 use chainnote::core::analysis::{active_outline_index, analyze_source, count_words};

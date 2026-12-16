@@ -1,7 +1,7 @@
 //! Static checks for the left activity rail and its shared button primitive.
 //!
-//! Slint UI behaviour is covered by manual acceptance; these checks keep the
-//! intentional order, grouping and accessibility hooks from drifting.
+//! These checks keep the intentional order, grouping and accessibility hooks
+//! from drifting.
 
 const WINDOW: &str = include_str!("../ui/app-window.slint");
 const CONTROLS: &str = include_str!("../ui/controls.slint");

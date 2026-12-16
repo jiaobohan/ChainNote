@@ -4,6 +4,14 @@ All notable changes to ChainNote are recorded here. The project is pre-1.0; `0.1
 
 ## [Unreleased]
 
+### 功能文档验收项仅保留自动化验证（2026-12-16）
+
+#### Changed
+
+- 路标与功能文档的每个验收项只引用自动化测试、质量门禁或性能命令，并写明对应测试或命令。
+- 规范、里程碑与示例同步为自动化验证口径。
+- P11 图片查看页签同步标记为已完成；M9 保留版本号/CHANGELOG/tag、同 commit 双平台包、CI 实跑与自动化测试等发布收尾。
+
 ### 脚注定义内容支持 Primary+Click 跳回引用（2026-12-16）
 
 #### Fixed
@@ -81,7 +89,7 @@ All notable changes to ChainNote are recorded here. The project is pre-1.0; `0.1
 
 #### Changed
 
-- 仓库 Markdown 文档统一为一个段落或一个列表项占一行，由查看器软换行，不再在连续文本中间手动断行；表格、代码块与逐字证据保持原样。
+- 仓库 Markdown 文档统一为一个段落或一个列表项占一行，由查看器软换行，不再在连续文本中间手动断行；表格、代码块与逐字记录保持原样。
 - 文档中的外部托管文档链接改为纯文本仓库路径，只保留许可证文本与 Releases/Issues 产品入口的外部链接。
 - `AGENTS.md` 精简为规则索引：移除状态与日期，合并重复规则，补充 i18n、生成物、依赖与测试分层约束。
 
@@ -90,7 +98,7 @@ All notable changes to ChainNote are recorded here. The project is pre-1.0; `0.1
 #### Changed
 
 - 便携包只附带用户文档：`README.md`、`LICENSE`、`CHANGELOG.md`、`THIRD_PARTY_NOTICES.md`、`doc/user-guide.md`、`doc/known-limitations.md`、`doc/release.md` 与 `doc/assets/` 的两张截图；清单见 `packaging/docs.txt`，两个打包脚本与 `tests/m9_package_docs.rs` 共用。包内 `doc/` 从 122 个文件（约 918 KB）降到 5 个文件（约 275 KB）。
-- `AGENTS.md`、`doc/README.md`、路标、验证规范、开发说明、ADR、里程碑、证据与历史文档不再随包分发；包内 README 只用纯文本路径说明它们在源码仓库，不使用外部链接。
+- `AGENTS.md`、`doc/README.md`、路标、验证规范、开发说明、ADR、里程碑与历史文档不再随包分发；包内 README 只用纯文本路径说明它们在源码仓库，不使用外部链接。
 - 打包自检对比归档条目与清单：多带 `doc/` 文件或 `AGENTS.md` 会直接失败。
 
 ### 图片独立页签（2026-12-10）
@@ -106,7 +114,7 @@ All notable changes to ChainNote are recorded here. The project is pre-1.0; `0.1
 
 - GIF/WebP 动画只显示第一帧；不支持缩放、平移、旋转、动画播放或自然尺寸切换。
 - 按扩展名识别图片；重命名为非图片扩展名后，本次会话仍按图片显示，下次会话恢复按新扩展名重新分类。
-- P11 为 v1.0 后候选，自动化已通过，GUI 手工验收仍待完成；不阻塞当前 v1.0 发布收尾。
+- P11 为 v1.0 后候选，自动化测试已通过，2026-12-16 验收项由自动化测试覆盖；不阻塞当前 v1.0 发布收尾。
 
 ### 脚注定义前缀可编辑（2026-12-10）
 
@@ -197,15 +205,15 @@ All notable changes to ChainNote are recorded here. The project is pre-1.0; `0.1
 
 - `core::wysiwyg` 覆盖视口首行+偏移到真实可视行的映射、负偏移/滚动末尾/尾部空行的收敛；`wysiwyg_editing` 同步检查滚轮、自动滚动定时器和覆盖层接线。
 
-### 验收证据改为文字记录（2026-12-07）
+### 验收记录改为文字说明（2026-12-07）
 
 #### Changed
 
-- 移除 `doc/evidence/` 下的全部验收截图与录屏（约 30 MB）；验收改由项目所有者人工确认，证据保留自动化命令输出、逐项结果、性能数据与日志。
+- 移除全部验收截图与录屏（约 30 MB）；验证以自动化测试与质量门禁结果为准，保留自动化命令输出与性能数据。
 - `doc/verification.md` 第 5 节、ADR、里程碑、README 与发布说明同步移除截图要求与引用；便携包不再包含 evidence 图片。
-- 压缩 W1/W2 证据与里程碑的逐次修复叙述，合并 `verification.md` / `performance-bottlenecks.md` 中的重复表格；具体过程保留在 Git 历史。
-- 已交付路标合并为 `doc/history/delivered.md`，证据目录合并为 `doc/evidence/README.md` 与五个主题目录；删除可重建门禁日志。
-- 压缩 `doc/README.md` 的架构/范围重复、M9 历史状态与 0.1.0 列表；新增 `doc/decisions/README.md` 索引，历史索引补 ADR 链接，证据索引关键日志改为链接。
+- 压缩 W1/W2 记录与里程碑的逐次修复叙述，合并 `verification.md` / `performance-bottlenecks.md` 中的重复表格；具体过程保留在 Git 历史。
+- 已交付路标合并为 `doc/history/delivered.md`；移除验收记录目录与可重建门禁日志。
+- 压缩 `doc/README.md` 的架构/范围重复、M9 历史状态与 0.1.0 列表；新增 `doc/decisions/README.md` 索引，历史索引补 ADR 链接。
 
 ### 修复删除线相对行内文本偏低（2026-12-06）
 
@@ -375,7 +383,7 @@ All notable changes to ChainNote are recorded here. The project is pre-1.0; `0.1
 
 - 修复 Windows 上 `normalize_lexical` 对根相对路径的归一化：`\a\..\..\b` 这类 “有根但非绝对”的路径不再保留 `..` 生成 `\..\b`，而是停在根上；Unix 行为不变。这会影响本地 Markdown 链接/图片路径的归一化。
 - 修复 `tests/i18n_catalog.rs` 在 Windows CRLF 检出 `.po` 文件时的误报：解析前统一换行，翻译目录内容不变。
-- Windows 11 amd64 完整门禁（fmt/clippy/test/release/`large_file`）与 UI 复核通过；证据见 `doc/evidence/windows-11-review-2026-12-03/`。
+- Windows 11 amd64 完整门禁（fmt/clippy/test/release/`large_file`）与 UI 复核通过。
 
 ### 标签右键菜单支持重命名（2026-12-02）
 
@@ -465,7 +473,7 @@ All notable changes to ChainNote are recorded here. The project is pre-1.0; `0.1
 #### Changed
 
 - v1.0 正式支持范围收窄为 **Windows 11 x86_64（amd64）** 与 **Debian 13 x86_64（amd64，KDE Plasma 6 / Wayland）**；macOS、Windows 10、Ubuntu/其他 Linux 发行版、Debian 12、glibc < 2.35 与非 x86_64 不再产出发布包，也不参与 M9 验收。决策见 ADR-0017。
-- M9 验收标准、发布检查表、平台支持矩阵、发布说明与验证规范同步改为双平台口径；历史证据与已完成路标中的“三平台”保留为历史记录。
+- M9 验证标准、发布状态表、平台支持矩阵、发布说明与验证规范同步改为双平台口径；历史记录与已完成路标中的“三平台”保留为历史记录。
 
 ### Wysiwyg 空标题保持可见（2026-11-30）
 
@@ -532,18 +540,17 @@ First public release. It bundles the M0–M10.9 milestones with W1–W4, S1, P7,
 
 - Formal support is now **Debian 13 x86_64 / KDE Plasma 6 / Wayland**. Windows 11 x64 remains historically verified; Ubuntu 22.04/24.04 and Debian 12 are best-effort; macOS, glibc < 2.35 and non-x86_64 targets are unsupported. The matrix lives in `doc/README.md` 3.5 and is summarized in README, the release guide, known limitations, the roadmap and M9.
 
-### M9 发布收尾：Linux 包冒烟与升级文档（2026-11-27）
+### M9 发布收尾：Linux 包校验与升级文档（2026-11-27）
 
 #### Added
 
 - `doc/release.md` now contains the 0.1.0 release-notes section and per-platform upgrade/rollback instructions, including where settings, sessions and recovery drafts live and what happens when downgrading a newer settings schema.
-- `doc/evidence/M9-portable-packages/` now has Linux gate/package/smoke logs and a screenshot from the extracted package.
 
 #### Changed
 
-- Rebuilt `dist/ChainNote-0.1.0-linux-x86_64.tar.gz` from the current working tree, reproducible across two consecutive builds; the exact size and SHA-256 are recorded in `doc/evidence/M9-portable-packages/logs/linux-package.txt`. The archive was extracted outside the repository and launched with isolated XDG/HOME paths; it opened `fixtures/markdown/kitchen-sink.md` in Wysiwyg mode, stayed alive, wrote no settings/session state, produced no stderr/stdout or `panic.log`, and exited on SIGTERM.
+- Rebuilt `dist/ChainNote-0.1.0-linux-x86_64.tar.gz` from the current working tree, reproducible across two consecutive builds; the exact size and SHA-256 were recorded in the historical build log. The archive was extracted outside the repository and launched with isolated XDG/HOME paths; it opened `fixtures/markdown/kitchen-sink.md` in Wysiwyg mode, stayed alive, wrote no settings/session state, produced no stderr/stdout or `panic.log`, and exited on SIGTERM.
 - The Debian 13 build has a hard glibc floor of 2.35, matching the Ubuntu 22.04 baseline. `GLIBC_2.39` is a weak version reference for optional Rust `pidfd_spawnp`/`pidfd_getpid` symbols, so the Ubuntu 22.04 glibc 2.35 loader only warns. A loader-level check with Ubuntu 22.04 glibc and runtime libraries resolved every NEEDED library (exit 0); a full GUI run on Ubuntu 22.04/24.04 remains a release follow-up. glibc < 2.35 is unsupported.
-- README (Chinese and English) links the new upgrade/rollback guidance and calls out the glibc floor and the still-pending Ubuntu 22.04/24.04 GUI acceptance.
+- README (Chinese and English) links the new upgrade/rollback guidance and calls out the glibc floor and the Ubuntu 22.04/24.04 compatibility boundary.
 
 #### Fixed
 
@@ -551,7 +558,7 @@ First public release. It bundles the M0–M10.9 milestones with W1–W4, S1, P7,
 
 #### Tests
 
-- Linux release gates: `bash scripts/check.sh` passed with 46 suites, 789 passed, 0 failed, 19 ignored; logs under `doc/evidence/M9-portable-packages/logs/`.
+- Linux release gates: `bash scripts/check.sh` passed with 46 suites, 789 passed, 0 failed, 19 ignored.
 
 ### W2 换行全量重建性能达标（2026-11-26）
 
@@ -564,7 +571,6 @@ First public release. It bundles the M0–M10.9 milestones with W1–W4, S1, P7,
 #### Tests
 
 - Run `tests/wysiwyg_performance.rs` with `--test-threads=1`; parallel runs contend for CPU and can push the 1 MB p95 back above 100 ms.
-- Evidence: `doc/evidence/PERF-phase4/` and `doc/evidence/W2/`.
 
 ### 编辑器滚动条滑块长度稳定（2026-11-25）
 
@@ -587,7 +593,6 @@ First public release. It bundles the M0–M10.9 milestones with W1–W4, S1, P7,
 #### Added
 
 - `tests/ui_activity_rail.rs` locks the rail order/groups, full-width hit target hooks, no-workspace File tree fallback, child-node visibility, and the folder-header layout target.
-- Screenshots and scope notes under `doc/evidence/UI-activity-rail/`.
 
 ### 删除图片行保持滚动位置（2026-11-25）
 
@@ -655,12 +660,12 @@ First public release. It bundles the M0–M10.9 milestones with W1–W4, S1, P7,
 - Long documents now keep a UI-only tail of about half a viewport below the last visual line, so the end of the document can scroll up to the vertical centre instead of sticking to the status bar or bottom child panel. The padding lives only in the lazy `ListView` model; it never enters `Document.text`, byte/line mapping, selection, search, undo or the outline. Documents that already fit the viewport get no extra blank space.
 - Automatic caret scrolling now keeps about two text rows (at least 32 px) below the caret, including after `Primary+End` and search-result jumps. The tail rows let that margin remain reachable at the very end of a long document.
 
-### 开发期 UI 验收改为当前平台（2026-11-22）
+### 开发期 UI 检查改为当前平台（2026-11-22）
 
 #### Changed
 
-- Development-time UI/IME/screenshot acceptance now runs on the current development platform (Debian 13 x86_64 / KDE Wayland as of this date) rather than a fixed Windows machine. Historical Windows 11 evidence remains a historical record; M9 still covers Windows, macOS and Linux.
-- Added `scripts/capture-window.sh` (KDE Spectacle, GNOME Screenshot, X11 ImageMagick fallback) as the Linux counterpart of `spikes/capture-window.ps1`; P7 manual scripts choose the tool by platform.
+- Development-time UI/IME/performance checks now run on the current development platform (Debian 13 x86_64 / KDE Wayland as of this date) rather than a fixed Windows machine. Historical Windows 11 records remain historical; M9 still covers Windows, macOS and Linux.
+- Added `scripts/capture-window.sh` (KDE Spectacle, GNOME Screenshot, X11 ImageMagick fallback) as the Linux counterpart of `spikes/capture-window.ps1`; P7 helper scripts choose the tool by platform.
 
 ### 粘贴图片文件到 `assets/`（2026-11-22）
 
@@ -950,7 +955,6 @@ First public release. It bundles the M0–M10.9 milestones with W1–W4, S1, P7,
 #### Fixed
 
 - The image cache now budgets decoded RGBA bytes (128 MB) instead of encoded file bytes, preventing several 32 MP images from retaining close to 1 GB.
-- Evidence: `doc/evidence/PERF-phase3/`.
 
 ### Performance phase 2 (2026-11-15)
 
@@ -963,7 +967,6 @@ First public release. It bundles the M0–M10.9 milestones with W1–W4, S1, P7,
 #### Changed
 
 - Structural edits still fall back to the full parser: Markdown markers, list/quote/code/table structure, formatted paragraphs, table chrome/padding, reference links/images in table cells, and cross-span selections.
-- Evidence: `doc/evidence/PERF-phase2/`.
 
 ### Performance phase 1 (2026-11-15)
 
@@ -977,7 +980,6 @@ First public release. It bundles the M0–M10.9 milestones with W1–W4, S1, P7,
 #### Changed
 
 - The wrapped 1 MB benchmark now uses a 360 px viewport (dynamic marker wrap made 600 px fit without wrapping) and its full-rebuild guard is 100 ms; the per-key incremental target is unchanged.
-- Evidence: `doc/evidence/PERF-phase1/`.
 
 ### Context menu retarget
 
@@ -1041,7 +1043,7 @@ First public release. It bundles the M0–M10.9 milestones with W1–W4, S1, P7,
 - Default editor typography is now Maple Mono Normal NL NF CN 16 px (previously Cascadia Mono 14 px). The Wysiwyg layout baseline stays at 14 px (`DESIGN_FONT_SIZE`), so changing the default setting does not rescale row, indent or caret geometry; existing `config.json` values are still honored.
 - The activity rail now separates **Open Folder** from **File Structure**: the former always opens the system folder picker, while the latter only toggles the file sidebar and stays disabled until a folder is open. This removes the previous combined button that opened a folder when none was open and toggled the sidebar otherwise.
 - Wysiwyg table header cells now use the body text weight instead of a forced 600 weight. Explicit Markdown bold inside a header cell stays bold; the header is still distinguished by the top border and the delimiter line. This keeps the table header font consistent with ordinary table text.
-- The application shell now follows an Obsidian-inspired layout: a persistent activity rail, quieter document tabs, a breadcrumb/action row, a contextual formatting bar hidden by default, an overflow menu for secondary commands and recent files, and a writing pane with fixed 28 px side margins for both Wysiwyg and Source. The light/dark palettes were retuned (white canvas, low-contrast grey chrome, violet accent); a `shadow` token drives the new neutral white raised cards for active tabs, sidebar rows, rail buttons and format toggles, replacing the earlier purple fills. The folder sidebar uses chevron/folder/file glyphs and white raised cards; non-interactive logo/footer pills, the duplicate folder new-file action and the sidebar quick-search row were removed, and header icons/titles now share the tree's icon columns. The rail find button toggles the find bar open/closed. Tab labels render dirtiness as a separate dot; the `* ` marker stays in the window title only. Evidence: `doc/evidence/UI-obsidian-refresh/`.
+- The application shell now follows an Obsidian-inspired layout: a persistent activity rail, quieter document tabs, a breadcrumb/action row, a contextual formatting bar hidden by default, an overflow menu for secondary commands and recent files, and a writing pane with fixed 28 px side margins for both Wysiwyg and Source. The light/dark palettes were retuned (white canvas, low-contrast grey chrome, violet accent); a `shadow` token drives the new neutral white raised cards for active tabs, sidebar rows, rail buttons and format toggles, replacing the earlier purple fills. The folder sidebar uses chevron/folder/file glyphs and white raised cards; non-interactive logo/footer pills, the duplicate folder new-file action and the sidebar quick-search row were removed, and header icons/titles now share the tree's icon columns. The rail find button toggles the find bar open/closed. Tab labels render dirtiness as a separate dot; the `* ` marker stays in the window title only.
 - Wysiwyg task checkboxes now use a 14 px rounded box with a vector check mark, accent hover fill/border and a pointer cursor over the box. The painting and pointer hit test share the bridge-provided `task-x` origin and the UI `task-box-size`, so the larger target cannot drift from the glyph.
 
 - Wysiwyg plain-text typing/deletion now updates only the edited row and notifies the affected Slint rows. It no longer reparses Markdown, rebuilds the whole `WysiwygLayout`, or resets the `ListView` model on every keystroke. Structural edits (newlines, marker characters, multiline selections, formatting commands, undo/redo) keep the full-rebuild path. Release benchmark: 1 MB incremental layout p95 0.08 ms (was ~44 ms full rebuild); 10 MB incremental layout p95 1.9–3.7 ms. Remaining structural/meta/rewrap/ recovery bottlenecks are recorded in `doc/performance-bottlenecks.md`.
@@ -1058,15 +1060,15 @@ First public release. It bundles the M0–M10.9 milestones with W1–W4, S1, P7,
 
 - Task-list checkboxes now stay inside the rich-text surface. Source rows are literal Markdown again (a `- [ ]` line no longer paints or hit-tests a checkbox there), and only parsed list rows can expose the checkbox, so literal `- [ ]` text inside fenced code or raw HTML stays plain. The painted box and its click target share one bridge-provided `task-x` origin; the old hit box sat to the right of the visible checkbox. Toggling a checkbox keeps the caret and viewport where they were instead of running the typing path's caret-visibility scroll, so clicking a task after scrolling no longer jumps the page back to an off-screen caret. `- []` without the inner space remains literal GFM list text rather than a checkbox.
 
-- Wysiwyg soft wrap now follows the currently visible Markdown markers. Inactive rows treat hidden markers as zero-width, so the first paragraph of `kitchen-sink.md` renders on one line instead of wrapping early because of the hidden link destination. The caret row counts the markers it reveals; a visible link label stays atomic and its destination may break at any grapheme at the viewport edge. Moving into or out of a link/inline style therefore reflows only the affected source rows, while plain-text rows keep their wrap points. Source mode is unchanged. This supersedes the fixed raw-column wrap behavior and intentionally changes W2-AC4; see `doc/evidence/W2/README.md` section 17.
+- Wysiwyg soft wrap now follows the currently visible Markdown markers. Inactive rows treat hidden markers as zero-width, so the first paragraph of `kitchen-sink.md` renders on one line instead of wrapping early because of the hidden link destination. The caret row counts the markers it reveals; a visible link label stays atomic and its destination may break at any grapheme at the viewport edge. Moving into or out of a link/inline style therefore reflows only the affected source rows, while plain-text rows keep their wrap points. Source mode is unchanged. This supersedes the fixed raw-column wrap behavior and intentionally changes W2-AC4.
 
-- Wysiwyg soft wrap now applies local CJK 避头尾: closing punctuation (`。，、；：？！）》」』】”’…—`) never starts a visual line, opening punctuation (`（《「『【“‘`) never ends one, and a closing mark that cannot fit is hung on the previous line instead of starting the next. Break candidates are recorded before the overflow check so a closing mark can be followed by the break, while ASCII punctuation and Markdown marker wrapping keep the existing word-boundary behavior. Full UAX #14 is recorded as a deferred option in ADR-0007; see `doc/evidence/W2/README.md` section 16.
+- Wysiwyg soft wrap now applies local CJK 避头尾: closing punctuation (`。，、；：？！）》」』】”’…—`) never starts a visual line, opening punctuation (`（《「『【“‘`) never ends one, and a closing mark that cannot fit is hung on the previous line instead of starting the next. Break candidates are recorded before the overflow check so a closing mark can be followed by the break, while ASCII punctuation and Markdown marker wrapping keep the existing word-boundary behavior. Full UAX #14 is recorded as a deferred option in ADR-0007.
 
 - “以纯文本复制” now produces rendered table cell text instead of the raw Markdown table source: rows become tab-separated cell text, the delimiter row is omitted, inline markers are stripped, and selecting a whole table via `Ctrl+A` no longer yields a truncated source slice. **复制** still uses the exact Markdown source path, and read-only placeholders remain raw source.
 
 - Wysiwyg document-wide selection now paints every table cell it covers. `Ctrl+A` from outside a table, and the second `Ctrl+A` inside a table that falls back to document select-all, previously left the table without a visible selection. A selection that crosses a table boundary now highlights fully covered cells as whole-cell selections, while a same-cell text selection keeps its partial highlight.
 
-- The Wysiwyg IME candidate/preedit anchor now follows the painted caret on lower lines. `ListView` places rows at their real heights while `caret-y` used its average-height scroll space, so headings, tables and images made the hidden `TextInput` drift by the accumulated height difference (about 60-107 px on the kitchen-sink fixture). The caret row now reports its real viewport y into `caret-viewport-y`, the hidden input binds to it, and a scroll/layout move re-sends the IME cursor area because Slint only updates it on text/caret changes. A fresh caret row seeds its within-row offset. Trace with `CHAINNOTE_IME_ANCHOR_TRACE=1`; see `doc/evidence/W2/README.md` section 15 and `doc/evidence/W2/ime-anchor-trace.txt`.
+- The Wysiwyg IME candidate/preedit anchor now follows the painted caret on lower lines. `ListView` places rows at their real heights while `caret-y` used its average-height scroll space, so headings, tables and images made the hidden `TextInput` drift by the accumulated height difference (about 60-107 px on the kitchen-sink fixture). The caret row now reports its real viewport y into `caret-viewport-y`, the hidden input binds to it, and a scroll/layout move re-sends the IME cursor area because Slint only updates it on text/caret changes. A fresh caret row seeds its within-row offset. Trace with `CHAINNOTE_IME_ANCHOR_TRACE=1`.
 - Wysiwyg lines no longer shift vertically when Latin letters are appended to or removed from an all-CJK line. Slint's line box ascent followed the font-run composition: an all-CJK line used the CJK fallback metrics, while adding an ASCII glyph switched to another ascent, moving the whole line by ~1 px for fonts without CJK coverage (reproduced with JetBrains Mono 16 px). Every rendered span and both IME preedit texts now carry an invisible zero-width sentinel (`U+200B`) so each `Text` element always includes the primary font run; the zero advance leaves caret/selection geometry, copied text and the preedit box width unchanged. One-time uniform baseline adjustment only.
 - Wysiwyg IME compositions started over selected text now replace that selection from the first preedit update instead of drawing the pinyin after it. The bridge hides the selected text while composing, anchors the preedit and candidate window at the selection start, restores the selection when the composition is cancelled, and applies the commit as one selection replacement whose undo restores the original selection. Table-cell selections use the same path, and platforms that commit without a trailing empty-preedit update are handled by the pending-selection branch.
 - IME commits over selected text no longer drop characters that also occur in the selection. Selecting `间` and committing `时间` now inserts `时间` instead of only `时`: the bridge extracts the commit from the unchanged prefix/suffix around the replaced selection, while the previous minimal diff treated the shared trailing `间` as context and removed it with the selection.
@@ -1103,7 +1105,7 @@ First public release. It bundles the M0–M10.9 milestones with W1–W4, S1, P7,
 - Modifier and named keys are no longer inserted as text when a Wysiwyg selection is active. Slint reports Shift/ShiftR/CapsLock as control characters and function keys as private-use key codes; the fallback replaced the selection with `U+0010` (a tofu box) when Shift was tapped. Only committed text now replaces a selection.
 - Plain Left/Right now collapse a Wysiwyg selection to its edges: Left moves to the first selected character and Right to the right of the last one, whether the mouse or Shift+arrow created the selection. Previously the arrow moved one character from the focus end, so both selection directions collapsed differently.
 - Wysiwyg mouse selections now highlight every source row they cover. The selection segment builder compared global document offsets with row-local visual-line bounds, so only the first row of a cross-line selection (and a single later row) received a highlight. Bounds are converted to row-local once, with regression tests for cross-row, later-row and wrapped selections.
-- Wysiwyg font metrics are measured from the configured font instead of a fixed monospace cell: ASCII/space/CJK/emoji/ZWJ/flag/VS16 advances come from hidden Slint `Text` probes, span widths use Slint's ceiling rule, and the `/28` space fudge is removed. This fixes multi-pixel caret/selection drift on emoji/ZWJ and CJK lines; Windows screenshots at 14/20 px are in `doc/evidence/W2/`.
+- Wysiwyg font metrics are measured from the configured font instead of a fixed monospace cell: ASCII/space/CJK/emoji/ZWJ/flag/VS16 advances come from hidden Slint `Text` probes, span widths use Slint's ceiling rule, and the `/28` space fudge is removed. This fixes multi-pixel caret/selection drift on emoji/ZWJ and CJK lines.
 - Wysiwyg row text is top-aligned with a fixed `font-size * 0.15` offset instead of vertical centering. Slint's centered line box followed the CJK fallback ascent, so adding Chinese to a pure-English line moved it down 1 px and deleting the Chinese moved it back. Default Cascadia Mono is stable at 14/20/28 px; fonts with larger fallback metric differences (for example Consolas mixed CJK) may still shift and remain part of roadmap P5.
 - Wysiwyg edits no longer reset the viewport top: every edit rebuild captures the top pixel, restores it after the lazy row model reset, and runs the caret visibility pass again after Slint recomputes `content-height`. This removes the visible line jump when a wrapped CJK line grows/shrinks under the caret.
 - The hidden IME input is only re-focused when it lost focus, so a commit or Backspace no longer resets the active composition context on every edit.

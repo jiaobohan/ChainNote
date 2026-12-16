@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Capture the active window on the current Linux desktop for UI evidence.
+# Capture the active window on the current Linux desktop.
 #
 # Replaces spikes/capture-window.ps1 on the current development platform
 # (Debian 13 / KDE Wayland). The output path is relative to the caller's

@@ -1,6 +1,6 @@
 # ChainNote 使用指南
 
-> 本文面向用户，说明当前实现的界面与操作。功能状态与待验收项见 `doc/roadmap.md`，已知限制见 [known-limitations.md](known-limitations.md)。
+> 本文面向用户，说明当前实现的界面与操作。功能状态与验证记录见 `doc/roadmap.md`，已知限制见 [known-limitations.md](known-limitations.md)。
 
 ## 1. 打开、保存与关闭
 
@@ -242,7 +242,7 @@
 # WYSIWYG 原型
 cargo run --release --example spike_wysiwyg_editor -- fixtures/markdown/kitchen-sink.md
 
-# 主应用打开 Markdown 夹具（性能/手工验收请使用 release）
+# 主应用打开 Markdown 夹具（性能测试请使用 release）
 cargo run --release -- fixtures/markdown/kitchen-sink.md
 ```
 

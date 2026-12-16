@@ -1,6 +1,6 @@
 //! M8.5 static UI checks: tokens stay centralized and the cursor matrix is
-//! represented in the Slint sources. Visual/manual checks live in the evidence
-//! document; these tests prevent the most common regressions cheaply.
+//! represented in the Slint sources. These tests prevent the most common
+//! regressions cheaply.
 
 const WINDOW: &str = include_str!("../ui/app-window.slint");
 const CONTROLS: &str = include_str!("../ui/controls.slint");

@@ -78,7 +78,7 @@ E. Comparison with verification.md 7.1 memory targets (release, idle 8 s, not pe
    1 MB preview                 211.5-212 MB   <=200 MB    fail by about 6%
    20k-line / 10 MB             not measured   <=200/300   pending M9 benchmark
 
-F. Source-editor typing CPU (manual-report follow-up, release)
+F. Source-editor typing CPU (follow-up report, release)
    Method: click editor, send 20 ASCII keys via SendKeys with 50 ms interval,
    measure process TotalProcessorTime delta; no other interaction.
    command: target/release/examples/spike_source_editor.exe --lines N

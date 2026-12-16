@@ -1,6 +1,6 @@
 # Captures a running spike window and optionally simulates a click or drag.
 # -HoldControl keeps Ctrl pressed during the click (used by the M5.5 link probe).
-# This is M2/M5/M5.5 evidence tooling only; the application build never references it.
+# This is M2/M5/M5.5 interaction-probe tooling only; the application build never references it.
 
 param(
     [Parameter(Mandatory = $true)][string]$Executable,
