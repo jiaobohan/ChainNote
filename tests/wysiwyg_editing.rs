@@ -1139,8 +1139,7 @@ fn footnote_middle_click_jumps_references_and_definitions() {
     let body = &bridge[start..end];
     assert!(body.contains("footnote_reference_label_at"));
     assert!(body.contains("footnote_definition_offset"));
-    assert!(body.contains("footnote_definition_label"));
-    assert!(body.contains("footnote_reference_offset"));
+    assert!(body.contains("footnote_definition_target_at"));
     assert!(body.contains("jump_to_source_offset"));
     // Links keep priority when both targets overlap; the citation branch runs
     // before the definition-content branch.
@@ -1152,6 +1151,34 @@ fn footnote_middle_click_jumps_references_and_definitions() {
         body.contains("} else if let Some(target) = definition_at(offset)"),
         "the definition jump must stay behind the citation branch"
     );
+}
+
+#[test]
+fn footnote_primary_click_on_definition_content_jumps_back_to_citation() {
+    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let start = bridge
+        .find("pub(crate) fn handle_row_pointer")
+        .expect("pointer handler");
+    let end = start + bridge[start..].find("\n}\n").expect("handler end");
+    let body = &bridge[start..end];
+    // The citation lookup runs before the definition-content fallback so a
+    // citation inside a definition body still jumps to its own definition.
+    let reference = body
+        .find("footnote_reference_label_at")
+        .expect("citation jump branch");
+    let definition = body
+        .find("footnote_definition_target_at")
+        .expect("definition-content jump branch");
+    assert!(reference < definition);
+    assert!(body.contains("super::jump_to_source_offset(ui, shared, target);"));
+
+    let helper_start = bridge
+        .find("fn footnote_definition_target_at")
+        .expect("definition target helper");
+    let helper_end = helper_start + bridge[helper_start..].find("\n}\n").expect("helper end");
+    let helper = &bridge[helper_start..helper_end];
+    assert!(helper.contains("footnote_definition_label"));
+    assert!(helper.contains("footnote_reference_offset"));
 }
 
 #[test]

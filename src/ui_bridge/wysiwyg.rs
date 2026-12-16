@@ -4296,6 +4296,21 @@ pub(crate) fn handle_row_pointer(
         return;
     }
 
+    // Primary+Click on footnote definition content jumps back to its first
+    // citation, matching the badge click and middle-click navigation.
+    if control
+        && let Some(target) = {
+            let state = shared.wysiwyg.borrow();
+            state
+                .layout
+                .as_ref()
+                .and_then(|layout| footnote_definition_target_at(layout, offset))
+        }
+    {
+        super::jump_to_source_offset(ui, shared, target);
+        return;
+    }
+
     // A pointer gesture moves the caret/selection away from the composition
     // anchor; drop the hidden replacement instead of restoring the old
     // selection later.
@@ -4319,10 +4334,11 @@ pub(crate) fn handle_row_pointer(
 
 /// Jump from an in-place footnote definition back to its first citation.
 ///
-/// Only the number badge on the definition's first line is clickable; clicking
-/// the `[^label]:` text itself places a caret so the prefix can be edited.
-/// Definitions without a citation keep the plain text cursor and ignore the
-/// click.
+/// Only the number badge on the definition's first line is clickable without
+/// a modifier; a plain click on the `[^label]:` text itself places a caret so
+/// the prefix can be edited, while Primary+Click and middle-click on the
+/// definition content also jump back. Definitions without a citation keep the
+/// plain text cursor and ignore the click.
 pub(crate) fn footnote_definition_clicked(ui: &AppWindow, shared: &Shared, visual: i32) {
     let target = {
         let state = shared.wysiwyg.borrow();
@@ -5121,9 +5137,7 @@ pub(crate) fn handle_row_middle_click(ui: &AppWindow, shared: &Shared, row: i32,
     let definition_at = |offset: usize| {
         let state = shared.wysiwyg.borrow();
         let layout = state.layout.as_ref()?;
-        let row = layout.row_for_offset(offset);
-        let label = footnote_definition_label(layout, row)?;
-        layout.footnote_reference_offset(label)
+        footnote_definition_target_at(layout, offset)
     };
     // Do not commit an IME preview when the middle click misses every target.
     if link_at(offset).is_none() && footnote_at(offset).is_none() && definition_at(offset).is_none()
@@ -5138,6 +5152,13 @@ pub(crate) fn handle_row_middle_click(ui: &AppWindow, shared: &Shared, row: i32,
     } else if let Some(target) = definition_at(offset) {
         super::jump_to_source_offset(ui, shared, target);
     }
+}
+
+/// First-citation jump target for the footnote definition that owns `offset`.
+fn footnote_definition_target_at(layout: &WysiwygLayout, offset: usize) -> Option<usize> {
+    let row = layout.row_for_offset(offset);
+    let label = footnote_definition_label(layout, row)?;
+    layout.footnote_reference_offset(label)
 }
 
 /// Label of the in-place definition that owns `row`.
@@ -9661,6 +9682,33 @@ second
         assert_eq!(footnote_definition_label(&layout, 3), Some("a"));
         assert_eq!(footnote_definition_label(&layout, 5), Some("b"));
         assert_eq!(footnote_definition_label(&layout, 6), None);
+    }
+
+    #[test]
+    fn footnote_definition_target_resolves_content_to_first_citation() {
+        let source = "ref[^a]\n\n[^a]: first\n    second\n\n[^b]: orphan\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let citation = source.find("[^a]").expect("citation");
+        for needle in ["[^a]:", "first", "second"] {
+            let offset = source.find(needle).expect(needle);
+            assert_eq!(
+                footnote_definition_target_at(&layout, offset),
+                Some(citation),
+                "definition content {needle:?} must jump to the first citation"
+            );
+        }
+        // Plain text, blank separators and unreferenced definitions have no
+        // jump target.
+        assert_eq!(
+            footnote_definition_target_at(&layout, source.find("ref").unwrap()),
+            None
+        );
+        let separator = source.find("\n\n[^b]").unwrap() + 1;
+        assert_eq!(footnote_definition_target_at(&layout, separator), None);
+        assert_eq!(
+            footnote_definition_target_at(&layout, source.find("orphan").unwrap()),
+            None
+        );
     }
 
     #[test]

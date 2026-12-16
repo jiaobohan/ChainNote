@@ -4,6 +4,16 @@ All notable changes to ChainNote are recorded here. The project is pre-1.0; `0.1
 
 ## [Unreleased]
 
+### 脚注定义内容支持 Primary+Click 跳回引用（2026-12-16）
+
+#### Fixed
+
+- 在 Wysiwyg 中按住 `Primary`（Ctrl）并用鼠标左键点击脚注定义内容（含定义前缀、首行、续行与嵌套块）时，现在会像点击编号徽标或中键点击一样跳回首个引用；此前 `Primary+Click` 只对脚注引用与链接生效，点击脚注定义内容只会定位光标并展开 `[^label]:` 源码。定义内容中嵌套的脚注引用仍优先跳到其对应定义，普通单击仍用于定位编辑，未被引用的定义不跳转。
+
+#### Tests
+
+- `ui_bridge::wysiwyg` 新增定义内容跳转目标解析测试；`tests/wysiwyg_editing.rs` 覆盖 `handle_row_pointer` 的 `Primary+Click` 定义分支与优先级。
+
 ### 粘贴后光标落点不再偏移到已有行内（2026-12-16）
 
 #### Fixed
