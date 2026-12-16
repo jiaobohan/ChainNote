@@ -15,6 +15,7 @@ use crate::app::image_service;
 use crate::app::link_service;
 use crate::app::node_title;
 use crate::app::platform::paths;
+use crate::app::reference_sync;
 use crate::core::analysis::{self as doc_analysis, DocumentAnalysis};
 use crate::core::document::{Document, LineCol};
 use crate::core::editor_window::EditorWindow;
@@ -1665,6 +1666,82 @@ impl EditorController {
         // differs and is detected normally.
         self.document.rename_path(path);
         self.refresh_auto_view_mode(previous_kind);
+    }
+
+    /// Apply relative destination edits after a node promotion moved the
+    /// document from `old_path` to its current path.
+    ///
+    /// The edits form one history transaction so earlier undo steps remain
+    /// coherent. A clean document stays clean because the matching disk rewrite
+    /// already ran; a dirty document stays dirty with its unsaved text rewritten
+    /// on top. Disk stamps are refreshed for the new path so the next save does
+    /// not report a false external change.
+    pub fn sync_promoted_references(&mut self, old_path: &Path) -> bool {
+        let Some(new_path) = self.document.path().map(Path::to_path_buf) else {
+            return false;
+        };
+        let was_clean = !self.document.is_dirty();
+        let edits =
+            reference_sync::promoted_document_edits(self.document.text(), old_path, &new_path);
+        let mut applied = false;
+        if !edits.is_empty() {
+            let text = self.document.text();
+            let mut history_edits = Vec::with_capacity(edits.len());
+            for edit in &edits {
+                let Some(removed) = text.get(edit.range.clone()).map(str::to_owned) else {
+                    return false;
+                };
+                history_edits.push(Edit {
+                    range: edit.range.clone(),
+                    removed,
+                    inserted: edit.replacement.clone(),
+                });
+            }
+            let selection_before = HistorySelection {
+                cursor: self.cursor,
+                anchor: self.anchor,
+            };
+            let selection_after = HistorySelection {
+                cursor: map_offset_through_number_edits(self.cursor, &history_edits),
+                anchor: map_offset_through_number_edits(self.anchor, &history_edits),
+            };
+            if self
+                .history
+                .record(
+                    &mut self.document,
+                    history_edits,
+                    selection_before,
+                    selection_after,
+                    EditKind::Other,
+                    Instant::now(),
+                )
+                .is_err()
+            {
+                return false;
+            }
+            self.cursor = selection_after.cursor;
+            self.anchor = selection_after.anchor;
+            self.clamp_cursors_to_document();
+            self.refresh_search_matches();
+            self.window = self.window_around_cursor();
+            if was_clean {
+                self.document.mark_saved();
+            }
+            self.wysiwyg_readonly_cache = None;
+            applied = true;
+        }
+        self.history.break_merge();
+        self.refresh_disk_after_node_move();
+        applied
+    }
+
+    fn refresh_disk_after_node_move(&mut self) {
+        let disk = self.document.path().map_or(
+            file_service::DiskVersion::Unknown,
+            file_service::disk_version,
+        );
+        self.disk_base = disk;
+        self.disk_seen = disk;
     }
 
     pub fn save(&mut self) -> Result<(), SaveError> {

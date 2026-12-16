@@ -4,6 +4,13 @@ All notable changes to ChainNote are recorded here. The project is pre-1.0; `0.1
 
 ## [Unreleased]
 
+### 节点提升时同步相对引用与旧链接回退（2026-12-16）
+
+#### Changed
+
+- 文件节点首次创建子节点提升为文件夹节点时，被提升文档自身的内联链接、内联图片与引用式定义相对本地目标按新目录自动重写，保留 fragment、title、尖括号与其余字节；外部 URL、绝对路径、代码块、原始 HTML 与 front matter 不改写，非 UTF-8/读取失败文件保持原字节继续提升。打开中的标签同步为同一历史事务：干净标签保持干净，脏标签保留未保存文本并重写其中引用，磁盘版本戳刷新；原子写失败时回滚本次子节点与移动。
+- 其他文档中直接路径缺失的旧 `foo.md`/`foo.markdown` 本地链接在 ChainNote 的打开链接与标题建议中回退解析到 `foo/.foo.md` 并保留 fragment；直接路径存在时优先，源码不改写。决策见 `doc/decisions/ADR-0020-node-reference-sync.md`，验收项见 `doc/milestones/P12-node-reference-sync.md`。
+
 ### 编辑区边缘滚轮滚动（2026-12-14）
 
 #### Fixed

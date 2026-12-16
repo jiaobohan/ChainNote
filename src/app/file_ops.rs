@@ -18,6 +18,7 @@ use crate::app::file_service;
 use crate::app::folder_tree::{folder_note_path, is_folder_note_name};
 use crate::app::i18n;
 use crate::app::platform::{paths, trash};
+use crate::app::reference_sync;
 
 /// Longest accepted single path component (characters).
 const MAX_NAME_CHARS: usize = 255;
@@ -84,6 +85,12 @@ pub enum FileOpError {
         path: PathBuf,
         #[source]
         source: io::Error,
+    },
+    #[error("Could not update links in {path}: {source}")]
+    Rewrite {
+        path: PathBuf,
+        #[source]
+        source: file_service::FileError,
     },
     #[error(transparent)]
     Trash(#[from] trash::TrashError),
@@ -171,6 +178,13 @@ impl FileOpError {
                     ("source", source.to_string()),
                 ],
             ),
+            Self::Rewrite { path, source } => i18n::trf(
+                "Could not update links in {path}: {error}",
+                &[
+                    ("path", path.display().to_string()),
+                    ("error", source.to_string()),
+                ],
+            ),
             Self::Trash(error) => error.user_message(),
         }
     }
@@ -230,6 +244,14 @@ pub fn create_child_note(source: &Path, input: &str) -> Result<CreatedChild, Fil
         }
         return Err(error);
     }
+    if let Err(error) = rewrite_promoted_note(source, &promotion.note) {
+        let _ = fs::remove_file(&child);
+        let _ = fs::rename(&promotion.note, source);
+        if promotion.created_folder {
+            let _ = fs::remove_dir(&promotion.folder);
+        }
+        return Err(error);
+    }
     // A folder note only exists when it has content. Removing the promoted
     // blank note is best-effort: a failed cleanup leaves an empty hidden file
     // behind but must not report the already-created child as failed.
@@ -241,6 +263,31 @@ pub fn create_child_note(source: &Path, input: &str) -> Result<CreatedChild, Fil
         note: promotion.note,
         child,
         created_folder: promotion.created_folder,
+    })
+}
+
+/// Keep relative references inside the promoted note pointing at the same
+/// files after the document moved one directory deeper. Unreadable or invalid
+/// UTF-8 notes keep their original bytes; such a file promotes as before.
+fn rewrite_promoted_note(old_path: &Path, note: &Path) -> Result<(), FileOpError> {
+    let Ok(content) = file_service::read(note) else {
+        return Ok(());
+    };
+    let Some(text) = reference_sync::apply_promoted_document_edits(&content.text, old_path, note)
+    else {
+        return Ok(());
+    };
+    file_service::write_atomic(
+        note,
+        file_service::SaveContent {
+            text: &text,
+            line_ending: content.line_ending,
+            has_bom: content.has_bom,
+        },
+    )
+    .map_err(|source| FileOpError::Rewrite {
+        path: note.to_path_buf(),
+        source,
     })
 }
 
@@ -265,6 +312,15 @@ pub fn note_folder_path(note: &Path) -> Option<PathBuf> {
         return None;
     }
     Some(note.parent()?.join(stem))
+}
+
+/// Hidden folder note that a promoted file node moves to.
+///
+/// Shared by resolution fallback (`foo.md` -> `foo/.foo.md`) and promotion
+/// path rules; only lowercase `.md`/`.markdown` non-dot notes qualify.
+pub fn promoted_note_path(note: &Path) -> Option<PathBuf> {
+    let folder = note_folder_path(note)?;
+    folder_note_path(&folder)
 }
 
 fn promote_note_to_folder(
@@ -1100,6 +1156,56 @@ mod tests {
         let created = create_child_note(&source, "child").unwrap();
         assert_eq!(created.note, directory.path().join("topic/.topic.md"));
         assert_eq!(fs::read(&created.note).unwrap(), b"# Topic\n");
+        assert!(!source.exists());
+    }
+
+    #[test]
+    fn creating_a_child_rewrites_relative_references_in_the_promoted_note() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("topic.md");
+        fs::write(
+            &source,
+            "[other](other.md \"T\") ![img](assets/a.png) [self](topic.md)\n\n[ref]: ../shared.md#标题\n",
+        )
+        .unwrap();
+
+        let created = create_child_note(&source, "child").unwrap();
+        assert_eq!(
+            fs::read_to_string(&created.note).unwrap(),
+            "[other](../other.md \"T\") ![img](../assets/a.png) [self](.topic.md)\n\n[ref]: ../../shared.md#标题\n"
+        );
+    }
+
+    #[test]
+    fn creating_a_child_rebases_references_into_an_existing_folder() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("topic.md");
+        fs::write(
+            &source,
+            "[existing](topic/existing.md)\n[other](other.md)\n",
+        )
+        .unwrap();
+        let folder = directory.path().join("topic");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("existing.md"), b"existing\n").unwrap();
+
+        let created = create_child_note(&source, "child").unwrap();
+        assert_eq!(
+            fs::read_to_string(&created.note).unwrap(),
+            "[existing](existing.md)\n[other](../other.md)\n"
+        );
+    }
+
+    #[test]
+    fn creating_a_child_keeps_invalid_utf8_source_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("topic.md");
+        let bytes = b"[other](other.md)\n\xff";
+        fs::write(&source, bytes).unwrap();
+
+        let created = create_child_note(&source, "child").unwrap();
+        assert_eq!(fs::read(&created.note).unwrap(), bytes);
+        assert!(created.child.is_file());
         assert!(!source.exists());
     }
 }

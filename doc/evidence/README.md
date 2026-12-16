@@ -229,6 +229,15 @@ Wysiwyg 表格渲染
 - 启动冒烟：release 可执行文件带 PNG/SVG/GIF 三个路径启动并保持运行 6 秒，无 stderr 输出（随后手动结束进程）。
 - 待补：P11-AC1–P11-AC6、P11-AC8 的 GUI 手工验收（文件对话框、文件夹树、GIF/WebP 首帧、快捷键与错误占位）；见 [`milestones/P11-image-viewer-tabs.md`](../milestones/P11-image-viewer-tabs.md)。
 
+## P12
+
+节点提升引用同步与回退解析
+
+- 结果（2026-12-16，当前开发机自动化）：文件节点提升时重写被提升文档自身相对本地链接/图片/引用式定义，保留 fragment/title/尖括号与 BOM/换行风格；干净标签保持干净且历史可撤销/重做，脏标签重写未保存文本并保持脏状态；其他文档旧 `foo.md`/`foo.markdown` 在直接路径缺失时回退到 `foo/.foo.md` 并保留 fragment，直接路径存在时优先。
+- 定向测试：`cargo test --test p12_node_reference_sync` 5 passed；`cargo test --lib rewrite` 6 passed；`cargo test --lib reference_sync` 4 passed；`cargo test --lib file_ops` 29 passed；`cargo test --lib link_service` 14 passed；`cargo test --bin chainnote suggestion_target` 1 passed。
+- 门禁（2026-12-16，当前开发机）：`cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --all-targets`（exit 0）、`cargo build --release` 均通过。
+- 手工验收（2026-12-16，项目所有者确认）：P12-AC8 通过——创建子节点后原文档标签/磁盘引用可打开；其他文档旧链接点击与标题建议回退到隐藏笔记；无截图，按验收脚本目视确认。见 [`milestones/P12-node-reference-sync.md`](../milestones/P12-node-reference-sync.md)。
+
 ## UI
 
 UI follow-up（活动栏/缩略图/主题/节点标题等）

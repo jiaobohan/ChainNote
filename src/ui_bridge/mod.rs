@@ -6307,6 +6307,10 @@ fn confirm_node_child(
         .tabs
         .borrow_mut()
         .rename_paths(&source, &created.note);
+    shared
+        .tabs
+        .borrow_mut()
+        .sync_promoted_references(&source, &created.note);
     refresh_workspace_folder(ui, shared);
     // The folder may have been created by this operation, so expand it only
     // after the tree has rescanned and the child row exists.

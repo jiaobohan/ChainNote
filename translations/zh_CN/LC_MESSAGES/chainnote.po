@@ -875,3 +875,7 @@ msgstr "显示文件夹笔记"
 #: ui/app-window.slint
 msgid "Show hidden folder notes"
 msgstr "显示隐藏文件夹笔记"
+
+#: src/app/file_ops.rs
+msgid "Could not update links in {path}: {error}"
+msgstr "无法更新 {path} 中的链接：{error}"

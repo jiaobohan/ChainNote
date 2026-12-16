@@ -13,6 +13,7 @@ pub mod platform;
 pub mod preview;
 pub mod recent_files;
 pub mod recovery;
+pub mod reference_sync;
 pub mod session;
 pub mod settings;
 pub mod tab_manager;

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::app::file_ops;
 use crate::app::folder_tree::folder_note_path;
 use crate::app::{i18n, local_path, node_title, platform::paths};
 use crate::core::analysis;
@@ -108,6 +109,12 @@ pub fn resolve_local_link(
     let metadata = match std::fs::metadata(&candidate) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(note) = promoted_note_fallback(&candidate) {
+                return Ok(ResolvedLocalLink {
+                    path: note,
+                    fragment,
+                });
+            }
             return Err(LinkError::Missing(candidate));
         }
         Err(source) => {
@@ -146,6 +153,20 @@ pub fn resolve_local_link(
         path: candidate,
         fragment,
     })
+}
+
+/// Fallback for an old file-node link after promotion changed `foo.md` into
+/// the folder node `foo/.foo.md`.
+///
+/// Only runs after the direct candidate reported `NotFound`, so a newer
+/// `foo.md` always shadows the hidden folder note. The fallback must be a
+/// regular file; permission and metadata errors keep the original failure.
+fn promoted_note_fallback(candidate: &Path) -> Option<PathBuf> {
+    let note = file_ops::promoted_note_path(candidate)?;
+    let metadata = std::fs::metadata(&note).ok()?;
+    metadata
+        .is_file()
+        .then(|| paths::storage_path(&local_path::normalize_lexical(&note)))
 }
 
 /// Whether a destination inserted from the link dialog is lexically a Markdown
@@ -419,6 +440,75 @@ mod tests {
         assert!(matches!(
             resolve_local_link(Some(&document), "empty"),
             Err(LinkError::Missing(path)) if path.ends_with(".empty.md")
+        ));
+    }
+
+    #[test]
+    fn missing_promoted_file_links_fall_back_to_the_hidden_folder_note() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("doc.md");
+        let note = directory.path().join("notes/.notes.md");
+        write_file(&document);
+        write_file(&note);
+        let expected = paths::storage_path(&note);
+
+        for destination in ["notes.md", "notes.markdown", "./notes.md", "notes.md#标题"] {
+            let resolved = resolve_local_link(Some(&document), destination)
+                .unwrap_or_else(|error| panic!("{destination}: {error}"));
+            assert_eq!(resolved.path, expected, "{destination}");
+        }
+        let fragment =
+            resolve_local_link(Some(&document), "notes.md#标题").expect("fragment fallback");
+        assert_eq!(fragment.fragment.as_deref(), Some("标题"));
+
+        let subdir = directory.path().join("sub/doc.md");
+        write_file(&subdir);
+        let parent_link = resolve_local_link(Some(&subdir), "../notes.md").expect("parent rel");
+        assert_eq!(parent_link.path, expected);
+
+        let absolute = paths::storage_path(&directory.path().join("notes.md"));
+        let absolute_link =
+            resolve_local_link(Some(&document), absolute.to_string_lossy().as_ref())
+                .expect("absolute fallback");
+        assert_eq!(absolute_link.path, expected);
+    }
+
+    #[test]
+    fn fallback_never_shadows_an_existing_file_or_folder_rule() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("doc.md");
+        let note = directory.path().join("notes/.notes.md");
+        write_file(&document);
+        write_file(&note);
+        let primary = directory.path().join("notes.md");
+        write_file(&primary);
+        assert_eq!(
+            resolve_local_link(Some(&document), "notes.md")
+                .expect("primary wins")
+                .path,
+            paths::storage_path(&primary)
+        );
+
+        std::fs::remove_file(&primary).expect("remove primary");
+        std::fs::remove_file(&note).expect("remove hidden note");
+        assert!(matches!(
+            resolve_local_link(Some(&document), "notes.md"),
+            Err(LinkError::Missing(path)) if path.ends_with("notes.md")
+        ));
+
+        let folder_without_note = directory.path().join("empty/.empty.md");
+        let _ = folder_without_note;
+        std::fs::create_dir(directory.path().join("empty")).expect("empty folder");
+        assert!(matches!(
+            resolve_local_link(Some(&document), "empty.md"),
+            Err(LinkError::Missing(_))
+        ));
+        let text = directory.path().join("other.txt");
+        write_file(&text);
+        let _ = resolve_local_link(Some(&document), "other.txt").expect("text target");
+        assert!(matches!(
+            resolve_local_link(Some(&document), "missing.txt"),
+            Err(LinkError::Missing(_))
         ));
     }
 

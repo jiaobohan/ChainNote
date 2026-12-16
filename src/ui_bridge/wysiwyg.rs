@@ -8283,6 +8283,14 @@ mod tests {
             resolve_suggestion_target(Some(&document), "notes/target.txt"),
             None
         );
+
+        let promoted = directory.path().join("topic/.topic.md");
+        std::fs::create_dir_all(promoted.parent().expect("promoted parent")).expect("mkdir");
+        std::fs::write(&promoted, "# Promoted\n").expect("write promoted");
+        assert_eq!(
+            resolve_suggestion_target(Some(&document), "topic.md"),
+            Some(Some(paths::storage_path(&promoted)))
+        );
     }
 
     #[test]

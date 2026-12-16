@@ -9,6 +9,7 @@
 mod front_matter;
 mod model;
 mod parse;
+mod rewrite;
 mod table;
 
 pub use front_matter::front_matter_range;
@@ -18,6 +19,9 @@ pub use model::{
     is_allowed_link, link_destination_at, plain_text, split_fragment, styled_markdown,
 };
 pub use parse::parse;
+pub use rewrite::{
+    DestinationEdit, DestinationToken, apply_destination_edits, rewrite_destinations,
+};
 pub use table::{
     TableCellInfo, TableCellSelection, TableEdit, TableGrid, TableRow, TableRowKind, clear_cells,
     escape_cell_text, insert_column, insert_row, insert_table, remove_column, remove_columns,
