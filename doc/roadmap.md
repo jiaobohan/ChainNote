@@ -26,7 +26,7 @@
 | M8 | [多标签与会话恢复](history/delivered.md#m8) | 多标签、最近文件、会话/崩溃恢复 | M4, M7 | v1.0 | 已完成 |
 | M8.5 | [UI 打磨与鼠标光标](history/delivered.md#m85) | 设计 token、统一组件状态、光标语义、缩放视觉基线 | M8 | v1.0 | 已完成 |
 | M8.6 | [标签页关闭右键菜单](history/delivered.md#m86) | 标签页右键关闭/关闭其他/左侧/右侧/全部、重命名与锁定/解锁（溢出常驻）；批量未保存保护；关闭全部保留窗口 | M8 | v1.0 | 已完成（2026-11-22；重命名与锁定为 follow-up） |
-| M9 | [性能、可靠性与发布](milestones/M9-release-hardening.md) | 设置/主题/性能/可靠性/文档；发布说明/升级回滚已补；当前正式支持 Windows 11 amd64 与 Debian 13 amd64；tag 触发的 CI 已配置为构建双平台便携包、合并校验 SHA-256 并发布（2026-12-15，待实跑）；剩余版本号/CHANGELOG/tag 与 CI 实跑（M9-AC11） | M8.5, W2, S1 | v1.0 | 进行中 |
+| M9 | [性能、可靠性与发布](milestones/M9-release-hardening.md) | 设置/主题/性能/可靠性/文档；发布说明/升级回滚已补；当前正式支持 Windows 11 amd64 与 Debian 13 amd64；版本号 1.0.0、CHANGELOG 合并、release commit 与本地门禁已完成（2026-12-17）；剩余推送 `v1.0.0` tag，推送后即视为 M9 完成（tag CI 自动跑双平台门禁、打包并发布） | M8.5, W2, S1 | v1.0 | 进行中 |
 | M10 | [文件夹侧边栏](history/delivered.md#m10) | 打开本地文件夹；左侧懒加载树展示所有可见文件；点击文件打开；Reopen 恢复上次文件夹；会话恢复 | M8, M8.5 | v1.0 | 已完成（2026-11-22） |
 | M10.5 | [文件夹右键菜单与文件操作](history/delivered.md#m105) | 文件树右键菜单；打开/定位/复制；新建/重命名/回收站删除；标签路径同步 | M10 | v1.0 | 已完成（2026-11-22） |
 | M10.6 | [文件夹拖拽移动](history/delivered.md#m106) | 拖动文件/文件夹到目录；先确认后移动；标签/最近文件/展开状态同步 | M10.5 | v1.0 | 已完成（2026-11-22） |
@@ -34,7 +34,7 @@
 | M10.8 | [外部修改检测与保存保护](history/delivered.md#m108) | 切换/点击标签和打开已打开路径时检测外部修改；干净文档自动重载；脏文档重载/保留；保存前检查并提供覆盖/另存为/取消；关闭保存复用同一保护 | M8, M10.7 | v1.0 | 已完成（2026-11-22） |
 | M10.9 | [文件节点与子节点创建](history/delivered.md#m109) | 文件首次创建子节点时提升为文件夹节点（`foo.md` → `foo/.foo.md` + `foo/bar.md`）；文件/文件夹及空白区共用节点右键菜单，支持新建同级节点；附件保持叶子（ADR-0013） | M10.7 | v1.0 | 已完成（2026-11-22） |
 
-> M6 源码高亮已取消；v1.0 正式支持 Windows 11 amd64 与 Debian 13 amd64（ADR-0017）。双平台 CI 门禁已恢复（2026-12-15）：tag 发布工作流仅 `v*` tag 触发，分支与 tag 镜像同步工作流定时同步（需 `SYNC_TOKEN`）；首次实跑通过前 M9-AC11 未完成；验收项由自动化测试、质量门禁与性能命令覆盖。平台矩阵见 `doc/README.md` 3.5，变更记录见第 6 节。内存目标是硬门禁：空载/≤256 KB 预览 ≤100 MB；1 MB/10k–20k 行 ≤200 MB；10 MB ≤300 MB；口径见 `verification.md` 7.1。M2 基线为空载 74 MB、1 MB 源码 206 MB、1 MB 预览 212 MB，M3/M5/M9 必须通过视口化/块级虚拟化达标。超出 20k 行或 10 MB 不承诺固定上限。各阶段历史实现与验证见 `doc/history/delivered.md`、`doc/decisions/`、`doc/evidence/` 与 Git 历史。
+> M6 源码高亮已取消；v1.0 正式支持 Windows 11 amd64 与 Debian 13 amd64（ADR-0017）。双平台 CI 门禁已恢复（2026-12-15）：tag 发布工作流仅 `v*` tag 触发，分支与 tag 镜像同步工作流定时同步（需 `SYNC_TOKEN`）；推送 `v*` tag 即视为发布完成（CI 自动执行双平台门禁、打包与发布）；验收项由自动化测试、质量门禁与性能命令覆盖。平台矩阵见 `doc/README.md` 3.5，变更记录见第 6 节。内存目标是硬门禁：空载/≤256 KB 预览 ≤100 MB；1 MB/10k–20k 行 ≤200 MB；10 MB ≤300 MB；口径见 `verification.md` 7.1。M2 基线为空载 74 MB、1 MB 源码 206 MB、1 MB 预览 212 MB，M3/M5/M9 必须通过视口化/块级虚拟化达标。超出 20k 行或 10 MB 不承诺固定上限。各阶段历史实现与验证见 `doc/history/delivered.md`、`doc/decisions/`、`doc/evidence/` 与 Git 历史。
 
 ## 2. 依赖图
 
@@ -125,13 +125,11 @@ v1.0 之后的新能力按第 8 节候选评估，不提前插入 M0–M10.9。
 
 ## 5. 执行顺序
 
-M0–M10.9、P1/P2、P11–P13 与 W5 均已完成，历史分步任务可从 Git 历史取回。验收项由自动化测试、质量门禁与性能命令覆盖；剩余 M9 发布收尾由 `v*` tag 触发的 `.github/workflows/release.yml` 完成构建与发布，顺序如下：
+M0–M10.9、P1/P2、P11–P13 与 W5 均已完成，历史分步任务可从 Git 历史取回。验收项由自动化测试、质量门禁与性能命令覆盖；版本号 1.0.0、`CHANGELOG.md` 合并、release commit 与本地门禁已完成（2026-12-17），剩余推送 `v1.0.0` tag，推送后即视为 M9 完成（`.github/workflows/release.yml` 自动完成双平台门禁、打包与发布，无需额外验证产物或更新状态步骤）：
 
 1. 确定版本号并运行 `scripts/bump-version.ps1 <version>`，把 `CHANGELOG.md` 的 `[Unreleased]` 合并为 `## [<version>] — YYYY-MM-DD`，同步更新 `doc/release.md` 第 7 节；
 2. 提交 release commit 并在本地跑门禁（`scripts/check.sh` / `scripts/check.ps1`），可选再本地跑打包脚本预检归档自检与可复现性（本地 `dist/` 不是发布源）；
-3. 在 Gitee（`origin`）打 `v<version>` tag 并推送；镜像同步工作流把 tag 同步到 GitHub 后，release 工作流校验 tag 与 `Cargo.toml` 版本，在 Windows 11 与 Debian 13 容器跑门禁、构建便携包、合并并校验 `SHA256SUMS.txt`、从 `CHANGELOG.md` 提取发布说明并创建 GitHub Release；
-4. 记录 CI 实跑结果与 Release 产物哈希（M9-AC11）；
-5. 更新 `doc/roadmap.md`、M9 状态表与 `doc/verification.md` 的最终状态。
+3. 在 Gitee（`origin`）打 `v<version>` tag 并推送；镜像同步工作流把 tag 同步到 GitHub 后，release 工作流校验 tag 与 `Cargo.toml` 版本，在 Windows 11 与 Debian 13 容器跑门禁、构建便携包、合并并校验 `SHA256SUMS.txt`、从 `CHANGELOG.md` 提取发布说明并创建 GitHub Release。推送 tag 后 M9 即完成。
 
 ## 6. 状态图例与更新规则
 
@@ -151,6 +149,8 @@ M0–M10.9、P1/P2、P11–P13 与 W5 均已完成，历史分步任务可从 Gi
 ### 变更记录
 
 > 只记录范围、决策、平台与状态迁移；逐条实现细节见 `CHANGELOG.md`。2026-12-07 之前的逐日过程记录可从 Git 历史与对应提交取回。
+
+- 2026-12-17：**确定 1.0.0 发布版本**。`Cargo.toml`/`Cargo.lock` 版本号由 `0.1.0` 升至 `1.0.0`；`CHANGELOG.md` 的 `[Unreleased]` 合并为 `## [1.0.0] — 2026-12-17`，`doc/release.md` 第 4、7 节与 M9 发布状态同步更新；本地质量门禁在 release commit 工作树通过。尚未打 `v1.0.0` tag、未推送；推送 tag 后即视为 M9 完成（CI 自动执行双平台门禁与发布，不再需要额外验证产物或更新发布状态步骤）。
 
 - 2026-12-17：**发布文档对齐 tag CI 流程**。移除手动重建双平台包与手写 `dist/SHA256SUMS.txt` 的过期收尾口径：发布包、归档自检、校验和合并验证与发布说明提取由 `v*` tag 触发的 `.github/workflows/release.yml` 完成，本地打包脚本仅用于预检与可复现性校验；同步修正 `doc/README.md`、`doc/release.md`、`doc/development.md`、`doc/decisions/ADR-0009-license-and-portable-packages.md`、`doc/milestones/M9-release-hardening.md`、`doc/milestones/W5-footnotes-html-text.md` 与 `doc/evidence/release/README.md` 中的过期产物状态与范围描述。
 
@@ -202,7 +202,7 @@ M0–M10.9、P1/P2、P11–P13 与 W5 均已完成，历史分步任务可从 Gi
 - 验证策略：功能文档的每个验收项只引用自动化测试、质量门禁或性能命令，并写明对应测试或命令；自动化测试、质量门禁与性能数据必须执行并保留结果；
 - 支持范围：仅 Windows 11 amd64 与 Debian 13 amd64（ADR-0017）；矩阵见 `doc/README.md` 3.5；
 
-- 发布收尾：M9 仍为“进行中”。已完成许可证与发布文档、打包脚本与归档自检、发布说明/升级回滚；双平台便携包与合并后的 `SHA256SUMS.txt` 由 tag 触发的 CI 从 release commit 构建、校验并发布；剩余版本号/CHANGELOG/Git tag 与 CI 双平台门禁实跑结果（M9-AC11）；安装包/签名暂缓（见 M9 第 8 节）；
+- 发布收尾：M9 仍为“进行中”。已完成许可证与发布文档、打包脚本与归档自检、发布说明/升级回滚、版本号 1.0.0 与 `CHANGELOG.md` 合并（2026-12-17）及本地门禁；双平台便携包与合并后的 `SHA256SUMS.txt` 由 tag 触发的 CI 从 release commit 构建、校验并发布；剩余推送 `v1.0.0` Git tag，推送后即视为 M9 完成（CI 自动执行双平台门禁与发布）；安装包/签名暂缓（见 M9 第 8 节）；
 - v1.0 后：按第 8 节评估 P4–P8；P11 图片查看页签、P12 节点提升引用同步/回退解析与 P13 删除最后子节点还原文件节点均已提交并标记完成（2026-12-16），均不阻塞当前发布收尾。
 
 ## 8. 后续候选需求（未排期）

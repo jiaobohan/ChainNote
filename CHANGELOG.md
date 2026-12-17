@@ -1,8 +1,18 @@
 # Changelog
 
-All notable changes to ChainNote are recorded here. The project is pre-1.0. The `0.1.0` section covers the M0–M10.9 development cycle, including W1–W4 Wysiwyg, S1 source virtualization, P7 local images, P9 non-Markdown defaults and P10 UI localization; the `Unreleased` section adds P1 local Markdown links, P2 heading anchors, W5 footnotes/HTML text, P11 image tabs, P12 node reference sync and P13 folder demotion, plus later fixes. Neither section has been tagged or published yet. Packaging is limited to the portable Windows 11 amd64 ZIP and Debian 13 amd64 tar.gz; installers, code signing, macOS and other platforms remain out of scope, and M9 acceptance is two-platform only (2026-11-30 platform scope, ADR-0017).
+All notable changes to ChainNote are recorded here. `1.0.0` is the first tagged release: the `1.0.0` section adds P1 local Markdown links, P2 heading anchors, W5 footnotes/HTML text, P11 image tabs, P12 node reference sync and P13 folder demotion, plus later fixes; the `0.1.0` section records the M0–M10.9 development cycle, including W1–W4 Wysiwyg, S1 source virtualization, P7 local images, P9 non-Markdown defaults and P10 UI localization, and was not tagged or published. Packaging is limited to the portable Windows 11 amd64 ZIP and Debian 13 amd64 tar.gz; installers, code signing, macOS and other platforms remain out of scope, and M9 acceptance is two-platform only (2026-11-30 platform scope, ADR-0017).
 
-## [Unreleased]
+## [1.0.0] — 2026-12-17
+
+### 版本号与发布准备（2026-12-17）
+
+#### Changed
+
+- 版本号由 `0.1.0` 升至 `1.0.0`（`Cargo.toml`、`Cargo.lock`、exe `VERSIONINFO` 与便携包名一致）；`CHANGELOG.md` 的 `[Unreleased]` 合并为 `## [1.0.0] — 2026-12-17`，并同步 `doc/release.md` 第 4、7 节与 M9 发布状态。
+
+#### Tests
+
+- 本地质量门禁在 release commit 工作树通过：`scripts/check.ps1`（fmt、clippy、`cargo test --all-targets` 52 套件 1046 passed / 0 failed / 20 ignored、`cargo build --release`、`cargo test --release --test large_file` 1 passed 与 PowerShell 语法检查）。
 
 ### 发布文档对齐 tag CI 流程（2026-12-17）
 

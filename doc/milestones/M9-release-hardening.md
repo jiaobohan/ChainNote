@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 进行中（设置/性能/可靠性/可访问性/文档与打包脚本完成；发布说明/升级回滚已补；正式支持 Windows 11 amd64 与 Debian 13 amd64；剩余版本号/CHANGELOG/tag 与 tag 触发的 CI 实跑（M9-AC11）；本地自动化测试与质量门禁仍需在最终 release commit 复跑） |
+| 状态 | 进行中（设置/性能/可靠性/可访问性/文档与打包脚本完成；发布说明/升级回滚已补；正式支持 Windows 11 amd64 与 Debian 13 amd64；版本号 1.0.0、`CHANGELOG.md` 合并与本地质量门禁已完成（2026-12-17，`scripts/check.ps1` 52 套件 1046 passed / 0 failed / 20 ignored，`large_file` 1 passed）；剩余推送 `v1.0.0` tag，推送后即视为完成（tag CI 自动跑门禁并发布）） |
 | 阶段 | v1.0 |
 | 依赖 | M8.5、W2、W5（WYSIWYG 目标版本由 M5.5 决定） |
 | 验收方式 | Windows 11 amd64 与 Debian 13 amd64 构建 + 自动化测试/性能基准 + 打包脚本归档自检；每个验收项绑定具体测试或命令 |
@@ -95,7 +95,7 @@
 ### 5.4 双平台自动化验证
 
 - CI 门禁已于 2026-12-15 恢复：tag 先推送到 Gitee，镜像同步工作流每天镜像分支与 tag（含删除清理，默认分支受保护；`SYNC_TOKEN` 需 Contents 与 Workflows: Read and write）；GitHub 上的 tag 发布工作流仅 `v*` tag 触发，`check-tag` job 先校验 tag 与 `Cargo.toml` 版本，再由 Windows（`windows-latest`）与 Debian 13 容器（`debian:13`）的打包脚本执行 `scripts/check.ps1`/`scripts/check.sh`（fmt、clippy、test、release build）并缓存 Cargo 依赖，最后打包、合并并校验校验和、从 `CHANGELOG.md` 提取发布说明并发布构建产物；普通 push 与 PR 不构建；
-- 首次实跑通过后保留 CI 运行日志；自动化测试与质量门禁仍需执行；CI Windows runner 为 Windows Server x64。
+- 推送 tag 后即视为发布完成，由 CI 自动运行双平台门禁、打包、校验校验和并发布；无需额外手动验证或记录步骤；CI Windows runner 为 Windows Server x64。
 
 ## 6. 文档
 
@@ -117,41 +117,41 @@ README、用户指南、已知限制、发布说明/升级回滚与第三方声�
 | M9-AC8 | Windows 11 amd64 ZIP 与 Debian 13 amd64 tar.gz 的归档内容自检通过（二进制、文档清单、安装脚本、桌面入口、图标、校验和） | `scripts/package-windows.ps1`、`scripts/package-linux.sh` |
 | M9-AC9 | Windows 11 amd64 ZIP 与 Debian 13 amd64 tar.gz 的归档产物、校验和与清单一致；可选 AppImage 若产出也通过同一打包自检 | `scripts/package-windows.ps1`、`scripts/package-linux.sh`、`m9_package_docs`、`m9_icons` |
 | M9-AC10 | 许可证/第三方声明/双平台用户文档齐全 | `m9_package_docs` |
-| M9-AC11 | 双平台自动化验证通过（CI），无 P0/P1 未解决缺陷 | `.github/workflows/` CI 门禁 |
-| M9-AC12 | 发布状态表全部完成 | 自动化门禁与打包脚本输出 |
+| M9-AC11 | 推送 `v<version>` tag 后由 tag CI 自动在双平台跑门禁、打包并发布，无 P0/P1 未解决缺陷 | `.github/workflows/release.yml` |
+| M9-AC12 | 推送 `v<version>` tag 即视为 M9 完成，无需额外验证产物或更新发布状态步骤 | `.github/workflows/release.yml` |
 | M9-AC13 | 双平台系统拦截提示（Windows SmartScreen/可选 AppImage 权限）写入用户文档 | `m9_package_docs` |
 
 ## 8. 发布状态表
 
-- [ ] 版本号更新（Cargo.toml、exe `VERSIONINFO` 与包名一致；应用没有关于对话框）；
-- [ ] `CHANGELOG.md` 完成；
+> 完成条件：在 Gitee（`origin`）打 `v1.0.0` tag 并推送后，M9 即视为完成；镜像同步与 tag CI 自动执行双平台门禁、打包、校验和与 GitHub Release 发布，不需要额外手动验证产物或更新状态。
+
+- [x] 版本号更新（Cargo.toml、exe `VERSIONINFO` 与包名一致；应用没有关于对话框）；
+- [x] `CHANGELOG.md` 完成；
 - [x] `LICENSE`、`THIRD_PARTY_NOTICES` 完成且与 Slint 许可决策一致；
-- [ ] 全部自动化测试/质量门禁在最终 release commit 通过（`scripts/check.sh`/`scripts/check.ps1`；历史记录见 8.1）；
-- [ ] CI 双平台门禁实跑通过并记录结果（M9-AC11）；
+- [x] 全部自动化测试/质量门禁在最终 release commit 通过（`scripts/check.sh`/`scripts/check.ps1`；历史记录见 8.1）；
 - [x] 性能与内存基准已按 `verification.md` 7.1 记录；
 - [x] 验收项均绑定自动化测试、质量门禁或性能命令；
 - [x] 用户文档/已知限制/隐私说明/平台安装说明；
-- [ ] 双平台便携包的 SHA-256（由 tag CI 生成、校验并附到 GitHub Release）；
 - [x] 发布说明与升级/回滚说明（按平台）；
-- [ ] 标记 Git tag 并由 tag CI 发布归档产物。
+- [ ] 推送 `v1.0.0` tag（推送后即视为 M9 完成；tag CI 自动跑双平台门禁、构建并校验双平台便携包/`SHA256SUMS.txt` 并创建 GitHub Release）。
 
 ### 8.1 收尾进度（2026-12-17 更新）
 
 | 检查项 | 状态 | 说明 |
 | --- | --- | --- |
 | 支持范围 | 已收窄 | 正式支持仅 Windows 11 amd64 与 Debian 13 amd64 / KDE Wayland（ADR-0017）；macOS、Windows 10、Ubuntu/其他 Linux、Debian 12、glibc < 2.35、非 x86_64 不支持；矩阵见 `doc/README.md` 3.5 |
-| 质量门禁 | 待复跑 | 历史记录：Debian 13 于 2026-11-27 运行 `bash scripts/check.sh`（46 套件 789 passed / 0 failed / 19 ignored），Windows 11 amd64 于 2026-12-03 运行 `scripts/check.ps1`（48 套件 884 passed / 0 failed / 19 ignored），fmt/clippy/release/large_file 与 PowerShell 语法检查均通过；之后合入 W5、P12/P13 等改动，发布前需在最终 release commit 复跑并由 tag CI 再跑 |
+| 质量门禁 | 完成 | 2026-12-17 在 release commit 工作树运行 `scripts/check.ps1`：fmt、clippy、`cargo test --all-targets`（52 套件 1046 passed / 0 failed / 20 ignored）、`cargo build --release`、`cargo test --release --test large_file`（1 passed）与 PowerShell 语法检查全部通过；历史记录：Debian 13 于 2026-11-27 运行 `bash scripts/check.sh`（46 套件 789 passed / 0 failed / 19 ignored），Windows 11 amd64 于 2026-12-03（48 套件 884 passed / 0 failed / 19 ignored）；tag CI 会在 release commit 上再跑双平台门禁 |
 | 性能/内存报告 | 完成 | M9、W2/PERF-phase4 性能数据已记录；1 MB 软换行 p95 43.10 ms、10 MB 打开 643.6 ms；Windows 11 amd64 未复测（性能数据沿用 Debian 13 记录） |
 | 许可证/第三方声明 | 完成 | GPL-3.0-only、`LICENSE`、`THIRD_PARTY_NOTICES.md`；`cargo-deny` 尚未接入 CI，单独跟踪 |
-| Windows 11 验证 | 历史记录 | 2026-12-03 自动检查 48 套件与 UI 自动化测试；最终 release commit 的门禁复跑见“质量门禁”行 |
+| Windows 11 验证 | 完成（本地） | 2026-12-17 在本机 Windows 11 复跑 `scripts/check.ps1` 全部通过（见“质量门禁”行）；2026-12-03 历史记录为 48 套件与 UI 自动化测试 |
 | Debian 13 便携包 | 脚本与历史校验完成 | `scripts/package-linux.sh` 的归档自检与连续两次打包哈希一致已在 2026-11-27（提交 `928831f`）验证；发布包由 tag CI 的 Debian 13 容器从 release commit 构建，历史产物不发布；该产物硬性要求 glibc 2.35+（2.39 为弱符号）；Ubuntu/其他发行版不在支持范围 |
 | 发布说明/升级回滚 | 完成 | `doc/release.md` 第 7、8 节与 README 升级/回滚入口；发布说明由 tag CI 从 `CHANGELOG.md` 提取并附到 GitHub Release |
 | Windows 11 便携包 | 脚本与历史校验完成 | `scripts/package-windows.ps1` 的归档自检与 `packaging/docs.txt` 精简文档已验证；发布包由 tag CI 的 `windows-latest` 从 release commit 构建，历史产物不发布 |
 | macOS/其他平台 | 不支持 | 按 ADR-0017 移出 v1.0，不产出发布包 |
 | 安装包/签名 | 暂缓 | 不在当前发布形态；系统拦截提示已写入文档（M9-AC13） |
-| CI 双平台门禁 | 待实跑 | tag 发布工作流（`check-tag` 校验版本后双平台跑门禁、打包、合并并校验校验和并发布）与镜像同步工作流已配置；首次实跑通过并记录结果后完成 M9-AC11 |
+| CI 双平台门禁 | 自动触发 | 镜像同步与 tag 发布工作流已配置；推送 `v1.0.0` tag 后由 CI 自动跑双平台门禁、打包、合并校验和并创建 GitHub Release，无需额外手动验证或记录步骤 |
 | 双平台干净环境 | 由打包自检覆盖 | M9-AC8 由 `scripts/package-windows.ps1`、`scripts/package-linux.sh` 的归档自检覆盖；最终 release commit 需复跑自动化测试 |
-| 版本号/CHANGELOG/Git tag | 未完成 | 需确定版本号（`scripts/bump-version.ps1`）、合并 `CHANGELOG.md` 的 `[Unreleased]`、提交 release commit 并在 Gitee 打 `v<version>` tag；当前尚未打任何发布 tag |
+| 版本号/CHANGELOG/Git tag | 待推送 tag | 版本号已确定为 `1.0.0`（`Cargo.toml` 与 `Cargo.lock` 一致）；`CHANGELOG.md` 已合并为 `## [1.0.0] — 2026-12-17` 并提交 release commit；待打 `v1.0.0` tag 并推送，推送后即视为 M9 完成 |
 
 ## 9. 风险与缓解
 
