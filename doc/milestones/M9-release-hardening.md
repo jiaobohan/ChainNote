@@ -2,13 +2,13 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 进行中（设置/性能/可靠性/可访问性/文档完成；自动化测试与质量门禁仍需执行；Debian 13 便携包已构建与校验、发布说明/升级回滚已补；正式支持 Windows 11 amd64 与 Debian 13 amd64；版本号/CHANGELOG/tag 与同 commit 双平台包按收尾推进） |
+| 状态 | 进行中（设置/性能/可靠性/可访问性/文档与打包脚本完成；发布说明/升级回滚已补；正式支持 Windows 11 amd64 与 Debian 13 amd64；剩余版本号/CHANGELOG/tag 与 tag 触发的 CI 实跑（M9-AC11）；本地自动化测试与质量门禁仍需在最终 release commit 复跑） |
 | 阶段 | v1.0 |
 | 依赖 | M8.5、W2、W5（WYSIWYG 目标版本由 M5.5 决定） |
 | 验收方式 | Windows 11 amd64 与 Debian 13 amd64 构建 + 自动化测试/性能基准 + 打包脚本归档自检；每个验收项绑定具体测试或命令 |
 | 关联决策 | G6 发布平台/安装包、ADR-0005（WYSIWYG 主目标）、ADR-0017（支持平台） |
 
-> **范围提示（2026-11-02）**：WYSIWYG 已提升为主要目标，但其目标版本和 v1.0 切片需在 M5.5 决策后重新基线化；本路标不假设发布时仍是“源码 + 预览”形态。M6 源码高亮已取消，不再作为 M9 的前置。**范围追加（2026-12-09）**：项目所有者要求 Wysiwyg 支持脚注、引用式链接定义行与原始 HTML，并确认 HTML 按文本处理、脚注定义原地渲染且前缀与正文可编辑、目标版本 v1.0。新增 [W5](W5-footnotes-html-text.md)（[ADR-0018](../decisions/ADR-0018-footnotes-and-html-as-text.md)）作为 v1.0 前置：版本号/tag、同 commit 双平台产物在 W5 完成后重跑。**W2 前置（2026-11-06）**：项目所有者确认“Wysiwyg 自动换行”为 v1.0 必须项，新增 [W2](../history/delivered.md#w2) 与 ADR-0007；W2 已于 2026-11-26 完成并关闭（W2-AC7 达标）。2026-11-13 W2 增加局部 CJK 避头尾（闭标点不开始可视行、开标点不结束可视行）；完整 UAX #14 暂缓，迁移条件见 ADR-0007 第 3 节。**UI 变更（2026-11-07）**：M5 分栏预览面板已移除，发布形态为 Wysiwyg/Source 单页；下方与预览相关的性能/验收项保留为历史范围，M9 发布收尾以 W2 字体度量记录为准。非等宽字体会显示可关闭警告；完整比例字体排序列入 `roadmap.md` 后续候选 P5（未排期）。**范围变更（2026-11-06）**：项目所有者要求本轮实现 M9 时**不包含打包与 CI**。因此本轮完成设置/主题/字体、性能、可靠性、可访问性与用户文档；Windows 11 amd64 与 Debian 13 amd64 打包、签名、双平台自动化与 LICENSE/第三方声明决策保留为**发布收尾项**，在恢复打包/CI 工作时继续，不在本轮声明 v1.0 已发布。**打包范围收敛（2026-11-15）**：项目所有者确认许可证为 **GPL-3.0-only**，发布形态只做便携版：Windows x64 ZIP + Linux x64 tar.gz（可选 AppImage）。安装包、代码签名/ 公证与 CI 矩阵仍暂缓；macOS 已按 [ADR-0017](../decisions/ADR-0017-supported-platforms.md) 移出 v1.0。实现与校验见 [ADR-0009](../decisions/ADR-0009-license-and-portable-packages.md)：Windows 包已构建并通过校验；Linux 打包脚本只有语法检查，未在 Linux 环境执行；W2 已于 2026-11-26 关闭（W2-AC7 达标）。
+> **范围提示（2026-11-02）**：WYSIWYG 已提升为主要目标，但其目标版本和 v1.0 切片需在 M5.5 决策后重新基线化；本路标不假设发布时仍是“源码 + 预览”形态。M6 源码高亮已取消，不再作为 M9 的前置。**范围追加（2026-12-09）**：项目所有者要求 Wysiwyg 支持脚注、引用式链接定义行与原始 HTML，并确认 HTML 按文本处理、脚注定义原地渲染且前缀与正文可编辑、目标版本 v1.0。新增 [W5](W5-footnotes-html-text.md)（[ADR-0018](../decisions/ADR-0018-footnotes-and-html-as-text.md)）作为 v1.0 前置：版本号/tag、同 commit 双平台产物在 W5 完成后重跑。**W2 前置（2026-11-06）**：项目所有者确认“Wysiwyg 自动换行”为 v1.0 必须项，新增 [W2](../history/delivered.md#w2) 与 ADR-0007；W2 已于 2026-11-26 完成并关闭（W2-AC7 达标）。2026-11-13 W2 增加局部 CJK 避头尾（闭标点不开始可视行、开标点不结束可视行）；完整 UAX #14 暂缓，迁移条件见 ADR-0007 第 3 节。**UI 变更（2026-11-07）**：M5 分栏预览面板已移除，发布形态为 Wysiwyg/Source 单页；下方与预览相关的性能/验收项保留为历史范围，M9 发布收尾以 W2 字体度量记录为准。非等宽字体会显示可关闭警告；完整比例字体排序列入 `roadmap.md` 后续候选 P5（未排期）。**范围变更（2026-11-06）**：项目所有者要求本轮实现 M9 时**不包含打包与 CI**。因此本轮完成设置/主题/字体、性能、可靠性、可访问性与用户文档；Windows 11 amd64 与 Debian 13 amd64 打包、签名、双平台自动化与 LICENSE/第三方声明决策保留为**发布收尾项**，在恢复打包/CI 工作时继续，不在本轮声明 v1.0 已发布。**打包范围收敛（2026-11-15）**：项目所有者确认许可证为 **GPL-3.0-only**，发布形态只做便携版：Windows x64 ZIP + Linux x64 tar.gz（可选 AppImage）。安装包、代码签名/ 公证与 CI 矩阵仍暂缓；macOS 已按 [ADR-0017](../decisions/ADR-0017-supported-platforms.md) 移出 v1.0。实现与校验见 [ADR-0009](../decisions/ADR-0009-license-and-portable-packages.md)：Windows 包已构建并通过校验；Linux 打包脚本只有语法检查，未在 Linux 环境执行（2026-11-27 已在 Debian 13 验证，见 8.1）；W2 已于 2026-11-26 关闭（W2-AC7 达标）。
 
 ## 1. 目标
 
@@ -94,7 +94,7 @@
 
 ### 5.4 双平台自动化验证
 
-- CI 门禁已于 2026-12-15 恢复：tag 发布工作流仅 `v*` tag 触发，`check-tag` job 先校验 tag 与 `Cargo.toml` 版本，再由 Windows（`windows-latest`）与 Debian 13 容器（`debian:13`）的打包脚本执行 `scripts/check.ps1`/`scripts/check.sh`（fmt、clippy、test、release build）并缓存 Cargo 依赖，最后打包、合并校验和并发布构建产物；镜像同步工作流每天镜像分支与 tag（含删除清理，默认分支受保护；`SYNC_TOKEN` 需 Contents 与 Workflows: Read and write）；普通 push 与 PR 不构建；
+- CI 门禁已于 2026-12-15 恢复：tag 先推送到 Gitee，镜像同步工作流每天镜像分支与 tag（含删除清理，默认分支受保护；`SYNC_TOKEN` 需 Contents 与 Workflows: Read and write）；GitHub 上的 tag 发布工作流仅 `v*` tag 触发，`check-tag` job 先校验 tag 与 `Cargo.toml` 版本，再由 Windows（`windows-latest`）与 Debian 13 容器（`debian:13`）的打包脚本执行 `scripts/check.ps1`/`scripts/check.sh`（fmt、clippy、test、release build）并缓存 Cargo 依赖，最后打包、合并并校验校验和、从 `CHANGELOG.md` 提取发布说明并发布构建产物；普通 push 与 PR 不构建；
 - 首次实跑通过后保留 CI 运行日志；自动化测试与质量门禁仍需执行；CI Windows runner 为 Windows Server x64。
 
 ## 6. 文档
@@ -126,41 +126,41 @@ README、用户指南、已知限制、发布说明/升级回滚与第三方声�
 - [ ] 版本号更新（Cargo.toml、exe `VERSIONINFO` 与包名一致；应用没有关于对话框）；
 - [ ] `CHANGELOG.md` 完成；
 - [x] `LICENSE`、`THIRD_PARTY_NOTICES` 完成且与 Slint 许可决策一致；
-- [x] 全部自动化测试/质量门禁通过（Debian 13 2026-11-27）；
+- [ ] 全部自动化测试/质量门禁在最终 release commit 通过（`scripts/check.sh`/`scripts/check.ps1`；历史记录见 8.1）；
 - [ ] CI 双平台门禁实跑通过并记录结果（M9-AC11）；
 - [x] 性能与内存基准已按 `verification.md` 7.1 记录；
 - [x] 验收项均绑定自动化测试、质量门禁或性能命令；
 - [x] 用户文档/已知限制/隐私说明/平台安装说明；
-- [ ] 双平台便携包的 SHA-256；
+- [ ] 双平台便携包的 SHA-256（由 tag CI 生成、校验并附到 GitHub Release）；
 - [x] 发布说明与升级/回滚说明（按平台）；
-- [ ] 标记 Git tag 并归档产物。
+- [ ] 标记 Git tag 并由 tag CI 发布归档产物。
 
-### 8.1 收尾进度（2026-12-11 更新）
+### 8.1 收尾进度（2026-12-17 更新）
 
 | 检查项 | 状态 | 说明 |
 | --- | --- | --- |
 | 支持范围 | 已收窄 | 正式支持仅 Windows 11 amd64 与 Debian 13 amd64 / KDE Wayland（ADR-0017）；macOS、Windows 10、Ubuntu/其他 Linux、Debian 12、glibc < 2.35、非 x86_64 不支持；矩阵见 `doc/README.md` 3.5 |
-| 质量门禁 | 完成 | Debian 13 运行 `bash scripts/check.sh`：46 套件 789 passed / 0 failed / 19 ignored，fmt/clippy/release/large_file 均通过；Windows 11 amd64 于 2026-12-03 运行 `scripts/check.ps1`：48 套件 884 passed / 0 failed / 19 ignored，fmt/clippy/release/large_file 与 PowerShell 语法检查通过 |
+| 质量门禁 | 待复跑 | 历史记录：Debian 13 于 2026-11-27 运行 `bash scripts/check.sh`（46 套件 789 passed / 0 failed / 19 ignored），Windows 11 amd64 于 2026-12-03 运行 `scripts/check.ps1`（48 套件 884 passed / 0 failed / 19 ignored），fmt/clippy/release/large_file 与 PowerShell 语法检查均通过；之后合入 W5、P12/P13 等改动，发布前需在最终 release commit 复跑并由 tag CI 再跑 |
 | 性能/内存报告 | 完成 | M9、W2/PERF-phase4 性能数据已记录；1 MB 软换行 p95 43.10 ms、10 MB 打开 643.6 ms；Windows 11 amd64 未复测（性能数据沿用 Debian 13 记录） |
 | 许可证/第三方声明 | 完成 | GPL-3.0-only、`LICENSE`、`THIRD_PARTY_NOTICES.md`；`cargo-deny` 尚未接入 CI，单独跟踪 |
-| Windows 11 验证 | 完成 | 2026-12-03 自动检查 48 套件与 UI 自动化测试；自动化测试与门禁仍需执行 |
-| Debian 13 便携包 | 部分完成 | 2026-11-27 从当前工作树（提交 `928831f`）重建，连续打包 SHA-256 一致并通过打包脚本归档自检；该 tar.gz 当前不在 `dist/`，发布前需与 Windows 包一起从同一 release commit 重建；Debian 13 产物硬性要求 glibc 2.35+（2.39 为弱符号）；Ubuntu/其他发行版不在支持范围 |
-| 发布说明/升级回滚 | 部分完成 | `doc/release.md` 第 7、8 节与 README 升级/回滚入口已就绪；第 7 节仍停在 2026-11-27 口径，需合并之后的 `[Unreleased]` 并校正产物状态后才算定稿 |
-| Windows 11 便携包 | 部分完成 | `dist/` 现有 ZIP 为 2026-12-11 工作树（含未提交改动）构建，按 `packaging/docs.txt` 精简文档，哈希见 `dist/SHA256SUMS.txt`；发布前需从同一 release commit 重建并校验 SHA-256 |
+| Windows 11 验证 | 历史记录 | 2026-12-03 自动检查 48 套件与 UI 自动化测试；最终 release commit 的门禁复跑见“质量门禁”行 |
+| Debian 13 便携包 | 脚本与历史校验完成 | `scripts/package-linux.sh` 的归档自检与连续两次打包哈希一致已在 2026-11-27（提交 `928831f`）验证；发布包由 tag CI 的 Debian 13 容器从 release commit 构建，历史产物不发布；该产物硬性要求 glibc 2.35+（2.39 为弱符号）；Ubuntu/其他发行版不在支持范围 |
+| 发布说明/升级回滚 | 完成 | `doc/release.md` 第 7、8 节与 README 升级/回滚入口；发布说明由 tag CI 从 `CHANGELOG.md` 提取并附到 GitHub Release |
+| Windows 11 便携包 | 脚本与历史校验完成 | `scripts/package-windows.ps1` 的归档自检与 `packaging/docs.txt` 精简文档已验证；发布包由 tag CI 的 `windows-latest` 从 release commit 构建，历史产物不发布 |
 | macOS/其他平台 | 不支持 | 按 ADR-0017 移出 v1.0，不产出发布包 |
 | 安装包/签名 | 暂缓 | 不在当前发布形态；系统拦截提示已写入文档（M9-AC13） |
-| CI 双平台门禁 | 部分完成 | tag 发布工作流仅 `v*` tag 触发（`check-tag` 校验版本后先门禁再双平台打包发布），镜像同步工作流定时同步（`SYNC_TOKEN` 需 Contents+Workflows）；待首次实跑通过并记录结果（M9-AC11） |
-| 双平台干净环境 | 由打包自检覆盖 | M9-AC8 由 `scripts/package-windows.ps1`、`scripts/package-linux.sh` 的归档自检覆盖；自动化测试仍需执行 |
-| 版本号/CHANGELOG/Git tag | 未完成 | 0.1.0 保持未发布；打 tag 前合并 `[Unreleased]` 并重建双平台包；`dist/` 的 Windows 包来自未提交工作树，Debian 包不在 `dist/` |
+| CI 双平台门禁 | 待实跑 | tag 发布工作流（`check-tag` 校验版本后双平台跑门禁、打包、合并并校验校验和并发布）与镜像同步工作流已配置；首次实跑通过并记录结果后完成 M9-AC11 |
+| 双平台干净环境 | 由打包自检覆盖 | M9-AC8 由 `scripts/package-windows.ps1`、`scripts/package-linux.sh` 的归档自检覆盖；最终 release commit 需复跑自动化测试 |
+| 版本号/CHANGELOG/Git tag | 未完成 | 需确定版本号（`scripts/bump-version.ps1`）、合并 `CHANGELOG.md` 的 `[Unreleased]`、提交 release commit 并在 Gitee 打 `v<version>` tag；当前尚未打任何发布 tag |
 
 ## 9. 风险与缓解
 
 | 风险 | 缓解 |
 | --- | --- |
-| Slint 许可证与项目分发方式冲突 | 发布前明确开源/商业许可；必要时购买商业许可证；不绕过 |
+| Slint 许可证与项目分发方式冲突 | 已确定 GPL-3.0-only 并按 GPLv3 使用 Slint；分发时保留 `LICENSE` 与 `THIRD_PARTY_NOTICES.md` |
 | 10 MB/多标签/大文档内存不达标 | 提前基准；视口化 + 预览虚拟化 + 去重；按 `verification.md` 7.1 记录；必要时调整目标并取得确认 |
 | 可访问性能力受 Slint 限制 | 做能力范围内的键盘/对比度/缩放；明确限制，不虚假声明 |
-| 双平台打包/签名 | 发布包无法启动或被系统拦截；先发便携包（Windows 11 amd64 ZIP、Debian 13 amd64 tar.gz）；安装包按平台逐步补齐；签名可选并文档说明 |
+| 双平台打包/签名 | 发布包无法启动或被系统拦截；先发便携包（Windows 11 amd64 ZIP、Debian 13 amd64 tar.gz）；安装包与签名暂缓；系统拦截提示写入文档（M9-AC13） |
 | Debian glibc/AppImage 依赖 | Debian 13 以外的系统无法运行或不被支持；以 Debian 13 为唯一支持基线；AppImage 仅作可选增强；不承诺 Ubuntu/其他发行版 |
 | 恢复文件泄露正文 | 用户目录、权限、清理、隐私说明；不写日志 |
 | 磁盘满/权限错误损坏文件 | M1 原子写 + M9 故障演练；保留原文件 |

@@ -1,8 +1,15 @@
 # Changelog
 
-All notable changes to ChainNote are recorded here. The project is pre-1.0; `0.1.0` is the first public release and covers the M0–M10.9 development cycle, including W1–W4 Wysiwyg, S1 source virtualization, P7 local images, P9 non-Markdown defaults and P10 UI localization. The Unreleased section adds P1 local Markdown links, P2 heading anchors and P11 image tabs. Packaging is limited to the portable Windows 11 amd64 ZIP and Debian 13 amd64 tar.gz; installers, code signing, macOS and other platforms remain out of scope, and M9 acceptance is two-platform only (2026-11-30 platform scope, ADR-0017).
+All notable changes to ChainNote are recorded here. The project is pre-1.0. The `0.1.0` section covers the M0–M10.9 development cycle, including W1–W4 Wysiwyg, S1 source virtualization, P7 local images, P9 non-Markdown defaults and P10 UI localization; the `Unreleased` section adds P1 local Markdown links, P2 heading anchors, W5 footnotes/HTML text, P11 image tabs, P12 node reference sync and P13 folder demotion, plus later fixes. Neither section has been tagged or published yet. Packaging is limited to the portable Windows 11 amd64 ZIP and Debian 13 amd64 tar.gz; installers, code signing, macOS and other platforms remain out of scope, and M9 acceptance is two-platform only (2026-11-30 platform scope, ADR-0017).
 
 ## [Unreleased]
+
+### 发布文档对齐 tag CI 流程（2026-12-17）
+
+#### Changed
+
+- 移除手动重建双平台包与手写 `dist/SHA256SUMS.txt` 的过期发布收尾口径：发布包、归档自检、校验和合并验证与发布说明提取由 `v*` tag 触发的 `.github/workflows/release.yml` 完成，本地打包脚本仅用于预检与可复现性校验。
+- 同步修正 `doc/README.md`、`doc/roadmap.md`、`doc/release.md`、`doc/development.md`、`doc/decisions/ADR-0009-license-and-portable-packages.md`、`doc/milestones/M9-release-hardening.md`、`doc/milestones/W5-footnotes-html-text.md` 与 `doc/evidence/release/README.md` 中的过期产物状态、发布步骤与范围描述（含 W5 原始 HTML 为可编辑纯文本）。
 
 ### 功能文档验收项仅保留自动化验证（2026-12-16）
 

@@ -6,7 +6,7 @@
 
 当前发布形态是**无需安装的便携包**：Windows 11 x86_64（amd64）的 ZIP 与 Debian 13 x86_64（amd64）的 tar.gz（Debian 另外可选 AppImage）。没有安装程序、文件关联、自动更新和代码签名。
 
-当前正式支持的系统与版本（ADR-0017）：**Windows 11 amd64** 与 **Debian 13 amd64 / KDE Wayland**（当前构建、自动化测试与便携包校验平台）。macOS、Windows 10、Ubuntu 与其他 Linux 发行版、glibc < 2.35 与非 x86_64 均不在 v1.0 范围，不产出发布包。完整矩阵见 `doc/README.md` 3.5。
+当前正式支持的系统与版本（ADR-0017）：**Windows 11 amd64** 与 **Debian 13 amd64 / KDE Wayland**。macOS、Windows 10、Ubuntu 与其他 Linux 发行版、glibc < 2.35 与非 x86_64 均不在 v1.0 范围，不产出发布包。完整矩阵见 `doc/README.md` 3.5。
 
 Debian 13 包在 Debian 13 x86_64 上构建，二进制硬性要求 glibc 2.35+；产物中的 `GLIBC_2.39` 是可选弱符号，2.35 加载器只报警告。这个 glibc 下限不表示支持 Ubuntu 或其他发行版，详见第 2 节与 M9 说明。
 
@@ -24,7 +24,7 @@ scripts/package-linux.sh              # 需要 appimagetool 才会额外产出 A
 SKIP_APPIMAGE=1 scripts/package-linux.sh
 ```
 
-2026-11-27 的 Debian 13 包曾在当前平台从提交 `928831f` 重建并通过打包脚本归档自检；该产物当前不在 `dist/`。`dist/` 现有的 Windows 11 amd64 ZIP 是 2026-12-11 工作树（含未提交改动）构建，SHA-256 写入 `dist/SHA256SUMS.txt`，但不是 release commit 产物；发布前必须在同一 release commit 上重建两个包并记录 SHA-256。Debian 13 产物硬性要求 glibc 2.35+，`GLIBC_2.39` 只是弱符号。
+发布产物由 `v*` tag 触发的 `.github/workflows/release.yml` 构建并发布：`check-tag` 校验 tag 与 `Cargo.toml` 版本一致后，Windows 在 `windows-latest`、Debian 13 在 `debian:13` 容器分别跑对应打包脚本（脚本内部先跑质量门禁、再打包并完成归档自检），`publish` 合并两份 `SHA256SUMS.txt`、用 `sha256sum -c` 校验后创建 GitHub Release，附上两个平台的压缩包与合并后的校验和。上面的命令用于本地预检或复现打包结果；本地 `dist/` 是构建产物，不进入版本库，也不作为发布来源。Debian 13 产物硬性要求 glibc 2.35+，`GLIBC_2.39` 只是弱符号。
 
 两个脚本都会先跑 `scripts/check.*`，再按 `packaging/docs.txt` 把 `chainnote(.exe)` 与包内用户文档放进按版本命名的目录，压缩后输出 SHA-256。该清单是包内文档的唯一来源，两个脚本与 `tests/m9_package_docs.rs` 共用；包内只附带用户文档，开发者文档留在仓库。Windows 包使用静态 MSVC CRT，不需要安装 Visual C++ 运行库。
 
@@ -35,7 +35,7 @@ SKIP_APPIMAGE=1 scripts/package-linux.sh
 
 两个脚本都用 HEAD 的 committer date 作为归档时间戳（Windows 取 `git log -1 --format=%cI`，Linux 取 `--format=%ct`），因此同一提交重复打包得到相同的 SHA-256。Windows 的 ZIP 条目使用 commit 记录的时区墙钟并截断到 DOS 的 2 秒精度；Linux 对 tar 条目排序、把属主写成 `0/0`（`--sort=name --mtime=... --owner=0 --group=0 --numeric-owner`），并让 gzip 头不写 mtime，压缩包也不会带出构建用户名。暂存目录中的文件也写入同一时间；ZIP 本身不保存“创建时间”，解压后的创建时间仍由解压工具决定。工作区有未提交改动时脚本打印警告并继续使用 HEAD；没有 Git、无法读取 HEAD 或工作区状态、提交时间超出 ZIP 支持的 1980–2107 范围时回退到当前时间，此时同一内容的重复打包不再保证相同 SHA-256。release 构建由 `Cargo.toml` 的 `[profile.release] strip = true` 剥离符号表和调试信息。
 
-`dist/` 是构建产物，不进入版本库；发布时把压缩包、`SHA256SUMS.txt` 与发布说明一起归档，并写清版本号与对应提交。
+`dist/` 是构建产物，不进入版本库；发布产物由 tag CI 附到 GitHub Release（两个平台的压缩包、合并后的 `SHA256SUMS.txt` 与从 `CHANGELOG.md` 提取的发布说明），并在 `doc/roadmap.md` 记录版本号与对应提交。
 
 ## 3. 图标与桌面集成
 
@@ -64,12 +64,12 @@ powershell -ExecutionPolicy Bypass -File scripts/bump-version.ps1 <version>
 
 ### 发布步骤
 
-1. 运行上面的 bump 脚本；
-2. 把 `CHANGELOG.md` 的 `[Unreleased]` 段改成 `## [<version>] — YYYY-MM-DD`；
-3. 跑 `scripts/check.sh`/`scripts/check.ps1` 过门禁，再跑 Windows/Linux 打包脚本；
-4. 校验 Linux tar.gz 与 Windows ZIP 的 SHA-256；两个包都从同一 release commit 构建（不得复用旧提交产物），并由打包脚本完成归档自检；
-5. 提交后打 tag 并推送：`git tag -a v<version> -m "ChainNote <version>"`、`git push <remote> v<version>`；
-6. 归档打包脚本生成的压缩包与 `SHA256SUMS.txt`。
+1. 运行上面的 bump 脚本确定版本号并刷新 `Cargo.lock`；
+2. 把 `CHANGELOG.md` 的 `[Unreleased]` 段改成 `## [<version>] — YYYY-MM-DD`，同步更新第 7 节；
+3. 提交 release commit，并在本地跑 `scripts/check.sh`/`scripts/check.ps1` 过门禁；可选再本地跑对应打包脚本预检归档自检与可复现性；
+4. 在 Gitee（`origin`）打 tag 并推送：`git tag -a v<version> -m "ChainNote <version>"`、`git push origin v<version>`；tag 必须等于 `v` + `Cargo.toml` 版本；
+5. 等待镜像同步工作流把 tag 同步到 GitHub（必要时手动触发 `workflow_dispatch`）；`.github/workflows/release.yml` 随后在两个平台跑门禁、构建便携包、合并并校验 `SHA256SUMS.txt`，并从 `CHANGELOG.md` 提取发布说明创建 GitHub Release；
+6. 记录 CI 实跑结果与 Release 产物哈希，更新 `doc/roadmap.md` 与 `doc/milestones/M9-release-hardening.md` 的发布状态。
 
 ### 自检
 
@@ -81,25 +81,25 @@ ChainNote 以 **GPL-3.0-only** 发布（见 `LICENSE`）。分发二进制时必
 
 ## 6. 包内附带内容
 
-包内文档的唯一清单是 `packaging/docs.txt`（两个打包脚本与 `tests/m9_package_docs.rs` 共用）。清单包含 `README.md`、`README.en.md`、`LICENSE`、`CHANGELOG.md`、`THIRD_PARTY_NOTICES.md`、`doc/user-guide.md`、`doc/known-limitations.md`、`doc/release.md` 与 `doc/assets/` 下的两张截图，共 10 个文件；其中 `doc/` 下 5 个文件约 275 KB。README 与 README.en.md 的相对链接只指向这些文件，因此可以离线打开；完整 `doc/` 树（122 个文件、约 918 KB）不随包分发。
+包内文档的唯一清单是 `packaging/docs.txt`（两个打包脚本与 `tests/m9_package_docs.rs` 共用）。清单包含 `README.md`、`README.en.md`、`LICENSE`、`CHANGELOG.md`、`THIRD_PARTY_NOTICES.md`、`doc/user-guide.md`、`doc/known-limitations.md`、`doc/release.md` 与 `doc/assets/` 下的两张截图，共 10 个文件；其中 `doc/` 下 5 个文件。README 与 README.en.md 的相对链接只指向这些文件，因此可以离线打开；完整 `doc/` 树不随包分发。
 
 `AGENTS.md`、`doc/README.md`、`doc/roadmap.md`、`doc/verification.md`、`doc/development.md`、`doc/decisions/`、`doc/milestones/` 与 `doc/history/` 属于开发者文档，不随包分发；包内 README 与 README.en.md 只用纯文本路径说明它们在源码仓库，不使用外部链接。打包脚本在归档自检时拒绝清单之外的 `doc/` 文件与 `AGENTS.md`，避免新增开发者文档被静默打进包里。
 
 Debian 13 包另带 `install-desktop.sh`、`uninstall-desktop.sh`、`desktop-integration.sh`、`share/applications/chainnote.desktop` 与 16–256 px hicolor 图标；Windows 的图标与版本资源嵌在 exe 内。AppImage 保持精简，只带桌面集成，不附文档。包内二进制来自 release 配置（`strip = true`，无符号表）。启动方式、数据位置与平台差异以包内 README 为准。
 
-## 7. 发布说明（0.1.0）
+## 7. 发布说明
 
-> 状态：0.1.0 发布说明（2026-11-27 起；2026-11-30 按 ADR-0017 收窄支持平台；2026-12-07 校正产物状态；2026-12-16 功能文档验收项仅保留自动化验证）。`CHANGELOG.md` 的 `## [0.1.0] — 2026-11-27` 之后仍有 `[Unreleased]`，打 tag 前必须合入并更新日期。Debian 13 便携包于 2026-11-27 从工作树（提交 `928831f`）重建并通过打包脚本归档自检，该产物当前不在 `dist/`；`dist/` 现有 Windows 11 amd64 ZIP 为 2026-12-11 工作树（含未提交改动）构建，哈希已写入 `dist/SHA256SUMS.txt`，发布前仍需从同一 release commit 重建双平台包。验收项由自动化测试、质量门禁与性能命令覆盖；自动化测试与质量门禁仍需执行。安装程序与签名暂缓。
+> 状态：当前 `Cargo.toml` 版本号与 `CHANGELOG.md` 的 `[Unreleased]` 尚未合并发布；发布收尾时确定版本号并更新日期，发布说明由 `v*` tag 触发的 CI 从 `CHANGELOG.md` 对应 `## [<version>]` 小节提取并写入 GitHub Release。`[Unreleased]` 未合入版本小节前不得打发布 tag。安装程序与签名暂缓。
 
-0.1.0 的交付范围见 [`CHANGELOG.md`](../CHANGELOG.md)；支持平台与矩阵见第 1 节。
+交付范围与完整变更见 [`CHANGELOG.md`](../CHANGELOG.md)；支持平台与矩阵见第 1 节；已知限制见 [`known-limitations.md`](known-limitations.md)。
 
 发布产物与校验：
 
-- Windows 11 amd64 ZIP：`dist/` 现有 2026-12-11 工作树（含未提交改动）构建，SHA-256 见 `dist/SHA256SUMS.txt`，发布前需从 release commit 重建；
-- Debian 13 amd64 tar.gz：2026-11-27 从工作树（提交 `928831f`）在 Debian 13 重建、连续两次打包哈希一致并通过打包脚本归档自检；该产物当前不在 `dist/`，发布时与 Windows 包一起重建并写入 `dist/SHA256SUMS.txt`；
+- Windows 11 amd64 ZIP 与 Debian 13 amd64 tar.gz 由同一个 `v*` tag 的 CI 分别在 Windows 与 Debian 13 容器构建，归档自检通过后合并为 `SHA256SUMS.txt` 并附到 GitHub Release；
+- `SHA256SUMS.txt` 由 CI 在发布前用 `sha256sum -c` 校验；本地 `dist/` 仅用于预检，不进入版本库；
 - AppImage 为可选增强，当前未产出。
 
-完整变更见 [`CHANGELOG.md`](../CHANGELOG.md)，已知限制见 [`known-limitations.md`](known-limitations.md)。
+校验方式见 8.3。
 
 ## 8. 升级与回滚
 

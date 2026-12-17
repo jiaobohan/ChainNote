@@ -7,6 +7,8 @@
 | 决策门 | G6 发布平台/安装包 |
 | 关联 | M9 性能、可靠性与发布；M9 §5 打包与发布 |
 
+> **2026-12-17 更新**：发布平台已按 ADR-0017 收窄为 Windows 11 amd64 与 Debian 13 amd64；打包与 tag CI 已于 2026-12-15 恢复，Debian 13 便携包已于 2026-11-27 构建并通过归档自检，发布流程以 `doc/release.md` 与 `.github/workflows/` 为准；下文保留 2026-11-15 的决策原文。
+
 ## 1. 背景
 
 M9 的发布收尾项要求先确认许可证，再产出发布包（`M9-release-hardening.md` §5.3）。Slint 采用 **GPLv3 / 商业许可双授权**（`slint 1.18.1` 的清单为 `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0`），因此“能不能分发二进制”取决于本项目自身的许可证选择，而不是打包脚本。
