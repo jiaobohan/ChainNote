@@ -21,7 +21,7 @@ cargo build --release
 
 - 门禁在本地开发机与 CI 执行：tag 发布工作流仅推送 `v*` tag 时触发，Windows（`windows-latest`）与 Debian 13 容器（`debian:13`）的打包脚本先调用 `scripts/check.ps1`/`scripts/check.sh` 并缓存 Cargo 依赖；CI Windows runner 为 Windows Server x64；
 - 发布由同一工作流完成：`check-tag` job 先校验 tag 与 `Cargo.toml` 版本，归档自检后 `publish` 合并 `SHA256SUMS.txt` 并发布构建产物；普通 push 与 PR 不构建；
-- 分支与 tag 镜像同步工作流每天一次与手动触发同步分支与 tag（含删除清理，默认分支受保护；`SYNC_TOKEN` 需 Contents 与 Workflows: Read and write），不运行门禁；
+- 分支与 tag 镜像同步工作流每小时一次与手动触发同步分支与 tag（含删除清理，默认分支受保护；`SYNC_TOKEN` 需 Contents 与 Workflows: Read and write），不运行门禁；
 - 不允许用 `#[allow(...)]` 掩盖新警告，除非在代码注释中说明原因；
 - 测试必须可在干净 checkout 上重复运行；
 - 测试不得依赖网络、真实用户目录或未提交的本地文件；

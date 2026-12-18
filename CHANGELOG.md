@@ -4,6 +4,13 @@ All notable changes to ChainNote are recorded here. `1.0.0` is the first tagged 
 
 ## [Unreleased]
 
+### 镜像同步改为每小时运行（2026-12-18）
+
+#### Changed
+
+- `.github/workflows/sync-from-gitee.yml` 的定时同步由每天 UTC 01:23 改为每小时第 23 分钟（`23 * * * *`），继续避开整点队列；同步推送分支/tag、清理已删除引用与手动触发行为不变。
+- 同步更新 `doc/development.md`、`doc/verification.md`、`doc/README.md`、`doc/milestones/M9-release-hardening.md` 与 `doc/release.md` 中的运行频率说明。
+
 ### 修复 tag 发布门禁的跨平台路径校验与测试（2026-12-18）
 
 #### Fixed

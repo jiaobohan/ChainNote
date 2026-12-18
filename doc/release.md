@@ -68,7 +68,7 @@ powershell -ExecutionPolicy Bypass -File scripts/bump-version.ps1 <version>
 2. 把 `CHANGELOG.md` 的 `[Unreleased]` 段改成 `## [<version>] — YYYY-MM-DD`，同步更新第 7 节；
 3. 提交 release commit，并在本地跑 `scripts/check.sh`/`scripts/check.ps1` 过门禁；可选再本地跑对应打包脚本预检归档自检与可复现性；
 4. 在 Gitee（`origin`）打 tag 并推送：`git tag -a v<version> -m "ChainNote <version>"`、`git push origin v<version>`；tag 必须等于 `v` + `Cargo.toml` 版本；
-5. 等待镜像同步工作流把 tag 同步到 GitHub（必要时手动触发 `workflow_dispatch`）；`.github/workflows/release.yml` 随后在两个平台跑门禁、构建便携包、合并并校验 `SHA256SUMS.txt`，并从 `CHANGELOG.md` 提取发布说明创建 GitHub Release。推送 tag 后发布流程即视为完成，无需额外验证产物或更新状态步骤。
+5. 等待镜像同步工作流把 tag 同步到 GitHub（每小时自动同步一次，必要时手动触发 `workflow_dispatch`）；`.github/workflows/release.yml` 随后在两个平台跑门禁、构建便携包、合并并校验 `SHA256SUMS.txt`，并从 `CHANGELOG.md` 提取发布说明创建 GitHub Release。推送 tag 后发布流程即视为完成，无需额外验证产物或更新状态步骤。
 
 ### 自检
 

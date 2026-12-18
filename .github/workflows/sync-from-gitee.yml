@@ -1,4 +1,4 @@
-# One-way sync from Gitee to GitHub once a day (plus manual runs).
+# One-way sync from Gitee to GitHub every hour (plus manual runs).
 #
 # The Gitee repository stays the development source of truth: this workflow
 # mirrors every branch and tag from Gitee to the GitHub repository (updates,
@@ -27,8 +27,8 @@ name: Sync from Gitee
 
 on:
   schedule:
-    # Daily at 01:23 UTC (09:23 UTC+8); off the top of the hour to reduce queueing.
-    - cron: "23 1 * * *"
+    # Hourly at 23 minutes past the hour; off the top of the hour to reduce queueing.
+    - cron: "23 * * * *"
   workflow_dispatch:
 
 permissions:

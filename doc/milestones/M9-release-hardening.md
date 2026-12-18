@@ -94,7 +94,7 @@
 
 ### 5.4 双平台自动化验证
 
-- CI 门禁已于 2026-12-15 恢复：tag 先推送到 Gitee，镜像同步工作流每天镜像分支与 tag（含删除清理，默认分支受保护；`SYNC_TOKEN` 需 Contents 与 Workflows: Read and write）；GitHub 上的 tag 发布工作流仅 `v*` tag 触发，`check-tag` job 先校验 tag 与 `Cargo.toml` 版本，再由 Windows（`windows-latest`）与 Debian 13 容器（`debian:13`）的打包脚本执行 `scripts/check.ps1`/`scripts/check.sh`（fmt、clippy、test、release build）并缓存 Cargo 依赖，最后打包、合并并校验校验和、从 `CHANGELOG.md` 提取发布说明并发布构建产物；普通 push 与 PR 不构建；
+- CI 门禁已于 2026-12-15 恢复：tag 先推送到 Gitee，镜像同步工作流每小时镜像分支与 tag（含删除清理，默认分支受保护；`SYNC_TOKEN` 需 Contents 与 Workflows: Read and write）；GitHub 上的 tag 发布工作流仅 `v*` tag 触发，`check-tag` job 先校验 tag 与 `Cargo.toml` 版本，再由 Windows（`windows-latest`）与 Debian 13 容器（`debian:13`）的打包脚本执行 `scripts/check.ps1`/`scripts/check.sh`（fmt、clippy、test、release build）并缓存 Cargo 依赖，最后打包、合并并校验校验和、从 `CHANGELOG.md` 提取发布说明并发布构建产物；普通 push 与 PR 不构建；
 - 推送 tag 后即视为发布完成，由 CI 自动运行双平台门禁、打包、校验校验和并发布；无需额外手动验证或记录步骤；CI Windows runner 为 Windows Server x64。
 
 ## 6. 文档
