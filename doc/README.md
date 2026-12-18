@@ -119,7 +119,7 @@ v1.0 是唯一发布版本，M0–M10.9 的能力全部并入。当前已交付�
 
 ## 5. 路标索引
 
-完整路标列表、状态、依赖、发布切片与执行顺序见 [roadmap.md](roadmap.md)；已交付路标见 [history/delivered.md](history/delivered.md)，架构决策见 [decisions/README.md](decisions/README.md)；进行中的 M9 见 `milestones/`。
+完整路标列表、状态、依赖、发布切片与执行顺序见 [roadmap.md](roadmap.md)；已交付路标见 [history/delivered.md](history/delivered.md)，架构决策见 [decisions/README.md](decisions/README.md)；功能与里程碑文档见 `milestones/`（含已完成的 W5、M9、P11–P13）。
 
 ## 6. 路标依赖关系
 

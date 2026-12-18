@@ -90,7 +90,7 @@ Debian 13 包另带 `install-desktop.sh`、`uninstall-desktop.sh`、`desktop-int
 
 ## 7. 发布说明
 
-> 状态：当前版本号为 `1.0.3`（`Cargo.toml` 与 `Cargo.lock` 一致），发布说明为 `CHANGELOG.md` 的 `## [1.0.3]` 小节，由 `v*` tag 触发的 CI 从该小节提取并写入 GitHub Release。`v1.0.0`、`v1.0.1` 与 `v1.0.2` tag 已推送，但其 tag CI 失败、未发布任何包或 GitHub Release；这三个 tag 保持不变；`v1.0.3` release commit 与 tag 已创建，待推送 `v1.0.3` tag。安装程序与签名暂缓。
+> 状态：当前版本号为 `1.0.3`（`Cargo.toml` 与 `Cargo.lock` 一致），发布说明为 `CHANGELOG.md` 的 `## [1.0.3]` 小节，由 `v*` tag 触发的 CI 从该小节提取并写入 GitHub Release。`v1.0.3` 已发布（2026-12-18）：tag CI 在 Windows 11 与 Debian 13 完成门禁、打包、校验和并创建 GitHub Release，附 `ChainNote-1.0.3-win-x64.zip`、`ChainNote-1.0.3-linux-x86_64.tar.gz` 与 `SHA256SUMS.txt`。`v1.0.0`、`v1.0.1` 与 `v1.0.2` tag 已推送但其 tag CI 失败、未发布任何包或 GitHub Release，这三个 tag 保持不变。安装程序与签名暂缓。
 
 交付范围与完整变更见 [`CHANGELOG.md`](../CHANGELOG.md)；支持平台与矩阵见第 1 节；已知限制见 [`known-limitations.md`](known-limitations.md)。
 

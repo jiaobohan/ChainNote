@@ -2,7 +2,7 @@
 
 > 状态：以第 1 节状态表和第 7 节当前状态为准。更新日期：2026-12-18
 
-本文件只负责“顺序、依赖、发布切片和状态”。进行中的路标见 `milestones/`，已交付路标见 `history/delivered.md`。
+本文件只负责“顺序、依赖、发布切片和状态”。路标文档见 `milestones/`，已交付路标见 `history/delivered.md`。
 
 ## 1. 路标总表
 
@@ -26,7 +26,7 @@
 | M8 | [多标签与会话恢复](history/delivered.md#m8) | 多标签、最近文件、会话/崩溃恢复 | M4, M7 | v1.0 | 已完成 |
 | M8.5 | [UI 打磨与鼠标光标](history/delivered.md#m85) | 设计 token、统一组件状态、光标语义、缩放视觉基线 | M8 | v1.0 | 已完成 |
 | M8.6 | [标签页关闭右键菜单](history/delivered.md#m86) | 标签页右键关闭/关闭其他/左侧/右侧/全部、重命名与锁定/解锁（溢出常驻）；批量未保存保护；关闭全部保留窗口 | M8 | v1.0 | 已完成（2026-11-22；重命名与锁定为 follow-up） |
-| M9 | [性能、可靠性与发布](milestones/M9-release-hardening.md) | 设置/主题/性能/可靠性/文档；发布说明/升级回滚已补；当前正式支持 Windows 11 amd64 与 Debian 13 amd64；`v1.0.0`、`v1.0.1` 与 `v1.0.2` tag 的 tag CI 失败、未发布任何产物；版本号升至 1.0.3 并合并 CHANGELOG；release commit 与 `v1.0.3` tag 已创建，剩余推送 `v1.0.3` tag，推送后即视为 M9 完成（tag CI 自动跑双平台门禁、打包并发布） | M8.5, W2, S1 | v1.0 | 进行中 |
+| M9 | [性能、可靠性与发布](milestones/M9-release-hardening.md) | 设置/主题/性能/可靠性/文档与打包脚本；正式支持 Windows 11 amd64 与 Debian 13 amd64；`v1.0.3` 已发布（`v1.0.0`/`v1.0.1`/`v1.0.2` tag 的 tag CI 失败、未发布任何产物，保持不变）；tag CI 成功，GitHub Release 附 Windows 11 amd64 ZIP、Debian 13 amd64 tar.gz 与合并校验的 `SHA256SUMS.txt` | M8.5, W2, S1 | v1.0 | 已完成（2026-12-18） |
 | M10 | [文件夹侧边栏](history/delivered.md#m10) | 打开本地文件夹；左侧懒加载树展示所有可见文件；点击文件打开；Reopen 恢复上次文件夹；会话恢复 | M8, M8.5 | v1.0 | 已完成（2026-11-22） |
 | M10.5 | [文件夹右键菜单与文件操作](history/delivered.md#m105) | 文件树右键菜单；打开/定位/复制；新建/重命名/回收站删除；标签路径同步 | M10 | v1.0 | 已完成（2026-11-22） |
 | M10.6 | [文件夹拖拽移动](history/delivered.md#m106) | 拖动文件/文件夹到目录；先确认后移动；标签/最近文件/展开状态同步 | M10.5 | v1.0 | 已完成（2026-11-22） |
@@ -125,11 +125,11 @@ v1.0 之后的新能力按第 8 节候选评估，不提前插入 M0–M10.9。
 
 ## 5. 执行顺序
 
-M0–M10.9、P1/P2、P11–P13 与 W5 均已完成，历史分步任务可从 Git 历史取回。验收项由自动化测试、质量门禁与性能命令覆盖；版本号 1.0.3、`CHANGELOG.md` 合并、release commit、`v1.0.3` tag 与本地质量门禁已完成（2026-12-18），剩余推送 `v1.0.3` tag，推送后即视为 M9 完成（`.github/workflows/release.yml` 自动完成双平台门禁、打包与发布，无需额外验证产物或更新状态步骤）：
+M0–M10.9、P1/P2、P11–P13 与 W5 均已完成，历史分步任务可从 Git 历史取回。验收项由自动化测试、质量门禁与性能命令覆盖；M9 已完成（2026-12-18）：版本号 1.0.3、`CHANGELOG.md` 合并、release commit 与 `v1.0.3` tag 已推送，`.github/workflows/release.yml` 已在 Windows 11 与 Debian 13 自动完成门禁、打包与 GitHub Release 发布（两个平台便携包与合并校验的 `SHA256SUMS.txt`）。发布步骤如下，供后续版本复用：
 
 1. 确定版本号并运行 `scripts/bump-version.ps1 <version>`，把 `CHANGELOG.md` 的 `[Unreleased]` 合并为 `## [<version>] — YYYY-MM-DD`，同步更新 `doc/release.md` 第 7 节；
 2. 提交 release commit 并在本地跑门禁（`scripts/check.sh` / `scripts/check.ps1`），可选再本地跑打包脚本预检归档自检与可复现性（本地 `dist/` 不是发布源）；
-3. 在 Gitee（`origin`）打 `v<version>` tag 并推送；镜像同步工作流把 tag 同步到 GitHub 后，release 工作流校验 tag 与 `Cargo.toml` 版本，在 Windows 11 与 Debian 13 容器跑门禁、构建便携包、合并并校验 `SHA256SUMS.txt`、从 `CHANGELOG.md` 提取发布说明并创建 GitHub Release。推送 tag 后 M9 即完成。
+3. 在 Gitee（`origin`）打 `v<version>` tag 并推送；镜像同步工作流把 tag 同步到 GitHub 后，release 工作流校验 tag 与 `Cargo.toml` 版本，在 Windows 11 与 Debian 13 容器跑门禁、构建便携包、合并并校验 `SHA256SUMS.txt`、从 `CHANGELOG.md` 提取发布说明并创建 GitHub Release。推送 tag 后即视为该版本完成（`v1.0.3` 已按此流程于 2026-12-18 完成）。
 
 ## 6. 状态图例与更新规则
 
@@ -149,6 +149,8 @@ M0–M10.9、P1/P2、P11–P13 与 W5 均已完成，历史分步任务可从 Gi
 ### 变更记录
 
 > 只记录范围、决策、平台与状态迁移；逐条实现细节见 `CHANGELOG.md`。2026-12-07 之前的逐日过程记录可从 Git 历史与对应提交取回。
+
+- 2026-12-18：**M9 标记完成**。`v1.0.3` tag 已推送并镜像到 GitHub，tag CI 的 `Release` 工作流成功，GitHub Release `ChainNote 1.0.3` 已发布 `ChainNote-1.0.3-win-x64.zip`、`ChainNote-1.0.3-linux-x86_64.tar.gz` 与 `SHA256SUMS.txt`；M9 状态由进行中改为已完成，`doc/roadmap.md`、`doc/milestones/M9-release-hardening.md`、`doc/release.md` 与 `doc/README.md` 同步更新。
 
 - 2026-12-18：**版本号升至 1.0.3，保留 `v1.0.0`/`v1.0.1`/`v1.0.2` tag**。`v1.0.2` tag 的 tag CI 在 Windows 门禁失败、未发布任何产物；文件夹重命名与拖拽移动的 Windows 短路径处理修复后，按 PATCH 发布 `1.0.3` 而不移动已推送的 tag。`Cargo.toml`/`Cargo.lock` 版本号由 `1.0.2` 升至 `1.0.3`；`CHANGELOG.md` 新增 `## [1.0.3] — 2026-12-18`；`doc/release.md` 第 4、7 节与 M9 发布状态同步更新；本地质量门禁在 1.0.3 工作树通过（52 套件 1049 passed / 0 failed / 20 ignored，`large_file` 1 passed）；release commit 与 `v1.0.3` tag 已创建，待推送 `v1.0.3` tag。
 
@@ -208,8 +210,8 @@ M0–M10.9、P1/P2、P11–P13 与 W5 均已完成，历史分步任务可从 Gi
 - 验证策略：功能文档的每个验收项只引用自动化测试、质量门禁或性能命令，并写明对应测试或命令；自动化测试、质量门禁与性能数据必须执行并保留结果；
 - 支持范围：仅 Windows 11 amd64 与 Debian 13 amd64（ADR-0017）；矩阵见 `doc/README.md` 3.5；
 
-- 发布收尾：M9 仍为“进行中”。已完成许可证与发布文档、打包脚本与归档自检、发布说明/升级回滚、`v1.0.0`、`v1.0.1` 与 `v1.0.2` tag 失败后的双平台门禁修复、版本号升至 1.0.3 与 `CHANGELOG.md` 合并（2026-12-18）及本地门禁；双平台便携包与合并后的 `SHA256SUMS.txt` 由 tag 触发的 CI 从 release commit 构建、校验并发布；剩余推送 `v1.0.3` Git tag，推送后即视为 M9 完成（CI 自动执行双平台门禁与发布）；安装包/签名暂缓（见 M9 第 8 节）；
-- v1.0 后：按第 8 节评估 P4–P8；P11 图片查看页签、P12 节点提升引用同步/回退解析与 P13 删除最后子节点还原文件节点均已提交并标记完成（2026-12-16），均不阻塞当前发布收尾。
+- 发布收尾：M9 已完成（2026-12-18）。许可证与发布文档、打包脚本与归档自检、发布说明/升级回滚、`v1.0.0`、`v1.0.1` 与 `v1.0.2` tag 失败后的双平台门禁修复、版本号升至 1.0.3、`CHANGELOG.md` 合并与本地门禁均已完成；`v1.0.3` tag 已推送，tag CI 已在 Windows 11 与 Debian 13 完成门禁、打包、校验和并发布 GitHub Release（`ChainNote-1.0.3-win-x64.zip`、`ChainNote-1.0.3-linux-x86_64.tar.gz` 与 `SHA256SUMS.txt`）；安装包/签名暂缓（见 M9 第 8 节）；
+- v1.0 后：按第 8 节评估 P4–P8；P11 图片查看页签、P12 节点提升引用同步/回退解析与 P13 删除最后子节点还原文件节点均已提交并标记完成（2026-12-16）。
 
 ## 8. 后续候选需求（未排期）
 
