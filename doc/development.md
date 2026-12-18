@@ -6,7 +6,7 @@
 
 通用要求：
 
-- Rust **1.99.1** 工具链（由 `rust-toolchain.toml` 固定），MSRV 1.92，edition 2024
+- Rust 工具链（版本由 `rust-toolchain.toml` 固定，MSRV 见 `Cargo.toml` 的 `rust-version`，edition 2024）
 - `rustfmt` 与 `clippy` 组件（`rustup component add rustfmt clippy`）
 - Git（发布打包用 HEAD 的 committer date 作为归档时间戳；缺失或读取失败时回退到当前时间，此时不再保证可复现）
 - 可访问 crates.io 的网络，或已配置的 Cargo 镜像/vendor 目录
@@ -26,7 +26,7 @@ sudo apt-get install -y \
   pkg-config
 ```
 
-> macOS、Windows 10、Ubuntu/其他 Linux 发行版与非 amd64 架构不在 v1.0 支持范围（ADR-0017）；它们可能仍能构建，但不在验证与发布承诺内。
+> 支持平台与矩阵见 `doc/README.md` 3.5；其他平台不在验证与发布承诺内。
 
 ## 2. 构建与运行
 
@@ -72,11 +72,14 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 
 功能文档的验收项只引用自动化测试、质量门禁或性能命令，并写明对应测试或命令；自动化测试与质量门禁必须执行并保留结果。测试分层与性能口径见 [verification.md](verification.md)。
 
-### CI 工作流（2026-12-15 恢复）
+### CI 工作流
 
-- tag 发布工作流（GitHub）：Gitee 分支/tag 经镜像同步工作流同步后，仅 `v*` tag（例如 `v1.0.0`，须等于 `v` + `Cargo.toml` 版本）触发；`check-tag` job 先校验 tag 与版本一致，通过后 Windows 在 `windows-latest` 跑 `scripts/package-windows.ps1`，Debian 13 容器在 `ubuntu-24.04` 上装第 1 节依赖后跑 `SKIP_APPIMAGE=1 scripts/package-linux.sh`；打包脚本内部先跑各自门禁，`publish` 汇总并校验 `SHA256SUMS.txt`、从 `CHANGELOG.md` 提取发布说明并发布构建产物；普通 push 与 PR 不构建。
-- 镜像同步工作流：每小时一次（每小时第 23 分钟，UTC）与手动触发，镜像源仓库的全部分支与 tag（含删除清理；默认分支受保护，缺失时告警跳过；删除受保护的分支或 tag 失败时告警并继续，待 tag 同步完成后以失败结束本次运行；不清理发布产物）；需 CI secret `SYNC_TOKEN`（Contents 与 Workflows 均需 Read and write；同步修改 `.github/workflows/` 时缺 Workflows 权限会被拒），默认 token 推送的 tag 不触发发布工作流；源仓库地址可用仓库变量覆盖；定时任务只从默认分支运行，仓库 60 天无活动后会停用；若启用状态下停止自动触发而手动运行仍正常（例如关联的 actor 账号被停用或删除），在默认分支提交对 cron 的修改可重新激活。
-- 工作流定义位于 `.github/workflows/`；自动化门禁必须执行并通过，首次实跑日志保留在 CI 运行记录中。
+工作流定义位于 `.github/workflows/`：
+
+- `release.yml`：仅 `v*` tag 触发；先校验 tag 与 `Cargo.toml` 版本一致，再在双平台跑门禁、归档自检并发布构建产物；普通 push 与 PR 不构建；
+- `sync-from-gitee.yml`：定时与手动镜像源仓库的分支与 tag（含删除清理）；运行条件、权限与限制见工作流文件自身。
+
+自动化门禁必须执行并通过，本地门禁脚本见 `scripts/check.sh` / `scripts/check.ps1`，发布流程见 `doc/release.md`。
 
 ### 离线或镜像环境
 

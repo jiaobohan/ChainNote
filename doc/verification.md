@@ -19,9 +19,7 @@ cargo build --release
 
 要求：
 
-- 门禁在本地开发机与 CI 执行：tag 发布工作流仅推送 `v*` tag 时触发，Windows（`windows-latest`）与 Debian 13 容器（`debian:13`）的打包脚本先调用 `scripts/check.ps1`/`scripts/check.sh` 并缓存 Cargo 依赖；CI Windows runner 为 Windows Server x64；
-- 发布由同一工作流完成：`check-tag` job 先校验 tag 与 `Cargo.toml` 版本，归档自检后 `publish` 合并 `SHA256SUMS.txt` 并发布构建产物；普通 push 与 PR 不构建；
-- 分支与 tag 镜像同步工作流每小时一次与手动触发同步分支与 tag（含删除清理，默认分支受保护；`SYNC_TOKEN` 需 Contents 与 Workflows: Read and write），不运行门禁；
+- 门禁在本地开发机与 CI 执行；CI 工作流定义、触发条件与运行环境见 `.github/workflows/`，发布流程见 `doc/release.md`；
 - 不允许用 `#[allow(...)]` 掩盖新警告，除非在代码注释中说明原因；
 - 测试必须可在干净 checkout 上重复运行；
 - 测试不得依赖网络、真实用户目录或未提交的本地文件；
@@ -45,46 +43,16 @@ cargo build --release
 
 ## 3. 平台与运行环境
 
-支持平台为 Windows 11 amd64 与 Debian 13 amd64（ADR-0017），见 [README.md](README.md) 3.5。自动化测试与门禁在开发机与 CI 执行。性能数据需注明构建配置（debug/release）、平台与样本；详见第 7 节。
+支持平台见 [README.md](README.md) 3.5。自动化测试与门禁在开发机与 CI 执行，性能数据需注明构建配置（debug/release）、平台与样本；详见第 7 节。
 
 ## 4. 测试夹具约定
 
-建议目录（代码阶段创建）：
-
-```text
-fixtures/
-├─ files/
-│  ├─ empty.md
-│  ├─ lf.md
-│  ├─ crlf.md
-│  ├─ bom.md
-│  ├─ mixed-endings.md
-│  ├─ unicode.md
-│  ├─ long-line.md
-│  └─ invalid-utf8.bin
-├─ markdown/
-│  ├─ kitchen-sink.md
-│  ├─ headings.md
-│  ├─ emphasis.md
-│  ├─ lists.md
-│  ├─ tables.md
-│  ├─ code.md
-│  ├─ links-images.md
-│  ├─ local-links.md / local-link-target.md（P1 本地链接）
-│  ├─ html-raw.md
-│  ├─ cjk-emoji.md
-│  ├─ malformed.md
-│  └─ large-1mb.md（可由脚本生成，避免提交大文件）
-└─ session/
-   ├─ valid.json
-   └─ corrupt.json
-```
+测试夹具位于 `fixtures/`：`files/` 存放编码/换行/字节级文件，`markdown/` 存放解析、链接、锚点、表格与排版样本；大文件可用生成脚本或 `#[ignore]` 基准测试，避免仓库膨胀。
 
 规则：
 
-- 每个夹具在对应路标文档中说明“验证什么”；
+- 每个夹具在对应测试或路标文档中说明“验证什么”；
 - 快照测试的期望输出与夹具一起提交；
-- 大文件用生成脚本或 `#[ignore]` 基准测试，避免仓库膨胀；
 - 非法 UTF-8 用二进制夹具，不用文本编辑器构造。
 
 ## 5. 验证结果

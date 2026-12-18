@@ -16,7 +16,7 @@
 | M5 | [Markdown 解析与实时预览](history/delivered.md#m5) | CommonMark/GFM 子集解析；分栏预览面板 2026-11-07 移除，解析模型保留 | M2, M3 | v1.0 | 已完成（面板已移除） |
 | M5.5 | [WYSIWYG 架构与可行性](history/delivered.md#m55) | 自定义富文本架构 + Windows 编辑原型；验证 IME/选择/撤销/往返 | M5 | v1.0 决策门 | 已完成 |
 | W1 | [WYSIWYG MVP](history/delivered.md#w1) | 自定义富文本编辑、每页 Wysiwyg/Source 切换、Markdown 往返 | M5.5 | v1.0 | 已完成 |
-| W2 | [Wysiwyg 软换行](history/delivered.md#w2) | 按视口宽度软换行；光标/选区/IME/大纲仍字节精确；可关闭回单行横向滚动 | W1, M9 设置/宽度 | v1.0 | 已完成（2026-11-26；W2-AC7 1 MB 换行 p95 43.10 ms） |
+| W2 | [Wysiwyg 软换行](history/delivered.md#w2) | 按视口宽度软换行；光标/选区/IME/大纲仍字节精确；可关闭回单行横向滚动 | W1, M9 设置/宽度 | v1.0 | 已完成（2026-11-26） |
 | W3 | [Wysiwyg 表格渲染](history/delivered.md#w3) | GFM 浅灰网格；单元格内联编辑/光标/选区/IME；表格右侧/下方各一条 16 px 操作条带与居中 `+`；删除通过菜单/快捷键/框选；框选清空/整行或整列结构删除/表头提升/整表删除/Ctrl+A 单元格→整表→全文逐级选择 | W1, W2 | v1.0 | 已完成（2026-11-22） |
 | W4 | [只读预览](history/delivered.md#w4) | 每标签只读按钮；Wysiwyg 隐藏全部普通行标记、点击不显示原文；图片/表格保持渲染；编辑与撤销/重做被拒绝 | W1, W3, S1 | v1.0 | 已完成（2026-11-22） |
 | W5 | [脚注、HTML 文本化与引用定义行](milestones/W5-footnotes-html-text.md) | 脚注原地定义、前缀与正文可编辑、引用上标编号（光标行显源码）与定义双向跳转；引用定义行按模型显示；HTML 作为可编辑纯文本（不渲染/不执行/不加载资源） | W1, W2, W3 | v1.0 | 已完成（2026-12-16；2026-12-09 立项，ADR-0018；W5.1–W5.5 与 W5-AC1–W5-AC12 通过） |
@@ -26,7 +26,7 @@
 | M8 | [多标签与会话恢复](history/delivered.md#m8) | 多标签、最近文件、会话/崩溃恢复 | M4, M7 | v1.0 | 已完成 |
 | M8.5 | [UI 打磨与鼠标光标](history/delivered.md#m85) | 设计 token、统一组件状态、光标语义、缩放视觉基线 | M8 | v1.0 | 已完成 |
 | M8.6 | [标签页关闭右键菜单](history/delivered.md#m86) | 标签页右键关闭/关闭其他/左侧/右侧/全部、重命名与锁定/解锁（溢出常驻）；批量未保存保护；关闭全部保留窗口 | M8 | v1.0 | 已完成（2026-11-22；重命名与锁定为 follow-up） |
-| M9 | [性能、可靠性与发布](milestones/M9-release-hardening.md) | 设置/主题/性能/可靠性/文档与打包脚本；正式支持 Windows 11 amd64 与 Debian 13 amd64；`v1.0.3` 已发布（`v1.0.0`/`v1.0.1`/`v1.0.2` tag 的 tag CI 失败、未发布任何产物，保持不变）；tag CI 成功，GitHub Release 附 Windows 11 amd64 ZIP、Debian 13 amd64 tar.gz 与合并校验的 `SHA256SUMS.txt` | M8.5, W2, S1 | v1.0 | 已完成（2026-12-18） |
+| M9 | [性能、可靠性与发布](milestones/M9-release-hardening.md) | 设置/主题/性能/可靠性/文档与打包脚本；正式支持 Windows 11 amd64 与 Debian 13 amd64；tag CI 完成双平台门禁、便携包打包、校验和与 GitHub Release 发布（版本与发布历史见 `Cargo.toml`、`CHANGELOG.md`） | M8.5, W2, S1 | v1.0 | 已完成（2026-12-18） |
 | M10 | [文件夹侧边栏](history/delivered.md#m10) | 打开本地文件夹；左侧懒加载树展示所有可见文件；点击文件打开；Reopen 恢复上次文件夹；会话恢复 | M8, M8.5 | v1.0 | 已完成（2026-11-22） |
 | M10.5 | [文件夹右键菜单与文件操作](history/delivered.md#m105) | 文件树右键菜单；打开/定位/复制；新建/重命名/回收站删除；标签路径同步 | M10 | v1.0 | 已完成（2026-11-22） |
 | M10.6 | [文件夹拖拽移动](history/delivered.md#m106) | 拖动文件/文件夹到目录；先确认后移动；标签/最近文件/展开状态同步 | M10.5 | v1.0 | 已完成（2026-11-22） |
@@ -34,83 +34,15 @@
 | M10.8 | [外部修改检测与保存保护](history/delivered.md#m108) | 切换/点击标签和打开已打开路径时检测外部修改；干净文档自动重载；脏文档重载/保留；保存前检查并提供覆盖/另存为/取消；关闭保存复用同一保护 | M8, M10.7 | v1.0 | 已完成（2026-11-22） |
 | M10.9 | [文件节点与子节点创建](history/delivered.md#m109) | 文件首次创建子节点时提升为文件夹节点（`foo.md` → `foo/.foo.md` + `foo/bar.md`）；文件/文件夹及空白区共用节点右键菜单，支持新建同级节点；附件保持叶子（ADR-0013） | M10.7 | v1.0 | 已完成（2026-11-22） |
 
-> M6 源码高亮已取消；v1.0 正式支持 Windows 11 amd64 与 Debian 13 amd64（ADR-0017）。双平台 CI 门禁已恢复（2026-12-15）：tag 发布工作流仅 `v*` tag 触发，分支与 tag 镜像同步工作流定时同步（需 `SYNC_TOKEN`）；推送 `v*` tag 即视为发布完成（CI 自动执行双平台门禁、打包与发布）；验收项由自动化测试、质量门禁与性能命令覆盖。平台矩阵见 `doc/README.md` 3.5，变更记录见第 6 节。内存目标是硬门禁：空载/≤256 KB 预览 ≤100 MB；1 MB/10k–20k 行 ≤200 MB；10 MB ≤300 MB；口径见 `verification.md` 7.1。M2 基线为空载 74 MB、1 MB 源码 206 MB、1 MB 预览 212 MB，M3/M5/M9 必须通过视口化/块级虚拟化达标。超出 20k 行或 10 MB 不承诺固定上限。各阶段历史实现与验证见 `doc/history/delivered.md`、`doc/decisions/`、`doc/evidence/` 与 Git 历史。
+> M6 源码高亮已取消；支持矩阵见 `doc/README.md` 3.5，门禁与性能口径见 `doc/verification.md`，CI 工作流见 `.github/workflows/`。验收项由自动化测试、质量门禁与性能命令覆盖；内存目标与基线以 `doc/verification.md` 7.1/7.2 为准。各阶段历史实现与验证见 `doc/history/delivered.md`、`doc/decisions/`、`doc/evidence/` 与 Git 历史。
 
-## 2. 依赖图
+## 2. 依赖关系
 
-```mermaid
-graph TD
-    M0[M0 基线] --> M1[M1 文档核心]
-    M0 --> M2[M2 渲染决策]
-    M1 --> M3[M3 编辑器外壳]
-    M2 --> M3
-    M1 --> M4[M4 编辑命令]
-    M3 --> M4
-    M2 --> M5[M5 Markdown 预览]
-    M3 --> M5
-    M5 --> M5_5[M5.5 WYSIWYG 架构]
-    M5_5 --> W1[W1 WYSIWYG MVP]
-    W1 --> M7[M7 导航/写作辅助]
-    W1 --> W2[W2 Wysiwyg 软换行]
-    W2 --> W3[W3 表格渲染]
-    W3 --> W4[W4 只读预览]
-    W3 --> S1[S1 Source 虚拟化]
-    W1 --> W5[W5 脚注/HTML 文本]
-    W3 --> W5
-    M8_5 --> W2
-    M4 --> M8[M8 多标签/会话]
-    M7 --> M8
-    M8 --> M8_5[M8.5 UI 打磨/光标]
-    M8 --> M8_6[M8.6 标签关闭菜单]
-    M8 --> M10[M10 文件夹侧边栏]
-    M8_5 --> M10
-    M10 --> M10_5[M10.5 右键菜单/文件操作]
-    M10_5 --> M10_6[M10.6 拖拽移动]
-    M10_6 --> M10_7[M10.7 文件夹文档]
-    M10_7 --> M10_8[M10.8 外部修改检测]
-    M10_8 --> M10_9[M10.9 文件节点子节点]
-    W2 --> M9[M9 发布加固]
-    W3 --> M9
-    W5 --> M9
-```
-
-关键路径：`M0 → (M1 ∥ M2) → M3 → M5 → M5.5 → W1 → M7 → M8 → M8.5 → W2 → W3 → S1 → W5 → M9`。M10 文件夹侧边栏在 M8 之后可并行，不阻塞 M9 发布收尾；M10.5 在其上补齐右键菜单与文件操作，M10.6 继续补齐拖拽移动。M8.6 是 M8 标签栏的关闭右键菜单 follow-up，不改变会话语义。W4 只读预览是 W1/W3/S1 之上的 v1.0 阅读体验增强，不改变文档持久化、保存或会话格式。M6 源码高亮已取消，不进入关键路径。W2 是 2026-11-06 新增的 v1.0 发布前置；W3 表格渲染是 2026-11-08 新增的 v1.0 增强，包含单元格内联编辑；P7 第一阶段已把独立本地图片升级为缩略图并支持 Wysiwyg 直接编辑，行内图片仍为源文本。W5 是 2026-12-09 新增的 v1.0 前置（ADR-0018）：脚注原地渲染且前缀与正文可编辑、引用定义行模型化、HTML 作为可编辑纯文本（不渲染）。M1 与 M2 可在 M0 后并行，实际关键分支取决于两者耗时；M4 与 M5 可在 M3 后并行。
+依赖关系以第 1 节状态表的“依赖”列为准（本文件不再维护单独的依赖图）。关键路径：`M0 → (M1 ∥ M2) → M3 → M5 → M5.5 → W1 → M7 → M8 → M8.5 → W2 → W3 → S1 → W5 → M9`；M10 系列在 M8 之后可并行，不阻塞 M9；M6 已取消。
 
 ## 3. 发布切片
 
-v1.0 是唯一发布切片：M0–M10.9 的全部能力都并入 v1.0 交付（2026-11-27 收敛，见第 6 节变更记录）；未排期候选见第 8 节。
-
-### v1.0 — 稳定的桌面产品（M0–M10.9，含 M8.5）
-
-文档与编辑：
-
-- 打开/新建/保存/另存为 Markdown；UTF-8、LF/CRLF/BOM 策略、原子保存与未保存保护；
-- 撤销/重做、查找/替换、行列/字数状态栏、错误提示；
-- 多标签、最近文件、会话恢复、崩溃草稿恢复；标签页右键关闭/关闭其他/左侧/右侧/全部、重命名与锁定/解锁（锁定标签在溢出时常驻固定区，M8.6 + follow-up）；
-- Source 模式复用虚拟化行模型，移除 500 行窗口与提示（S1）。
-
-Markdown 与 WYSIWYG：
-
-- CommonMark/GFM 子集解析；每标签 `Wysiwyg`/`Source` 切换、不并排（ADR-0006，无 WebView）；
-- 标题/强调/列表/任务/引用/代码/链接可编辑；原始 HTML 作为可编辑纯文本（不渲染/不执行/不加载资源）；
-- 相对路径/本地 Markdown 链接在 Wysiwyg 中打开（P1，已完成）；文档内标题锚点与跨文件 `a.md#标题` 跳转（P2，已完成）；
-- Wysiwyg 软换行（W2）、表格网格与单元格内联编辑/增行列（W3）、只读预览（W4）；
-- 独立本地图片缩略图与粘贴图片到 `assets/`（P7 第一、二阶段）；行内图片仍为源文本；
-- 脚注（原地定义、前缀与正文可编辑、引用跳转）、引用定义行模型化、HTML 作为可编辑纯文本（W5，ADR-0018）；
-- 大纲跳转、格式化快捷键、字数统计（M7）。
-
-工作区、设置与发布：
-
-- 文件夹侧边栏（M10）、右键文件操作（M10.5）、拖拽移动（M10.6）；
-- 文件夹作为同名笔记文档并在底部查看直接子节点（M10.7）；
-- 切换标签或保存前检测外部修改（M10.8）；
-- 文件首次创建子节点时提升为文件夹节点，文件与文件夹共用节点右键菜单（M10.9）；
-- 文件/文件夹统一节点标题，隐藏小写 `.md`/`.markdown`（ADR-0011）；
-- 设置/主题/字体/自动换行；非 Markdown 文件默认 Source（P9）；简体中文/英文界面（P10）；
-- UI 设计 token、统一组件状态和鼠标光标语义（M8.5）；
-- 性能/可访问性/可靠性加固、便携包与发布文档（M9）；正式支持范围见 `README.md` 3.5。
-
-v1.0 之后的新能力按第 8 节候选评估，不提前插入 M0–M10.9。
+v1.0 是唯一发布切片：M0–M10.9 的全部能力并入 v1.0（2026-11-27 收敛，见第 6 节变更记录）。功能与操作细节见 `doc/user-guide.md`，已知限制见 `doc/known-limitations.md`，逐版本条目见 `CHANGELOG.md`；里程碑状态与交付结果以第 1 节为准，未排期候选见第 8 节。
 
 ## 4. 决策门
 
@@ -125,11 +57,11 @@ v1.0 之后的新能力按第 8 节候选评估，不提前插入 M0–M10.9。
 
 ## 5. 执行顺序
 
-M0–M10.9、P1/P2、P11–P13 与 W5 均已完成，历史分步任务可从 Git 历史取回。验收项由自动化测试、质量门禁与性能命令覆盖；M9 已完成（2026-12-18）：版本号 1.0.3、`CHANGELOG.md` 合并、release commit 与 `v1.0.3` tag 已推送，`.github/workflows/release.yml` 已在 Windows 11 与 Debian 13 自动完成门禁、打包与 GitHub Release 发布（两个平台便携包与合并校验的 `SHA256SUMS.txt`）。发布步骤如下，供后续版本复用：
+M0–M10.9、P1/P2、P11–P13 与 W5 均已完成，历史分步任务可从 Git 历史取回。验收项由自动化测试、质量门禁与性能命令覆盖；M9 已完成（2026-12-18），v1.0 已发布，版本、发布说明与实际发布产物分别以 `Cargo.toml`、`CHANGELOG.md` 与 GitHub Releases 为准。发布步骤如下，供后续版本复用：
 
-1. 确定版本号并运行 `scripts/bump-version.ps1 <version>`，把 `CHANGELOG.md` 的 `[Unreleased]` 合并为 `## [<version>] — YYYY-MM-DD`，同步更新 `doc/release.md` 第 7 节；
+1. 在 `CHANGELOG.md` 的 `## [Unreleased]` 小节写入本次发布说明，再运行 `scripts/bump-version.ps1 <version>`（脚本同步 `Cargo.toml`/`Cargo.lock` 并把 `## [Unreleased]` 合并为 `## [<version>] — YYYY-MM-DD`）；
 2. 提交 release commit 并在本地跑门禁（`scripts/check.sh` / `scripts/check.ps1`），可选再本地跑打包脚本预检归档自检与可复现性（本地 `dist/` 不是发布源）；
-3. 在 Gitee（`origin`）打 `v<version>` tag 并推送；镜像同步工作流把 tag 同步到 GitHub 后，release 工作流校验 tag 与 `Cargo.toml` 版本，在 Windows 11 与 Debian 13 容器跑门禁、构建便携包、合并并校验 `SHA256SUMS.txt`、从 `CHANGELOG.md` 提取发布说明并创建 GitHub Release。推送 tag 后即视为该版本完成（`v1.0.3` 已按此流程于 2026-12-18 完成）。
+3. 在 Gitee（`origin`）打 `v<version>` tag 并推送；镜像同步工作流把 tag 同步到 GitHub 后，`.github/workflows/release.yml` 自动完成双平台门禁、打包、校验和与 GitHub Release 发布。推送 tag 后即视为该版本完成。
 
 ## 6. 状态图例与更新规则
 
@@ -148,19 +80,11 @@ M0–M10.9、P1/P2、P11–P13 与 W5 均已完成，历史分步任务可从 Gi
 
 ### 变更记录
 
-> 只记录范围、决策、平台与状态迁移；逐条实现细节见 `CHANGELOG.md`。2026-12-07 之前的逐日过程记录可从 Git 历史与对应提交取回。
+> 只记录范围、决策、平台与里程碑状态迁移；逐条版本历史与发布说明见 `CHANGELOG.md`，实际发布产物见 GitHub Releases。2026-12-07 之前的逐日过程记录可从 Git 历史与对应提交取回。
 
-- 2026-12-18：**M9 标记完成**。`v1.0.3` tag 已推送并镜像到 GitHub，tag CI 的 `Release` 工作流成功，GitHub Release `ChainNote 1.0.3` 已发布 `ChainNote-1.0.3-win-x64.zip`、`ChainNote-1.0.3-linux-x86_64.tar.gz` 与 `SHA256SUMS.txt`；M9 状态由进行中改为已完成，`doc/roadmap.md`、`doc/milestones/M9-release-hardening.md`、`doc/release.md` 与 `doc/README.md` 同步更新。
+- 2026-12-18：**M9 标记完成**。v1.0 发布收尾完成，里程碑状态由进行中改为已完成；版本号、发布说明与实际发布产物分别以 `Cargo.toml`、`CHANGELOG.md` 与 GitHub Releases 为准，各次版本号变更与发布修复不再记入本节。
 
-- 2026-12-18：**版本号升至 1.0.3，保留 `v1.0.0`/`v1.0.1`/`v1.0.2` tag**。`v1.0.2` tag 的 tag CI 在 Windows 门禁失败、未发布任何产物；文件夹重命名与拖拽移动的 Windows 短路径处理修复后，按 PATCH 发布 `1.0.3` 而不移动已推送的 tag。`Cargo.toml`/`Cargo.lock` 版本号由 `1.0.2` 升至 `1.0.3`；`CHANGELOG.md` 新增 `## [1.0.3] — 2026-12-18`；`doc/release.md` 第 4、7 节与 M9 发布状态同步更新；本地质量门禁在 1.0.3 工作树通过（52 套件 1049 passed / 0 failed / 20 ignored，`large_file` 1 passed）；release commit 与 `v1.0.3` tag 已创建，待推送 `v1.0.3` tag。
-
-- 2026-12-18：**版本号升至 1.0.2，保留 `v1.0.0`/`v1.0.1` tag**。`v1.0.1` tag 的 tag CI 在 Windows 门禁失败、未发布任何产物；失败点由 `ui_bridge::folder_active_refresh_tests` 的平台存储路径构造修复后，按 PATCH 发布 `1.0.2` 而不移动已推送的 tag。`Cargo.toml`/`Cargo.lock` 版本号由 `1.0.1` 升至 `1.0.2`；`CHANGELOG.md` 新增 `## [1.0.2] — 2026-12-18`；`doc/release.md` 第 4、7 节与 M9 发布状态同步更新；本地质量门禁在 1.0.2 工作树通过（52 套件 1049 passed / 0 failed / 20 ignored，`large_file` 1 passed）；release commit 与 `v1.0.2` tag 已创建，待推送 `v1.0.2` tag。
-
-- 2026-12-18：**版本号升至 1.0.1，保留 `v1.0.0` tag**。`v1.0.0` tag 的首次 tag CI 在 Windows 与 Debian 13 门禁均失败、未发布任何产物；失败点由 `334d3f3` 修复后，按 PATCH 发布 `1.0.1` 而不移动已推送的 tag。`Cargo.toml`/`Cargo.lock` 版本号由 `1.0.0` 升至 `1.0.1`；`CHANGELOG.md` 的 `[Unreleased]` 合并为 `## [1.0.1] — 2026-12-18`；`doc/release.md` 第 4、7 节与 M9 发布状态同步更新；本地质量门禁在 1.0.1 工作树通过（52 套件 1049 passed / 0 failed / 20 ignored，`large_file` 1 passed）；release commit 与 `v1.0.1` tag 已创建，待推送 `v1.0.1` tag。
-
-- 2026-12-17：**确定 1.0.0 发布版本**。`Cargo.toml`/`Cargo.lock` 版本号由 `0.1.0` 升至 `1.0.0`；`CHANGELOG.md` 的 `[Unreleased]` 合并为 `## [1.0.0] — 2026-12-17`，`doc/release.md` 第 4、7 节与 M9 发布状态同步更新；本地质量门禁在 release commit 工作树通过。尚未打 `v1.0.0` tag、未推送；推送 tag 后即视为 M9 完成（CI 自动执行双平台门禁与发布，不再需要额外验证产物或更新发布状态步骤）。
-
-- 2026-12-17：**发布文档对齐 tag CI 流程**。移除手动重建双平台包与手写 `dist/SHA256SUMS.txt` 的过期收尾口径：发布包、归档自检、校验和合并验证与发布说明提取由 `v*` tag 触发的 `.github/workflows/release.yml` 完成，本地打包脚本仅用于预检与可复现性校验；同步修正 `doc/README.md`、`doc/release.md`、`doc/development.md`、`doc/decisions/ADR-0009-license-and-portable-packages.md`、`doc/milestones/M9-release-hardening.md`、`doc/milestones/W5-footnotes-html-text.md` 与 `doc/evidence/release/README.md` 中的过期产物状态与范围描述。
+- 2026-12-17：**发布文档对齐 tag CI 流程**。发布包、归档自检、校验和验证与发布说明提取由 `.github/workflows/release.yml` 完成，本地打包脚本仅用于预检与可复现性校验；同步清理各文档中的过期产物状态与范围描述。
 
 - 2026-12-16：**功能文档验收项仅保留自动化验证**（用户请求）。路标与功能文档的每个验收项只引用自动化测试、质量门禁或性能命令，并写明对应测试或命令。P11 图片查看页签同步标记为已完成；M9 保留版本号/CHANGELOG/tag、同 commit 双平台包、CI 实跑与自动化测试等发布收尾。
 
@@ -170,7 +94,7 @@ M0–M10.9、P1/P2、P11–P13 与 W5 均已完成，历史分步任务可从 Gi
 
 - 2026-12-16：**新增 P12 节点提升引用同步与回退解析**（用户请求，[ADR-0020](decisions/ADR-0020-node-reference-sync.md)）。文件节点首次创建子节点提升时，被提升文档自身的相对本地链接、图片与引用式定义按新目录重写，打开标签同步且保持干净/脏状态与历史；其他文档指向旧 `foo.md`/`foo.markdown` 的链接在直接路径缺失时回退解析到 `foo/.foo.md`。不扫描或改写其他文件，不处理重命名/拖拽移动；删除最后子节点的还原见 P13。实现与自动化测试已完成并提交，第 8 节候选状态改为已完成；验收项见 [P12](milestones/P12-node-reference-sync.md)。
 
-- 2026-12-15：**恢复 CI/CD 与分支/tag 镜像同步（用户请求）**。新增 tag 发布工作流（仅 `v*` tag，例如 `v1.0.0`，触发：`check-tag` job 先校验版本，再由 Windows 与 Debian 13 容器跑 `scripts/check.*` 门禁并打包、合并 `SHA256SUMS.txt` 后发布构建产物）与镜像同步工作流（每天一次或手动触发，用 `SYNC_TOKEN` 镜像分支与 tag，含删除清理与默认分支保护；需 Contents 与 Workflows: Read and write）；工作流配置见 `.github/workflows/`；普通 push 与 PR 不构建；首次实跑通过前不改变 M9 状态与 M9-AC11 结论。
+- 2026-12-15：**恢复 CI/CD 与分支/tag 镜像同步（用户请求）**。工作流定义见 `.github/workflows/`；普通 push 与 PR 不构建，首次实跑前不改变 M9 状态与 M9-AC11 结论。
 
 - 2026-12-10：**新增 P11 图片查看页签**（用户请求）。本地 PNG/JPEG/GIF/WebP/ BMP/ICO/SVG/SVGZ 可作为独立只读标签打开，复用 M8 标签/会话、M10 文件夹树与 P7 图片校验/格式白名单；保存、查找、格式化和模式切换对图片页签禁用。实现与自动化测试已完成，不改变当前 v1.0 发布门禁；决策见 [ADR-0019](decisions/ADR-0019-image-viewer-tabs.md)，验收项见 [P11](milestones/P11-image-viewer-tabs.md)。
 
@@ -186,11 +110,11 @@ M0–M10.9、P1/P2、P11–P13 与 W5 均已完成，历史分步任务可从 Gi
 
 - 2026-12-07：**Windows 11 amd64 验证完成；文档精简**。同日精简 roadmap/README/M9 文档，删除与 CHANGELOG 重复的过程记录；移除验收截图与录屏（约 30 MB）及相关引用，验证以自动化测试与质量门禁结果为准；进一步压缩 W1/W2 记录与里程碑的逐次修复叙述、合并 verification 与性能文档中的重复表格；把 27 个已完成路标合并为 `doc/history/delivered.md`，并压缩 `doc/README.md`、M9 历史状态与 0.1.0 列表，新增 ADR 索引与历史 ADR 链接。
 - 2026-12-03：**Windows 11 amd64 自动化复核通过**。`scripts/check.ps1` 48 套件 884 passed；修复 `normalize_lexical` 根相对路径越界与 i18n CRLF 误报。
-- 2026-11-30：**支持范围收窄为双平台**（ADR-0017）。正式支持仅 Windows 11 amd64 与 Debian 13 amd64 / KDE Wayland；macOS、Windows 10、Ubuntu/其他 Linux、Debian 12、glibc < 2.35 与非 x86_64 不支持。
+- 2026-11-30：**支持范围收窄为双平台**（ADR-0017）。平台矩阵见 `doc/README.md` 3.5。
 - 2026-11-30：**P1、P2 完成并关闭**。本地 Markdown 链接与文档内标题锚点/跨文件 fragment 由自动化测试覆盖；v1.0 功能范围至此全部完成。
 - 2026-11-27：**版本收敛为 v1.0**。移除 v1.0 之外的全部版本切片，M0–M10.9 的全部能力并入唯一 v1.0 切片；第 8 节候选的目标版本统一记为 v1.0，不阻塞发布。
 - 2026-11-27：**M9 发布收尾可执行项完成**。Debian 13 tar.gz 从当前工作树重建，连续打包字节级一致并通过归档自检；发布说明/升级回滚补齐。
-- 2026-11-26：**W2 软换行完成**。W2-AC7 复测：1 MB 无换行 p95 36.96 ms、换行 43.10 ms、rewrap 4.30 ms。
+- 2026-11-26：**W2 软换行完成**。验收基线见 `doc/verification.md` 7.2。
 - 2026-11-22：**验证记录规范调整**。验证以自动化测试、质量门禁与固定 fixtures 结果为准。
 - 2026-11-22：**开发期验证平台改为当前开发平台**（Debian 13 / KDE Wayland）；Windows 11 记录保留为历史记录，M9 做双平台发布验证。
 - 2026-11-22：**W3/W4/S1、P7、P9、P10、M8.6、M10/M10.5–M10.9 批量完成**。
@@ -208,9 +132,9 @@ M0–M10.9、P1/P2、P11–P13 与 W5 均已完成，历史分步任务可从 Gi
 - 规划文档：完成；
 - 代码：M0–M10.9（含 M8.5、W1–W5、S1、P7、P9、P10 与全部 UI follow-up）、P1/P2、P11、P12、P13 均已提交并按已完成记录；M6 已取消；v1.0 功能范围无未完成项；
 - 验证策略：功能文档的每个验收项只引用自动化测试、质量门禁或性能命令，并写明对应测试或命令；自动化测试、质量门禁与性能数据必须执行并保留结果；
-- 支持范围：仅 Windows 11 amd64 与 Debian 13 amd64（ADR-0017）；矩阵见 `doc/README.md` 3.5；
+- 支持范围：平台矩阵见 `doc/README.md` 3.5（ADR-0017）；
 
-- 发布收尾：M9 已完成（2026-12-18）。许可证与发布文档、打包脚本与归档自检、发布说明/升级回滚、`v1.0.0`、`v1.0.1` 与 `v1.0.2` tag 失败后的双平台门禁修复、版本号升至 1.0.3、`CHANGELOG.md` 合并与本地门禁均已完成；`v1.0.3` tag 已推送，tag CI 已在 Windows 11 与 Debian 13 完成门禁、打包、校验和并发布 GitHub Release（`ChainNote-1.0.3-win-x64.zip`、`ChainNote-1.0.3-linux-x86_64.tar.gz` 与 `SHA256SUMS.txt`）；安装包/签名暂缓（见 M9 第 8 节）；
+- 发布：M9 已完成（2026-12-18），v1.0 已发布；当前版本号见 `Cargo.toml`，发布历史与发布说明见 `CHANGELOG.md`，实际发布产物与状态见 GitHub Releases；打包、门禁与校验流程见 `doc/release.md`；安装包/签名暂缓（见 M9 第 8 节）；
 - v1.0 后：按第 8 节评估 P4–P8；P11 图片查看页签、P12 节点提升引用同步/回退解析与 P13 删除最后子节点还原文件节点均已提交并标记完成（2026-12-16）。
 
 ## 8. 后续候选需求（未排期）

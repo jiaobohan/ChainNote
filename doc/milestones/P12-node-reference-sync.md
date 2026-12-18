@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 已完成（2026-12-16） |
+| 状态 | 已完成（2026-12-16；归档快照，状态与验证记录以 `doc/roadmap.md` 为准） |
 | 目标版本 | v1.0 后候选（不阻塞当前 v1.0 发布收尾） |
 | 依赖 | M10.9（文件节点提升）、P1/P2（本地链接与标题锚点）、ADR-0013 |
 | 关联决策 | [ADR-0020](../decisions/ADR-0020-node-reference-sync.md) |
@@ -40,19 +40,12 @@
 | P12-AC4 | 非法 UTF-8 文件提升保持原字节并成功创建子节点；`file_service` 写入沿用原 BOM/换行风格 | `file_ops`、`p12_node_reference_sync` |
 | P12-AC5 | 其他文档的 `foo.md`/`foo.markdown` 在直接路径缺失时回退到 `foo/.foo.md` 并保留 fragment；直接文件存在时优先；隐藏笔记缺失时仍报 Missing；非 Markdown 附件不回退；标题建议使用同一解析 | `link_service`、`ui_bridge::wysiwyg`、`p12_node_reference_sync` |
 | P12-AC6 | 用户文档与已知限制同步描述新行为与边界；新增用户可见文案具备 zh_CN 翻译；ADR/路标/已知限制更新 | `i18n_catalog`、`m9_package_docs` |
-| P12-AC7 | `cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --all-targets`、`cargo build --release` 通过 | `scripts/check.ps1`、`scripts/check.sh` |
+| P12-AC7 | 通用质量门禁通过（口径与命令见 `doc/verification.md` 第 1 节） | `scripts/check.ps1`、`scripts/check.sh` |
 | P12-AC8 | 创建子节点后原文档标签/磁盘引用仍可打开；其他文档旧链接点击与标题建议回退到隐藏笔记 | `p12_node_reference_sync`、`link_service`、`chainnote` 的 `suggestion_target` |
 
 ## 4. 验证命令
 
-```bash
-cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test --all-targets
-cargo build --release
-```
-
-定向测试：
+通用门禁见 `doc/verification.md` 第 1 节（或直接运行 `scripts/check.*`）。定向测试：
 
 ```bash
 cargo test --lib rewrite

@@ -17,18 +17,20 @@ ChainNote 仓库的 AI/自动化代理与贡献者约定。本文件只写可执
 | 内容 | 唯一来源 |
 | --- | --- |
 | 路标状态与验证记录 | `doc/roadmap.md` |
+| 产品范围与非目标 | `doc/README.md` 第 2–3 节 |
 | 功能、快捷键、用户操作 | `doc/user-guide.md` |
 | 已知限制与行为边界 | `doc/known-limitations.md` |
 | 门禁、测试分层、性能口径 | `doc/verification.md` |
 | 构建环境与仓库结构 | `doc/development.md` |
-| 打包、图标与发布步骤 | `doc/release.md` |
+| 打包、图标与发布流程 | `doc/release.md` |
 | CI/CD 工作流 | `.github/workflows/` |
-| 平台支持矩阵 | `doc/README.md` 3.5、ADR-0017 |
+| 平台支持矩阵 | `doc/README.md` 3.5（ADR-0017 为决策记录） |
 | 生成物：第三方声明、图标 | `scripts/gen-notices.ps1`、`packaging/icons/sizes.txt` |
 | 包内文档清单 | `packaging/docs.txt` |
 | 界面文案 | `translations/zh_CN/LC_MESSAGES/chainnote.po`（英文源） |
 | 版本号与依赖版本 | `Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml` |
-| 变更历史 | `CHANGELOG.md` |
+| 发布历史与发布说明 | `CHANGELOG.md` |
+| 实际发布产物与发布状态 | GitHub Releases（`.github/workflows/release.yml` 产出） |
 
 ## 1. 项目与硬约束
 
@@ -137,6 +139,7 @@ src/core/（文档模型、编辑历史、搜索、Markdown 解析、纯算法�
 - 生成物禁止手改：`THIRD_PARTY_NOTICES.md` 由 `scripts/gen-notices.ps1` 生成；图标由 `packaging/icons/sizes.txt` 驱动 `scripts/gen-icon.*` 生成。
 - 包内文档清单 `packaging/docs.txt` 是打包脚本与测试共用的唯一清单；增删包内文档只改这一处。
 - 用户可见字符串走 `translations/zh_CN/LC_MESSAGES/chainnote.po`（英文源 + 中文翻译），改文案时同步更新，并由 `tests/i18n_catalog.rs` 覆盖。
+- 同一易变事实只维护在“单一事实来源”表列出的位置；其他文档只引用或链接，不复制具体版本号、工具链号、CI 参数、性能数字、平台矩阵、包内文档或图标尺寸清单。
 
 ## 7. 修改流程与完成定义
 
@@ -154,16 +157,9 @@ src/core/（文档模型、编辑历史、搜索、Markdown 解析、纯算法�
 
 修改后：
 
-1. 跑门禁：
+1. 跑门禁（命令、测试分层与口径以 `doc/verification.md` 第 1 节为准；本地可直接运行 `scripts/check.sh` / `scripts/check.ps1`）：
 
-   ```bash
-   cargo fmt --all -- --check
-   cargo clippy --all-targets --all-features -- -D warnings
-   cargo test --all-targets
-   cargo build --release
-   ```
-
-   `scripts/check.sh` / `scripts/check.ps1` 串起上述门禁，并追加 `large_file` 与脚本语法检查。
+   `scripts/check.*` 串起格式化、clippy、全量测试、release 构建与平台附加检查。
 
 2. 检查是否引入前一路标回归。
 3. 用户可见行为变化同步 `doc/user-guide.md` 与 `doc/known-limitations.md`。

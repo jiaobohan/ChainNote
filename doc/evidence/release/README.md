@@ -1,6 +1,6 @@
 # 便携包与发布证据
 
-> 原始逐项记录见 Git 历史与 `doc/release.md`；这里只保留发布相关结论与日志。
+> 历史发布证据索引：当前版本号、发布历史与发布产物分别以 `Cargo.toml`、`CHANGELOG.md` 与 GitHub Releases 为准。原始逐项记录见 Git 历史，这里只保留发布相关结论与日志。
 
 - Debian 13 amd64 tar.gz：2026-11-27 从提交 `928831f` 构建，连续两次打包字节级一致，SHA-256 `e3e11e61…`；解压到隔离 XDG/HOME 后启动、打开 kitchen-sink、8 秒存活、SIGTERM 正常退出。见 `linux-package.txt`、`linux-smoke.txt`。
 - 产物硬性要求 glibc 2.35+；`GLIBC_2.39` 只是弱符号。见 `linux-glibc-2.35.txt`。

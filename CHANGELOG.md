@@ -2,6 +2,16 @@
 
 All notable changes to ChainNote are recorded here. `1.0.3` is the first published release: the `1.0.0` section adds P1 local Markdown links, P2 heading anchors, W5 footnotes/HTML text, P11 image tabs, P12 node reference sync and P13 folder demotion, plus later fixes; the `0.1.0` section records the M0–M10.9 development cycle, including W1–W4 Wysiwyg, S1 source virtualization, P7 local images, P9 non-Markdown defaults and P10 UI localization, and was not tagged or published on its own; the `1.0.1` section lists the fixes merged after the `v1.0.0` tag, the `1.0.2` section lists the Windows short-path handling fix merged after the `v1.0.1` tag, and the `1.0.3` section lists the Windows folder-operation short-path fix merged after the `v1.0.2` tag; the tag CI for `v1.0.0`, `v1.0.1` and `v1.0.2` failed before publishing any artifact. Packaging is limited to the portable Windows 11 amd64 ZIP and Debian 13 amd64 tar.gz; installers, code signing, macOS and other platforms remain out of scope, and M9 acceptance is two-platform only (2026-11-30 platform scope, ADR-0017).
 
+## [Unreleased]
+
+### 发布流程与版本元数据优化（2026-12-18）
+
+#### Changed
+
+- `Cargo.toml` 为唯一版本号来源，`CHANGELOG.md` 记录发布历史与发布说明，实际发布产物与状态以 GitHub Releases 为准；`doc/roadmap.md`、`doc/release.md` 与 `doc/milestones/M9-release-hardening.md` 不再随版本变更更新易变版本状态。
+- `scripts/bump-version.ps1` 在改版本号时自动把 `CHANGELOG.md` 的 `## [Unreleased]` 合并为 `## [<version>] — YYYY-MM-DD`（缺少该小节时报错退出）；`-Check` 要求 `Cargo.lock` 与 `CHANGELOG.md` 最新已发布小节均等于 `Cargo.toml` 版本；新增 `tests/version_metadata.rs` 在 `cargo test --all-targets` 中执行同一校验。
+- 精简文档：平台矩阵、CI 参数、门禁命令、性能数字、工具链版本、包内文档/图标清单与用户数据路径统一引用单一事实来源，移除 `README.md`/`README.en.md`、`doc/README.md`、`doc/release.md`、`doc/development.md`、`doc/verification.md`、`doc/roadmap.md`、`doc/known-limitations.md`、`doc/design/wysiwyg-incremental.md` 与里程碑文档中的重复枚举；`doc/decisions/README.md` 只保留链接与标题。
+
 ## [1.0.3] — 2026-12-18
 
 首个实际发布产物的版本：`v1.0.2` tag 的 tag CI 在 Windows 门禁失败，未发布任何包或 GitHub Release，因此保留已推送的 `v1.0.0`、`v1.0.1`、`v1.0.2` tag 不动，改以 `1.0.3`（PATCH）发布；v1.0 功能范围见 `[1.0.0]`、`[1.0.1]`、`[1.0.2]` 与 `[0.1.0]` 小节。

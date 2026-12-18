@@ -3,9 +3,11 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/bump-version.ps1 0.2.0
 #   powershell -ExecutionPolicy Bypass -File scripts/bump-version.ps1 -Check
 #
-# `-Version` rewrites the package version, refreshes `Cargo.lock`, and prints the
-# remaining release steps. `-Check` compares `Cargo.toml`, `Cargo.lock` and the
-# newest `CHANGELOG.md` heading, and exits non-zero when the lock file is stale.
+# `-Version` rewrites the package version, refreshes `Cargo.lock`, merges the
+# `CHANGELOG.md` `## [Unreleased]` section into `## [<version>] - YYYY-MM-DD`,
+# and prints the remaining release steps. `-Check` compares `Cargo.toml`,
+# `Cargo.lock` and the newest released `CHANGELOG.md` heading, and exits non-zero
+# when the lock file is stale or the changelog is behind.
 #
 # The version flows automatically into the executable's VERSIONINFO (see
 # build.rs), the portable package directory/archive names, and the packaging
@@ -103,8 +105,11 @@ if ($Check) {
         Write-Host "MISMATCH: Cargo.lock is stale; run this script with -Version $manifest or `cargo update --workspace`." -ForegroundColor Red
         exit 1
     }
-    if ($documented -notcontains $manifest) {
-        Write-Host "NOTE: CHANGELOG.md has no '## [$manifest]' section yet (fine while unreleased)." -ForegroundColor Yellow
+    $newest = if ($documented.Count -gt 0) { $documented[0] } else { $null }
+    if (-not $newest -or $newest -ne $manifest) {
+        $shown = if ($newest) { $newest } else { "<none>" }
+        Write-Host "MISMATCH: CHANGELOG.md newest released section is '$shown' but Cargo.toml declares '$manifest'; add '## [Unreleased]' release notes and run this script with -Version $manifest." -ForegroundColor Red
+        exit 1
     }
     Write-Host "Version metadata is consistent."
     exit 0
@@ -115,6 +120,14 @@ if ($Version -notmatch $versionPattern) {
 }
 
 $current = Get-ManifestVersion
+$changelogText = [System.IO.File]::ReadAllText($changelog)
+$documented = @(Get-ChangelogVersions)
+$hasVersionHeading = $documented -contains $Version
+$hasUnreleased = [regex]::IsMatch($changelogText, '(?m)^## \[Unreleased\][ \t]*(\r?\n|$)')
+if (-not $hasVersionHeading -and -not $hasUnreleased) {
+    throw "CHANGELOG.md has no '## [$Version]' section and no '## [Unreleased]' section; add release notes under '## [Unreleased]' before bumping."
+}
+$mergeChangelog = (-not $hasVersionHeading) -and $hasUnreleased
 if ($current -eq $Version) {
     Write-Host "Cargo.toml already declares $Version; refreshing Cargo.lock only."
 } else {
@@ -147,10 +160,27 @@ if ($lock -ne $Version) {
     throw "Cargo.lock still reports '$lock' instead of '$Version'"
 }
 
+if ($mergeChangelog) {
+    $date = Get-Date -Format "yyyy-MM-dd"
+    $dash = [char]0x2014
+    $replacement = '## [' + $Version + '] ' + $dash + ' ' + $date + '$1'
+    $updatedChangelog = [regex]::Replace(
+        $changelogText,
+        '(?m)^## \[Unreleased\][ \t]*(\r?\n|$)',
+        $replacement,
+        1)
+    [System.IO.File]::WriteAllText(
+        $changelog,
+        $updatedChangelog,
+        [System.Text.UTF8Encoding]::new($false))
+    Write-Host "CHANGELOG.md: merged [Unreleased] into '## [$Version]' ($date)"
+} elseif ($hasVersionHeading) {
+    Write-Host "CHANGELOG.md already has '## [$Version]'"
+}
+
 Write-Host ""
 Write-Host "Next steps:"
-Write-Host "  1. Move the CHANGELOG.md '[Unreleased]' entries under '## [$Version] - YYYY-MM-DD'."
-Write-Host "  2. Commit the release commit and run the gates:  powershell -ExecutionPolicy Bypass -File scripts/check.ps1"
-Write-Host "  3. Tag on Gitee (origin) and push:  git tag -a v$Version -m `"ChainNote $Version`" ; git push origin v$Version"
-Write-Host "  4. Sync the tag to GitHub; the release workflow runs both platform gates, builds the"
+Write-Host "  1. Review CHANGELOG.md, commit the release commit and run the gates:  powershell -ExecutionPolicy Bypass -File scripts/check.ps1"
+Write-Host "  2. Tag on Gitee (origin) and push:  git tag -a v$Version -m `"ChainNote $Version`" ; git push origin v$Version"
+Write-Host "  3. Wait for the mirror sync; the release workflow runs both platform gates, builds the"
 Write-Host "     portable packages, merges and verifies SHA256SUMS.txt, and publishes the release."

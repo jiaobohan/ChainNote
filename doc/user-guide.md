@@ -142,7 +142,7 @@
 - 独立成行的本地图片（含无空行折叠的 image-only 行 `![alt](local.png)`）按 Markdown 文件所在目录或绝对路径显示缩略图，固定 180 px 行高，背景与编辑器一致。
 - 点击图片行显示原始 Markdown，可直接输入/删除/Enter/Backspace/格式化/查找替换；离开图片行后恢复缩略图。
 - 远程 URL、`data:`、`file:`、UNC 与设备路径不加载；缺失/损坏图片降级为 alt 占位。
-- 文档作用域缓存 8 项/32 MB 编码/32 MP 解码。
+- 文档作用域图片缓存上限为 8 项与解码后共 128 MiB；单图解码上限 32 MP。
 - 在文档中部选中并删除图片行（或删除包含图片的跨行选区）后，视口第一行保持原来的相对位置（含部分露出的行），不会因 180 px 图片行的消失跳到后面的内容。
 - 粘贴图片：从文件管理器复制 `png`/`jpg`/`jpeg`/`gif`/`webp`/`bmp`/`ico`/`svg`/ `svgz` 文件后，在 Wysiwyg 或 Source 中 `Primary+V`，图片会复制到 Markdown 文件同目录的 `assets/`，并插入独立图片行 `![文件名](assets/文件名.png)`；插入点在文字中间时会自动补空行，使图片独立成段；重名自动追加 `-2`/`-3`，多张图片按顺序以空行分隔，一次撤销。
 - 粘贴图片要求文档已保存；只读块和表格单元格内拒绝；非图片文件忽略并在状态栏提示。撤销只恢复 Markdown，不删除 `assets/` 中已复制的文件。
@@ -248,7 +248,7 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 
 ## 12. Debian 13 桌面集成
 
-Wayland 没有窗口图标协议，Dock/任务栏图标来自 `chainnote.desktop` 和图标主题。便携包提供 `install-desktop.sh`，把 `.desktop` 与 16–256 px/缩放入口安装到 `${XDG_DATA_HOME:-~/.local/share}`，并把启动器的 `Exec`/`TryExec` 指向解压后的二进制（不要求 `chainnote` 在 `PATH` 中）：
+Wayland 没有窗口图标协议，Dock/任务栏图标来自 `chainnote.desktop` 和图标主题。便携包提供 `install-desktop.sh`，把 `.desktop` 与包内全部尺寸/缩放入口安装到 `${XDG_DATA_HOME:-~/.local/share}`，并把启动器的 `Exec`/`TryExec` 指向解压后的二进制（不要求 `chainnote` 在 `PATH` 中）：
 
 ```bash
 ./install-desktop.sh    # 安装/刷新用户级入口与图标

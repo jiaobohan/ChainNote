@@ -2,11 +2,13 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 已完成（2026-12-18；设置/性能/可靠性/文档与打包脚本完成；正式支持 Windows 11 amd64 与 Debian 13 amd64；`v1.0.3` 已发布，GitHub Release 附 `ChainNote-1.0.3-win-x64.zip`、`ChainNote-1.0.3-linux-x86_64.tar.gz` 与 `SHA256SUMS.txt`；`v1.0.0`/`v1.0.1`/`v1.0.2` tag 的 tag CI 失败、未发布产物，保持不变） |
+| 状态 | 已完成（2026-12-18；归档快照，不再随版本变更更新） |
 | 阶段 | v1.0 |
 | 依赖 | M8.5、W2、W5（WYSIWYG 目标版本由 M5.5 决定） |
 | 验收方式 | Windows 11 amd64 与 Debian 13 amd64 构建 + 自动化测试/性能基准 + 打包脚本归档自检；每个验收项绑定具体测试或命令 |
 | 关联决策 | G6 发布平台/安装包、ADR-0005（WYSIWYG 主目标）、ADR-0017（支持平台） |
+
+> **归档说明**：本文件为已完成里程碑的完成时快照，不再随版本变更更新；当前版本号、发布历史与发布说明、实际发布产物与状态分别以 `Cargo.toml`、`CHANGELOG.md` 与 GitHub Releases 为准。
 
 > **范围提示（2026-11-02）**：WYSIWYG 已提升为主要目标，但其目标版本和 v1.0 切片需在 M5.5 决策后重新基线化；本路标不假设发布时仍是“源码 + 预览”形态。M6 源码高亮已取消，不再作为 M9 的前置。**范围追加（2026-12-09）**：项目所有者要求 Wysiwyg 支持脚注、引用式链接定义行与原始 HTML，并确认 HTML 按文本处理、脚注定义原地渲染且前缀与正文可编辑、目标版本 v1.0。新增 [W5](W5-footnotes-html-text.md)（[ADR-0018](../decisions/ADR-0018-footnotes-and-html-as-text.md)）作为 v1.0 前置：版本号/tag、同 commit 双平台产物在 W5 完成后重跑。**W2 前置（2026-11-06）**：项目所有者确认“Wysiwyg 自动换行”为 v1.0 必须项，新增 [W2](../history/delivered.md#w2) 与 ADR-0007；W2 已于 2026-11-26 完成并关闭（W2-AC7 达标）。2026-11-13 W2 增加局部 CJK 避头尾（闭标点不开始可视行、开标点不结束可视行）；完整 UAX #14 暂缓，迁移条件见 ADR-0007 第 3 节。**UI 变更（2026-11-07）**：M5 分栏预览面板已移除，发布形态为 Wysiwyg/Source 单页；下方与预览相关的性能/验收项保留为历史范围，M9 发布收尾以 W2 字体度量记录为准。非等宽字体会显示可关闭警告；完整比例字体排序列入 `roadmap.md` 后续候选 P5（未排期）。**范围变更（2026-11-06）**：项目所有者要求本轮实现 M9 时**不包含打包与 CI**。因此本轮完成设置/主题/字体、性能、可靠性、可访问性与用户文档；Windows 11 amd64 与 Debian 13 amd64 打包、签名、双平台自动化与 LICENSE/第三方声明决策保留为**发布收尾项**，在恢复打包/CI 工作时继续，不在本轮声明 v1.0 已发布。**打包范围收敛（2026-11-15）**：项目所有者确认许可证为 **GPL-3.0-only**，发布形态只做便携版：Windows x64 ZIP + Linux x64 tar.gz（可选 AppImage）。安装包、代码签名/ 公证与 CI 矩阵仍暂缓；macOS 已按 [ADR-0017](../decisions/ADR-0017-supported-platforms.md) 移出 v1.0。实现与校验见 [ADR-0009](../decisions/ADR-0009-license-and-portable-packages.md)：Windows 包已构建并通过校验；Linux 打包脚本只有语法检查，未在 Linux 环境执行（2026-11-27 已在 Debian 13 验证，见 8.1）；W2 已于 2026-11-26 关闭（W2-AC7 达标）。
 
@@ -121,9 +123,9 @@ README、用户指南、已知限制、发布说明/升级回滚与第三方声�
 | M9-AC12 | 推送 `v<version>` tag 即视为 M9 完成，无需额外验证产物或更新发布状态步骤 | `.github/workflows/release.yml` |
 | M9-AC13 | 双平台系统拦截提示（Windows SmartScreen/可选 AppImage 权限）写入用户文档 | `m9_package_docs` |
 
-## 8. 发布状态表
+## 8. 发布状态表（完成时快照）
 
-> 完成记录（2026-12-18）：`v1.0.3` tag 已推送并镜像到 GitHub，tag CI 自动执行双平台门禁、打包、校验和并发布 GitHub Release（`ChainNote 1.0.3`，附 `ChainNote-1.0.3-win-x64.zip`、`ChainNote-1.0.3-linux-x86_64.tar.gz` 与 `SHA256SUMS.txt`）；M9 已完成。`v1.0.0`、`v1.0.1` 与 `v1.0.2` tag 已推送但其 tag CI 失败、未发布任何产物，这三个 tag 保持不变。
+> 归档快照（2026-12-18）：本表记录 M9 完成时的发布状态，不再随版本更新；当前版本号、发布历史与发布产物分别见 `Cargo.toml`、`CHANGELOG.md` 与 GitHub Releases。`v1.0.0`、`v1.0.1` 与 `v1.0.2` tag 的 tag CI 失败、未发布任何产物，这三个 tag 保持不变。
 
 - [x] 版本号更新（Cargo.toml、exe `VERSIONINFO` 与包名一致；应用没有关于对话框）；
 - [x] `CHANGELOG.md` 完成；

@@ -16,29 +16,21 @@ ChainNote is a local-first Markdown desktop editor that edits UTF-8 Markdown fil
 
 ## Core features
 
-### Large documents stay usable
+- Local-first, native rendering: edit Markdown directly with Wysiwyg/Source switching per tab; raw HTML stays editable plain text and is never rendered, executed, or used to load remote resources.
+- Large documents stay usable: both modes load only content near the viewport, long documents are never truncated, and find, copy, undo, and redo act on the whole document.
+- Node mode: files and folders are expandable nodes and folders can be notes themselves; adding the first child to a file arranges it into a folder node, and the child panel lists direct children with opening summaries.
 
-- Opening, browsing, and editing large documents remains smooth: both Rendered and Source modes load only content near the current screen, large documents are never truncated, and select-all, copy, find, undo, and redo all work across the whole document.
-- Find and replace, outline, and heading-anchor jumps move directly to the target and scroll it into view.
-- Documents around 10 MB or 20,000 lines remain usable for opening, editing, and scrolling; larger files can still be opened, but no fixed performance limit is promised.
-
-### Node mode: files and folders are both notes
-
-- Files and folders are expandable nodes in the file tree, keeping the hierarchy clear; turn it off in Settings to browse like a system folder tree.
-- Every folder is itself a note: click a folder to edit its content, which is stored in a same-name note inside that folder that is hidden from the file tree by default, so it does not mix with ordinary child files.
-- Ordinary Markdown files can also have child nodes: the first time you add one, it is automatically arranged into a folder node; the title, text, tabs, and editing state you see stay the same, with no manual migration.
-- The child-node panel lists the current note's direct children with a preview of their opening content; drag the divider to adjust its height.
+See the [user guide](doc/user-guide.md) for features and operations, and [known limitations](doc/known-limitations.md) for behavior boundaries.
 
 ## Quick start
 
 1. Download the portable package for your platform from Releases and extract it; on Debian, run `./install-desktop.sh` from the package first if you want a Dock/taskbar icon.
-2. Launch `chainnote.exe` (Windows) or `chainnote` (Debian), then open or create a Markdown file; `Primary+O` opens a file and `Primary+Shift+K` opens a folder.
-3. Use `Primary+Shift+E` to switch between `Wysiwyg` and `Source`; `Primary+F` / `Primary+H` for find and replace; `Primary+,` for Settings.
-4. See the [user guide](doc/user-guide.md) for full instructions, shortcuts, and UI details.
+2. Launch `chainnote.exe` (Windows) or `chainnote` (Debian), then open or create a Markdown file or open a local folder.
+3. Switch between `Wysiwyg` and `Source` in a tab and use find/replace, formatting shortcuts, or Settings; see the [user guide](doc/user-guide.md) for full instructions, shortcuts, and UI details.
 
 ## Run from source
 
-Requires Rust **1.99.1** (`rust-toolchain.toml` pins it; MSRV 1.92). Windows 11 needs MSVC Build Tools; Debian 13 needs Slint's system libraries. Build environment, quality gates, and repository layout are in `doc/development.md`; layering rules are in `AGENTS.md`.
+Requires the Rust toolchain pinned by `rust-toolchain.toml` (MSRV in `Cargo.toml`). Windows 11 needs MSVC Build Tools; Debian 13 needs Slint's system libraries. Build environment, quality gates, and repository layout are in `doc/development.md`; layering rules are in `AGENTS.md`.
 
 ```bash
 cargo run --release
@@ -47,21 +39,11 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 
 ## Settings and data
 
-Settings are stored in the user configuration directory and contain no document text or full document paths; sessions and crash-recovery drafts also live in the user data directory, never in the program directory.
-
-Available settings include UI language, theme, editor font and size, soft wrap, centered writing column, stacked tabs, node mode, show folder notes, session restore, and crash draft recovery.
-
-See the [user guide](doc/user-guide.md) and [release notes](doc/release.md) for per-platform paths, file formats, and error handling.
+Settings live in the user configuration directory and contain no document text or full document paths; sessions and crash-recovery drafts also live in the user data directory, never in the program directory. See section 10 of the [user guide](doc/user-guide.md) for available settings, per-platform paths, and error handling.
 
 ## Known limitations
 
-- UTF-8 text files only; no encoding picker or automatic transcoding.
-- Line-ending style is preserved when possible; files with mixed line endings are normalized to LF on save.
-- Outside changes are not watched; refresh manually after external additions or deletions, and external modifications are checked when switching tabs, reopening a file, or saving.
-- Raw HTML is shown as plain text only; it is not rendered, scripts do not run, remote resources are not loaded, and HTML entities are not decoded.
-- Mouse clicks and selection positioning require a monospaced font; proportional fonts can display and edit, but interaction positioning is not guaranteed to be accurate.
-- Collaboration, accounts, cloud sync, plugins, mobile apps, PDF/Word export, math formulas, Mermaid, Wiki links, explicit anchor IDs, and Git integration are not provided.
-- See [known limitations](doc/known-limitations.md) for the full list of behavior boundaries.
+See [known limitations](doc/known-limitations.md) for the full list of behavior boundaries.
 
 ## Documentation
 

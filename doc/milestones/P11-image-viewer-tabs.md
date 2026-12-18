@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 已完成（2026-12-16；自动化测试通过） |
+| 状态 | 已完成（2026-12-16；归档快照，状态与验证记录以 `doc/roadmap.md` 为准） |
 | 目标版本 | v1.0 后候选（不阻塞当前 v1.0 发布收尾） |
 | 依赖 | P7（本地图片校验/格式白名单）、M8（标签/会话）、M10（文件夹树） |
 | 关联决策 | [ADR-0019](../decisions/ADR-0019-image-viewer-tabs.md) |
@@ -48,18 +48,11 @@
 | P11-AC7 | 会话恢复图片页签；重启后路径、锁定和激活顺序保留 | `p11_image_tabs` |
 | P11-AC8 | 应用内重命名/移动/删除文件后图片页签路径同步或关闭 | `p11_image_tabs` |
 | P11-AC9 | 中文/英文界面中的新提示均已翻译 | `i18n_catalog` |
-| P11-AC10 | `cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --all-targets`、`cargo build --release` 通过 | `scripts/check.ps1`、`scripts/check.sh` |
+| P11-AC10 | 通用质量门禁通过（口径与命令见 `doc/verification.md` 第 1 节） | `scripts/check.ps1`、`scripts/check.sh` |
 
 ## 4. 验证命令
 
-```bash
-cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test --all-targets
-cargo build --release
-```
-
-定向测试：
+通用门禁见 `doc/verification.md` 第 1 节（或直接运行 `scripts/check.*`）。定向测试：
 
 ```bash
 cargo test --test p11_image_tabs

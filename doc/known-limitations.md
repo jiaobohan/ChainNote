@@ -86,7 +86,7 @@
 - 截图/位图剪贴板、拖放插入、远程图片、项目级/可配置 assets 目录未实现。
 - 撤销粘贴不会删除已复制到 `assets/` 的文件；删除或移动文档/图片后的孤儿图片不会自动清理，也不会迁移引用。
 - 图片刷新、自然尺寸与行内图片尚未实现。
-- 文档作用域缓存上限为 8 项/32 MB 编码/32 MP 解码。
+- 文档作用域图片缓存上限为 8 项与解码后共 128 MiB；单图解码上限 32 MP。
 
 ## 5. 文件夹与文件操作
 
@@ -109,16 +109,15 @@
 
 ## 6. 平台与发布
 
-- 正式支持仅 **Windows 11 x86_64（amd64）** 与 **Debian 13 x86_64（amd64）/ KDE Wayland**（ADR-0017）；macOS、Windows 10、Ubuntu/其他 Linux、Debian 12、glibc < 2.35 与非 x86_64 不支持。矩阵见 `doc/README.md` 3.5。
-- 功能文档的验收项只引用自动化测试、质量门禁与性能命令，并写明对应测试或命令。
-- 便携包为 Windows 11 amd64 ZIP 与 Debian 13 amd64 tar.gz，不提供安装器、文件关联、自动更新和代码签名；包状态、构建与哈希说明见[发布说明](release.md)。
-- 升级/回滚只能手动替换程序目录；设置/会话在用户目录，回滚到旧版本时更高 schema 的 `config.json` 会回退默认值，见[发布说明](release.md)第 8 节。
-- Debian 13 二进制硬性要求 glibc 2.35+；`GLIBC_2.39` 只是 Rust std 的可选弱符号。便携包不是 AppImage，依赖系统提供 fontconfig/freetype/expat 等运行库；其他 glibc ≥ 2.35 的发行版也不在支持范围。
+- 正式支持范围与平台矩阵见 `doc/README.md` 3.5；不支持平台不产出发布包。
+- 便携包形态、glibc 要求、桌面集成脚本行为与升级/回滚见[发布说明](release.md)；不提供安装器、文件关联、自动更新和代码签名。
+- 升级/回滚只能手动替换程序目录；设置/会话在用户目录（路径见[使用指南](user-guide.md)第 10 节），回滚到旧版本时更高 schema 的 `config.json` 会回退默认值（见[发布说明](release.md)第 8 节）。
 - Windows 使用 `MoveFileExW` 原子替换；Unix（Debian 13）使用同目录 `rename` 并同步父目录。
 - Debian 13 文件对话框走 xdg-desktop-portal；缺少 portal 的桌面环境下打开/另存对话框会失败。
 - KDE Wayland 未配置 KWin“虚拟键盘”后端时，ChainNote 用内置 D-Bus 桥接直接驱动 fcitx5；桥接只覆盖正文编辑区，查找/替换、链接、文件夹命名/新建和设置等输入框仍走平台 text-input。桥接只覆盖 fcitx5，ibus 用户仍需在 KWin 选择输入法后端或经 XWayland/XIM 运行；fcitx5 需提供 `/org/freedesktop/portal/inputmethod`（5.1.x）。
 - Debian 13 面板/Dock 图标由桌面环境按 `chainnote.desktop` 与图标主题解析；未运行包内 `install-desktop.sh` 时可能显示通用图标。Wayland 没有窗口图标协议，`Window.icon` 只影响 X11；AppImage 仍需桌面集成。
-- 桌面集成安装/卸载脚本互斥执行：发现另一个安装脚本运行时不排队，直接以退出码 75 结束；`--wait` 最多等待 30 秒。锁文件位于用户数据目录，卸载不删除。
+- 桌面集成安装/卸载脚本的互斥、退出码与锁行为见[发布说明](release.md)第 3 节。
+- Debian 13 便携包不是 AppImage，依赖系统提供 fontconfig/freetype/expat 等运行库；二进制 glibc 下限见[发布说明](release.md)第 1 节，其他 glibc ≥ 2.35 的发行版也不在支持范围。
 
 ## 7. 界面语言
 

@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 已完成（2026-12-16） |
+| 状态 | 已完成（2026-12-16；归档快照，状态与验证记录以 `doc/roadmap.md` 为准） |
 | 目标版本 | v1.0 后候选（不阻塞当前 v1.0 发布收尾） |
 | 依赖 | M10.9（文件节点提升）、P12（节点变更引用同步与旧路径回退）、ADR-0013/ADR-0020 |
 | 关联决策 | [ADR-0021](../decisions/ADR-0021-folder-demotion.md) |
@@ -38,19 +38,12 @@
 | P13-AC4 | 直接路径缺失时旧目录链接 `foo`、`foo/` 与旧隐藏笔记链接 `foo/.foo.md` 回退到 `foo.md` 并保留 fragment；直接目录/文件存在时优先；扩展名不匹配的回退不发生 | `link_service`、`p13_folder_demotion` |
 | P13-AC5 | 删除流程接入还原同步：`rename_paths` + `sync_node_move_references`、树刷新、活动标签重建、恢复快照/会话保存；还原失败显示警告且删除结果保留 | `p13_folder_demotion` |
 | P13-AC6 | 用户文档与已知限制同步说明还原条件、回退解析与边界；新增警告文案具备 zh_CN 翻译；ADR/路标/已知限制更新 | `i18n_catalog`、`m9_package_docs` |
-| P13-AC7 | `cargo fmt --all -- --check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --all-targets`、`cargo build --release` 通过 | `scripts/check.ps1`、`scripts/check.sh` |
+| P13-AC7 | 通用质量门禁通过（口径与命令见 `doc/verification.md` 第 1 节） | `scripts/check.ps1`、`scripts/check.sh` |
 | P13-AC8 | 有内容文件提升后删除最后一个子节点还原 `foo.md` 且旧链接/打开标签可用；有附件或同级 `foo.md` 冲突时不还原；工作区根不还原 | `p13_folder_demotion`、`file_ops`、`link_service` |
 
 ## 4. 验证命令
 
-```bash
-cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test --all-targets
-cargo build --release
-```
-
-定向测试：
+通用门禁见 `doc/verification.md` 第 1 节（或直接运行 `scripts/check.*`）。定向测试：
 
 ```bash
 cargo test --lib file_ops
