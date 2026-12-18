@@ -926,6 +926,10 @@ mod tests {
         tree.rows().into_iter().map(|row| row.title).collect()
     }
 
+    fn opened_root(directory: &tempfile::TempDir) -> PathBuf {
+        paths::storage_path(&paths::absolute_path(directory.path()))
+    }
+
     #[test]
     fn rows_show_node_titles_and_disambiguate_collisions_case_sensitively() {
         let directory = tempfile::tempdir().unwrap();
@@ -1140,6 +1144,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let note = directory.path().join("chapter/section/note.md");
         write(&note);
+        let root = opened_root(&directory);
         let mut tree = FolderTree::default();
         tree.open(directory.path()).unwrap();
         assert!(tree.reveal(&note));
@@ -1147,13 +1152,13 @@ mod tests {
 
         assert_eq!(
             tree.collapse_active_directory(&note),
-            ActiveDirectoryCollapse::Collapsed(directory.path().join("chapter/section"))
+            ActiveDirectoryCollapse::Collapsed(root.join("chapter").join("section"))
         );
         assert_eq!(names(&tree), ["chapter", "section"]);
 
         assert_eq!(
             tree.collapse_active_directory(&note),
-            ActiveDirectoryCollapse::Collapsed(directory.path().join("chapter"))
+            ActiveDirectoryCollapse::Collapsed(root.join("chapter"))
         );
         assert_eq!(names(&tree), ["chapter"]);
 
@@ -1184,7 +1189,7 @@ mod tests {
         // fold the next expanded ancestor instead of consuming a no-op click.
         assert_eq!(
             tree.collapse_active_directory(&note),
-            ActiveDirectoryCollapse::Collapsed(directory.path().join("chapter"))
+            ActiveDirectoryCollapse::Collapsed(opened_root(&directory).join("chapter"))
         );
     }
 
@@ -1195,6 +1200,7 @@ mod tests {
         let note = folder.join(".b.md");
         write(&note);
         write(&folder.join("child.md"));
+        let root = opened_root(&directory);
         let mut tree = FolderTree::default();
         tree.open(directory.path()).unwrap();
         tree.set_document_mode(true);
@@ -1208,12 +1214,12 @@ mod tests {
 
         assert_eq!(
             tree.collapse_active_directory(&note),
-            ActiveDirectoryCollapse::Collapsed(folder.clone())
+            ActiveDirectoryCollapse::Collapsed(root.join("a").join("b"))
         );
         assert_eq!(names(&tree), ["a", "b"]);
         assert_eq!(
             tree.collapse_active_directory(&note),
-            ActiveDirectoryCollapse::Collapsed(directory.path().join("a"))
+            ActiveDirectoryCollapse::Collapsed(root.join("a"))
         );
     }
 
@@ -1247,7 +1253,12 @@ mod tests {
         tree.open(directory.path()).unwrap();
         let before = tree.rows();
         let activation = tree.activate(0).unwrap();
-        assert_eq!(activation, Some(FolderActivation::File(file)));
+        assert_eq!(
+            activation,
+            Some(FolderActivation::File(
+                opened_root(&directory).join("note.md")
+            ))
+        );
         assert_eq!(tree.rows(), before);
     }
 
@@ -1273,9 +1284,10 @@ mod tests {
         tree.open(directory.path()).unwrap();
         let before = tree.rows();
 
+        let expected_root = opened_root(&directory);
         let missing = directory.path().join("missing");
         assert!(tree.open(&missing).is_err());
-        assert_eq!(tree.root(), Some(directory.path()));
+        assert_eq!(tree.root(), Some(expected_root.as_path()));
         assert_eq!(tree.rows(), before);
     }
 
@@ -1317,6 +1329,7 @@ mod tests {
         write(&folder.join("alpha.md"));
         write(&folder.join("sub/deep.md"));
 
+        let expected_folder = opened_root(&directory).join("notes");
         let mut tree = FolderTree::default();
         tree.open(directory.path()).unwrap();
         tree.set_document_mode(true);
@@ -1335,11 +1348,11 @@ mod tests {
         );
         assert_eq!(
             rows[0].content_path.as_deref(),
-            Some(folder.join(".notes.md").as_path())
+            Some(expected_folder.join(".notes.md").as_path())
         );
         assert_eq!(
             rows[2].content_path.as_deref(),
-            Some(folder.join("alpha.md").as_path())
+            Some(expected_folder.join("alpha.md").as_path())
         );
         assert!(rows[1].is_dir);
     }
@@ -1522,16 +1535,17 @@ mod tests {
     #[test]
     fn document_mode_hides_the_root_note_and_exposes_its_path() {
         let directory = tempfile::tempdir().unwrap();
-        let root_note = root_note_path(directory.path()).unwrap();
+        let root = opened_root(&directory);
+        let root_note = root_note_path(&root).unwrap();
         write(&root_note);
-        write(&directory.path().join("child.md"));
+        write(&root.join("child.md"));
         let mut tree = FolderTree::default();
         tree.open(directory.path()).unwrap();
         tree.set_document_mode(true);
         assert_eq!(tree.root_note_path().as_deref(), Some(root_note.as_path()));
         assert_eq!(
             folder_node_for_document(&root_note).as_deref(),
-            Some(directory.path())
+            Some(root.as_path())
         );
         assert_eq!(names(&tree), ["child.md"]);
     }

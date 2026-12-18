@@ -64,9 +64,14 @@ pub fn is_image_path(path: &Path) -> bool {
 /// URL-like. A path that came from a file dialog, folder tree, session, or CLI
 /// must keep its literal spelling, including `%` characters.
 pub fn validate_image_path(path: &Path) -> Result<ResolvedImage, ImageError> {
+    let raw = path.to_string_lossy();
     let candidate = paths::storage_path(path);
     let text = candidate.to_string_lossy();
-    if text.contains('\0') || local_path::is_unc_or_device_path(&text) {
+    if raw.contains('\0')
+        || text.contains('\0')
+        || local_path::is_unc_or_device_path(&raw)
+        || local_path::is_unc_or_device_path(&text)
+    {
         return Err(ImageError::UnsupportedPath);
     }
     validate_image_file(candidate)

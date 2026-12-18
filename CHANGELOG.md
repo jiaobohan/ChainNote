@@ -2,6 +2,19 @@
 
 All notable changes to ChainNote are recorded here. `1.0.0` is the first tagged release: the `1.0.0` section adds P1 local Markdown links, P2 heading anchors, W5 footnotes/HTML text, P11 image tabs, P12 node reference sync and P13 folder demotion, plus later fixes; the `0.1.0` section records the M0–M10.9 development cycle, including W1–W4 Wysiwyg, S1 source virtualization, P7 local images, P9 non-Markdown defaults and P10 UI localization, and was not tagged or published. Packaging is limited to the portable Windows 11 amd64 ZIP and Debian 13 amd64 tar.gz; installers, code signing, macOS and other platforms remain out of scope, and M9 acceptance is two-platform only (2026-11-30 platform scope, ADR-0017).
 
+## [Unreleased]
+
+### 修复 tag 发布门禁的跨平台路径校验与测试（2026-12-18）
+
+#### Fixed
+
+- 独立图片的直接路径校验同时检查原始拼写与绝对化后的路径，Debian 下以 `\\server\share\...` 或 `\\.\...` 开头的路径不再因被当作相对路径拼接到当前目录而绕过 UNC/设备路径拒绝。
+- 文件夹树测试按平台实际存储路径（Windows 展开临时目录 8.3 短名并统一分隔符）构造期望根路径，Windows CI runner 下的折叠、路径返回与根笔记测试不再与真实规范路径不一致。
+
+#### Tests
+
+- 修复后 `scripts/check.ps1` 通过：fmt、clippy、`cargo test --all-targets` 52 套件 1046 passed / 0 failed / 20 ignored、`cargo build --release`、`cargo test --release --test large_file` 与 PowerShell 语法检查。
+
 ## [1.0.0] — 2026-12-17
 
 ### 版本号与发布准备（2026-12-17）
