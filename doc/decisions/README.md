@@ -23,5 +23,6 @@
 | [ADR-0019](ADR-0019-image-viewer-tabs.md) | 独立图片查看页签 |
 | [ADR-0020](ADR-0020-node-reference-sync.md) | 节点提升时的文档内相对引用同步与旧路径回退解析 |
 | [ADR-0021](ADR-0021-folder-demotion.md) | 删除最后子节点时文件夹节点还原为文件节点 |
+| [ADR-0022](ADR-0022-image-refresh.md) | 本地图片刷新（手动强制刷新与激活元数据复核） |
 
 各 ADR 的状态（accepted / superseded 等）以对应 ADR 文首为准；本索引只维护链接与标题。

@@ -264,7 +264,7 @@ pub enum DiskVersion {
 }
 
 impl FileStamp {
-    fn from_metadata(metadata: &fs::Metadata) -> Self {
+    pub(crate) fn from_metadata(metadata: &fs::Metadata) -> Self {
         let modified_ms = metadata
             .modified()
             .ok()

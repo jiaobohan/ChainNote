@@ -1704,6 +1704,24 @@ fn find_replace_renumbers_ordered_lists() {
 }
 
 #[test]
+fn plain_click_release_does_not_scroll_the_caret_into_view() {
+    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    assert!(bridge.contains("enum CaretSyncMode"));
+    assert!(bridge.contains("CaretSyncMode::PointerClick"));
+    assert!(bridge.contains("fn sync_caret_after_pointer_click("));
+    assert!(bridge.contains("CaretSyncMode::for_pointer_release(moved)"));
+    assert!(
+        bridge.contains("if matches!(mode, CaretSyncMode::Full) {"),
+        "only a full sync or released drag may invoke ensure-caret-visible"
+    );
+    assert!(
+        bridge.contains("if matches!(mode, CaretSyncMode::Full | CaretSyncMode::PointerClick) {"),
+        "click release still applies the deferred active-row marker wrap"
+    );
+    assert!(bridge.contains("pointer_selection_moved"));
+}
+
+#[test]
 fn multi_line_mouse_drag_survives_row_recycling() {
     let ui = include_str!("../ui/app-window.slint");
     let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");

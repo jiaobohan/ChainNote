@@ -14,10 +14,13 @@
 //! - only regular files up to [`MAX_IMAGE_FILE_BYTES`] are accepted;
 //! - the Markdown source is never modified.
 
+use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::app::file_service::{DiskVersion, FileStamp};
 use crate::app::i18n;
 use crate::app::local_path;
 use crate::app::platform::paths;
@@ -26,7 +29,7 @@ use crate::app::platform::paths;
 ///
 /// This limits the encoded file, not decoded pixels. Limiting the source file
 /// keeps the synchronous Slint decode bounded for ordinary documents and image
-/// tabs; natural-size rendering, resizing and refresh remain later P7 stages.
+/// tabs; natural-size rendering and resizing remain later P7 stages.
 pub const MAX_IMAGE_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Upper bound for decoded pixels (32 MP).
@@ -58,6 +61,54 @@ pub fn is_image_path(path: &Path) -> bool {
         })
 }
 
+/// Lowercase format hint for Slint decoding, or `None` to let it guess.
+///
+/// The hint follows [`IMAGE_EXTENSIONS`]; `load_from_data` requires the hint
+/// for SVG data without an XML prolog, while using a lowercase extension also
+/// makes uppercase file names decode like their lowercase spelling.
+pub fn image_format_hint(path: &Path) -> Option<String> {
+    let extension = path.extension()?.to_str()?;
+    let lower = extension.to_ascii_lowercase();
+    IMAGE_EXTENSIONS
+        .iter()
+        .any(|candidate| lower == *candidate)
+        .then_some(lower)
+}
+
+/// Read one already-resolved local image file for fresh decoding.
+///
+/// Unlike `slint::Image::load_from_path`, decoding from these bytes bypasses
+/// Slint's process-wide path cache, so refreshing an image edited outside the
+/// app cannot resurrect the previous pixels. The 16 MB limit is enforced both
+/// from file metadata and on the actual read.
+pub fn read_image_bytes(path: &Path) -> Result<Vec<u8>, ImageError> {
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(ImageError::Missing);
+        }
+        Err(error) => return Err(ImageError::Io(error)),
+    };
+    if !metadata.is_file() {
+        return Err(ImageError::NotAFile);
+    }
+    if metadata.len() > MAX_IMAGE_FILE_BYTES {
+        return Err(ImageError::TooLarge);
+    }
+    let file = fs::File::open(path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => ImageError::Missing,
+        _ => ImageError::Io(error),
+    })?;
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(MAX_IMAGE_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(ImageError::Io)?;
+    if bytes.len() as u64 > MAX_IMAGE_FILE_BYTES {
+        return Err(ImageError::TooLarge);
+    }
+    Ok(bytes)
+}
+
 /// Validate an already-resolved local image path without percent-decoding it.
 ///
 /// Markdown destinations go through [`resolve_local_image`] because they are
@@ -74,7 +125,7 @@ pub fn validate_image_path(path: &Path) -> Result<ResolvedImage, ImageError> {
     {
         return Err(ImageError::UnsupportedPath);
     }
-    validate_image_file(candidate)
+    probe_image_file(candidate).result
 }
 
 /// A local image destination that passed the safety checks.
@@ -84,6 +135,26 @@ pub struct ResolvedImage {
     pub path: PathBuf,
     /// Encoded file size in bytes.
     pub bytes: u64,
+    /// Metadata snapshot observed before the file is read or decoded.
+    ///
+    /// Refresh checks compare this snapshot with a metadata-only probe so an
+    /// external edit invalidates stale decoded pixels without reading every
+    /// image again on tab activation.
+    pub stamp: FileStamp,
+}
+
+/// Result of resolving a destination and inspecting its local file metadata.
+///
+/// The probe keeps the candidate path and observed disk state even when
+/// validation failed (for example a missing file or an oversized image), so
+/// the cache can invalidate a placeholder when the file later appears or
+/// changes. Destinations that cannot name a local path (empty, unsupported
+/// scheme/path, or an unsaved relative destination) have `path: None`.
+#[derive(Debug)]
+pub struct ImageProbe {
+    pub path: Option<PathBuf>,
+    pub disk: DiskVersion,
+    pub result: Result<ResolvedImage, ImageError>,
 }
 
 /// Why a Markdown image destination cannot be displayed as a local image.
@@ -155,68 +226,114 @@ pub fn resolve_local_image_with_raw(
     destination: &str,
     raw_destination: Option<&str>,
 ) -> Result<ResolvedImage, ImageError> {
-    let resolved = resolve_local_image_candidate(document_path, destination);
+    probe_local_image_with_raw(document_path, destination, raw_destination).result
+}
+
+/// Resolve a destination and capture metadata for refresh revalidation.
+///
+/// The returned probe keeps `path` and `disk` even for a failed validation so
+/// a cached placeholder can later detect that the file appeared or changed.
+/// Windows raw-drive fallback mirrors [`resolve_local_image_with_raw`].
+pub fn probe_local_image_with_raw(
+    document_path: Option<&Path>,
+    destination: &str,
+    raw_destination: Option<&str>,
+) -> ImageProbe {
+    let decoded = probe_candidate(document_path, destination);
     let Some(raw) = raw_destination.filter(|raw| {
         !raw.trim().is_empty()
             && *raw != destination
             && local_path::is_windows_drive_path(raw.trim())
     }) else {
-        return resolved;
+        return decoded;
     };
-    match resolved {
-        Ok(resolved) => Ok(resolved),
-        Err(_) => resolve_local_image_candidate(document_path, raw),
+    if decoded.result.is_ok() {
+        return decoded;
     }
+    probe_candidate(document_path, raw)
 }
 
-fn resolve_local_image_candidate(
-    document_path: Option<&Path>,
-    destination: &str,
-) -> Result<ResolvedImage, ImageError> {
+fn probe_candidate(document_path: Option<&Path>, destination: &str) -> ImageProbe {
+    let unresolved = |result: Result<ResolvedImage, ImageError>| ImageProbe {
+        path: None,
+        disk: DiskVersion::Unknown,
+        result,
+    };
     let destination = destination.trim();
     if destination.is_empty() {
-        return Err(ImageError::Empty);
+        return unresolved(Err(ImageError::Empty));
     }
     // Markdown destinations are URL-like, so percent-encoded spaces and CJK
     // bytes are common. Decode before validation so an encoded UNC/device path
     // cannot bypass the checks below.
-    let destination = local_path::percent_decode(destination).ok_or(ImageError::UnsupportedPath)?;
+    let Some(destination) = local_path::percent_decode(destination) else {
+        return unresolved(Err(ImageError::UnsupportedPath));
+    };
     if destination.contains('\0') || local_path::is_unc_or_device_path(&destination) {
-        return Err(ImageError::UnsupportedPath);
+        return unresolved(Err(ImageError::UnsupportedPath));
     }
     if local_path::looks_like_uri_scheme(&destination) {
-        return Err(ImageError::UnsupportedScheme);
+        return unresolved(Err(ImageError::UnsupportedScheme));
     }
 
     let raw = Path::new(&destination);
     let candidate = if raw.is_absolute() {
         raw.to_path_buf()
     } else {
-        let document_path = document_path.ok_or(ImageError::NoDocumentPath)?;
-        let directory = document_path.parent().ok_or(ImageError::NoDocumentPath)?;
+        let Some(document_path) = document_path else {
+            return unresolved(Err(ImageError::NoDocumentPath));
+        };
+        let Some(directory) = document_path.parent() else {
+            return unresolved(Err(ImageError::NoDocumentPath));
+        };
         directory.join(raw)
     };
-    validate_image_file(paths::storage_path(&candidate))
+    probe_image_file(paths::storage_path(&candidate))
 }
 
-fn validate_image_file(candidate: PathBuf) -> Result<ResolvedImage, ImageError> {
-    let metadata = match std::fs::metadata(&candidate) {
+fn probe_image_file(candidate: PathBuf) -> ImageProbe {
+    let metadata = match fs::metadata(&candidate) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(ImageError::Missing);
+            return ImageProbe {
+                path: Some(candidate),
+                disk: DiskVersion::Missing,
+                result: Err(ImageError::Missing),
+            };
         }
-        Err(error) => return Err(ImageError::Io(error)),
+        Err(error) => {
+            return ImageProbe {
+                path: Some(candidate),
+                disk: DiskVersion::Unknown,
+                result: Err(ImageError::Io(error)),
+            };
+        }
     };
     if !metadata.is_file() {
-        return Err(ImageError::NotAFile);
+        return ImageProbe {
+            path: Some(candidate),
+            disk: DiskVersion::Unknown,
+            result: Err(ImageError::NotAFile),
+        };
     }
+    let stamp = FileStamp::from_metadata(&metadata);
+    let disk = DiskVersion::Present(stamp);
     if metadata.len() > MAX_IMAGE_FILE_BYTES {
-        return Err(ImageError::TooLarge);
+        return ImageProbe {
+            path: Some(candidate),
+            disk,
+            result: Err(ImageError::TooLarge),
+        };
     }
-    Ok(ResolvedImage {
-        path: candidate,
-        bytes: metadata.len(),
-    })
+    ImageProbe {
+        path: Some(candidate.clone()),
+        disk,
+        result: Ok(ResolvedImage {
+            path: candidate,
+            bytes: metadata.len(),
+            stamp,
+        }),
+    }
 }
 
 #[cfg(test)]
@@ -390,5 +507,112 @@ mod tests {
             resolve_local_image(Some(&document), "images/huge.png"),
             Err(ImageError::TooLarge)
         ));
+    }
+    #[test]
+    fn probe_reports_missing_present_and_modified_metadata() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("notes/doc.md");
+        let image = directory.path().join("notes/images/a.svg");
+        write_file(&document, b"# doc");
+        let expected_path = paths::storage_path(&image);
+
+        let missing = probe_local_image_with_raw(Some(&document), "images/a.svg", None);
+        assert_eq!(missing.path.as_deref(), Some(expected_path.as_path()));
+        assert!(matches!(missing.disk, DiskVersion::Missing));
+        assert!(matches!(missing.result, Err(ImageError::Missing)));
+
+        write_file(&image, b"<svg width=\"1\" height=\"1\"></svg>");
+        let present = probe_local_image_with_raw(Some(&document), "images/a.svg", None);
+        assert_eq!(present.path.as_deref(), Some(expected_path.as_path()));
+        let stamp = match present.disk {
+            DiskVersion::Present(stamp) => stamp,
+            other => panic!("expected present stamp, got {other:?}"),
+        };
+        let resolved = present.result.expect("resolve present image");
+        assert_eq!(resolved.path, expected_path);
+        assert_eq!(resolved.stamp, stamp);
+        assert_eq!(resolved.bytes, stamp.len);
+
+        write_file(&image, b"<svg width=\"100\" height=\"100\"></svg>");
+        let modified = probe_local_image_with_raw(Some(&document), "images/a.svg", None);
+        assert_eq!(modified.path.as_deref(), Some(expected_path.as_path()));
+        assert!(matches!(
+            modified.disk,
+            DiskVersion::Present(new_stamp) if new_stamp != stamp
+        ));
+        assert!(modified.result.is_ok());
+    }
+
+    #[test]
+    fn probe_keeps_candidate_paths_for_failed_files_but_not_unresolvable_destinations() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("doc.md");
+        write_file(&document, b"# doc");
+
+        let huge = directory.path().join("huge.png");
+        let file = std::fs::File::create(&huge).expect("create huge");
+        file.set_len(MAX_IMAGE_FILE_BYTES + 1).expect("set len");
+        let oversized = probe_local_image_with_raw(Some(&document), "huge.png", None);
+        assert_eq!(
+            oversized.path.as_deref(),
+            Some(paths::storage_path(&huge).as_path())
+        );
+        assert!(matches!(oversized.disk, DiskVersion::Present(_)));
+        assert!(matches!(oversized.result, Err(ImageError::TooLarge)));
+
+        let not_file = directory.path().join("dir.png");
+        std::fs::create_dir_all(&not_file).expect("mkdir");
+        let directory_probe = probe_local_image_with_raw(Some(&document), "dir.png", None);
+        assert_eq!(
+            directory_probe.path.as_deref(),
+            Some(paths::storage_path(&not_file).as_path())
+        );
+        assert!(matches!(directory_probe.disk, DiskVersion::Unknown));
+        assert!(matches!(directory_probe.result, Err(ImageError::NotAFile)));
+
+        for (document_path, destination, expected) in [
+            (None, "relative.png", "no-document"),
+            (
+                Some(document.as_path()),
+                "https://example.com/a.png",
+                "remote",
+            ),
+            (Some(document.as_path()), "", "empty"),
+        ] {
+            let probe = probe_local_image_with_raw(document_path, destination, None);
+            assert!(probe.path.is_none(), "{expected}");
+            assert!(matches!(probe.disk, DiskVersion::Unknown), "{expected}");
+            assert!(probe.result.is_err(), "{expected}");
+        }
+    }
+
+    #[test]
+    fn image_bytes_reader_enforces_limits_and_format_hints_are_shared() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let image = directory.path().join("Photo.PNG");
+        write_file(&image, b"png-bytes");
+        assert_eq!(read_image_bytes(&image).expect("read"), b"png-bytes");
+        assert_eq!(image_format_hint(&image).as_deref(), Some("png"));
+        assert_eq!(
+            image_format_hint(Path::new("photo.JPEG")).as_deref(),
+            Some("jpeg")
+        );
+        assert!(image_format_hint(Path::new("photo.bin")).is_none());
+
+        let missing = directory.path().join("missing.png");
+        assert!(matches!(
+            read_image_bytes(&missing),
+            Err(ImageError::Missing)
+        ));
+        let directory_path = directory.path().join("folder.png");
+        std::fs::create_dir_all(&directory_path).expect("mkdir");
+        assert!(matches!(
+            read_image_bytes(&directory_path),
+            Err(ImageError::NotAFile)
+        ));
+        let huge = directory.path().join("huge.png");
+        let file = std::fs::File::create(&huge).expect("create huge");
+        file.set_len(MAX_IMAGE_FILE_BYTES + 1).expect("set len");
+        assert!(matches!(read_image_bytes(&huge), Err(ImageError::TooLarge)));
     }
 }

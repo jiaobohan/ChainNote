@@ -2133,6 +2133,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         }
     });
 
+    ui.on_context_refresh_image_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::refresh_image_from_menu(&ui, &shared);
+            }
+        }
+    });
+
     ui.on_context_copy_link_requested({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -3411,6 +3421,10 @@ fn load_active_tab(ui: &AppWindow, shared: &Shared) {
         scroll_folder_to_row(ui, shared, row);
     }
     refresh_children_panel(ui, shared);
+    if !is_image {
+        let document_path = shared.tabs.borrow().path().map(Path::to_path_buf);
+        wysiwyg::revalidate_document_images(shared, document_path.as_deref());
+    }
     load_window(ui, shared, ScrollTarget::Top);
     if is_image {
         load_image_tab(ui, shared);

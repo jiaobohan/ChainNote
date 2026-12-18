@@ -69,14 +69,94 @@ struct CachedImage {
     error: Option<String>,
     /// Decoded RGBA bytes (`width * height * 4`), or 0 for a failed load.
     bytes: u64,
+    /// Local candidate path captured by the probe; `None` when the destination
+    /// cannot name a local file (unsupported scheme, unsaved relative path...).
+    resolved_path: Option<PathBuf>,
+    /// Original source spelling used by the Windows drive-path fallback.
+    raw_destination: Option<String>,
+    /// Disk metadata snapshot observed when this cache entry was built.
+    disk: file_service::DiskVersion,
 }
 
 impl CachedImage {
-    fn failed(error: impl Into<String>) -> Self {
+    fn failed(
+        error: String,
+        resolved_path: Option<PathBuf>,
+        raw_destination: Option<String>,
+        disk: file_service::DiskVersion,
+    ) -> Self {
         Self {
             image: None,
-            error: Some(error.into()),
+            error: Some(error),
             bytes: 0,
+            resolved_path,
+            raw_destination,
+            disk,
+        }
+    }
+
+    /// Build one cache entry from the metadata probe and decoded pixels.
+    fn from_probe(info: &wysiwyg::ImageInfo, probe: image_service::ImageProbe) -> Self {
+        let resolved_path = probe.path;
+        let raw_destination = info.raw_destination.clone();
+        let disk = probe.disk;
+        let resolved = match probe.result {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                return Self::failed(error.user_message(), resolved_path, raw_destination, disk);
+            }
+        };
+        let bytes = match image_service::read_image_bytes(&resolved.path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                let entry_disk = match &error {
+                    image_service::ImageError::Missing => file_service::DiskVersion::Missing,
+                    image_service::ImageError::Io(_) => file_service::DiskVersion::Unknown,
+                    _ => disk,
+                };
+                return Self::failed(
+                    error.user_message(),
+                    resolved_path,
+                    raw_destination,
+                    entry_disk,
+                );
+            }
+        };
+        // Decode from freshly read bytes instead of `load_from_path`: Slint
+        // caches path-loaded images process-wide, so the path helper would
+        // keep returning the old pixels after an external file change.
+        let format = image_service::image_format_hint(&resolved.path);
+        let image = match slint::Image::load_from_data(&bytes, format.as_deref()) {
+            Ok(image) => image,
+            Err(_) => {
+                return Self::failed(
+                    i18n::tr(
+                        "Could not decode image (PNG, JPEG, GIF, WebP, BMP, ICO, and SVG are supported)",
+                    )
+                    .to_owned(),
+                    resolved_path,
+                    raw_destination,
+                    disk,
+                );
+            }
+        };
+        let size = image.size();
+        let pixels = u64::from(size.width) * u64::from(size.height);
+        if pixels > image_service::MAX_IMAGE_PIXELS {
+            return Self::failed(
+                i18n::tr("Image pixel dimensions are too large; display was skipped").to_owned(),
+                resolved_path,
+                raw_destination,
+                disk,
+            );
+        }
+        Self {
+            image: Some(image),
+            error: None,
+            bytes: pixels.saturating_mul(4),
+            resolved_path,
+            raw_destination,
+            disk,
         }
     }
 }
@@ -85,9 +165,12 @@ impl CachedImage {
 ///
 /// The cache is keyed by the literal Markdown destination. Switching tabs or
 /// Save As changes the document path, which clears every entry so a thumbnail
-/// from the previous document can never leak into the new one. The cache is a
-/// small FIFO/LRU hybrid: the encoded-size budget avoids retaining many large
-/// decoded buffers, while the entry cap bounds small images.
+/// from the previous document can never leak into the new one. Each entry also
+/// keeps the probe path and metadata stamp so tab activation can invalidate
+/// stale decoded pixels with metadata-only checks; a manual refresh forces a
+/// fresh read even when the stamp is unchanged. The cache is a small
+/// FIFO/LRU hybrid: the decoded-size budget avoids retaining many large
+/// buffers, while the entry cap bounds small images.
 #[derive(Default)]
 struct ImageCache {
     document_path: Option<PathBuf>,
@@ -117,6 +200,15 @@ impl ImageCache {
         self.decoded_bytes = 0;
     }
 
+    fn remove_entry(&mut self, key: &str) {
+        if let Some(entry) = self.entries.remove(key) {
+            self.decoded_bytes = self.decoded_bytes.saturating_sub(entry.bytes);
+            if let Some(position) = self.order.iter().position(|existing| existing == key) {
+                self.order.remove(position);
+            }
+        }
+    }
+
     /// Resolve and decode one image, or return the cached failure.
     fn get(&mut self, info: &wysiwyg::ImageInfo) -> CachedImage {
         if let Some(entry) = self.entries.get(&info.destination).cloned() {
@@ -132,43 +224,102 @@ impl ImageCache {
     }
 
     fn load(&self, info: &wysiwyg::ImageInfo) -> CachedImage {
-        let resolved = match image_service::resolve_local_image_with_raw(
+        let probe = image_service::probe_local_image_with_raw(
             self.document_path.as_deref(),
             &info.destination,
             info.raw_destination.as_deref(),
-        ) {
-            Ok(resolved) => resolved,
-            Err(error) => return CachedImage::failed(error.user_message()),
-        };
-        let image = match slint::Image::load_from_path(&resolved.path) {
-            Ok(image) => image,
-            Err(_) => {
-                return CachedImage::failed(i18n::tr(
-                    "Could not decode image (PNG, JPEG, GIF, WebP, BMP, ICO, and SVG are supported)",
-                ));
+        );
+        CachedImage::from_probe(info, probe)
+    }
+
+    /// Force one image row (and aliases resolving to the same local file) to
+    /// reload immediately, returning the affected destinations and the failure
+    /// message if the fresh load still cannot display an image.
+    fn force_reload(&mut self, info: &wysiwyg::ImageInfo) -> (Vec<String>, Option<String>) {
+        let probe = image_service::probe_local_image_with_raw(
+            self.document_path.as_deref(),
+            &info.destination,
+            info.raw_destination.as_deref(),
+        );
+        let mut paths = Vec::new();
+        if let Some(path) = self
+            .entries
+            .get(&info.destination)
+            .and_then(|entry| entry.resolved_path.clone())
+        {
+            paths.push(path);
+        }
+        if let Some(path) = probe.path.clone()
+            && !paths.contains(&path)
+        {
+            paths.push(path);
+        }
+        let mut keys: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|(key, entry)| {
+                key.as_str() == info.destination
+                    || entry
+                        .resolved_path
+                        .as_ref()
+                        .is_some_and(|path| paths.contains(path))
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        keys.sort();
+        for key in &keys {
+            self.remove_entry(key);
+        }
+        let entry = CachedImage::from_probe(info, probe);
+        let error = entry.error.clone();
+        self.insert(info.destination.clone(), entry);
+        if !keys.iter().any(|key| key == &info.destination) {
+            keys.push(info.destination.clone());
+        }
+        (keys, error)
+    }
+
+    /// Invalidate cached entries whose metadata changed since the last probe.
+    ///
+    /// This is metadata-only: changed entries are dropped so the row model
+    /// reloads them lazily when next painted, while unchanged entries keep
+    /// their decoded pixels. Unresolvable destinations are deterministic and
+    /// stay cached; transient "unknown" metadata is retried on each activation.
+    fn revalidate(&mut self) -> Vec<String> {
+        let mut keys: Vec<String> = self.entries.keys().cloned().collect();
+        keys.sort();
+        let mut removed = Vec::new();
+        for key in keys {
+            let (resolved_path, raw_destination, disk) = match self.entries.get(&key) {
+                Some(entry) => (
+                    entry.resolved_path.clone(),
+                    entry.raw_destination.clone(),
+                    entry.disk,
+                ),
+                None => continue,
+            };
+            if resolved_path.is_none() {
+                continue;
             }
-        };
-        let size = image.size();
-        let pixels = u64::from(size.width) * u64::from(size.height);
-        if pixels > image_service::MAX_IMAGE_PIXELS {
-            return CachedImage::failed(i18n::tr(
-                "Image pixel dimensions are too large; display was skipped",
-            ));
+            let probe = image_service::probe_local_image_with_raw(
+                self.document_path.as_deref(),
+                &key,
+                raw_destination.as_deref(),
+            );
+            let changed = probe.path != resolved_path
+                || probe.disk != disk
+                || matches!(probe.disk, file_service::DiskVersion::Unknown)
+                || matches!(disk, file_service::DiskVersion::Unknown);
+            if changed {
+                self.remove_entry(&key);
+                removed.push(key);
+            }
         }
-        CachedImage {
-            image: Some(image),
-            error: None,
-            bytes: pixels.saturating_mul(4),
-        }
+        removed
     }
 
     fn insert(&mut self, key: String, entry: CachedImage) {
-        if let Some(previous) = self.entries.remove(&key) {
-            self.decoded_bytes = self.decoded_bytes.saturating_sub(previous.bytes);
-            if let Some(position) = self.order.iter().position(|existing| existing == &key) {
-                self.order.remove(position);
-            }
-        }
+        self.remove_entry(&key);
         self.decoded_bytes = self.decoded_bytes.saturating_add(entry.bytes);
         self.entries.insert(key.clone(), entry);
         self.order.push_back(key);
@@ -422,6 +573,58 @@ impl WysiwygRowsModel {
     /// Drop decoded images/failures after the paste copied new files.
     fn clear_images(&self) {
         self.data.borrow_mut().images.clear();
+    }
+
+    /// Update the document context and revalidate cached image metadata.
+    ///
+    /// Activation does not decode anything here: changed entries are removed
+    /// and reload lazily when the next layout paints their rows. The caller
+    /// resets the model afterwards, so no per-row notification is needed.
+    fn revalidate_images_for_document(&self, path: Option<&Path>) -> Vec<String> {
+        let mut data = self.data.borrow_mut();
+        data.images.set_document_path(path);
+        data.images.revalidate()
+    }
+
+    /// Force reload one image and notify the rows showing its destination.
+    fn refresh_image(&self, info: &wysiwyg::ImageInfo) -> Option<String> {
+        let (destinations, error) = {
+            let mut data = self.data.borrow_mut();
+            data.images.force_reload(info)
+        };
+        self.notify_image_destinations(&destinations);
+        error
+    }
+
+    /// Notify only the visual lines of rows whose image destination changed.
+    fn notify_image_destinations(&self, destinations: &[String]) {
+        if destinations.is_empty() {
+            return;
+        }
+        let targets: HashSet<&str> = destinations.iter().map(String::as_str).collect();
+        let mut rows = Vec::new();
+        {
+            let data = self.data.borrow();
+            let Some(layout) = data.layout.as_ref() else {
+                return;
+            };
+            for row in &layout.rows {
+                if row
+                    .image
+                    .as_ref()
+                    .is_some_and(|image| targets.contains(image.destination.as_str()))
+                {
+                    rows.extend(row.visual_start..row.visual_start + row.line_count());
+                }
+            }
+        }
+        rows.sort_unstable();
+        rows.dedup();
+        for row in rows {
+            #[cfg(test)]
+            self.changed.set(self.changed.get() + 1);
+            self.notify.row_changed(row);
+        }
     }
 
     fn reset(&self, layout: Rc<WysiwygLayout>, selection: Range<usize>, caret: (usize, usize)) {
@@ -789,6 +992,11 @@ pub(crate) struct WysiwygState {
     /// release a deferred marker wrap and caret scroll. Cleared by the release
     /// (or by a press that never starts a text gesture, such as a task toggle).
     pointer_selection_active: bool,
+    /// Whether the pointer actually dragged to a new cursor/selection. A
+    /// simple click keeps the viewport under the click instead of scrolling
+    /// the caret (which jumps across tall image rows because caret geometry
+    /// uses the virtual average-height scroll space).
+    pointer_selection_moved: bool,
     /// User's expand/collapse choice for the leading front-matter card.
     ///
     /// `false` means "collapse long metadata", the default for every document;
@@ -888,6 +1096,8 @@ struct ContextMenuTarget {
     offset: usize,
     visual: usize,
     link: Option<LinkTarget>,
+    /// Standalone local image metadata when the context row is an image row.
+    image: Option<wysiwyg::ImageInfo>,
     /// `Some(checked)` only on the first visual line of a task row.
     task: Option<bool>,
     table: Option<TableMenuTarget>,
@@ -918,11 +1128,23 @@ impl WysiwygState {
             preedit_preview: None,
             context: None,
             pointer_selection_active: false,
+            pointer_selection_moved: false,
             metadata_expanded: false,
             metadata_serial: None,
             inline_link: None,
         }
     }
+}
+
+/// Revalidate cached image metadata before a document activation rebuild.
+///
+/// Only metadata is checked; stale entries are dropped and decoded lazily
+/// when their rows are painted after the subsequent model reset.
+pub(crate) fn revalidate_document_images(shared: &Shared, document_path: Option<&Path>) {
+    let state = shared.wysiwyg.borrow();
+    let _ = state
+        .rows_model
+        .revalidate_images_for_document(document_path);
 }
 
 /// Rebuild the layout and all row DTOs from the controller document.
@@ -965,6 +1187,7 @@ pub(crate) fn apply_read_only(ui: &AppWindow, shared: &Shared, read_only: bool) 
 
 fn clear_context_menu(ui: &AppWindow, shared: &Shared) {
     ui.set_context_menu_visible(false);
+    ui.set_context_menu_on_image(false);
     ui.set_context_format_menu_visible(false);
     ui.set_context_insert_menu_visible(false);
     shared.wysiwyg.borrow_mut().context = None;
@@ -1122,6 +1345,7 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_
         let mut state = shared.wysiwyg.borrow_mut();
         state.ime = None;
         state.pointer_selection_active = false;
+        state.pointer_selection_moved = false;
         state
             .preedit_preview
             .take()
@@ -2122,7 +2346,7 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
 
 /// Update the visible caret and the hidden IME input for the current line.
 pub(crate) fn sync_caret(ui: &AppWindow, shared: &Shared) {
-    sync_caret_inner(ui, shared, false);
+    sync_caret_inner(ui, shared, CaretSyncMode::Full);
 }
 
 /// Snap a collapsed caret out of table chrome before painting it.
@@ -2153,6 +2377,31 @@ fn snap_collapsed_table_caret(shared: &Shared) {
     }
 }
 
+/// How a caret sync treats marker rewrap and automatic scrolling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaretSyncMode {
+    /// Normal sync: rewrap the active-row markers and scroll the caret into
+    /// view.
+    Full,
+    /// During a pressed pointer gesture: do neither until the button is up,
+    /// because a row-model reset or scroll recycles the pressed row and drops
+    /// its mouse grab.
+    Pointer,
+    /// Pointer release without a selection drag: apply the deferred marker
+    /// wrap but keep the viewport exactly where the click landed.
+    PointerClick,
+}
+
+impl CaretSyncMode {
+    fn for_pointer_release(dragged: bool) -> Self {
+        if dragged {
+            Self::Full
+        } else {
+            Self::PointerClick
+        }
+    }
+}
+
 /// Sync the caret during a mouse gesture that owns the row `TouchArea`.
 ///
 /// `ListView` destroys and recreates row items when the active-row marker
@@ -2162,12 +2411,21 @@ fn snap_collapsed_table_caret(shared: &Shared) {
 /// drag overlay alive for the whole gesture and the release handler defers
 /// the active-row wrap and the final caret scroll until the button is up.
 fn sync_caret_for_pointer(ui: &AppWindow, shared: &Shared) {
-    sync_caret_inner(ui, shared, true);
+    sync_caret_inner(ui, shared, CaretSyncMode::Pointer);
 }
 
-fn sync_caret_inner(ui: &AppWindow, shared: &Shared, pointer_gesture: bool) {
+/// Sync the caret after a plain click without dragging.
+///
+/// The clicked row is already visible; scrolling the caret again would jump
+/// the viewport when average-height caret coordinates disagree with a tall
+/// row such as a 180 px image row.
+fn sync_caret_after_pointer_click(ui: &AppWindow, shared: &Shared) {
+    sync_caret_inner(ui, shared, CaretSyncMode::PointerClick);
+}
+
+fn sync_caret_inner(ui: &AppWindow, shared: &Shared, mode: CaretSyncMode) {
     snap_collapsed_table_caret(shared);
-    if !pointer_gesture {
+    if matches!(mode, CaretSyncMode::Full | CaretSyncMode::PointerClick) {
         refresh_active_wrap(ui, shared);
     }
     let (cursor, anchor, selection, document_read_only) = {
@@ -2488,9 +2746,10 @@ fn sync_caret_inner(ui: &AppWindow, shared: &Shared, pointer_gesture: bool) {
     ui.set_caret_row_top(caret_row_top);
     ui.set_caret_height(caret_height);
     ui.set_caret_visible(caret_visible);
-    if !pointer_gesture {
+    if matches!(mode, CaretSyncMode::Full) {
         // Keep the pressed row in the instantiated viewport for the whole
-        // gesture; the release below scrolls to the final caret again.
+        // gesture; only a released drag reveals the final caret. A plain
+        // click leaves the viewport under the pointer.
         ui.invoke_ensure_caret_visible(caret_y, caret_height);
     }
     ui.invoke_sync_hidden(
@@ -4275,7 +4534,11 @@ pub(crate) fn handle_row_pointer(
     let row = row.max(0) as usize;
     // A press that only opens a link or starts a context gesture must not make
     // the release apply a stale selection scroll.
-    shared.wysiwyg.borrow_mut().pointer_selection_active = false;
+    {
+        let mut state = shared.wysiwyg.borrow_mut();
+        state.pointer_selection_active = false;
+        state.pointer_selection_moved = false;
+    }
     // The UI arms its window-level drag overlay only for presses that really
     // start a text gesture. Opening a link can replace the tab (and the
     // pressed row) before the button is released.
@@ -4391,7 +4654,11 @@ pub(crate) fn footnote_definition_clicked(ui: &AppWindow, shared: &Shared, visua
 /// Keeping the viewport is important when the old caret is off-screen: a
 /// deferred caret-visibility pass would jump away from the clicked task.
 pub(crate) fn toggle_task_at_visual(ui: &AppWindow, shared: &Shared, visual: i32) {
-    shared.wysiwyg.borrow_mut().pointer_selection_active = false;
+    {
+        let mut state = shared.wysiwyg.borrow_mut();
+        state.pointer_selection_active = false;
+        state.pointer_selection_moved = false;
+    }
     if shared.tabs.borrow().is_read_only() {
         ui.invoke_focus_hidden();
         return;
@@ -4970,8 +5237,7 @@ pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32,
     };
     let offset = end_preedit_preview_for_offset(ui, shared, offset);
     cancel_ime_replacement(shared);
-    let anchor = shared.tabs.borrow().anchor();
-    shared.tabs.borrow_mut().update_cursor(offset, anchor);
+    update_drag_cursor(shared, offset);
     finish_pointer_selection(ui, shared);
 }
 
@@ -5003,8 +5269,7 @@ pub(crate) fn handle_selection_drag_viewport(ui: &AppWindow, shared: &Shared, x:
     };
     let offset = end_preedit_preview_for_offset(ui, shared, offset);
     cancel_ime_replacement(shared);
-    let anchor = shared.tabs.borrow().anchor();
-    shared.tabs.borrow_mut().update_cursor(offset, anchor);
+    update_drag_cursor(shared, offset);
     finish_pointer_selection(ui, shared);
 }
 
@@ -5064,16 +5329,41 @@ pub(crate) fn handle_row_hover_exit(ui: &AppWindow, row: i32) {
     }
 }
 
+/// Extend the selection to `offset` and remember whether the pointer actually
+/// dragged to a new position.
+fn update_drag_cursor(shared: &Shared, offset: usize) {
+    let (anchor, current) = {
+        let controller = shared.tabs.borrow();
+        (
+            controller.anchor(),
+            (controller.cursor(), controller.anchor()),
+        )
+    };
+    if current != (offset, anchor) {
+        shared.wysiwyg.borrow_mut().pointer_selection_moved = true;
+    }
+    shared.tabs.borrow_mut().update_cursor(offset, anchor);
+}
+
 /// Finish a pointer gesture. Only a gesture that actually moved the selection
 /// owes the deferred marker wrap and the final caret scroll; a task checkbox
-/// or link press must leave the viewport alone.
+/// or link press must leave the viewport alone. A plain click also keeps the
+/// viewport under the pointer and only applies the deferred marker wrap, so
+/// tall image rows cannot trigger an average-height scroll jump.
 pub(crate) fn handle_row_release(ui: &AppWindow, shared: &Shared) {
-    let selection_active = {
+    let (selection_active, moved) = {
         let mut state = shared.wysiwyg.borrow_mut();
-        std::mem::take(&mut state.pointer_selection_active)
+        (
+            std::mem::take(&mut state.pointer_selection_active),
+            std::mem::take(&mut state.pointer_selection_moved),
+        )
     };
     if selection_active {
-        sync_caret(ui, shared);
+        match CaretSyncMode::for_pointer_release(moved) {
+            CaretSyncMode::Full => sync_caret(ui, shared),
+            CaretSyncMode::PointerClick => sync_caret_after_pointer_click(ui, shared),
+            CaretSyncMode::Pointer => {}
+        }
     }
 }
 
@@ -5300,6 +5590,7 @@ fn context_target_for_layout(
         offset,
         visual,
         link,
+        image: row.image.as_deref().cloned(),
         task,
         table,
     })
@@ -5323,7 +5614,11 @@ pub(crate) fn handle_row_context_menu(
         return;
     }
     hide_inline_link_completion(ui, shared);
-    shared.wysiwyg.borrow_mut().pointer_selection_active = false;
+    {
+        let mut state = shared.wysiwyg.borrow_mut();
+        state.pointer_selection_active = false;
+        state.pointer_selection_moved = false;
+    }
     super::dismiss_folder_menu(ui, shared);
     let visual = row.max(0) as usize;
     let Some((offset, _)) = row_offset_at(shared, visual, x) else {
@@ -5370,6 +5665,7 @@ pub(crate) fn handle_row_context_menu(
     ui.set_context_menu_has_selection(has_selection);
     ui.set_context_menu_editable(editable);
     ui.set_context_menu_on_link(context.link.is_some());
+    ui.set_context_menu_on_image(context.image.is_some());
     ui.set_context_menu_in_table(table.is_some());
     ui.set_context_menu_table_delete_row(
         !read_only && table.is_some_and(|table| table.row_deletable),
@@ -6871,6 +7167,7 @@ fn copy(ui: &AppWindow, shared: &Shared) {
 
 fn close_context_menu(ui: &AppWindow) {
     ui.set_context_menu_visible(false);
+    ui.set_context_menu_on_image(false);
     ui.set_context_format_menu_visible(false);
     ui.set_context_insert_menu_visible(false);
 }
@@ -6963,6 +7260,28 @@ pub(crate) fn remove_link_from_menu(ui: &AppWindow, shared: &Shared) {
         edit.cursor_after,
         edit.anchor_after,
     );
+    ui.invoke_focus_hidden();
+}
+
+/// Reload one image row in the current document model.
+///
+/// Only the image cache and the affected row notifications are touched; the
+/// controller document, history, dirty state, caret and selection are never
+/// read or written.
+pub(crate) fn refresh_image_row(shared: &Shared, image: &wysiwyg::ImageInfo) -> Option<String> {
+    let rows_model = shared.wysiwyg.borrow().rows_model.clone();
+    rows_model.refresh_image(image)
+}
+
+/// Force reload the local image row captured by the right-click menu.
+pub(crate) fn refresh_image_from_menu(ui: &AppWindow, shared: &Shared) {
+    let image = current_context_target(shared).and_then(|target| target.image);
+    close_context_menu(ui);
+    if let Some(image) = image
+        && let Some(error) = refresh_image_row(shared, &image)
+    {
+        super::set_transient_error(ui, shared, error);
+    }
     ui.invoke_focus_hidden();
 }
 
@@ -10687,6 +11006,398 @@ plain
         // content instead of pushing the viewport past it.
         let mapped = map_anchor_through_edit(anchor(10), &(10..10), 3);
         assert_eq!((mapped.source, mapped.within), (10, 7.0));
+    }
+
+    // Minimal valid PNG fixtures. 1×1 and 4×2 differ in size; 4×2 and 7×3
+    // have the same encoded length so the force path can be separated from a
+    // metadata change.
+    const PNG_1X1: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8,
+        0xcf, 0xc0, 0xf0, 0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    const PNG_4X2: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00, 0x00, 0x7f,
+        0xa8, 0x7d, 0x63, 0x00, 0x00, 0x00, 0x12, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8,
+        0xcf, 0xc0, 0xf0, 0x1f, 0x19, 0x33, 0xa0, 0x0b, 0x00, 0x00, 0x0f, 0x21, 0x0f, 0xf1, 0x04,
+        0x37, 0xc6, 0x9f, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    const PNG_7X3: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x03, 0x08, 0x06, 0x00, 0x00, 0x00, 0x5f,
+        0xc3, 0x15, 0xc5, 0x00, 0x00, 0x00, 0x12, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8,
+        0xcf, 0xc0, 0xf0, 0x1f, 0x17, 0x66, 0x20, 0x5b, 0x12, 0x00, 0x1c, 0x9d, 0x29, 0xd7, 0x83,
+        0xf0, 0xc4, 0x34, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+
+    fn write_png(path: &Path, bytes: &[u8]) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create image directory");
+        }
+        std::fs::write(path, bytes).expect("write png fixture");
+    }
+
+    #[test]
+    fn context_target_marks_standalone_image_rows() {
+        let source = "text\n\n![diagram](missing.png)\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let image_offset = source.find("![diagram]").unwrap();
+        let target = context_target_for_layout(
+            &layout,
+            image_offset,
+            layout.visual_for_offset(image_offset),
+        )
+        .expect("image context target");
+        assert_eq!(
+            target
+                .image
+                .as_ref()
+                .map(|image| image.destination.as_str()),
+            Some("missing.png")
+        );
+        let text_offset = source.find("text").unwrap();
+        let text_target =
+            context_target_for_layout(&layout, text_offset, layout.visual_for_offset(text_offset))
+                .expect("text context target");
+        assert!(text_target.image.is_none());
+    }
+
+    #[test]
+    fn image_cache_revalidation_reloads_changed_images_and_keeps_unchanged_entries() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("note.md");
+        std::fs::write(&document, b"").expect("write document");
+        write_png(&directory.path().join("pic.png"), PNG_1X1);
+        let source = "# title\n\n![pic](pic.png)\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let mut cache = ImageCache::default();
+        cache.set_document_path(Some(&document));
+
+        let first = build_row(&layout, 2, 0, &(0..0), 0, 0, None, &mut cache);
+        assert!(first.show_image);
+        assert_eq!(first.image.size().width, 1);
+        assert_eq!(cache.revalidate(), Vec::<String>::new());
+        assert!(cache.entries.contains_key("pic.png"));
+
+        write_png(&directory.path().join("pic.png"), PNG_4X2);
+        assert_eq!(cache.revalidate(), vec!["pic.png".to_owned()]);
+        assert!(!cache.entries.contains_key("pic.png"));
+        assert_eq!(cache.decoded_bytes, 0);
+
+        let second = build_row(&layout, 2, 0, &(0..0), 0, 0, None, &mut cache);
+        assert!(second.show_image);
+        assert_eq!(second.image.size().width, 4);
+        assert_eq!(second.image.size().height, 2);
+    }
+
+    #[test]
+    fn image_cache_revalidation_recovers_missing_and_marks_deleted_images() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("note.md");
+        std::fs::write(&document, b"").expect("write document");
+        let image = directory.path().join("assets/a.png");
+        let source = "# title\n\n![photo](assets/a.png)\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let mut cache = ImageCache::default();
+        cache.set_document_path(Some(&document));
+
+        let missing = build_row(&layout, 2, 0, &(0..0), 0, 0, None, &mut cache);
+        assert!(missing.show_image_placeholder);
+        assert_eq!(cache.revalidate(), Vec::<String>::new());
+
+        write_png(&image, PNG_4X2);
+        assert_eq!(cache.revalidate(), vec!["assets/a.png".to_owned()]);
+        let loaded = build_row(&layout, 2, 0, &(0..0), 0, 0, None, &mut cache);
+        assert!(loaded.show_image);
+        assert_eq!(loaded.image.size().width, 4);
+
+        std::fs::remove_file(&image).expect("remove image");
+        assert_eq!(cache.revalidate(), vec!["assets/a.png".to_owned()]);
+        let deleted = build_row(&layout, 2, 0, &(0..0), 0, 0, None, &mut cache);
+        assert!(deleted.show_image_placeholder);
+        assert!(!deleted.image_error.is_empty());
+    }
+
+    #[test]
+    fn forced_image_refresh_reloads_without_a_metadata_change() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("note.md");
+        std::fs::write(&document, b"").expect("write document");
+        let image = directory.path().join("a.png");
+        write_png(&image, PNG_4X2);
+        let source = "# title\n\n![alt](a.png)\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let info = layout.rows[2].image.as_ref().expect("image info").clone();
+        let mut cache = ImageCache::default();
+        cache.set_document_path(Some(&document));
+        let first = build_row(&layout, 2, 0, &(0..0), 0, 0, None, &mut cache);
+        assert_eq!(first.image.size().width, 4);
+
+        // Same encoded length keeps the size stamp equal. Align the cached
+        // stamp with the new metadata so automatic revalidation would keep the
+        // old pixels; only the forced path reloads them.
+        write_png(&image, PNG_7X3);
+        let current =
+            image_service::probe_local_image_with_raw(Some(document.as_path()), "a.png", None).disk;
+        cache.entries.get_mut("a.png").expect("entry").disk = current;
+        assert_eq!(cache.revalidate(), Vec::<String>::new());
+        let (destinations, error) = cache.force_reload(&info);
+        assert_eq!(destinations, vec!["a.png".to_owned()]);
+        assert!(error.is_none());
+        let fresh = build_row(&layout, 2, 0, &(0..0), 0, 0, None, &mut cache);
+        assert_eq!(fresh.image.size().width, 7);
+    }
+
+    #[test]
+    fn forced_image_refresh_invalidates_aliases_to_the_same_local_file() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("note.md");
+        std::fs::write(&document, b"").expect("write document");
+        let image = directory.path().join("a.png");
+        write_png(&image, PNG_1X1);
+        let source = "![one](a.png)\n\n![two](./a.png)\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let info = layout.rows[0].image.as_ref().expect("image info").clone();
+        let mut cache = ImageCache::default();
+        cache.set_document_path(Some(&document));
+        let first = build_row(&layout, 0, 0, &(0..0), 1, 0, None, &mut cache);
+        let second = build_row(&layout, 2, 0, &(0..0), 1, 0, None, &mut cache);
+        assert!(first.show_image && second.show_image);
+        assert_eq!(cache.entries.len(), 2);
+
+        write_png(&image, PNG_4X2);
+        let (mut destinations, error) = cache.force_reload(&info);
+        destinations.sort();
+        assert_eq!(destinations, vec!["./a.png".to_owned(), "a.png".to_owned()]);
+        assert!(error.is_none());
+        assert!(cache.entries.contains_key("a.png"));
+        assert!(!cache.entries.contains_key("./a.png"));
+
+        let reloaded = build_row(&layout, 2, 0, &(0..0), 1, 0, None, &mut cache);
+        assert_eq!(reloaded.image.size().width, 4);
+    }
+
+    #[test]
+    fn model_revalidation_drops_changed_images_lazily_and_refresh_notifies_rows() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("note.md");
+        std::fs::write(&document, b"").expect("write document");
+        let image = directory.path().join("a.png");
+        write_png(&image, PNG_1X1);
+        let source = "# title\n\n![pic](a.png)\n\nplain\n";
+        let layout = Rc::new(WysiwygLayout::build(source, &markdown::parse(source)));
+        let info = layout.rows[2].image.as_ref().expect("image info").clone();
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.set_document_path(Some(&document));
+        model.reset(layout.clone(), 0..0, (0, 0));
+        let first = model.row_data(2).expect("image row");
+        assert!(first.show_image);
+        assert_eq!(first.image.size().width, 1);
+
+        write_png(&image, PNG_4X2);
+        let removed = model.revalidate_images_for_document(Some(&document));
+        assert_eq!(removed, vec!["a.png".to_owned()]);
+        assert!(
+            model.data.borrow().images.entries.is_empty(),
+            "activation revalidation must not decode offscreen or stale rows"
+        );
+        let updated = model.row_data(2).expect("updated image row");
+        assert_eq!(updated.image.size().width, 4);
+
+        let before_changed = model.changed.get();
+        write_png(&image, PNG_7X3);
+        let error = model.refresh_image(&info);
+        assert!(error.is_none());
+        assert!(
+            model.changed.get() > before_changed,
+            "manual refresh must notify the affected image row"
+        );
+        {
+            let data = model.data.borrow();
+            assert_eq!(data.selection, 0..0);
+            assert_eq!(data.caret, (0, 0));
+        }
+        let refreshed = model.row_data(2).expect("refreshed image row");
+        assert_eq!(refreshed.image.size().width, 7);
+    }
+
+    #[test]
+    fn image_cache_revalidation_retries_unknown_metadata_failures() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("note.md");
+        std::fs::write(&document, b"").expect("write document");
+        let image = directory.path().join("assets/a.png");
+        std::fs::create_dir_all(&image).expect("directory in place of image");
+        let source = "# title\n\n![photo](assets/a.png)\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let mut cache = ImageCache::default();
+        cache.set_document_path(Some(&document));
+
+        let failed = build_row(&layout, 2, 0, &(0..0), 0, 0, None, &mut cache);
+        assert!(failed.show_image_placeholder);
+        assert_eq!(
+            cache.revalidate(),
+            vec!["assets/a.png".to_owned()],
+            "unknown metadata is dropped so the next activation retries it"
+        );
+        let retried = build_row(&layout, 2, 0, &(0..0), 0, 0, None, &mut cache);
+        assert!(retried.show_image_placeholder);
+
+        std::fs::remove_dir(&image).expect("remove placeholder directory");
+        write_png(&image, PNG_4X2);
+        assert_eq!(cache.revalidate(), vec!["assets/a.png".to_owned()]);
+        let loaded = build_row(&layout, 2, 0, &(0..0), 0, 0, None, &mut cache);
+        assert!(loaded.show_image);
+        assert_eq!(loaded.image.size().width, 4);
+    }
+
+    #[test]
+    fn read_only_preview_refreshes_image_rows() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("note.md");
+        std::fs::write(&document, b"").expect("write document");
+        let image = directory.path().join("a.png");
+        write_png(&image, PNG_1X1);
+        let source = "# title\n\n![pic](a.png)\n";
+        let mut layout = WysiwygLayout::build(source, &markdown::parse(source));
+        layout.set_read_only(true);
+        let info = layout.rows[2].image.as_ref().expect("image info").clone();
+        let layout = Rc::new(layout);
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.set_document_path(Some(&document));
+        model.reset(layout, 0..0, (2, 0));
+        let before = model.row_data(2).expect("read-only image row");
+        assert!(before.show_image);
+        assert_eq!(before.image.size().width, 1);
+
+        write_png(&image, PNG_4X2);
+        assert!(model.refresh_image(&info).is_none());
+        let after = model.row_data(2).expect("refreshed read-only image row");
+        assert!(after.show_image);
+        assert_eq!(after.image.size().width, 4);
+        assert!(
+            model
+                .data
+                .borrow()
+                .layout
+                .as_ref()
+                .expect("layout")
+                .is_read_only()
+        );
+    }
+
+    #[test]
+    fn image_refresh_leaves_document_state_and_history_unchanged() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("note.md");
+        std::fs::write(&document, b"").expect("write document");
+        let image = directory.path().join("a.png");
+        write_png(&image, PNG_1X1);
+        let source = "# title\n\n![pic](a.png)\n";
+        let mut tabs = chainnote::app::tab_manager::TabManager::new();
+        assert!(tabs.active_mut().replace_source_range(0..0, source, 0, 0));
+        let shared = crate::ui_bridge::Shared::new(
+            tabs,
+            app_settings::Settings::default(),
+            chainnote::app::folder_tree::FolderTree::default(),
+            None,
+        );
+        let layout = Rc::new(WysiwygLayout::build(source, &markdown::parse(source)));
+        let info = layout.rows[2].image.as_ref().expect("image info").clone();
+        shared
+            .wysiwyg
+            .borrow()
+            .rows_model
+            .set_document_path(Some(&document));
+        shared
+            .wysiwyg
+            .borrow()
+            .rows_model
+            .reset(layout, 0..0, (0, 0));
+        let first = shared
+            .wysiwyg
+            .borrow()
+            .rows_model
+            .row_data(2)
+            .expect("image row");
+        assert_eq!(first.image.size().width, 1);
+
+        let before = {
+            let tabs = shared.tabs.borrow();
+            let controller = tabs.active();
+            (
+                controller.document().text().to_owned(),
+                controller.document().revision(),
+                controller.is_dirty(),
+                controller.can_undo(),
+                controller.can_redo(),
+                controller.cursor(),
+                controller.selection(),
+            )
+        };
+        write_png(&image, PNG_4X2);
+        let error = super::refresh_image_row(&shared, &info);
+        assert!(error.is_none());
+        let after = {
+            let tabs = shared.tabs.borrow();
+            let controller = tabs.active();
+            (
+                controller.document().text().to_owned(),
+                controller.document().revision(),
+                controller.is_dirty(),
+                controller.can_undo(),
+                controller.can_redo(),
+                controller.cursor(),
+                controller.selection(),
+            )
+        };
+        assert_eq!(after, before);
+        let refreshed = shared
+            .wysiwyg
+            .borrow()
+            .rows_model
+            .row_data(2)
+            .expect("refreshed image row");
+        assert_eq!(refreshed.image.size().width, 4);
+    }
+
+    #[test]
+    fn plain_pointer_click_keeps_the_viewport_while_a_drag_scrolls() {
+        assert_eq!(
+            CaretSyncMode::for_pointer_release(false),
+            CaretSyncMode::PointerClick,
+            "a plain click must not scroll the caret back into view"
+        );
+        assert_eq!(
+            CaretSyncMode::for_pointer_release(true),
+            CaretSyncMode::Full,
+            "a released drag keeps the existing final caret reveal"
+        );
+    }
+
+    #[test]
+    fn drag_movement_only_marks_the_selection_when_the_cursor_changes() {
+        let mut tabs = chainnote::app::tab_manager::TabManager::new();
+        assert!(
+            tabs.active_mut()
+                .replace_source_range(0..0, "**bold** text", 0, 0)
+        );
+        let shared = crate::ui_bridge::Shared::new(
+            tabs,
+            app_settings::Settings::default(),
+            chainnote::app::folder_tree::FolderTree::default(),
+            None,
+        );
+        update_drag_cursor(&shared, 0);
+        assert!(!shared.wysiwyg.borrow().pointer_selection_moved);
+        update_drag_cursor(&shared, 2);
+        assert!(shared.wysiwyg.borrow().pointer_selection_moved);
+        assert_eq!(shared.tabs.borrow().cursor(), 2);
     }
 
     #[test]
