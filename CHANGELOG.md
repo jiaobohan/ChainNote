@@ -4,6 +4,12 @@ All notable changes to ChainNote are recorded here. `1.0.3` is the first publish
 
 ## [Unreleased]
 
+### 图片自然尺寸移出候选范围（2026-12-18）
+
+#### Changed
+
+- 明确不做图片自然尺寸：WYSIWYG 独立图片行固定 180 px，独立图片查看页签按窗口适配，均不提供自然尺寸切换；`doc/roadmap.md` 第 8 节 P7 剩余候选仅保留行内图片。
+
 ### 渲染模式点击图片不再触发视口跳动（2026-12-18）
 
 #### Fixed
@@ -15,7 +21,7 @@ All notable changes to ChainNote are recorded here. `1.0.3` is the first publish
 #### Added
 
 - WYSIWYG 独立图片行右键菜单新增“刷新图片”：强制重新解析、读取并从新字节解码当前本地图片（绕过 Slint 进程级路径缓存），同一本地路径的多个 destination 同步失效；缺失/错误占位可恢复，手动刷新失败通过现有 shell 通知与图片行占位显示。
-- 标签激活、点击当前标签或文档重载时，对当前文档已缓存的图片执行一次元数据（修改时间 + 文件大小）复核；变化项只移除缓存并在对应行下次绘制时按需解码，未知元数据可重试；不预解码离屏图片，不引入文件监视或后台轮询，不改变 Markdown 文本、revision、脏状态、撤销/重做、光标、选区或滚动位置；只读预览允许刷新。范围不含行内图片、自然尺寸与 P11 图片页签刷新（ADR-0022，验收见 `doc/milestones/P7-image-refresh.md`）。
+- 标签激活、点击当前标签或文档重载时，对当前文档已缓存的图片执行一次元数据（修改时间 + 文件大小）复核；变化项只移除缓存并在对应行下次绘制时按需解码，未知元数据可重试；不预解码离屏图片，不引入文件监视或后台轮询，不改变 Markdown 文本、revision、脏状态、撤销/重做、光标、选区或滚动位置；只读预览允许刷新。范围不含行内图片与 P11 图片页签刷新（ADR-0022，验收见 `doc/milestones/P7-image-refresh.md`）。
 
 ### 发布流程与版本元数据优化（2026-12-18）
 
