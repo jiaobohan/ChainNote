@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chainnote::app::folder_tree::{FolderActivation, FolderTree};
+use chainnote::app::platform::paths;
 use chainnote::app::session::{self, SESSION_VERSION, SessionDto, WindowBounds};
 use chainnote::app::tab_manager::TabManager;
 
@@ -27,12 +28,13 @@ fn row_index(tree: &FolderTree, name: &str) -> usize {
 #[test]
 fn clicking_a_folder_file_opens_it_in_a_tab() {
     let directory = tempfile::tempdir().unwrap();
-    let note = directory.path().join("notes/one.md");
+    let root = paths::storage_path(&paths::absolute_path(directory.path()));
+    let note = root.join("notes").join("one.md");
     write(&note);
-    write(&directory.path().join("notes/two.txt"));
+    write(&root.join("notes").join("two.txt"));
 
     let mut tree = FolderTree::default();
-    tree.open(directory.path()).unwrap();
+    tree.open(&root).unwrap();
     let folder_index = row_index(&tree, "notes");
     assert_eq!(
         tree.activate(folder_index).unwrap(),

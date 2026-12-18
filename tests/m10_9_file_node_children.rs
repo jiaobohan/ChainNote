@@ -9,6 +9,7 @@ use std::path::Path;
 
 use chainnote::app::file_ops;
 use chainnote::app::folder_tree::FolderTree;
+use chainnote::app::platform::paths;
 
 fn write(path: &Path, text: &str) {
     if let Some(parent) = path.parent() {
@@ -20,17 +21,18 @@ fn write(path: &Path, text: &str) {
 #[test]
 fn creating_a_child_promotes_a_file_node_and_updates_the_tree() {
     let directory = tempfile::tempdir().unwrap();
-    let source = directory.path().join("topic.md");
+    let root = paths::storage_path(&paths::absolute_path(directory.path()));
+    let source = root.join("topic.md");
     write(&source, "# Topic\n");
 
     let created = file_ops::create_child_note(&source, "child").unwrap();
-    assert_eq!(created.folder, directory.path().join("topic"));
+    assert_eq!(created.folder, root.join("topic"));
     assert_eq!(created.note, created.folder.join(".topic.md"));
     assert_eq!(created.child, created.folder.join("child.md"));
     assert!(!source.exists());
 
     let mut tree = FolderTree::default();
-    tree.open(directory.path()).unwrap();
+    tree.open(&root).unwrap();
     tree.set_document_mode(true);
     let row = tree
         .rows()

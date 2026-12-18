@@ -7,6 +7,7 @@ use std::path::Path;
 
 use chainnote::app::file_ops;
 use chainnote::app::folder_tree::FolderTree;
+use chainnote::app::platform::paths;
 use chainnote::app::tab_manager::TabManager;
 
 const WINDOW: &str = include_str!("../ui/app-window.slint");
@@ -56,16 +57,17 @@ fn moving_a_note_updates_its_tab_recent_entry_and_tree_position() {
 #[test]
 fn moving_a_folder_keeps_nested_expansion_and_open_tabs() {
     let directory = tempfile::tempdir().unwrap();
-    let note = directory.path().join("drafts/deep/one.md");
+    let root = paths::storage_path(&paths::absolute_path(directory.path()));
+    let note = root.join("drafts").join("deep").join("one.md");
     write(&note, "# One\n");
-    let source = directory.path().join("drafts");
-    let target = directory.path().join("notes");
+    let source = root.join("drafts");
+    let target = root.join("notes");
     fs::create_dir(&target).unwrap();
 
     let mut tabs = TabManager::new();
     tabs.open_in_new_tab(&note).unwrap();
     let mut tree = FolderTree::default();
-    tree.open(directory.path()).unwrap();
+    tree.open(&root).unwrap();
     tree.reveal(&note);
     tree.refresh().unwrap();
 

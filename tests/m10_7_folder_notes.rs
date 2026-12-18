@@ -9,6 +9,7 @@ use std::fs;
 use std::path::Path;
 
 use chainnote::app::folder_tree::{FolderTree, folder_node_for_document, folder_note_path};
+use chainnote::app::platform::paths;
 use chainnote::app::session::{self, SessionDto, WindowBounds};
 use chainnote::app::settings::{self, FolderDisplayMode, Settings, WorkspaceSettings};
 use chainnote::app::tab_manager::TabManager;
@@ -45,13 +46,14 @@ fn row_index(tree: &FolderTree, name: &str) -> usize {
 #[test]
 fn folder_document_opens_its_same_name_note_and_lists_direct_children() {
     let directory = tempfile::tempdir().unwrap();
-    let folder = directory.path().join("notes");
+    let root = paths::storage_path(&paths::absolute_path(directory.path()));
+    let folder = root.join("notes");
     write(&folder.join(".notes.md"), "# Notes\n");
     write(&folder.join("one.md"), "# One\n");
     write(&folder.join("nested/two.md"), "# Two\n");
 
     let mut tree = FolderTree::default();
-    tree.open(directory.path()).unwrap();
+    tree.open(&root).unwrap();
     tree.set_document_mode(true);
     let index = row_index(&tree, "notes");
     let row = tree.row(index).unwrap();

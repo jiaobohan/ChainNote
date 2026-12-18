@@ -7,6 +7,7 @@ use std::path::Path;
 
 use chainnote::app::file_ops;
 use chainnote::app::folder_tree::FolderTree;
+use chainnote::app::platform::paths;
 use chainnote::app::tab_manager::{CloseScope, TabManager};
 
 const WINDOW: &str = include_str!("../ui/app-window.slint");
@@ -146,11 +147,12 @@ fn a_dirty_tab_blocks_removing_its_folder() {
 #[test]
 fn rebasing_expanded_folders_keeps_nested_folders_open() {
     let directory = tempfile::tempdir().unwrap();
-    let note = directory.path().join("drafts/deep/one.md");
+    let root = paths::storage_path(&paths::absolute_path(directory.path()));
+    let note = root.join("drafts").join("deep").join("one.md");
     write(&note);
 
     let mut tree = FolderTree::default();
-    tree.open(directory.path()).unwrap();
+    tree.open(&root).unwrap();
     tree.reveal(&note);
     tree.refresh().unwrap();
     assert!(
@@ -159,7 +161,7 @@ fn rebasing_expanded_folders_keeps_nested_folders_open() {
             .any(|row| row.name == "one.md" && row.depth == 2)
     );
 
-    let old_folder = directory.path().join("drafts");
+    let old_folder = root.join("drafts");
     let new_folder = file_ops::rename(&old_folder, "notes").unwrap();
     tree.rebase_expanded(&old_folder, &new_folder);
     tree.refresh().unwrap();

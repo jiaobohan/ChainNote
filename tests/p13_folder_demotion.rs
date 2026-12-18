@@ -23,7 +23,7 @@ fn write(path: &Path, text: &str) {
 #[test]
 fn demoting_after_last_child_restores_file_rewrites_refs_and_keeps_fallbacks() {
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
+    let root = paths::storage_path(&paths::absolute_path(directory.path()));
     let source = root.join("topic.md");
     let other = root.join("other.md");
     write(&source, "# Topic\n\n[other](other.md)\n[self](topic.md)\n");
@@ -36,7 +36,7 @@ fn demoting_after_last_child_restores_file_rewrites_refs_and_keeps_fallbacks() {
     );
     fs::remove_file(&created.child).unwrap();
 
-    let demoted = file_ops::demote_folder_after_child_delete(&created.folder, root)
+    let demoted = file_ops::demote_folder_after_child_delete(&created.folder, &root)
         .unwrap()
         .expect("folder demoted");
     assert_eq!(demoted.folder, created.folder);
@@ -58,7 +58,7 @@ fn demoting_after_last_child_restores_file_rewrites_refs_and_keeps_fallbacks() {
     }
 
     let mut tree = FolderTree::default();
-    tree.open(root).unwrap();
+    tree.open(&root).unwrap();
     tree.set_document_mode(true);
     let row = tree
         .rows()
