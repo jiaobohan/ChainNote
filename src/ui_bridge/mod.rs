@@ -8183,11 +8183,16 @@ mod folder_active_refresh_tests {
         Shared::new(manager, settings, folder, None)
     }
 
+    fn opened_root(directory: &tempfile::TempDir) -> PathBuf {
+        paths::storage_path(&paths::absolute_path(directory.path()))
+    }
+
     /// Root file active, nested file in a second tab, `sub/` collapsed.
     fn switching_setup() -> (tempfile::TempDir, PathBuf, Shared) {
         let directory = tempfile::tempdir().unwrap();
-        let root_file = directory.path().join("root.md");
-        let nested = directory.path().join("sub");
+        let root = opened_root(&directory);
+        let root_file = root.join("root.md");
+        let nested = root.join("sub");
         let nested_file = nested.join("note.md");
         std::fs::create_dir(&nested).unwrap();
         std::fs::write(&root_file, "root").unwrap();
@@ -8314,7 +8319,8 @@ mod folder_active_refresh_tests {
     #[test]
     fn collapse_action_walks_up_the_active_file_ancestors() {
         let directory = tempfile::tempdir().unwrap();
-        let nested = directory.path().join("alpha/beta");
+        let root = opened_root(&directory);
+        let nested = root.join("alpha").join("beta");
         let note = nested.join("note.md");
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::write(&note, "nested").unwrap();
@@ -8327,10 +8333,7 @@ mod folder_active_refresh_tests {
         let shared = shared_with_settings(manager, tree);
 
         assert_eq!(prepare_folder_collapse(&shared), Ok(nested.clone()));
-        assert_eq!(
-            prepare_folder_collapse(&shared),
-            Ok(directory.path().join("alpha"))
-        );
+        assert_eq!(prepare_folder_collapse(&shared), Ok(root.join("alpha")));
         assert_eq!(
             prepare_folder_collapse(&shared),
             Err(FolderCollapseError::NothingExpanded)

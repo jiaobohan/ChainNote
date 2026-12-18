@@ -1,6 +1,22 @@
 # Changelog
 
-All notable changes to ChainNote are recorded here. `1.0.1` is the first published release: the `1.0.0` section adds P1 local Markdown links, P2 heading anchors, W5 footnotes/HTML text, P11 image tabs, P12 node reference sync and P13 folder demotion, plus later fixes; the `0.1.0` section records the M0–M10.9 development cycle, including W1–W4 Wysiwyg, S1 source virtualization, P7 local images, P9 non-Markdown defaults and P10 UI localization, and was not tagged or published on its own; the `1.0.1` section lists the fixes merged after the `v1.0.0` tag, whose CI failed before publishing any artifact. Packaging is limited to the portable Windows 11 amd64 ZIP and Debian 13 amd64 tar.gz; installers, code signing, macOS and other platforms remain out of scope, and M9 acceptance is two-platform only (2026-11-30 platform scope, ADR-0017).
+All notable changes to ChainNote are recorded here. `1.0.2` is the first published release: the `1.0.0` section adds P1 local Markdown links, P2 heading anchors, W5 footnotes/HTML text, P11 image tabs, P12 node reference sync and P13 folder demotion, plus later fixes; the `0.1.0` section records the M0–M10.9 development cycle, including W1–W4 Wysiwyg, S1 source virtualization, P7 local images, P9 non-Markdown defaults and P10 UI localization, and was not tagged or published on its own; the `1.0.1` section lists the fixes merged after the `v1.0.0` tag, and the `1.0.2` section lists the Windows short-path handling fix merged after the `v1.0.1` tag; the tag CI for both `v1.0.0` and `v1.0.1` failed before publishing any artifact. Packaging is limited to the portable Windows 11 amd64 ZIP and Debian 13 amd64 tar.gz; installers, code signing, macOS and other platforms remain out of scope, and M9 acceptance is two-platform only (2026-11-30 platform scope, ADR-0017).
+
+## [1.0.2] — 2026-12-18
+
+首个实际发布产物的版本：`v1.0.1` tag 的 tag CI 在 Windows 门禁失败，未发布任何包或 GitHub Release，因此保留已推送的 `v1.0.1` tag 不动，改以 `1.0.2`（PATCH）发布；v1.0 功能范围见 `[1.0.0]`、`[1.0.1]` 与 `[0.1.0]` 小节。
+
+### 版本号更新与 1.0.2 发布准备（2026-12-18）
+
+#### Changed
+
+- 版本号由 `1.0.1` 升至 `1.0.2`（`Cargo.toml`、`Cargo.lock`、exe `VERSIONINFO` 与便携包名一致）；`CHANGELOG.md` 新增 `## [1.0.2] — 2026-12-18`，并同步 `doc/release.md` 第 4、7 节、`doc/roadmap.md` 与 M9 发布状态；已推送的 `v1.0.0`、`v1.0.1` tag 保持不变；`1.0.2` release commit 与 `v1.0.2` tag 已创建，待推送。
+
+### 修复文件夹活动刷新的 Windows 短路径处理（2026-12-18）
+
+#### Fixed
+
+- 文件夹活动刷新在 Windows 下按平台实际存储路径匹配目录，临时目录 8.3 短名、长路径及混合分隔符不再导致目录定位或折叠路径不一致。
 
 ## [1.0.1] — 2026-12-18
 
