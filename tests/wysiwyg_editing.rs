@@ -653,6 +653,28 @@ fn editor_wheel_scrolls_from_the_scrollbar_and_pane_edges() {
 }
 
 #[test]
+fn clicking_the_blank_pane_below_the_text_targets_the_document_end() {
+    let ui = include_str!("../ui/app-window.slint");
+    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let mod_rs = include_str!("../src/ui_bridge/mod.rs");
+
+    let pane_start = ui
+        .find("editor-pane-wheel := TouchArea {")
+        .expect("editor pane");
+    let list_start = ui.find("editor-view := ListView {").expect("editor list");
+    let pane = &ui[pane_start..list_start];
+    assert!(pane.contains("root.editor-pane-pointer("));
+    assert!(pane.contains("self.mouse-y"));
+    assert!(ui.contains("callback editor-pane-pointer(length, bool, bool);"));
+    assert!(mod_rs.contains("ui.on_editor_pane_pointer"));
+    assert!(mod_rs.contains("wysiwyg::handle_pane_pointer(&ui, &shared, y, shift, control);"));
+    assert!(bridge.contains("pub(crate) fn handle_pane_pointer("));
+    assert!(bridge.contains("fn tail_row_for_viewport_y("));
+    assert!(bridge.contains("layout.visual_at_viewport_y(first_visual, first_offset, y)?"));
+    assert!(bridge.contains("handle_row_pointer("));
+}
+
+#[test]
 fn undo_change_drives_the_incremental_layout_edit() {
     let mut controller = EditorController::new();
     assert!(controller.replace_source_range(0..0, "a", 1, 1));

@@ -51,10 +51,10 @@ const IMAGE_CACHE_DECODED_BYTES: u64 = 128 * 1024 * 1024;
 /// this; longer prefixes fall back to the row geometry until the unified
 /// layout source (ADR-0008 §6) lands.
 const MEASURE_PREFIX_MAX_BYTES: usize = 8 * 1024;
-/// Fraction of the viewport reserved below the last document line.
+/// Fraction of the viewport reserved below the last document line when the
+/// document is taller than the viewport.
 ///
-/// Half a viewport is enough to bring the last line to the vertical centre
-/// without turning a short document into a scrollable blank page.
+/// Half a viewport is enough to bring the last line to the vertical centre.
 const TAIL_VIEWPORT_RATIO: f32 = 0.5;
 /// Upper bound for one tail padding; a lazily instantiated 1 px line at a
 /// huge viewport must not inflate the model length without limit.
@@ -190,7 +190,10 @@ impl ImageCache {
 /// These rows belong to the `ListView` model, never to `WysiwygLayout`:
 /// byte offsets, caret mapping, selection, search and the outline must keep
 /// using the document layout only. They exist so the viewport can scroll past
-/// the last line and leave comfortable space below the caret.
+/// the last line and leave comfortable space below the caret. For a short
+/// document they fill the remaining viewport height, which makes the blank
+/// area below the text land on the end-of-document hit test without adding
+/// any scroll range.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct TailPadding {
     rows: usize,
@@ -200,10 +203,12 @@ struct TailPadding {
 
 /// Size the tail padding from the real document height and the viewport.
 ///
-/// Short documents that already fit stay non-scrollable; only content taller
-/// than the viewport receives the half-viewport tail. The row height comes
-/// from the trailing text lines so the appended rows blend into the local
-/// average height used by the `ListView` anchor.
+/// Short documents that already fit stay non-scrollable: their fill rows sum
+/// exactly to the remaining viewport height so the virtual page ends at the
+/// bottom edge. Content taller than the viewport receives a half-viewport
+/// scroll-past-end tail. The row height comes from the trailing text lines so
+/// the appended rows blend into the local average height used by the
+/// `ListView` anchor.
 fn tail_padding_for_viewport(
     content_height: f32,
     viewport_height: f32,
@@ -214,21 +219,37 @@ fn tail_padding_for_viewport(
         || !viewport_height.is_finite()
         || !line_height.is_finite()
         || viewport_height <= 1.0
-        || content_height <= viewport_height + 0.5
     {
         return TailPadding::default();
     }
     let line_height = line_height.max(1.0);
+    let font_size = if font_size.is_finite() {
+        font_size.max(1.0)
+    } else {
+        1.0
+    };
+    if content_height <= viewport_height + 0.5 {
+        let remaining = viewport_height - content_height;
+        if remaining <= 0.5 {
+            return TailPadding::default();
+        }
+        // Fill the empty area below a short document so clicking it reaches
+        // the same end-of-document mapping as a click in the long-document
+        // tail. Splitting the remainder across near-line-height rows keeps the
+        // ListView's cached average row height close to the real text pitch.
+        let rows = ((remaining / line_height).ceil() as usize).clamp(1, TAIL_MAX_ROWS);
+        return TailPadding {
+            rows,
+            height: remaining / rows as f32,
+            font_size,
+        };
+    }
     let rows = ((viewport_height * TAIL_VIEWPORT_RATIO / line_height).ceil() as usize)
         .clamp(1, TAIL_MAX_ROWS);
     TailPadding {
         rows,
         height: line_height,
-        font_size: if font_size.is_finite() {
-            font_size.max(1.0)
-        } else {
-            1.0
-        },
+        font_size,
     }
 }
 
@@ -5199,6 +5220,54 @@ pub(crate) fn handle_row_double_click(ui: &AppWindow, shared: &Shared, row: i32,
     ui.invoke_focus_hidden();
 }
 
+/// Left press in the pane margin outside the `ListView` (side padding and a
+/// centered writing column's outer gutters).
+///
+/// Only a press below the last visual line is a text gesture: it reuses the
+/// same end-of-document path as a click in the UI-only tail rows. Pressing the
+/// margin beside the text keeps its previous no-op behavior.
+pub(crate) fn handle_pane_pointer(
+    ui: &AppWindow,
+    shared: &Shared,
+    y: f32,
+    shift: bool,
+    control: bool,
+) {
+    let tail = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        let Some((first_visual, first_offset)) = viewport_top(ui, layout) else {
+            return;
+        };
+        tail_row_for_viewport_y(layout, first_visual, first_offset, y)
+    };
+    let Some(tail) = tail else {
+        return;
+    };
+    handle_row_pointer(
+        ui,
+        shared,
+        tail.min(i32::MAX as usize) as i32,
+        0.0,
+        0.0,
+        shift,
+        control,
+    );
+}
+
+/// Visual tail row hit by a viewport-space y coordinate, if any.
+fn tail_row_for_viewport_y(
+    layout: &WysiwygLayout,
+    first_visual: usize,
+    first_offset: f32,
+    y: f32,
+) -> Option<usize> {
+    let visual = layout.visual_at_viewport_y(first_visual, first_offset, y)?;
+    (visual >= layout.visual_line_count()).then_some(layout.visual_line_count())
+}
+
 /// Hit-test the editable/link/table/task affordances for a right-click.
 ///
 /// The visual index determines whether a task toggle is valid (only the first
@@ -8519,12 +8588,54 @@ body
     }
 
     #[test]
-    fn tail_padding_is_only_added_for_documents_taller_than_the_viewport() {
-        assert_eq!(
-            tail_padding_for_viewport(400.0, 600.0, 20.0, 14.0),
-            TailPadding::default(),
-            "short documents must stay non-scrollable"
+    fn tail_padding_fills_short_documents_without_making_them_scrollable() {
+        let padding = tail_padding_for_viewport(400.0, 600.0, 20.0, 14.0);
+        assert_eq!(padding.rows, 10);
+        assert!((padding.height - 20.0).abs() < 0.01);
+        assert!((padding.font_size - 14.0).abs() < 0.01);
+        assert!(
+            (400.0 + padding.rows as f32 * padding.height - 600.0).abs() < 0.01,
+            "short-document fill rows must end exactly at the viewport bottom"
         );
+
+        let fractional = tail_padding_for_viewport(400.0, 600.0, 30.0, 14.0);
+        assert_eq!(fractional.rows, 7);
+        assert!(
+            (400.0 + fractional.rows as f32 * fractional.height - 600.0).abs() < 0.01,
+            "remaining height must be split evenly without overflow"
+        );
+
+        assert_eq!(
+            tail_padding_for_viewport(600.0, 600.0, 20.0, 14.0),
+            TailPadding::default(),
+            "a document that exactly fills the viewport has no blank tail"
+        );
+    }
+
+    #[test]
+    fn blank_area_below_text_maps_to_the_tail_row() {
+        let source = "first line\nsecond line\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let real = layout.visual_line_count();
+        assert_eq!(tail_row_for_viewport_y(&layout, 0, 0.0, 2.0), None);
+        assert_eq!(
+            tail_row_for_viewport_y(&layout, 0, 0.0, layout.total_height + 80.0),
+            Some(real),
+            "a click below the last Wysiwyg line targets the UI-only tail"
+        );
+
+        let source_layout = WysiwygLayout::build_source(source, 1.0, FontMetrics::default(), None);
+        let source_real = source_layout.visual_line_count();
+        assert_eq!(tail_row_for_viewport_y(&source_layout, 0, 0.0, 2.0), None);
+        assert_eq!(
+            tail_row_for_viewport_y(&source_layout, 0, 0.0, source_layout.total_height + 80.0,),
+            Some(source_real),
+            "the same mapping covers Source mode"
+        );
+    }
+
+    #[test]
+    fn tall_document_tail_reserves_half_the_viewport() {
         let padding = tail_padding_for_viewport(1200.0, 600.0, 20.0, 14.0);
         assert_eq!(padding.rows, 15);
         assert!((padding.height - 20.0).abs() < 0.01);

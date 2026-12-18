@@ -1086,6 +1086,9 @@ export component AppWindow inherits Window {
     callback link-heading-chosen(int);
     callback link-heading-move(int);
     callback row-pointer(int, length, length, bool, bool);
+    // Left press in the pane margin outside the ListView; the bridge maps it
+    // to the document end only when it is below the last visual line.
+    callback editor-pane-pointer(length, bool, bool);
     callback task-toggle-requested(int);
     callback footnote-definition-clicked(int);
     callback row-drag(int, length, length);
@@ -2248,6 +2251,16 @@ export component AppWindow inherits Window {
                     width: parent.width;
                     height: parent.height;
                     enabled: !root.image-tab;
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.down
+                            && event.button == PointerEventButton.left) {
+                            root.editor-pane-pointer(
+                                self.mouse-y,
+                                event.modifiers.shift,
+                                event.modifiers.control
+                            );
+                        }
+                    }
                     scroll-event(event) => {
                         if (event.delta-y == 0px) {
                             return reject;

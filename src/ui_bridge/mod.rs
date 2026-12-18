@@ -1930,6 +1930,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         }
     });
 
+    ui.on_editor_pane_pointer({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |y, shift, control| {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::handle_pane_pointer(&ui, &shared, y, shift, control);
+            }
+        }
+    });
+
     ui.on_task_toggle_requested({
         let weak = ui.as_weak();
         let shared = shared.clone();
