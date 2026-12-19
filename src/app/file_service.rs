@@ -30,10 +30,17 @@ use crate::app::i18n;
 use crate::app::image_service::ImageError;
 use crate::app::platform::fs as platform_fs;
 use crate::core::document::{Document, LineEnding};
+use crate::core::encoding::{
+    DecodeError, SourceEncoding, decode_for_display, detect_and_decode, detect_bomless_utf16,
+};
 
 pub use crate::core::document::{FileContent, SaveContent};
 
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
+const UTF16LE_BOM: &[u8] = b"\xFF\xFE";
+const UTF16BE_BOM: &[u8] = b"\xFE\xFF";
+const UTF32LE_BOM: &[u8] = b"\xFF\xFE\x00\x00";
+const UTF32BE_BOM: &[u8] = b"\x00\x00\xFE\xFF";
 const TEMP_PREFIX: &str = ".chainnote-tmp-";
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -70,6 +77,15 @@ pub enum FileError {
         offset: usize,
         error_len: Option<usize>,
     },
+
+    #[error("binary or unsupported text file: {0}")]
+    BinaryFile(PathBuf),
+
+    #[error("unsupported text encoding {encoding} in {path}")]
+    UnsupportedEncoding { path: PathBuf, encoding: String },
+
+    #[error("too many undecodable bytes in {path} as {encoding}")]
+    EncodingErrors { path: PathBuf, encoding: String },
 
     #[error("path has no usable file name: {0}")]
     InvalidPath(PathBuf),
@@ -119,6 +135,24 @@ impl FileError {
                 "Invalid path: {path}",
                 &[("path", path.display().to_string())],
             ),
+            Self::BinaryFile(path) => i18n::trf(
+                "The file is binary or is not supported text: {path}",
+                &[("path", path.display().to_string())],
+            ),
+            Self::UnsupportedEncoding { path, encoding } => i18n::trf(
+                "Unsupported text encoding ({encoding}): {path}",
+                &[
+                    ("path", path.display().to_string()),
+                    ("encoding", encoding.clone()),
+                ],
+            ),
+            Self::EncodingErrors { path, encoding } => i18n::trf(
+                "The file could not be decoded reliably as {encoding}: {path}",
+                &[
+                    ("path", path.display().to_string()),
+                    ("encoding", encoding.clone()),
+                ],
+            ),
             Self::Image(error) => error.user_message(),
             Self::Io { path, source } => i18n::trf(
                 "File read/write failed: {path} ({source})",
@@ -162,8 +196,34 @@ pub enum SaveError {
     #[error("image tab is read-only: {path}")]
     Image { path: PathBuf },
 
+    /// Non-UTF-8 documents are display-only and can never be written back.
+    #[error("non-UTF-8 document is read-only: {path}")]
+    ReadOnlyEncoding { path: PathBuf },
+
     #[error(transparent)]
     File(#[from] FileError),
+}
+
+impl SaveError {
+    /// User-facing message in the current UI language.
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::NoPath => i18n::tr("The document has no path yet; use Save As.").to_owned(),
+            Self::ExternalChange { path } => i18n::trf(
+                "The file changed on disk; save cancelled: {path}",
+                &[("path", path.display().to_string())],
+            ),
+            Self::Image { path } => i18n::trf(
+                "Image tabs are read-only and cannot be saved: {path}",
+                &[("path", path.display().to_string())],
+            ),
+            Self::ReadOnlyEncoding { path } => i18n::trf(
+                "This file is not UTF-8 and is read-only; it cannot be saved: {path}",
+                &[("path", path.display().to_string())],
+            ),
+            Self::File(error) => error.user_message(),
+        }
+    }
 }
 
 /// Whether text has no content worth keeping in a folder note.
@@ -182,6 +242,9 @@ pub(crate) fn is_blank_text(text: &str) -> bool {
 /// whose text is blank is removed instead of written.
 pub fn save_document(document: &mut Document) -> Result<(), SaveError> {
     let path = document.path().ok_or(SaveError::NoPath)?.to_path_buf();
+    if document.is_encoding_read_only() {
+        return Err(SaveError::ReadOnlyEncoding { path });
+    }
     if is_empty_folder_note(document, &path) {
         remove_if_present(&path)?;
     } else {
@@ -196,6 +259,11 @@ pub fn save_document(document: &mut Document) -> Result<(), SaveError> {
 /// The original file is never modified by this operation. Saving blank text
 /// to a reserved folder note removes an existing target (or leaves it absent).
 pub fn save_document_as(document: &mut Document, path: &Path) -> Result<(), SaveError> {
+    if document.is_encoding_read_only() {
+        return Err(SaveError::ReadOnlyEncoding {
+            path: path.to_path_buf(),
+        });
+    }
     if is_empty_folder_note(document, path) {
         remove_if_present(path)?;
     } else {
@@ -289,7 +357,7 @@ pub fn read_with_stamp(path: &Path) -> Result<(FileContent, FileStamp), FileErro
         return Err(FileError::IsDirectory(path.to_path_buf()));
     }
     let stamp = FileStamp::from_metadata(&metadata);
-    let content = read(path)?;
+    let content = read_document(path)?;
     Ok((content, stamp))
 }
 
@@ -332,7 +400,132 @@ pub fn read(path: &Path) -> Result<FileContent, FileError> {
         line_ending,
         has_bom,
         mixed_line_endings,
+        encoding: SourceEncoding::Utf8,
+        decode_errors: 0,
     })
+}
+
+/// Read a file for document display.
+///
+/// UTF-8 keeps the strict, editable fast path. Non-UTF-8 text with a supported
+/// encoding is decoded for read-only display; UTF-16 BOMs are stripped here so
+/// the pure decoder never handles BOM sniffing. Binary/unsupported files and
+/// files over the malformed-sequence budget return typed errors.
+fn read_document(path: &Path) -> Result<FileContent, FileError> {
+    let metadata = fs::metadata(path).map_err(|error| FileError::from_io(path, error))?;
+    if metadata.is_dir() {
+        return Err(FileError::IsDirectory(path.to_path_buf()));
+    }
+    let bytes = fs::read(path).map_err(|error| FileError::from_io(path, error))?;
+
+    if bytes.starts_with(UTF32LE_BOM) || bytes.starts_with(UTF32BE_BOM) {
+        return Err(FileError::UnsupportedEncoding {
+            path: path.to_path_buf(),
+            encoding: "UTF-32".to_owned(),
+        });
+    }
+    if bytes.starts_with(UTF8_BOM) {
+        let body = &bytes[UTF8_BOM.len()..];
+        let text = std::str::from_utf8(body).map_err(|error| FileError::InvalidUtf8 {
+            path: path.to_path_buf(),
+            offset: error.valid_up_to() + UTF8_BOM.len(),
+            error_len: error.error_len(),
+        })?;
+        let (text, line_ending, mixed_line_endings) = normalize_newlines(text);
+        return Ok(FileContent {
+            text,
+            line_ending,
+            has_bom: true,
+            mixed_line_endings,
+            encoding: SourceEncoding::Utf8,
+            decode_errors: 0,
+        });
+    }
+    if bytes.starts_with(UTF16LE_BOM) {
+        return decode_document_with(
+            path,
+            &bytes[UTF16LE_BOM.len()..],
+            SourceEncoding::Utf16Le,
+            true,
+        );
+    }
+    if bytes.starts_with(UTF16BE_BOM) {
+        return decode_document_with(
+            path,
+            &bytes[UTF16BE_BOM.len()..],
+            SourceEncoding::Utf16Be,
+            true,
+        );
+    }
+
+    // BOM-less UTF-16 ASCII text is valid UTF-8 with embedded NULs, so the
+    // structural NUL pattern must be checked before accepting UTF-8.
+    if let Some(encoding) = detect_bomless_utf16(&bytes) {
+        return decode_document_with(path, &bytes, encoding, false);
+    }
+
+    if let Ok(text) = std::str::from_utf8(&bytes) {
+        let (text, line_ending, mixed_line_endings) = normalize_newlines(text);
+        return Ok(FileContent {
+            text,
+            line_ending,
+            has_bom: false,
+            mixed_line_endings,
+            encoding: SourceEncoding::Utf8,
+            decode_errors: 0,
+        });
+    }
+
+    match detect_and_decode(&bytes) {
+        Ok(decoded) => {
+            let (text, line_ending, mixed_line_endings) = normalize_newlines(&decoded.text);
+            Ok(FileContent {
+                text,
+                line_ending,
+                has_bom: false,
+                mixed_line_endings,
+                encoding: decoded.encoding,
+                decode_errors: decoded.invalid_sequences,
+            })
+        }
+        Err(error) => Err(map_decode_error(path, error)),
+    }
+}
+
+fn decode_document_with(
+    path: &Path,
+    body: &[u8],
+    encoding: SourceEncoding,
+    has_bom: bool,
+) -> Result<FileContent, FileError> {
+    match decode_for_display(body, encoding) {
+        Ok(decoded) => {
+            let (text, line_ending, mixed_line_endings) = normalize_newlines(&decoded.text);
+            Ok(FileContent {
+                text,
+                line_ending,
+                has_bom,
+                mixed_line_endings,
+                encoding: decoded.encoding,
+                decode_errors: decoded.invalid_sequences,
+            })
+        }
+        Err(error) => Err(map_decode_error(path, error)),
+    }
+}
+
+fn map_decode_error(path: &Path, error: DecodeError) -> FileError {
+    match error {
+        DecodeError::Binary => FileError::BinaryFile(path.to_path_buf()),
+        DecodeError::UnsupportedEncoding { encoding } => FileError::UnsupportedEncoding {
+            path: path.to_path_buf(),
+            encoding: encoding.to_owned(),
+        },
+        DecodeError::TooManyErrors { encoding, .. } => FileError::EncodingErrors {
+            path: path.to_path_buf(),
+            encoding: encoding.label().to_owned(),
+        },
+    }
 }
 
 /// Save content atomically.

@@ -28,5 +28,6 @@
 | [ADR-0024](ADR-0024-incremental-block-reparse.md) | WYSIWYG 块级增量重解析（P8.1） |
 | [ADR-0025](ADR-0025-incremental-containers-analysis.md) | WYSIWYG 容器/表格增量与块级分析缓存（P8.2–P8.4） |
 | [ADR-0026](ADR-0026-chunked-row-storage.md) | WYSIWYG 分块行存储与块相对坐标（P14） |
+| [ADR-0027](ADR-0027-non-utf8-readonly-display.md) | 非 UTF-8 文本只读显示（P15） |
 
 各 ADR 的状态（accepted / superseded 等）以对应 ADR 文首为准；本索引只维护链接与标题。

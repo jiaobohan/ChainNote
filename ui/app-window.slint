@@ -575,6 +575,9 @@ export component AppWindow inherits Window {
     // Per-tab read-only preview. Wysiwyg hides all Markdown markers and the
     // hidden IME input rejects text; formatting/table/task commands are no-ops.
     in-out property <bool> read-only: false;
+    // Non-UTF-8 documents are locked to Source read-only display; the lock
+    // button and save/mode controls stay disabled and the encoding is shown.
+    in-out property <bool> encoding-read-only: false;
     in-out property <int> link-hover-row: -1;
     in-out property <bool> compact-toolbar: false;
     // Obsidian-style chrome. The formatting bar is contextual so the default
@@ -1783,7 +1786,7 @@ export component AppWindow inherits Window {
                 IconButton {
                     icon: Icons.save;
                     tooltip: @tr("Save document (Ctrl+S)");
-                    enabled: !root.image-tab;
+                    enabled: !root.image-tab && !root.encoding-read-only;
                     clicked => { root.save-requested(); }
                 }
 
@@ -1803,10 +1806,12 @@ export component AppWindow inherits Window {
 
                 IconButton {
                     icon: root.read-only ? Icons.lock : Icons.unlock;
-                    tooltip: root.read-only
-                        ? @tr("Turn off read-only mode (restore editing and show markers near the cursor)")
-                        : @tr("Turn on read-only mode");
-                    enabled: !root.image-tab;
+                    tooltip: root.encoding-read-only
+                        ? @tr("This file is not UTF-8 and is read-only")
+                        : root.read-only
+                            ? @tr("Turn off read-only mode (restore editing and show markers near the cursor)")
+                            : @tr("Turn on read-only mode");
+                    enabled: !root.image-tab && !root.encoding-read-only;
                     checkable: true;
                     checked <=> root.read-only;
                     clicked => { root.read-only-toggled(); }
@@ -1819,8 +1824,10 @@ export component AppWindow inherits Window {
                     ghost: true;
                     width: root.compact-toolbar ? 46px : 78px;
                     button-height: Theme.metrics.icon-button-size;
-                    enabled: !root.image-tab;
-                    tooltip: root.source-mode ? @tr("Switch to Wysiwyg editing") : @tr("Switch to Markdown source");
+                    enabled: !root.image-tab && !root.encoding-read-only;
+                    tooltip: root.encoding-read-only
+                        ? @tr("This file is not UTF-8 and is read-only")
+                        : root.source-mode ? @tr("Switch to Wysiwyg editing") : @tr("Switch to Markdown source");
                     clicked => { root.mode-toggled(); }
                 }
 
@@ -4575,7 +4582,7 @@ export component AppWindow inherits Window {
                     icon: Icons.save;
                     text: @tr("Save As…");
                     shortcut: "Ctrl+Shift+S";
-                    enabled: !root.image-tab;
+                    enabled: !root.image-tab && !root.encoding-read-only;
                     clicked => {
                         root.more-visible = false;
                         root.save-as-requested();

@@ -297,12 +297,10 @@ fn open_error_keeps_current_document_and_window_unchanged() {
     let before_revision = controller.document().revision();
     let before_path = controller.path().map(Path::to_path_buf);
 
-    let error = controller
-        .open_path(&fixture("invalid-utf8.bin"))
-        .unwrap_err();
+    let error = controller.open_path(&fixture("binary.bin")).unwrap_err();
     assert!(matches!(
         error,
-        chainnote::app::file_service::FileError::InvalidUtf8 { .. }
+        chainnote::app::file_service::FileError::BinaryFile(_)
     ));
     assert_eq!(controller.document().text(), before_text);
     assert_eq!(controller.window_text(), before_window);

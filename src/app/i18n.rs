@@ -276,6 +276,24 @@ fn zh_cn(source: &'static str) -> &'static str {
         }
         "File is read-only and cannot be saved: {path}" => "文件只读，无法保存：{path}",
         "File not found: {path}" => "找不到文件：{path}",
+        "The file is binary or is not supported text: {path}" => {
+            "该文件是二进制文件或不受支持的文本：{path}"
+        }
+        "Unsupported text encoding ({encoding}): {path}" => {
+            "不支持的文本编码（{encoding}）：{path}"
+        }
+        "The file could not be decoded reliably as {encoding}: {path}" => {
+            "无法按 {encoding} 可靠解码该文件：{path}"
+        }
+        "This file is not UTF-8 and is read-only; it cannot be saved: {path}" => {
+            "该文件不是 UTF-8，处于只读状态，无法保存：{path}"
+        }
+        "Some bytes could not be decoded with this file's encoding and were replaced with U+FFFD; the file is read-only." => {
+            "部分字节无法按该编码解码，已用替代字符显示；文件为只读。"
+        }
+        "The original file is not UTF-8 and cannot be overwritten; the recovered draft was opened as an untitled document." => {
+            "原始文件不是 UTF-8，不能被覆盖；恢复的草稿已作为未命名文档打开。"
+        }
         "File or folder does not exist: {path}" => "文件或文件夹不存在：{path}",
         "File read/write failed: {path} ({source})" => "文件读写失败：{path}（{source}）",
         "Folder name" => "文件夹名",

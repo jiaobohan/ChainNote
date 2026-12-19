@@ -53,7 +53,7 @@ cargo build --release
 
 - 每个夹具在对应测试或路标文档中说明“验证什么”；
 - 快照测试的期望输出与夹具一起提交；
-- 非法 UTF-8 用二进制夹具，不用文本编辑器构造。
+- 非法 UTF-8 与遗留编码用二进制夹具，不用文本编辑器构造。
 
 ## 5. 验证结果
 
@@ -155,6 +155,8 @@ cargo bench            # 若使用 criterion
 | 10 MB 工作集峰值 | — | **267.9 MB**（`Row` 216 B；同机优化前 280.4 MB / 240 B） |
 
 剩余瓶颈：原始 HTML/定义/front matter/超大窗口回退全量重建、10 MB 解析阶段峰值、查找栏每次编辑的全文扫描、文件夹/图片同步 I/O、部分 `ListView` reset；P14 已完成分块行存储与块相对坐标（普通段落回车 10 MB p95 约 0.1 ms 已达标，`Row` 216 B，10 MB 工作集峰值约 267.9 MB，较同机优化前 280.4 MB 下降；全量布局构建约 373 ms，较优化前同机约 337 ms 增加约 11%，整文打开约 0.63 s <3 s）。P8/P14 基准命令：`cargo test --release --test wysiwyg_performance -- --ignored --nocapture --test-threads=1 structural_edit_ structural_container_edit_10mb structural_table_edit_10mb undo_block_edit_10mb local_enter_ edit_1mb_incremental_layout edit_10mb_incremental_layout rewrap_10mb`、`cargo test --release --test m7_performance -- --ignored --nocapture --test-threads=1 incremental_analysis`、`cargo test --release --test m9_performance -- --ignored --nocapture --test-threads=1`；数据为当前开发机（Windows 11 amd64，release）中位数/p95 记录口径；优化前同机数据为 P14 实现前同一工作树基线。
+
+P15 非 UTF-8 只读显示的 UTF-8 快路径基准（Windows 11 amd64，release，10 MB 含中文/emoji 文本，5 次中位数，同机）：严格 `file_service::read` 约 9.81 ms，显示读取 `file_service::read_with_stamp` 约 9.62 ms；1 MB GBK 显示读取约 6.93 ms（包含检测、解码与元数据读取，不参与 UTF-8 编辑热路径）。测量方法为对同一临时 10 MB UTF-8 文件与重复 `fixtures/files/gbk.md` 生成的 1 MB GBK 文件各运行 5 次取中位数；UTF-8 路径仅增加有界 64 KiB 前缀的 NUL 模式扫描，未改变保存、行模型或内存结构。
 
 ## 8. 回归策略
 

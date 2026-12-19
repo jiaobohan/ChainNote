@@ -31,6 +31,11 @@ thiserror = "2.0.21"
 sys-locale = "0.3"
 unicode-segmentation = "1.12"
 unicode-width = "0.2"
+# Pure-Rust legacy encoding decode/detection for read-only display of non-UTF-8
+# files; both crates are Apache-2.0/MIT (GPL-3.0-only compatible) and avoid
+# platform code pages so Windows and Linux detect identically.
+encoding_rs = "0.8"
+chardetng = "1.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5.19"

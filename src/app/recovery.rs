@@ -297,22 +297,62 @@ pub fn view_from_snapshot(snapshot: &RecoverySnapshot) -> (ViewMode, bool, TabVi
 }
 
 /// Restore a snapshot into a dirty tab and remove the snapshot file.
+///
+/// A draft whose original path now holds non-UTF-8 or binary content must not
+/// bind to that path: it is recovered as an untitled dirty document so the
+/// user can still save the text elsewhere without overwriting the locked file.
 pub fn restore_into(
     manager: &mut TabManager,
     stored: &StoredSnapshot,
 ) -> Result<u64, RecoveryError> {
-    let document = document_from_snapshot(&stored.snapshot);
-    let (mode, manual, view) = view_from_snapshot(&stored.snapshot);
+    let snapshot = &stored.snapshot;
+    let locked_target = snapshot_target_is_locked(snapshot);
+    let document = if locked_target {
+        Document::from_draft(
+            None,
+            snapshot.text.clone(),
+            parse_line_ending(&snapshot.line_ending),
+            snapshot.has_bom,
+            snapshot.mixed_line_endings,
+        )
+    } else {
+        document_from_snapshot(snapshot)
+    };
+    let (mode, manual, view) = view_from_snapshot(snapshot);
     let tab_id = manager.restore_draft(
         document,
-        stored.snapshot.cursor,
-        stored.snapshot.anchor,
+        snapshot.cursor,
+        snapshot.anchor,
         mode,
         manual,
         view,
     );
+    if locked_target {
+        manager.active_mut().set_error(
+            i18n::tr(
+                "The original file is not UTF-8 and cannot be overwritten; the recovered draft was opened as an untitled document.",
+            )
+            .to_owned(),
+        );
+    }
     delete_snapshot(stored)?;
     Ok(tab_id.value())
+}
+
+fn snapshot_target_is_locked(snapshot: &RecoverySnapshot) -> bool {
+    let Some(path) = snapshot.path.as_deref().map(Path::new) else {
+        return false;
+    };
+    match file_service::read_with_stamp(path) {
+        Ok((content, _)) => content.encoding.is_read_only(),
+        Err(
+            FileError::InvalidUtf8 { .. }
+            | FileError::BinaryFile(_)
+            | FileError::UnsupportedEncoding { .. }
+            | FileError::EncodingErrors { .. },
+        ) => true,
+        Err(_) => false,
+    }
 }
 
 fn parse_line_ending(value: &str) -> LineEnding {

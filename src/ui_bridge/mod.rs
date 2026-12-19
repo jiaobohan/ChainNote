@@ -3806,7 +3806,7 @@ fn prepare_active_disk(shared: &Shared) -> Option<ExternalChange> {
                         ),
                         other => i18n::trf(
                             "Could not reload the file from disk: {error}",
-                            &[("error", other.to_string())],
+                            &[("error", other.user_message())],
                         ),
                     };
                     let mut tabs = shared.tabs.borrow_mut();
@@ -3933,7 +3933,7 @@ fn reload_active_from_disk(ui: &AppWindow, shared: &Shared) {
                 ),
                 other => i18n::trf(
                     "Could not reload the file from disk: {error}",
-                    &[("error", other.to_string())],
+                    &[("error", other.user_message())],
                 ),
             };
             let mut tabs = shared.tabs.borrow_mut();
@@ -4165,6 +4165,14 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
         || external_prompt_active(shared)
         || shared.tabs.borrow().active().is_image()
     {
+        ui.invoke_focus_editor();
+        return;
+    }
+    if shared.tabs.borrow().active().is_encoding_read_only() {
+        // Reuse the typed save rejection so the visible message matches the
+        // controller/file-service guard; locked documents have a path.
+        let _ = shared.tabs.borrow_mut().save_active();
+        refresh_ui_status(ui, shared);
         ui.invoke_focus_editor();
         return;
     }
@@ -5339,6 +5347,7 @@ fn finish_image_status(
     ui.set_can_undo(false);
     ui.set_can_redo(false);
     ui.set_read_only(true);
+    ui.set_encoding_read_only(false);
     ui.set_search_count("".into());
     ui.set_status_words("".into());
     ui.set_status_dirty(i18n::tr("Read-only").into());
@@ -7893,6 +7902,7 @@ pub(crate) fn refresh_status(
     ui.set_can_undo(controller.can_undo());
     ui.set_can_redo(controller.can_redo());
     ui.set_read_only(controller.is_read_only());
+    ui.set_encoding_read_only(controller.is_encoding_read_only());
     ui.set_search_count(controller.search_status().label().into());
     ui.set_status_dirty(
         if status.dirty {
@@ -7915,7 +7925,9 @@ pub(crate) fn refresh_status(
 }
 
 pub(crate) fn toggle_mode(ui: &AppWindow, shared: &Shared) {
-    if shared.tabs.borrow().active().is_image() {
+    if shared.tabs.borrow().active().is_image()
+        || shared.tabs.borrow().active().is_encoding_read_only()
+    {
         ui.invoke_focus_editor();
         return;
     }

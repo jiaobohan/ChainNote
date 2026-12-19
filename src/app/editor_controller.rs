@@ -314,9 +314,12 @@ impl EditorController {
 
     /// Replace the document with the current file contents.
     ///
-    /// View mode, read-only state, cursor and selection are preserved (offsets
-    /// are clamped to the new text); undo/redo history and search state are
-    /// reset because they refer to the old text.
+    /// User read-only state, cursor and selection are preserved (offsets are
+    /// clamped to the new text); undo/redo history and search state are reset
+    /// because they refer to the old text. Encoding lock and forced Source
+    /// mode are re-derived from the freshly decoded file: a non-UTF-8 file
+    /// becomes locked Source, while a formerly locked file that is now valid
+    /// UTF-8 returns to normal editable mode rules.
     pub fn reload_from_disk(&mut self) -> Result<ReloadOutcome, FileError> {
         if self.is_image() {
             let path = self.path().map(Path::to_path_buf).unwrap_or_default();
@@ -337,22 +340,33 @@ impl EditorController {
         let same_text = content.text == self.document.text();
         let same_metadata = content.line_ending == self.document.line_ending()
             && content.has_bom == self.document.has_bom()
-            && content.mixed_line_endings == self.document.mixed_line_endings();
+            && content.mixed_line_endings == self.document.mixed_line_endings()
+            && content.encoding == self.document.source_encoding()
+            && content.decode_errors == self.document.decode_errors();
         self.disk_base = file_service::DiskVersion::Present(stamp);
         self.disk_seen = self.disk_base;
         if same_text && same_metadata {
             return Ok(ReloadOutcome::Unchanged);
         }
 
+        let was_encoding_locked = self.is_encoding_read_only();
         let cursor = self.cursor;
         let anchor = self.anchor;
         self.document = Document::from_file(path, content);
+        let now_encoding_locked = self.is_encoding_read_only();
+        if now_encoding_locked {
+            self.view_mode = ViewMode::Source;
+            self.view_mode_manual = false;
+        } else if was_encoding_locked {
+            self.view_mode_manual = false;
+            self.view_mode = self.default_view_mode();
+        }
         self.document_serial = self.document_serial.saturating_add(1);
         self.history.reset(&self.document);
         self.search.clear();
         self.pending_link = None;
         self.pending = None;
-        self.error = None;
+        self.error = decode_warning(self.document.decode_errors());
         self.wysiwyg_readonly_cache = None;
         self.cursor = cursor;
         self.anchor = anchor;
@@ -367,11 +381,11 @@ impl EditorController {
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.read_only && self.history.can_undo()
+        !self.is_read_only() && self.history.can_undo()
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.read_only && self.history.can_redo()
+        !self.is_read_only() && self.history.can_redo()
     }
 
     pub fn has_bom(&self) -> bool {
@@ -438,7 +452,11 @@ impl EditorController {
         }
         let position = self.line_col();
         let line_ending = if self.document.mixed_line_endings() {
-            "Mixed→LF".to_owned()
+            if self.document.is_encoding_read_only() {
+                "Mixed".to_owned()
+            } else {
+                "Mixed→LF".to_owned()
+            }
         } else {
             self.document.line_ending().label().to_owned()
         };
@@ -452,7 +470,7 @@ impl EditorController {
             column: position.column,
             selection_chars: self.selection_char_count(),
             char_count: self.char_count(),
-            encoding: "UTF-8",
+            encoding: self.document.source_encoding().label(),
             line_ending,
             dirty: self.is_dirty(),
         }
@@ -487,7 +505,7 @@ impl EditorController {
     /// Calling this is an explicit user choice, so the mode stops following
     /// the file type even when the requested mode equals the current one.
     pub fn set_view_mode(&mut self, mode: ViewMode) -> bool {
-        if self.is_image() {
+        if self.is_image() || self.is_encoding_read_only() {
             return false;
         }
         self.view_mode_manual = true;
@@ -500,7 +518,7 @@ impl EditorController {
 
     /// Toggle between Wysiwyg and Source. Returns the new mode.
     pub fn toggle_view_mode(&mut self) -> ViewMode {
-        if self.is_image() {
+        if self.is_image() || self.is_encoding_read_only() {
             return self.view_mode;
         }
         self.view_mode = match self.view_mode {
@@ -521,6 +539,11 @@ impl EditorController {
             self.view_mode_manual = false;
             return;
         }
+        if self.is_encoding_read_only() {
+            self.view_mode = ViewMode::Source;
+            self.view_mode_manual = false;
+            return;
+        }
         self.view_mode = mode;
         self.view_mode_manual = manual;
     }
@@ -534,19 +557,30 @@ impl EditorController {
         self.source_for_non_markdown = enabled;
     }
 
-    /// Current per-tab read-only mode.
+    /// Current per-tab effective read-only mode.
+    ///
+    /// User read-only preview and the immutable encoding lock are combined
+    /// here so every edit and save guard reads one predicate.
     pub fn is_read_only(&self) -> bool {
-        self.read_only
+        self.read_only || self.is_encoding_read_only()
     }
 
-    /// Enable or disable read-only mode. Returns `true` when it changed.
+    /// True when non-UTF-8 source bytes lock the document to read-only display.
+    pub fn is_encoding_read_only(&self) -> bool {
+        self.document.is_encoding_read_only()
+    }
+
+    /// Enable or disable user read-only preview mode. Returns `true` when it
+    /// changed.
     ///
-    /// Enabling read-only dismisses any pending link prompt but keeps the
-    /// document, undo history, cursor and save point untouched. Disabling it
-    /// restores editing and the existing history.
+    /// Encoding read-only documents cannot be unlocked. Enabling read-only
+    /// dismisses any pending link prompt but keeps the document, undo history,
+    /// cursor and save point untouched. Disabling it restores editing and the
+    /// existing history.
     pub fn set_read_only(&mut self, read_only: bool) -> bool {
-        // Image tabs are view-only; the user cannot unlock them.
-        if self.is_image() {
+        // Image tabs and non-UTF-8 documents are view-only; the user cannot
+        // unlock them.
+        if self.is_image() || self.is_encoding_read_only() {
             return false;
         }
         if self.read_only == read_only {
@@ -981,7 +1015,7 @@ impl EditorController {
         cursor_after: usize,
         anchor_after: usize,
     ) -> Option<AppliedSourceEdit> {
-        if self.read_only {
+        if self.is_read_only() {
             return None;
         }
         let text = self.document.text();
@@ -1140,7 +1174,7 @@ impl EditorController {
         selection_after: HistorySelection,
         kind: EditKind,
     ) -> bool {
-        if self.read_only {
+        if self.is_read_only() {
             return false;
         }
         let recorded = self.history.record(
@@ -1230,7 +1264,7 @@ impl EditorController {
     // -- history --------------------------------------------------------
 
     pub fn undo(&mut self) -> bool {
-        if self.read_only {
+        if self.is_read_only() {
             return false;
         }
         let Some(selection) = self.history.undo(&mut self.document) else {
@@ -1246,7 +1280,7 @@ impl EditorController {
     /// single-row path as typing. Falling back to a full rebuild is still the
     /// caller's decision when the change is structural.
     pub fn undo_applied(&mut self) -> Option<AppliedSourceEdit> {
-        if self.read_only {
+        if self.is_read_only() {
             return None;
         }
         let change = self.history.undo_change(&mut self.document)?;
@@ -1258,7 +1292,7 @@ impl EditorController {
     }
 
     pub fn redo(&mut self) -> bool {
-        if self.read_only {
+        if self.is_read_only() {
             return false;
         }
         let Some(selection) = self.history.redo(&mut self.document) else {
@@ -1270,7 +1304,7 @@ impl EditorController {
 
     /// Redo and report the exact text change applied to the document.
     pub fn redo_applied(&mut self) -> Option<AppliedSourceEdit> {
-        if self.read_only {
+        if self.is_read_only() {
             return None;
         }
         let change = self.history.redo_change(&mut self.document)?;
@@ -1395,7 +1429,7 @@ impl EditorController {
 
     /// Replace every match as one undoable transaction; returns the count.
     pub fn replace_all(&mut self, replacement: &str) -> usize {
-        if self.read_only {
+        if self.is_read_only() {
             return 0;
         }
         let matches = self.search.matches().to_vec();
@@ -1590,6 +1624,7 @@ impl EditorController {
                 self.disk_seen = self.disk_base;
                 self.document_serial = self.document_serial.saturating_add(1);
                 self.reset_view();
+                self.error = decode_warning(self.document.decode_errors());
                 Ok(())
             }
             Err(error) => {
@@ -1677,6 +1712,9 @@ impl EditorController {
     /// on top. Disk stamps are refreshed for the new path so the next save does
     /// not report a false external change.
     pub fn sync_node_move_references(&mut self, old_path: &Path) -> bool {
+        if self.is_encoding_read_only() {
+            return false;
+        }
         let Some(new_path) = self.document.path().map(Path::to_path_buf) else {
             return false;
         };
@@ -1759,6 +1797,12 @@ impl EditorController {
         {
             return Err(SaveError::Image { path });
         }
+        if self.is_encoding_read_only() {
+            let path = self.path().map(Path::to_path_buf).unwrap_or_default();
+            let error = SaveError::ReadOnlyEncoding { path };
+            self.error = Some(save_error_message(&error));
+            return Err(error);
+        }
         if !force && let Some(path) = self.document.path().map(Path::to_path_buf) {
             let current = file_service::disk_version(&path);
             if current != self.disk_base {
@@ -1793,6 +1837,13 @@ impl EditorController {
             return Err(SaveError::Image {
                 path: self.path().map(Path::to_path_buf).unwrap_or_default(),
             });
+        }
+        if self.is_encoding_read_only() {
+            let error = SaveError::ReadOnlyEncoding {
+                path: path.to_path_buf(),
+            };
+            self.error = Some(save_error_message(&error));
+            return Err(error);
         }
         if self
             .document
@@ -1973,6 +2024,9 @@ impl EditorController {
     /// A path-less Untitled document never starts in Source; the user can
     /// still choose Source manually before the first save.
     fn default_view_mode(&self) -> ViewMode {
+        if self.is_encoding_read_only() {
+            return ViewMode::Source;
+        }
         match self.document.path() {
             Some(path) if self.source_for_non_markdown && !node_title::is_markdown_path(path) => {
                 ViewMode::Source
@@ -1987,6 +2041,11 @@ impl EditorController {
     /// change the mode; a move or a rename inside the same kind keeps the
     /// current view, so the viewport does not jump on unrelated path changes.
     fn refresh_auto_view_mode(&mut self, previous_kind: DocumentKind) {
+        if self.is_encoding_read_only() {
+            self.view_mode = ViewMode::Source;
+            self.view_mode_manual = false;
+            return;
+        }
         if self.view_mode_manual || DocumentKind::of(self.document.path()) == previous_kind {
             return;
         }
@@ -2191,18 +2250,11 @@ fn file_error_message(error: &FileError) -> String {
 }
 
 fn save_error_message(error: &SaveError) -> String {
-    match error {
-        SaveError::NoPath => i18n::tr("The document has no path yet; use Save As.").to_owned(),
-        SaveError::ExternalChange { path } => i18n::trf(
-            "The file changed on disk; save cancelled: {path}",
-            &[("path", path.display().to_string())],
-        ),
-        SaveError::Image { path } => i18n::trf(
-            "Image tabs are read-only and cannot be saved: {path}",
-            &[("path", path.display().to_string())],
-        ),
-        SaveError::File(error) => file_error_message(error),
-    }
+    error.user_message()
+}
+
+fn decode_warning(decode_errors: usize) -> Option<String> {
+    (decode_errors > 0).then(|| i18n::tr("Some bytes could not be decoded with this file's encoding and were replaced with U+FFFD; the file is read-only.").to_owned())
 }
 
 #[cfg(test)]

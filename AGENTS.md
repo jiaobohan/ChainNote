@@ -34,7 +34,7 @@ ChainNote 仓库的 AI/自动化代理与贡献者约定。本文件只写可执
 
 ## 1. 项目与硬约束
 
-ChainNote 是本地优先的 Markdown 桌面编辑器：直接编辑 UTF-8 源文件，单窗口多标签，每个标签可在 `Wysiwyg`/`Source` 间切换。
+ChainNote 是本地优先的 Markdown 桌面编辑器：直接编辑 UTF-8 源文件，可识别的非 UTF-8 文本以 Source 只读显示；单窗口多标签，每个标签可在 `Wysiwyg`/`Source` 间切换。
 
 - 本地优先：不依赖云服务，不上传文档，不采集遥测，不发起后台网络请求。
 - 禁止 WebView、远程图片与 HTML 脚本执行：WYSIWYG 使用自定义富文本，预览与编辑优先用 Slint 原生元素（ADR-0006）。
@@ -114,13 +114,14 @@ src/core/（文档模型、编辑历史、搜索、Markdown 解析、纯算法�
 | 节点标题规则 | `src/app/node_title.rs` |
 | 工作区文件操作 | `src/app/file_ops.rs` |
 | 平台替换差异 | `src/app/platform/fs.rs` |
+| 编码检测/解码与二进制筛查 | `src/core/encoding.rs` |
 
 ## 5. 代码、测试与依赖
 
 - 错误用 `thiserror` 类型化，不把底层错误字符串当唯一信息。
 - 生产代码避免无条件 `unwrap`/`expect`；测试可以。
 - 内部文本统一 LF；保存按原换行风格写回，混合换行归一化为 LF 并在 UI 提示。
-- 只支持 UTF-8；非法 UTF-8 返回字节偏移，不做 lossy 替换。
+- UTF-8 按严格读取与字节往返编辑；严格解析路径遇到非法 UTF-8 返回字节偏移，不做 lossy 替换。非 UTF-8 文本只作 Source 只读显示，不保存、不转存。
 - 默认禁止 `unsafe`；必须使用时写明不变量、边界与测试。
 - 依赖优先标准库与已有 crate；新增依赖需说明用途、许可证兼容 GPL-3.0-only，并更新 `Cargo.lock`、`THIRD_PARTY_NOTICES.md`。
 - 单元测试就近放模块内；集成测试放 `tests/`；默认测试不得依赖网络、真实用户目录或未提交文件。

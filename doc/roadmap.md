@@ -57,7 +57,7 @@ v1.0 是首个发布切片：M0–M10.9 的全部能力并入 v1.0（2026-11-27 
 
 ## 5. 执行顺序
 
-M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13、W5、P8（P8.1–P8.4）与 P14 均已完成，历史分步任务可从 Git 历史取回；原 P8.0 已由 P14 交付。验收项由自动化测试、质量门禁与性能命令覆盖；M9 已完成（2026-12-18），v1.0 已发布，版本、发布说明与实际发布产物分别以 `Cargo.toml`、`CHANGELOG.md` 与 GitHub Releases 为准。发布步骤如下，供后续版本复用：
+M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13、W5、P8（P8.1–P8.4）、P14 与 P15（非 UTF-8 文本只读显示）均已完成，历史分步任务可从 Git 历史取回；原 P8.0 已由 P14 交付。验收项由自动化测试、质量门禁与性能命令覆盖；M9 已完成（2026-12-18），v1.0 已发布，版本、发布说明与实际发布产物分别以 `Cargo.toml`、`CHANGELOG.md` 与 GitHub Releases 为准。发布步骤如下，供后续版本复用：
 
 1. 在 `CHANGELOG.md` 的 `## [Unreleased]` 小节写入本次发布说明，再运行 `scripts/bump-version.ps1 <version>`（脚本同步 `Cargo.toml`/`Cargo.lock` 并把 `## [Unreleased]` 合并为 `## [<version>] — YYYY-MM-DD`）；
 2. 提交 release commit 并在本地跑门禁（`scripts/check.sh` / `scripts/check.ps1`），可选再本地跑打包脚本预检归档自检与可复现性（本地 `dist/` 不是发布源）；
@@ -83,6 +83,8 @@ M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13、W5、P8（P8
 > 只记录范围、决策、平台与里程碑状态迁移；逐条版本历史与发布说明见 `CHANGELOG.md`，实际发布产物见 GitHub Releases。2026-12-07 之前的逐日过程记录可从 Git 历史与对应提交取回。
 
 - 2026-12-19：**P5/P6 暂缓**（项目所有者决策）。评估认为 P5 收益集中于比例字体排版精度且 P6 依赖 P5，而实现需复刻 Slint 私有 shaping 配方并迁移大面积网格几何，全量 shaping 估算会突破 1 MB/10 MB 打开与 rewrap 性能目标并挤压 300 MB 内存上限；P5、P6 状态改为暂缓，第 8 节补充暂缓说明与重新评估触发条件，暂缓期间保留非等宽警告且不单独实现 P6。
+
+- 2026-12-19：**P15 完成（非 UTF-8 文本只读显示）**（用户请求）。UTF-8 严格读取与编辑路径保持不变；新增 `core::encoding` 提供纯 Rust 编码检测、二进制筛查与解码（UTF-16LE/BE、GBK/GB18030、Big5、Shift_JIS、EUC-JP、EUC-KR、常用 Windows-125x/ISO-8859 等），`app::file_service` 通过独立显示读取解码并保留严格 UTF-8 读取供文件操作/引用同步/预览使用。非 UTF-8 文本固定 Source 只读，保存/另存为/强制保存在控制器与文件服务两层返回类型化错误，编辑/撤销/模式切换被拒绝，状态栏显示源编码与只读原因；少量非法字节（<4 KiB 最多 1 处，其余最多 16 处且非法字节 ≤0.1%）替换为 U+FFFD 并显示警告，超出则拒绝；重载重新识别编码，会话恢复重新识别，旧草稿命中非 UTF-8 路径转为未命名文档。决策见 [ADR-0027](decisions/ADR-0027-non-utf8-readonly-display.md)，验收见 [P15 非 UTF-8 文本只读显示](milestones/P15-non-utf8-readonly.md)。
 
 - 2026-12-19：**P14 完成（分块行存储与块相对坐标）**（用户请求）。`WysiwygLayout` 的行由单一 `Vec<Row>` 改为按 128 行目标分块（>256 拆分、过小合并，合并后 ≤256）的 `RowStore`；`Row` 移除全局 `source_start/source_end/top/visual_start`，改由块内数据与 Fenwick 前缀索引计算，核心/UI 桥接/示例/测试的全局坐标访问迁移到 `RowView`/布局访问器。10 MB 普通段落回车 p95 约 0.1 ms（原约 9.5 ms，目标 <3 ms 达成），单行增量输入、块级/容器/表格结构编辑、单块撤销与 rewrap 同步改善；`Row` 216 B（原 240 B），10 MB 打开工作集峰值约 267.9 MB（同机优化前约 280.4 MB），全量布局构建约 +11% 但整文打开约 0.63 s 仍达标。决策见 [ADR-0026](decisions/ADR-0026-chunked-row-storage.md)，验收见 [P14 分块行存储与块相对坐标](milestones/P14-chunked-row-storage.md)，性能与内存口径见 [verification.md](verification.md) 7.2。
 
@@ -147,11 +149,11 @@ M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13、W5、P8（P8
 - 支持范围：平台矩阵见 `doc/README.md` 3.5（ADR-0017）；
 
 - 发布：M9 已完成（2026-12-18），v1.0 已发布；当前版本号见 `Cargo.toml`，发布历史与发布说明见 `CHANGELOG.md`，实际发布产物与状态见 GitHub Releases；打包、门禁与校验流程见 `doc/release.md`；安装包/签名暂缓（见 M9 第 8 节）；
-- v1.0 后：按第 8 节评估 P4–P6；P4 保持未排期，P5/P6 已暂缓（2026-12-19，见第 8 节 P5/P6 暂缓说明）；P7 图片刷新与行内图片均已完成（2026-12-18，见 [P7 图片刷新](milestones/P7-image-refresh.md)、[P7 行内图片](milestones/P7-inline-images.md)），P7 无剩余候选，自然尺寸已移出候选；P11 图片查看页签、P12 节点提升引用同步/回退解析与 P13 删除最后子节点还原文件节点均已提交并标记完成（2026-12-16）；P8 已完成（P8.1–P8.4，2026-12-19，见 [P8 块级增量重解析](milestones/P8-incremental-wysiwyg.md)）；P14 已完成（2026-12-19，见 [P14 分块行存储与块相对坐标](milestones/P14-chunked-row-storage.md)），原 P8.0 的块相对坐标/分块行存储已交付，普通段落回车 10 MB p95 约 0.1 ms（目标 <3 ms 达成），记录见 `doc/verification.md` 7.2。
+- v1.0 后：按第 8 节评估 P4–P6；P4 保持未排期，P5/P6 已暂缓（2026-12-19，见第 8 节 P5/P6 暂缓说明）；P7 图片刷新与行内图片均已完成（2026-12-18，见 [P7 图片刷新](milestones/P7-image-refresh.md)、[P7 行内图片](milestones/P7-inline-images.md)），P7 无剩余候选，自然尺寸已移出候选；P11 图片查看页签、P12 节点提升引用同步/回退解析与 P13 删除最后子节点还原文件节点均已提交并标记完成（2026-12-16）；P8 已完成（P8.1–P8.4，2026-12-19，见 [P8 块级增量重解析](milestones/P8-incremental-wysiwyg.md)）；P14 已完成（2026-12-19，见 [P14 分块行存储与块相对坐标](milestones/P14-chunked-row-storage.md)），原 P8.0 的块相对坐标/分块行存储已交付，普通段落回车 10 MB p95 约 0.1 ms（目标 <3 ms 达成），记录见 `doc/verification.md` 7.2；P15 非 UTF-8 文本只读显示已完成（2026-12-19，见 [P15 非 UTF-8 文本只读显示](milestones/P15-non-utf8-readonly.md) 与 [ADR-0027](decisions/ADR-0027-non-utf8-readonly-display.md)）。
 
 ## 8. 后续候选需求（未排期）
 
-> 已关闭：P1（本地链接）、P2（标题锚点）2026-11-30 完成；P3 已提升为主线；P9（非 Markdown 默认 Source）、P10（i18n）已完成；P7 第一/二阶段、图片刷新与行内图片均已完成。P8 已完成（P8.1–P8.4）；P14（由 P8.0 拆分）已完成（2026-12-19）；P4 未排期，P5/P6 已暂缓（2026-12-19，见下文）；进入实现前必须补里程碑/ADR 和验证范围，并经项目所有者确认。
+> 已关闭：P1（本地链接）、P2（标题锚点）2026-11-30 完成；P3 已提升为主线；P9（非 Markdown 默认 Source）、P10（i18n）已完成；P7 第一/二阶段、图片刷新与行内图片均已完成。P8 已完成（P8.1–P8.4）；P14（由 P8.0 拆分）已完成（2026-12-19）；P15 非 UTF-8 文本只读显示已完成（2026-12-19）；P4 未排期，P5/P6 已暂缓（2026-12-19，见下文）；进入实现前必须补里程碑/ADR 和验证范围，并经项目所有者确认。
 
 | 编号 | 候选需求 | 前置条件 | 状态 |
 | --- | --- | --- | --- |
@@ -164,6 +166,7 @@ M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13、W5、P8（P8
 | P12 | [节点提升引用同步与回退解析](milestones/P12-node-reference-sync.md) | 提升时重写被提升文档自身相对引用并同步打开标签；其他文档旧路径回退解析，不改写其他文件 | 已完成（2026-12-16） |
 | P13 | [删除最后子节点时还原文件节点](milestones/P13-folder-demotion.md) | 文件夹仅剩隐藏笔记时还原为同级文件节点、删除空目录并同步引用/标签；旧目录链接回退到还原文件 | 已完成（2026-12-16） |
 | P14 | [块相对坐标与分块行存储](milestones/P14-chunked-row-storage.md) | 分块行存储、块相对坐标、Fenwick/前缀索引、`Row` 访问器迁移与内存复核；普通段落回车 10 MB p95 约 0.1 ms（目标 <3 ms 达成） | 已完成（2026-12-19） |
+| P15 | [非 UTF-8 文本只读显示](milestones/P15-non-utf8-readonly.md) | 识别 UTF-16/GBK/Big5/Shift_JIS/EUC-JP/EUC-KR/Windows-125x/ISO-8859 等并固定 Source 只读；保存/另存为/编辑拒绝且原字节不变；少量非法字节替代警告；重载/会话/恢复重识别；正常 UTF-8 路径不回归 | 已完成（2026-12-19） |
 
 规则：
 

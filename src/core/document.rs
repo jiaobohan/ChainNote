@@ -3,6 +3,8 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use crate::core::encoding::SourceEncoding;
+
 /// The newline style used when a document is written back to disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LineEnding {
@@ -59,6 +61,11 @@ pub struct FileContent {
     pub line_ending: LineEnding,
     pub has_bom: bool,
     pub mixed_line_endings: bool,
+    /// Source encoding detected by the file service. Non-UTF-8 content is
+    /// decoded for display only.
+    pub encoding: SourceEncoding,
+    /// Malformed byte sequences replaced with U+FFFD during decoding.
+    pub decode_errors: usize,
 }
 
 /// The content to serialize through [`crate::app::file_service::write_atomic`].
@@ -230,6 +237,8 @@ pub struct Document {
     line_ending: LineEnding,
     has_bom: bool,
     mixed_line_endings: bool,
+    source_encoding: SourceEncoding,
+    decode_errors: usize,
     line_index: LineIndex,
     char_count: usize,
 }
@@ -258,6 +267,8 @@ impl Document {
             line_ending: LineEnding::Lf,
             has_bom: false,
             mixed_line_endings: false,
+            source_encoding: SourceEncoding::Utf8,
+            decode_errors: 0,
             line_index,
             char_count,
         }
@@ -281,6 +292,8 @@ impl Document {
             line_ending: LineEnding::Lf,
             has_bom: false,
             mixed_line_endings: false,
+            source_encoding: SourceEncoding::Utf8,
+            decode_errors: 0,
             line_index,
             char_count: 0,
         }
@@ -298,6 +311,8 @@ impl Document {
             line_ending: content.line_ending,
             has_bom: content.has_bom,
             mixed_line_endings: content.mixed_line_endings,
+            source_encoding: content.encoding,
+            decode_errors: content.decode_errors,
             line_index,
             char_count,
         }
@@ -325,6 +340,8 @@ impl Document {
             line_ending,
             has_bom,
             mixed_line_endings,
+            source_encoding: SourceEncoding::Utf8,
+            decode_errors: 0,
             line_index,
             char_count,
         }
@@ -356,6 +373,21 @@ impl Document {
 
     pub fn mixed_line_endings(&self) -> bool {
         self.mixed_line_endings
+    }
+
+    /// Source encoding detected when the document was loaded from disk.
+    pub fn source_encoding(&self) -> SourceEncoding {
+        self.source_encoding
+    }
+
+    /// True when non-UTF-8 source bytes make the document display-only.
+    pub fn is_encoding_read_only(&self) -> bool {
+        self.source_encoding.is_read_only()
+    }
+
+    /// Number of malformed source byte sequences replaced during decoding.
+    pub fn decode_errors(&self) -> usize {
+        self.decode_errors
     }
 
     pub fn line_index(&self) -> &LineIndex {
@@ -508,6 +540,8 @@ mod tests {
             line_ending: LineEnding::Lf,
             has_bom: false,
             mixed_line_endings: true,
+            encoding: SourceEncoding::Utf8,
+            decode_errors: 0,
         };
         let mut document = Document::from_file(PathBuf::from("old.md"), content);
         assert!(document.mixed_line_endings());
@@ -524,6 +558,8 @@ mod tests {
             line_ending: LineEnding::Crlf,
             has_bom: true,
             mixed_line_endings: false,
+            encoding: SourceEncoding::Utf8,
+            decode_errors: 0,
         };
         let document = Document::from_file(PathBuf::from("notes.md"), content);
         assert_eq!(document.path(), Some(Path::new("notes.md")));

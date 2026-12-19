@@ -62,11 +62,11 @@ fn invalid_utf8_is_never_treated_as_a_missing_folder_note() {
     let folder = directory.path().join("notes");
     fs::create_dir_all(&folder).unwrap();
     let note = folder.join(".notes.md");
-    fs::write(&note, [0xFF, 0xFE, 0xFD]).unwrap();
+    fs::write(&note, [0x00, 0xFF, 0xFE, 0xFD]).unwrap();
     let mut manager = TabManager::new();
     assert!(manager.open_node_in_new_tab(&note, true).is_err());
     assert_eq!(manager.tab_count(), 1);
-    assert_eq!(fs::read(&note).unwrap(), [0xFF, 0xFE, 0xFD]);
+    assert_eq!(fs::read(&note).unwrap(), [0x00, 0xFF, 0xFE, 0xFD]);
 }
 
 #[test]
