@@ -17,9 +17,9 @@ All notable changes to ChainNote are recorded here. `1.0.3` is the first publish
 
 - 修复有序列表项被单行编辑清空或补全时未重新解析的问题（例如把可打断段落的 `1. r` 改为 `1.  ` 后段落合并），这类列表项空白状态变化现在回退到全量解析。
 
-#### 未完成
+#### 后续
 
-- P8.0 的块相对坐标、前缀索引与分块行存储尚未实现：普通单行插入/删除已达标，但普通段落回车在 10 MB 文档下仍高于目标（见 `doc/verification.md` 7.2 与 `doc/milestones/P8-incremental-wysiwyg.md` 第 6 节）。
+- P8.0 的块相对坐标、前缀索引与分块行存储从 P8 拆分为后续候选 P14（未排期）；普通单行插入/删除已达标，普通段落回车在 10 MB 文档下仍高于原目标（见 `doc/roadmap.md` P14 与 `doc/verification.md` 7.2）。
 
 ### 修复输入法在 Markdown 元素附近遮挡后续文本（2026-12-19）
 

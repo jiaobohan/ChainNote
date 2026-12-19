@@ -149,12 +149,12 @@ cargo bench            # 若使用 criterion
 | 块级 meta 增量更新（outline+字数，P8.3） | p95 0.23 ms | p95 3.7 ms |
 | 单块撤销（布局+分析缓存，P8.4） | — | p95 1.4 ms |
 | 表格单元格局部编辑 | p95 0.045 ms | p95 0.124 ms |
-| 普通段落回车 | p95 0.40 ms | p95 9.5 ms（P0 目标 <3 ms 未达标） |
+| 普通段落回车 | p95 0.40 ms | p95 9.5 ms（P14 目标 <3 ms 未达标） |
 | 换行全量重建 / rewrap | p95 36.96 / 4.30 ms | rewrap p95 7.01 ms |
 | 20k 行布局 / 10×1 MB 标签 | — | 16.8 ms / 增量 14.4 MB |
 | 10 MB 工作集峰值 | — | **250.3 MB**（布局 live 188.6 MB，`Row` 224 B） |
 
-剩余瓶颈：普通段落回车（P0 目标 <3 ms 未达标：单一行存储 `Vec<Row>` 在文档前/中部插入需移动约半数 `Row` 并平移后续行绝对字段；优化计划为分块行存储 + 块相对坐标 + 前缀索引，见 `doc/milestones/P8-incremental-wysiwyg.md` 第 6 节）、原始 HTML/定义/front matter/超大窗口回退全量重建、10 MB 解析阶段峰值、查找栏每次编辑的全文扫描、文件夹/图片同步 I/O、部分 `ListView` reset。P8 基准命令：`cargo test --release --test wysiwyg_performance -- --ignored --nocapture --test-threads=1 structural_edit_ structural_container_edit_10mb structural_table_edit_10mb undo_block_edit_10mb local_enter_ edit_1mb_incremental_layout edit_10mb_incremental_layout`、`cargo test --release --test m7_performance -- --ignored --nocapture --test-threads=1 incremental_analysis`；数据为当前开发机（Windows 11 amd64，release）中位数/p95 记录口径。
+剩余瓶颈：普通段落回车（P14 目标 <3 ms 未达标：单一行存储 `Vec<Row>` 在文档前/中部插入需移动约半数 `Row` 并平移后续行绝对字段；优化计划为分块行存储 + 块相对坐标 + 前缀索引，见 `doc/roadmap.md` P14 与 `doc/milestones/P8-incremental-wysiwyg.md` 第 6 节）、原始 HTML/定义/front matter/超大窗口回退全量重建、10 MB 解析阶段峰值、查找栏每次编辑的全文扫描、文件夹/图片同步 I/O、部分 `ListView` reset。P8 基准命令：`cargo test --release --test wysiwyg_performance -- --ignored --nocapture --test-threads=1 structural_edit_ structural_container_edit_10mb structural_table_edit_10mb undo_block_edit_10mb local_enter_ edit_1mb_incremental_layout edit_10mb_incremental_layout`、`cargo test --release --test m7_performance -- --ignored --nocapture --test-threads=1 incremental_analysis`；数据为当前开发机（Windows 11 amd64，release）中位数/p95 记录口径。
 
 ## 8. 回归策略
 
