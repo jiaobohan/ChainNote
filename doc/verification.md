@@ -1,6 +1,6 @@
 # 验证规范
 
-> 状态：以 [roadmap.md](roadmap.md) 第 1、7 节为准；本文件只定义门禁、测试分层、验证策略与性能口径。更新日期：2026-12-16 适用：所有路标
+> 状态：以 [roadmap.md](roadmap.md) 第 1、7 节为准；本文件只定义门禁、测试分层、验证策略与性能口径。更新日期：2026-12-19 适用：所有路标
 
 本规范定义门禁、测试分层、验证策略与性能口径。**功能文档的验收项只允许引用自动化测试、质量门禁或性能命令**：每个验收项必须写明对应的测试文件、测试名或命令，并在干净 checkout 上重复运行通过。
 
@@ -136,20 +136,25 @@ cargo bench            # 若使用 criterion
 - 未达标时必须记录原因、优化计划、是否阻塞发布；不允许静默降低目标；
 - 双平台性能基准按各自记录复核；性能例外需逐平台记录并说明原因；开发期只记录当前平台数据。
 
-### 7.2 当前基线（2026-11-26）
+### 7.2 当前基线（2026-11-26，2026-12-19 补充 P8.1）
 
 | 项目 | 1 MB | 10 MB |
 | --- | --- | --- |
 | `parse + layout`（全量） | 约 47–50 ms | 约 0.63–0.67 s + analysis 约 128 ms |
-| 普通单行输入增量 | p95 0.13 ms | p95 2.9 ms |
+| 普通单行输入增量 | p95 0.05 ms | p95 2.2 ms |
 | 结构编辑全量重建 | p95 47.3 ms | 约 0.63 s（打开同口径） |
+| 块级结构编辑（段落/标题内 Markdown 标记，P8.1） | p95 0.03 ms | p95 1.5 ms |
+| 容器结构编辑（列表，P8.2） | — | p95 1.4 ms |
+| 表格结构编辑（P8.2） | — | p95 0.15 ms |
+| 块级 meta 增量更新（outline+字数，P8.3） | p95 0.23 ms | p95 3.7 ms |
+| 单块撤销（布局+分析缓存，P8.4） | — | p95 1.4 ms |
 | 表格单元格局部编辑 | p95 0.045 ms | p95 0.124 ms |
-| 普通段落回车 | p95 2.29 ms | p95 23.7 ms |
+| 普通段落回车 | p95 0.40 ms | p95 9.5 ms（P0 目标 <3 ms 未达标） |
 | 换行全量重建 / rewrap | p95 36.96 / 4.30 ms | rewrap p95 7.01 ms |
 | 20k 行布局 / 10×1 MB 标签 | — | 16.8 ms / 增量 14.4 MB |
 | 10 MB 工作集峰值 | — | **250.3 MB**（布局 live 188.6 MB，`Row` 224 B） |
 
-剩余瓶颈：Markdown 标记/格式化/结构回车/表格结构等全量重建、局部编辑后的 meta 解析、10 MB 解析阶段峰值、查找栏每次编辑的全文扫描、文件夹/图片同步 I/O、部分 `ListView` reset。
+剩余瓶颈：普通段落回车（P0 目标 <3 ms 未达标：单一行存储 `Vec<Row>` 在文档前/中部插入需移动约半数 `Row` 并平移后续行绝对字段；优化计划为分块行存储 + 块相对坐标 + 前缀索引，见 `doc/milestones/P8-incremental-wysiwyg.md` 第 6 节）、原始 HTML/定义/front matter/超大窗口回退全量重建、10 MB 解析阶段峰值、查找栏每次编辑的全文扫描、文件夹/图片同步 I/O、部分 `ListView` reset。P8 基准命令：`cargo test --release --test wysiwyg_performance -- --ignored --nocapture --test-threads=1 structural_edit_ structural_container_edit_10mb structural_table_edit_10mb undo_block_edit_10mb local_enter_ edit_1mb_incremental_layout edit_10mb_incremental_layout`、`cargo test --release --test m7_performance -- --ignored --nocapture --test-threads=1 incremental_analysis`；数据为当前开发机（Windows 11 amd64，release）中位数/p95 记录口径。
 
 ## 8. 回归策略
 

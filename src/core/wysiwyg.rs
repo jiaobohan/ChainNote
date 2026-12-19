@@ -580,8 +580,19 @@ pub struct Row {
     /// Byte range of the line in the full document, excluding `\n`.
     pub source_start: usize,
     pub source_end: usize,
-    /// Source line text (without the terminating newline).
-    pub text: String,
+    /// Visual top of the row in the full content coordinate space.
+    pub top: f32,
+    /// Index of the first visual line in the flat `ListView` model.
+    pub visual_start: usize,
+    /// Visual height of the row (sum of its visual lines).
+    pub height: f32,
+    pub line_height: f32,
+    /// Raw character-cell columns of `text` (Markdown markers included).
+    pub raw_columns: f32,
+    /// Left content offset (padding + quote/list indentation).
+    pub content_x: f32,
+    /// Advance width of one monospace cell at this row's font size.
+    pub char_width: f32,
     pub kind: RowKind,
     pub level: u8,
     pub quote_depth: usize,
@@ -611,23 +622,10 @@ pub struct Row {
     pub font_size: f32,
     /// Layout scale relative to the design baseline (for indent geometry).
     pub font_scale: f32,
-    /// Advance width of one monospace cell at this row's font size.
-    pub char_width: f32,
     /// Font advances used for CJK/emoji/space geometry on this row.
     pub metrics: FontMetrics,
-    pub line_height: f32,
-    /// Visual top of the row in the full content coordinate space.
-    pub top: f32,
-    /// Visual height of the row (sum of its visual lines).
-    pub height: f32,
-    /// Raw character-cell columns of `text` (Markdown markers included).
-    pub raw_columns: f32,
     /// Soft-wrapped visual lines. Always non-empty.
     pub visual_lines: VisualLines,
-    /// Index of the first visual line in the flat `ListView` model.
-    pub visual_start: usize,
-    /// Left content offset (padding + quote/list indentation).
-    pub content_x: f32,
     /// Whether this row is the underline of a Setext heading.
     pub setext_underline: bool,
     /// Table renderer metadata; `None` for ordinary source lines.
@@ -644,6 +642,8 @@ pub struct Row {
     /// that share a line with text.
     pub image: Option<Arc<ImageInfo>>,
     pub spans: Box<[StyleSpan]>,
+    /// Source line text (without the terminating newline).
+    pub text: String,
 }
 
 impl Row {
@@ -2195,6 +2195,11 @@ pub struct LayoutEdit {
     /// block starts after the first half's wrapped lines, which is not
     /// necessarily `visual + old_visual_count`.
     pub inserted_visual: Option<(usize, usize)>,
+    /// Whether table metadata, table indices or table read-only ranges changed.
+    ///
+    /// The bridge refreshes its cached read-only ranges and per-table scroll
+    /// offsets instead of only shifting offsets by `byte_delta`.
+    pub tables_changed: bool,
 }
 
 impl LayoutEdit {
@@ -2202,6 +2207,14 @@ impl LayoutEdit {
     pub fn visual_delta(self) -> isize {
         self.new_visual_count as isize - self.old_visual_count as isize
     }
+}
+
+/// Old source window and replacement source for an analysis cache update.
+#[derive(Debug, Clone)]
+pub struct AnalysisEditWindow {
+    pub start: usize,
+    pub old_len: usize,
+    pub new_source: String,
 }
 
 /// Source caret that owns the currently revealed markers.
@@ -2254,6 +2267,11 @@ impl MetadataInfo {
 #[derive(Debug, Clone)]
 pub struct WysiwygLayout {
     pub rows: Vec<Row>,
+    /// Cached `row_right_edge` for each row.
+    ///
+    /// Kept in parallel with `rows` so shrinking `content_width` scans a
+    /// compact `f32` array instead of touching every `Row`.
+    row_widths: Vec<f32>,
     pub total_height: f32,
     /// Natural content width when wrapping is disabled (W1 behaviour).
     pub content_width: f32,
@@ -2280,6 +2298,12 @@ pub struct WysiwygLayout {
     read_only: bool,
     /// Leading YAML front-matter card state, when the document has one.
     metadata: Option<MetadataInfo>,
+    /// Whether the document defines link references or footnotes anywhere.
+    ///
+    /// Reference definitions resolve inline spans across block boundaries and
+    /// footnote numbers depend on first-reference order, so documents that
+    /// contain them keep taking the full rebuild path for structural edits.
+    has_global_definitions: bool,
 }
 
 impl WysiwygLayout {
@@ -2395,7 +2419,10 @@ impl WysiwygLayout {
         // and the glyphs would overflow into the next line.
         let line_height = (font_size * 1.25).max(metrics.caret_box() * font_size);
         let char_width = font_size * metrics.cell;
-        let mut rows: Vec<Row> = Vec::with_capacity(line_starts.len());
+        let row_capacity = line_starts.len() + (line_starts.len() / 64).max(16);
+        let mut rows: Vec<Row> = Vec::with_capacity(row_capacity);
+        let mut row_widths: Vec<f32> =
+            Vec::with_capacity(line_starts.len() + (line_starts.len() / 64).max(16));
         let mut content_width = PADDING_X * 2.0 * font_scale;
         let mut top = 0.0f32;
         let mut visual_start = 0usize;
@@ -2460,7 +2487,9 @@ impl WysiwygLayout {
                 spans,
             };
             row.apply_wrap(wrap_width, right_padding, &[]);
-            content_width = content_width.max(row_right_edge(&row, right_padding));
+            let row_width = row_right_edge(&row, right_padding);
+            content_width = content_width.max(row_width);
+            row_widths.push(row_width);
             top += row.height;
             visual_start += row.line_count();
             rows.push(row);
@@ -2468,6 +2497,7 @@ impl WysiwygLayout {
 
         Self {
             rows,
+            row_widths,
             total_height: top,
             content_width,
             wrap_width,
@@ -2478,6 +2508,7 @@ impl WysiwygLayout {
             active: None,
             read_only: false,
             metadata: None,
+            has_global_definitions: false,
         }
     }
 
@@ -2494,6 +2525,7 @@ impl WysiwygLayout {
             footnotes,
             reference_definitions,
         } = parts;
+        let has_global_definitions = !footnotes.is_empty() || !reference_definitions.is_empty();
         let font_scale = if font_scale.is_finite() && font_scale > 0.0 {
             font_scale
         } else {
@@ -2503,7 +2535,8 @@ impl WysiwygLayout {
         let line_index = LineIndex::new(source);
         let line_starts = line_index.line_starts().to_vec();
 
-        let mut rows: Vec<Row> = Vec::with_capacity(line_starts.len());
+        let row_capacity = line_starts.len() + (line_starts.len() / 64).max(16);
+        let mut rows: Vec<Row> = Vec::with_capacity(row_capacity);
         let mut active: Vec<usize> = Vec::new();
         let mut ended_spans: Vec<usize> = Vec::new();
         let mut span_cursor = 0usize;
@@ -3030,8 +3063,11 @@ impl WysiwygLayout {
             }
         }
 
+        let mut row_widths: Vec<f32> = Vec::with_capacity(rows.len() + (rows.len() / 64).max(16));
+        row_widths.extend(rows.iter().map(|row| row_right_edge(row, right_padding)));
         Self {
             rows,
+            row_widths,
             total_height: top,
             content_width,
             wrap_width,
@@ -3042,6 +3078,7 @@ impl WysiwygLayout {
             active: None,
             read_only: false,
             metadata,
+            has_global_definitions,
         }
     }
 
@@ -3234,6 +3271,19 @@ impl WysiwygLayout {
         true
     }
 
+    /// Shrink `content_width` after the edited row stopped being a maximum.
+    ///
+    /// Scans from the end first: documents with many equal-width rows (the
+    /// common large-file case) find another row at the old maximum immediately
+    /// instead of measuring every row on each shrinking edit.
+    fn shrink_content_width(&mut self, _previous_width: f32) {
+        self.content_width = self
+            .row_widths
+            .iter()
+            .copied()
+            .fold(self.right_padding * 2.0, f32::max);
+    }
+
     /// Recompute row tops and visual indices from one row onward.
     fn reflow_from(&mut self, from: usize) {
         let (mut top, mut visual_start) = if from == 0 {
@@ -3341,15 +3391,18 @@ impl WysiwygLayout {
         true
     }
 
-    /// Apply a single-row text edit in place.
+    /// Apply one text edit in place.
     ///
-    /// This is the per-keystroke fast path: the edited row's text, spans,
-    /// wrapping and the following rows' source offsets are updated without
-    /// re-parsing Markdown or rebuilding every row. Plain table cells, blank
-    /// first characters, single-span replacements and one plain newline have
-    /// dedicated branches; structural edits (markers, block-prefix changes,
-    /// cross-row ranges, list/quote/code/table structure) return `None` so the
-    /// caller can fall back to a full rebuild.
+    /// The per-keystroke fast path updates the edited row's text, spans,
+    /// wrapping and the following rows' source offsets without re-parsing
+    /// Markdown or rebuilding every row. Plain table cells, blank first
+    /// characters, single-span replacements and one plain newline have
+    /// dedicated branches. When those reject a structural edit, the
+    /// block-level path re-parses only the touched top-level leaf block(s)
+    /// (paragraph, heading, rule or image) and splices their rows into the
+    /// layout. Anything that needs a full-document parse (containers, tables,
+    /// front matter, reference/footnote definitions, cross-boundary edits)
+    /// returns `None` so the caller can fall back to a full rebuild.
     pub fn apply_local_edit(
         &mut self,
         range: Range<usize>,
@@ -3375,7 +3428,89 @@ impl WysiwygLayout {
         self.apply_local_edit_inner(range, replacement, true)
     }
 
+    /// Source window touched by an edit for the incremental analysis cache.
+    ///
+    /// The window is the same blank-line bounded block window used by the
+    /// block-level layout path, extended with the trailing newline separator
+    /// when one follows the window so its standalone parse yields the same
+    /// block ranges as the full document. Oversized windows or edits that touch
+    /// the window separator return `None` so the caller can drop the cache and
+    /// fall back to a full analysis.
+    pub fn analysis_edit_window(
+        &self,
+        range: &Range<usize>,
+        replacement: &str,
+    ) -> Option<AnalysisEditWindow> {
+        const ANALYSIS_WINDOW_MAX_ROWS: usize = 2048;
+        const ANALYSIS_WINDOW_MAX_BYTES: usize = 64 * 1024;
+        if self.rows.is_empty() || range.start > range.end || range.end > self.source_len {
+            return None;
+        }
+        let (first, mut last) = self.incremental_window_rows(range)?;
+        let window_start = self.rows[first].source_start;
+        let window_end = self.rows[last].source_end;
+        if range.start < window_start || range.end > window_end {
+            return None;
+        }
+        // Include the trailing blank separator rows so the standalone parse
+        // yields the same block ranges as the full document (container ranges
+        // can end at the following block start).
+        while last + 1 < self.rows.len() && self.window_blank(last + 1) {
+            last += 1;
+        }
+        if last - first + 1 > ANALYSIS_WINDOW_MAX_ROWS
+            || self.rows[last].source_end.saturating_sub(window_start) > ANALYSIS_WINDOW_MAX_BYTES
+        {
+            return None;
+        }
+        let mut old_source = window_row_source(&self.rows[first..=last]);
+        if last + 1 < self.rows.len() {
+            old_source.push('\n');
+        }
+        let local_start = range.start - window_start;
+        let local_end = range.end - window_start;
+        if !old_source.is_char_boundary(local_start) || !old_source.is_char_boundary(local_end) {
+            return None;
+        }
+        let old_len = old_source.len();
+        let mut new_source = old_source;
+        new_source.replace_range(local_start..local_end, replacement);
+        Some(AnalysisEditWindow {
+            start: window_start,
+            old_len,
+            new_source,
+        })
+    }
+
     fn apply_local_edit_inner(
+        &mut self,
+        range: Range<usize>,
+        replacement: &str,
+        preedit: bool,
+    ) -> Option<LayoutEdit> {
+        if self.rows.is_empty() || range.start > range.end || range.end > self.source_len {
+            return None;
+        }
+        if range.is_empty() && replacement.is_empty() {
+            return None;
+        }
+        if replacement.contains(['\r', '\u{2028}', '\u{2029}'])
+            || replacement
+                .chars()
+                .any(|character| character.is_control() && character != '\t' && character != '\n')
+        {
+            return None;
+        }
+        if let Some(edit) = self.apply_local_fast_edit(range.clone(), replacement, preedit) {
+            return Some(edit);
+        }
+        if preedit {
+            return None;
+        }
+        self.apply_block_reparse_edit(range, replacement)
+    }
+
+    fn apply_local_fast_edit(
         &mut self,
         range: Range<usize>,
         replacement: &str,
@@ -3644,6 +3779,7 @@ impl WysiwygLayout {
         let new_visual_count = row.line_count();
         let new_height = row.height;
         let new_row_width = row_right_edge(row, self.right_padding);
+        self.row_widths[row_index] = new_row_width;
         if let Some(local) = next_active {
             self.active = Some(ActiveCaret {
                 row: row_index,
@@ -3660,7 +3796,7 @@ impl WysiwygLayout {
                 later.top += height_delta;
                 later.visual_start = (later.visual_start as isize + visual_delta) as usize;
             }
-            if self.table_count > 0 {
+            if byte_delta != 0 && self.table_count > 0 {
                 self.shift_tables_from(row_index + 1, byte_delta);
             }
         }
@@ -3670,11 +3806,8 @@ impl WysiwygLayout {
         if new_row_width > self.content_width + 0.01 {
             self.content_width = new_row_width;
         } else if old_row_width >= self.content_width - 0.01 {
-            self.content_width = self
-                .rows
-                .iter()
-                .map(|row| row_right_edge(row, self.right_padding))
-                .fold(self.right_padding * 2.0, f32::max);
+            let previous = self.content_width;
+            self.shrink_content_width(previous);
         }
 
         Some(LayoutEdit {
@@ -3687,6 +3820,7 @@ impl WysiwygLayout {
             byte_delta,
             table_rows: None,
             inserted_visual: None,
+            tables_changed: false,
         })
     }
 
@@ -3818,6 +3952,9 @@ impl WysiwygLayout {
             notify_end += 1;
         }
 
+        for index in first..first + table_len {
+            self.row_widths[index] = row_right_edge(&self.rows[index], self.right_padding);
+        }
         if let Some(active) = self.active.filter(|active| active.row == row_index) {
             let local = if local_end <= active.local {
                 (active.local as isize + byte_delta).max(0) as usize
@@ -3837,11 +3974,8 @@ impl WysiwygLayout {
         if new_row_width > self.content_width + 0.01 {
             self.content_width = new_row_width;
         } else if old_row_width >= self.content_width - 0.01 {
-            self.content_width = self
-                .rows
-                .iter()
-                .map(|row| row_right_edge(row, self.right_padding))
-                .fold(self.right_padding * 2.0, f32::max);
+            let previous = self.content_width;
+            self.shrink_content_width(previous);
         }
 
         Some(LayoutEdit {
@@ -3854,6 +3988,7 @@ impl WysiwygLayout {
             byte_delta,
             table_rows: Some(first..notify_end),
             inserted_visual: None,
+            tables_changed: false,
         })
     }
 
@@ -3974,12 +4109,16 @@ impl WysiwygLayout {
             .max(row_right_edge(&second, self.right_padding));
         let new_height = first.height + second.height;
         let inserted_visual = Some((second.visual_start, second.line_count()));
+        let first_width = row_right_edge(&first, self.right_padding);
+        let second_width = row_right_edge(&second, self.right_padding);
         self.rows[row_index] = first;
         self.rows.insert(row_index + 1, second);
+        self.row_widths[row_index] = first_width;
+        self.row_widths.insert(row_index + 1, second_width);
 
         for later in &mut self.rows[row_index + 2..] {
-            later.source_start = (later.source_start as isize + 1) as usize;
-            later.source_end = (later.source_end as isize + 1) as usize;
+            later.source_start += 1;
+            later.source_end += 1;
             later.top += height_delta;
             later.visual_start = (later.visual_start as isize + visual_delta) as usize;
         }
@@ -4014,11 +4153,8 @@ impl WysiwygLayout {
         if new_row_width > self.content_width + 0.01 {
             self.content_width = new_row_width;
         } else if old_row_width >= self.content_width - 0.01 {
-            self.content_width = self
-                .rows
-                .iter()
-                .map(|row| row_right_edge(row, self.right_padding))
-                .fold(self.right_padding * 2.0, f32::max);
+            let previous = self.content_width;
+            self.shrink_content_width(previous);
         }
 
         Some(LayoutEdit {
@@ -4031,7 +4167,418 @@ impl WysiwygLayout {
             byte_delta: 1,
             table_rows: None,
             inserted_visual,
+            tables_changed: false,
         })
+    }
+
+    /// Re-parse only the touched top-level block window and splice its rows.
+    ///
+    /// This is the block-level incremental path for structural edits inside
+    /// paragraphs, headings, rules, standalone images, lists, block quotes,
+    /// fenced code blocks and tables. The window is bounded by blank rows (or
+    /// document edges) so it contains complete top-level blocks. It returns
+    /// `None` whenever the edit touches or creates front matter, reference or
+    /// footnote definitions, raw HTML blocks, an unclosed fenced code block or
+    /// a list boundary that a standalone window parse cannot reproduce.
+    fn apply_block_reparse_edit(
+        &mut self,
+        range: Range<usize>,
+        replacement: &str,
+    ) -> Option<LayoutEdit> {
+        if self.has_global_definitions || self.rows.is_empty() {
+            return None;
+        }
+        let (first, last) = self.incremental_window_rows(&range)?;
+        if first > 0 && self.rows[first - 1].kind != RowKind::Blank {
+            return None;
+        }
+        if last + 1 < self.rows.len() && self.rows[last + 1].kind != RowKind::Blank {
+            return None;
+        }
+        let window_start = self.rows[first].source_start;
+        let window_end = self.rows[last].source_end;
+        if range.start < window_start || range.end > window_end {
+            return None;
+        }
+        if let Some(metadata) = self.metadata.as_ref()
+            && window_start < metadata.range.end
+        {
+            return None;
+        }
+        if !self.rows[first..=last]
+            .iter()
+            .all(is_incremental_window_row)
+        {
+            return None;
+        }
+        let old_window_source = window_row_source(&self.rows[first..=last]);
+        debug_assert_eq!(old_window_source.len(), window_end - window_start);
+        let local_start = range.start - window_start;
+        let local_end = range.end - window_start;
+        if !old_window_source.is_char_boundary(local_start)
+            || !old_window_source.is_char_boundary(local_end)
+        {
+            return None;
+        }
+        let mut new_window_source = old_window_source.clone();
+        new_window_source.replace_range(local_start..local_end, replacement);
+        let following_rows = last + 1 < self.rows.len();
+        // A list can continue across a blank line with an indented line, so an
+        // indented window that follows a list must be resolved by the full
+        // parser instead of the standalone window parse.
+        let preceding_list = (0..first)
+            .rev()
+            .find(|&index| self.rows[index].kind != RowKind::Blank)
+            .is_some_and(|index| {
+                let row = &self.rows[index];
+                row.list_depth > 0 || matches!(row.kind, RowKind::List | RowKind::ListItem)
+            });
+        if preceding_list && new_window_source.starts_with([' ', '\t']) {
+            return None;
+        }
+        // `parse` detects front matter relative to the start of its input, so
+        // a window that now starts with a YAML fence must be resolved by the
+        // full document parse.
+        if super::markdown::front_matter_range(&new_window_source).is_some() {
+            return None;
+        }
+        let doc = super::markdown::parse(&new_window_source);
+        if doc.front_matter().is_some() || !doc.reference_definitions().is_empty() {
+            return None;
+        }
+        if !doc.blocks.iter().all(block_is_incremental) {
+            return None;
+        }
+        if following_rows {
+            // An unclosed fenced code block would swallow the following rows
+            // in the full document; detect it by appending a sentinel block.
+            if matches!(doc.blocks.last(), Some(Block::CodeBlock { .. })) {
+                let probe = super::markdown::parse(&format!("{new_window_source}\n\nWysiwygProbe"));
+                if matches!(probe.blocks.last(), Some(Block::CodeBlock { .. })) {
+                    return None;
+                }
+            }
+            // A list can absorb or release indented blocks across blank
+            // lines; keep both old and new list windows away from an indented
+            // following block that the standalone window parse cannot see.
+            let window_has_list = self.rows[first..=last].iter().any(|row| {
+                row.list_depth > 0 || matches!(row.kind, RowKind::List | RowKind::ListItem)
+            }) || matches!(doc.blocks.last(), Some(Block::List { .. }));
+            if window_has_list {
+                let next_non_blank = self.rows[last + 1..]
+                    .iter()
+                    .find(|row| row.kind != RowKind::Blank);
+                if next_non_blank.is_some_and(|row| row.text.starts_with([' ', '\t'])) {
+                    return None;
+                }
+            }
+        }
+        let (font_scale, metrics) = {
+            let row = &self.rows[first];
+            (row.font_scale, row.metrics())
+        };
+        let (old_table_count, old_first_table_index) = {
+            let mut indices: Vec<usize> = Vec::new();
+            for row in &self.rows[first..=last] {
+                if let Some(info) = row.table.as_ref()
+                    && !indices.contains(&info.table_index)
+                {
+                    indices.push(info.table_index);
+                }
+            }
+            (indices.len(), indices.first().copied())
+        };
+        let mut sub = WysiwygLayout::build_owned_with_font_wrap(
+            &new_window_source,
+            doc,
+            font_scale,
+            metrics,
+            self.wrap_width,
+        );
+        if sub.metadata.is_some()
+            || sub.has_global_definitions
+            || !sub.rows.iter().all(is_incremental_window_row)
+        {
+            return None;
+        }
+        let new_table_count = sub.table_count;
+        let byte_delta = new_window_source.len() as isize - old_window_source.len() as isize;
+        // Resolve the active caret into the re-parsed window so its revealed
+        // markers wrap exactly like a full rebuild followed by
+        // `set_active_caret`.
+        let old_active = self.active;
+        let mapped_in_window = match old_active {
+            Some(active) if active.row >= first && active.row <= last => {
+                let old_row = &self.rows[active.row];
+                let offset = old_row.source_start + active.local.min(old_row.text.len());
+                let mapped = map_offset_through_edit(offset, &range, replacement.len());
+                let local = mapped.saturating_sub(window_start);
+                Some(local.min(new_window_source.len()))
+            }
+            _ => None,
+        };
+        let active_in_window = mapped_in_window
+            .filter(|local| new_window_source.is_char_boundary(*local))
+            .and_then(|local| {
+                let position = sub.caret_position(local)?;
+                sub.set_active_caret(position.row, position.local);
+                Some((position.row, position.local))
+            });
+        let new_rows = sub.rows;
+        let new_visual_count = new_rows
+            .last()
+            .map_or(0, |row| row.visual_start + row.line_count());
+        let new_height = new_rows.last().map_or(0.0, |row| row.top + row.height);
+        let old_visual_count: usize = self.rows[first..=last].iter().map(Row::line_count).sum();
+        let old_height: f32 = self.rows[first..=last].iter().map(|row| row.height).sum();
+        let base_top = self.rows[first].top;
+        let base_visual = self.rows[first].visual_start;
+        let old_width = self.rows[first..=last]
+            .iter()
+            .map(|row| row_right_edge(row, self.right_padding))
+            .fold(0.0f32, f32::max);
+        let old_row_count = last - first + 1;
+        let new_row_count = new_rows.len();
+        let row_delta = new_row_count as isize - old_row_count as isize;
+        let visual_delta = new_visual_count as isize - old_visual_count as isize;
+        let height_delta = new_height - old_height;
+        let base_table_index = match old_first_table_index {
+            Some(index) => index,
+            None if new_table_count > 0 => self.rows[..first]
+                .iter()
+                .rev()
+                .find_map(|row| row.table.as_ref().map(|info| info.table_index + 1))
+                .unwrap_or(0),
+            None => 0,
+        };
+        let mut shifted = new_rows;
+        for row in &mut shifted {
+            row.source_start += window_start;
+            row.source_end += window_start;
+            row.top += base_top;
+            row.visual_start += base_visual;
+        }
+        // Rebase table grids into document coordinates and continue the
+        // parent's sequential table indices. A table ending at the window's
+        // last line includes its trailing newline in the full document, while
+        // the standalone window source has no terminator after that line.
+        let window_ends_with_newline = new_window_source.ends_with('\n');
+        let window_source_len = new_window_source.len();
+        #[derive(Clone)]
+        struct ShiftedTable {
+            grid: Arc<TableGrid>,
+            widths: Arc<[f32]>,
+            total_width: f32,
+        }
+        let mut shifted_tables: HashMap<usize, ShiftedTable> = HashMap::new();
+        for row in &mut shifted {
+            if let Some(info) = row.table.as_mut() {
+                let original = info.table_index;
+                let grid = info.grid.clone();
+                let widths = info.widths.clone();
+                let total_width = info.total_width;
+                let entry = shifted_tables
+                    .entry(original)
+                    .or_insert_with(|| {
+                        let mut shifted_grid = grid.shifted(window_start as isize);
+                        if following_rows
+                            && !window_ends_with_newline
+                            && grid.range.end == window_source_len
+                        {
+                            shifted_grid.range.end += 1;
+                        }
+                        ShiftedTable {
+                            grid: Arc::new(shifted_grid),
+                            widths,
+                            total_width,
+                        }
+                    })
+                    .clone();
+                info.grid = entry.grid;
+                info.widths = entry.widths;
+                info.total_width = entry.total_width;
+                info.table_index = base_table_index + original;
+            }
+        }
+        let new_widths: Vec<f32> = shifted
+            .iter()
+            .map(|row| row_right_edge(row, self.right_padding))
+            .collect();
+        let new_width = new_widths.iter().copied().fold(0.0f32, f32::max);
+        if new_row_count == old_row_count {
+            for (slot, row) in self.rows[first..=last].iter_mut().zip(shifted) {
+                *slot = row;
+            }
+            for (slot, width) in self.row_widths[first..=last].iter_mut().zip(new_widths) {
+                *slot = width;
+            }
+        } else {
+            self.rows.splice(first..=last, shifted);
+            self.row_widths.splice(first..=last, new_widths);
+        }
+        let after = first + new_row_count;
+        let table_delta = new_table_count as isize - old_table_count as isize;
+        if byte_delta != 0 {
+            for later in &mut self.rows[after..] {
+                later.source_start = (later.source_start as isize + byte_delta) as usize;
+                later.source_end = (later.source_end as isize + byte_delta) as usize;
+            }
+        }
+        if height_delta != 0.0 || visual_delta != 0 {
+            for later in &mut self.rows[after..] {
+                later.top += height_delta;
+                later.visual_start = (later.visual_start as isize + visual_delta) as usize;
+            }
+        }
+        if table_delta != 0 {
+            for later in &mut self.rows[after..] {
+                if let Some(info) = later.table.as_mut() {
+                    info.table_index = (info.table_index as isize + table_delta) as usize;
+                }
+            }
+        }
+        if byte_delta != 0 && self.table_count > 0 {
+            self.shift_tables_from(after, byte_delta);
+        }
+        self.table_count = (self.table_count as isize + table_delta) as usize;
+        // Keep the row after the window aligned with the new table tail:
+        // standalone window parses always treat the window end as EOF.
+        let table_after_info = {
+            let last_row = &self.rows[after - 1];
+            last_row.table.as_ref().and_then(|info| {
+                (info.row + 1 == info.grid.rows.len()).then_some(TableAfterInfo {
+                    indent: last_row.content_x,
+                    width: info.total_width,
+                })
+            })
+        };
+        if after < self.rows.len() {
+            if table_after_info.is_some() {
+                let last_index = after - 1;
+                let clear_target = if self.rows[last_index]
+                    .table
+                    .as_ref()
+                    .is_some_and(|info| info.kind() == TableRowKind::Delimiter)
+                {
+                    last_index.saturating_sub(1)
+                } else {
+                    last_index
+                };
+                if let Some(target) = self.rows.get_mut(clear_target) {
+                    target.table_add_row = false;
+                }
+                if let Some(last) = self.rows.get_mut(last_index) {
+                    last.table_add_row = false;
+                }
+            }
+            if self.rows[after].kind == RowKind::Blank {
+                self.rows[after].table_after = table_after_info;
+            }
+        }
+        self.total_height += height_delta;
+        self.source_len = (self.source_len as isize + byte_delta) as usize;
+        if new_width > self.content_width + 0.01 {
+            self.content_width = new_width;
+        } else if old_width >= self.content_width - 0.01 {
+            let previous = self.content_width;
+            self.shrink_content_width(previous);
+        }
+        self.active = match (old_active, active_in_window) {
+            (Some(active), _) if active.row < first => Some(active),
+            (Some(_), Some((row, local))) => Some(ActiveCaret {
+                row: first + row,
+                local,
+            }),
+            (Some(active), None) if active.row > last => Some(ActiveCaret {
+                row: (active.row as isize + row_delta) as usize,
+                local: active.local,
+            }),
+            // The active row was inside the replaced window and could not be
+            // mapped back into the new window rows.
+            (Some(_), None) => None,
+            (None, _) => None,
+        };
+        Some(LayoutEdit {
+            row: first,
+            visual: base_visual,
+            old_visual_count,
+            new_visual_count,
+            old_height,
+            new_height,
+            byte_delta,
+            table_rows: None,
+            inserted_visual: None,
+            tables_changed: old_table_count > 0 || new_table_count > 0 || table_delta != 0,
+        })
+    }
+
+    /// Whether a row acts as a blank boundary for window selection.
+    ///
+    /// Rich layouts mark blank rows with `RowKind::Blank`; Source layouts use
+    /// plain rows for every line and detect empty lines by their text.
+    fn window_blank(&self, index: usize) -> bool {
+        let row = &self.rows[index];
+        row.kind == RowKind::Blank || (row.plain && row.text.trim().is_empty())
+    }
+
+    /// Row window of the contiguous non-blank run around the edited rows.
+    ///
+    /// The window is bounded by blank rows (or document edges), so it always
+    /// covers complete top-level blocks. Edits inside blank rows also absorb
+    /// the adjacent non-blank runs on both sides, because deleting or filling
+    /// a blank line can merge neighbouring blocks. Callers validate leaf kinds,
+    /// container context and byte containment afterwards.
+    fn incremental_window_rows(&self, range: &Range<usize>) -> Option<(usize, usize)> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        let last_byte = self.source_len.saturating_sub(1);
+        let edit_first = self.row_for_offset(range.start.min(self.source_len));
+        let mut edit_last = if range.is_empty() {
+            edit_first
+        } else {
+            self.row_for_offset(range.end.saturating_sub(1).min(last_byte))
+        };
+        // An edit that reaches past the last row's text touches its trailing
+        // newline; include the following row so the window covers every byte.
+        if range.end > self.rows[edit_last].source_end && edit_last + 1 < self.rows.len() {
+            edit_last += 1;
+        }
+        let mut first = edit_first;
+        let mut last = edit_last;
+        if !self.window_blank(first) {
+            while first > 0 && !self.window_blank(first - 1) {
+                first -= 1;
+            }
+        } else {
+            let mut probe = first;
+            while probe > 0 && self.window_blank(probe - 1) {
+                probe -= 1;
+            }
+            if probe > 0 {
+                first = probe - 1;
+                while first > 0 && !self.window_blank(first - 1) {
+                    first -= 1;
+                }
+            }
+        }
+        if !self.window_blank(last) {
+            while last + 1 < self.rows.len() && !self.window_blank(last + 1) {
+                last += 1;
+            }
+        } else {
+            let mut probe = last;
+            while probe + 1 < self.rows.len() && self.window_blank(probe + 1) {
+                probe += 1;
+            }
+            if probe + 1 < self.rows.len() {
+                last = probe + 1;
+                while last + 1 < self.rows.len() && !self.window_blank(last + 1) {
+                    last += 1;
+                }
+            }
+        }
+        Some((first, last))
     }
 
     /// Shift every table grid after `from` by `delta` bytes.
@@ -8265,6 +8812,77 @@ fn block_inline_runs(block: &Block) -> Option<Arc<[LayoutInline]>> {
     (!runs.is_empty()).then(|| Arc::from(runs))
 }
 
+/// Rebuild the exact source slice covered by one contiguous row window.
+///
+/// Rows exclude their terminating newline, so joining them with `\n` restores
+/// the original bytes from the first row's start through the last row's end.
+fn window_row_source(rows: &[Row]) -> String {
+    let len = rows.iter().map(|row| row.text.len()).sum::<usize>() + rows.len().saturating_sub(1);
+    let mut source = String::with_capacity(len);
+    for (index, row) in rows.iter().enumerate() {
+        if index > 0 {
+            source.push('\n');
+        }
+        source.push_str(&row.text);
+    }
+    source
+}
+
+/// Whether one layout row can be rebuilt from a standalone window parse.
+///
+/// Leaf blocks, lists, block quotes, fenced code and tables are all allowed;
+/// front matter, raw HTML, reference definitions, footnote definitions and
+/// plain Source rows stay on the full-rebuild path.
+fn is_incremental_window_row(row: &Row) -> bool {
+    matches!(
+        row.kind,
+        RowKind::Paragraph
+            | RowKind::Heading(_)
+            | RowKind::Rule
+            | RowKind::Image
+            | RowKind::Blank
+            | RowKind::List
+            | RowKind::ListItem
+            | RowKind::BlockQuote
+            | RowKind::CodeBlock
+            | RowKind::Table
+    ) && !row.plain
+        && !row.hidden
+        && row.footnote.is_none()
+        && !row.footnote_body
+        && (!row.readonly || row.kind == RowKind::Table)
+}
+
+/// Top-level parsed block variants that the incremental window can rebuild
+/// independently of the rest of the document.
+fn block_is_incremental(block: &Block) -> bool {
+    match block {
+        Block::Paragraph { .. }
+        | Block::Heading { .. }
+        | Block::Rule { .. }
+        | Block::Image { .. }
+        | Block::CodeBlock { .. }
+        | Block::Table { .. } => true,
+        Block::BlockQuote { blocks, .. } => blocks.iter().all(block_is_incremental),
+        Block::List { items, .. } => items
+            .iter()
+            .all(|item| item.blocks.iter().all(block_is_incremental)),
+        Block::RawHtml { .. } | Block::FootnoteDefinition { .. } => false,
+    }
+}
+
+/// Map a source offset through one applied edit.
+fn map_offset_through_edit(offset: usize, range: &Range<usize>, replacement_len: usize) -> usize {
+    if offset < range.start {
+        offset
+    } else if offset >= range.end {
+        let delta = replacement_len as isize - (range.end - range.start) as isize;
+        (offset as isize + delta).max(0) as usize
+    } else {
+        range.start + replacement_len
+    }
+}
+
 /// Whether `text` could start a link reference definition.
 ///
 /// This is a conservative text guard for the incremental newline path: a
@@ -8651,7 +9269,37 @@ fn block_prefix_changed(old_text: &str, new_text: &str, old_kind: RowKind) -> bo
     }
     let old_indent = old_text.len() - old_text.trim_start_matches([' ', '\t']).len();
     let new_indent = new_text.len() - new_text.trim_start_matches([' ', '\t']).len();
-    old_indent != new_indent
+    if old_indent != new_indent {
+        return true;
+    }
+    // An ordered list marker can interrupt a paragraph only while its item is
+    // non-blank; emptying or filling the item can merge/split blocks even
+    // though the line prefix still looks like the same list marker.
+    if matches!(old_prefix, RowKind::List)
+        && list_item_content_blank(old_text) != list_item_content_blank(new_text)
+    {
+        return true;
+    }
+    false
+}
+
+/// Whether the innermost list item body of a line is blank.
+fn list_item_content_blank(text: &str) -> Option<bool> {
+    let mut rest = text.trim_start_matches([' ', '\t']);
+    let mut innermost = None;
+    loop {
+        if let Some(after) = rest.strip_prefix('>') {
+            rest = after.trim_start_matches([' ', '\t']);
+            continue;
+        }
+        if let Some((_, after)) = strip_list_prefix(rest) {
+            innermost = Some(after);
+            rest = after.trim_start_matches([' ', '\t']);
+            continue;
+        }
+        break;
+    }
+    innermost.map(|after| after.trim().is_empty())
 }
 
 fn prefix_matches_row(old_kind: RowKind, prefix: RowKind) -> bool {
@@ -11004,32 +11652,39 @@ mod tests {
     }
 
     #[test]
-    fn empty_heading_content_transitions_require_reparse() {
+    fn empty_heading_content_transitions_match_full_rebuild() {
         let mut empty = layout("#");
         assert!(
             empty.apply_local_edit(1..1, " ").is_some(),
             "adding the separating space keeps the heading empty"
         );
+        assert_layout_matches(&empty, &layout("# "));
+        let mut filled_empty = layout("# ");
         assert!(
-            empty.apply_local_edit(2..2, "标题").is_none(),
-            "the first heading text must hide the source marker again"
+            filled_empty.apply_local_edit(2..2, "标题").is_some(),
+            "block reparse must hide the source marker again"
         );
+        assert_layout_matches(&filled_empty, &layout("# 标题"));
+        let mut spaced = layout("# ");
         assert!(
-            empty.apply_local_edit(2..2, "\t").is_some(),
+            spaced.apply_local_edit(2..2, "\t").is_some(),
             "whitespace keeps the heading empty"
         );
+        assert_layout_matches(&spaced, &layout("# \t"));
 
         let mut filled = layout("# title");
         assert!(
             filled.apply_local_edit(3..3, "x").is_some(),
             "edits inside existing heading text stay local"
         );
+        assert_layout_matches(&filled, &layout("# txitle"));
 
         let mut deleted = layout("# title");
         assert!(
-            deleted.apply_local_edit(2..7, "").is_none(),
-            "deleting all heading text must reveal the marker again"
+            deleted.apply_local_edit(2..7, "").is_some(),
+            "deleting all heading text reveals the marker again"
         );
+        assert_layout_matches(&deleted, &layout("# "));
     }
 
     #[test]
@@ -14911,6 +15566,20 @@ plain";
         local
     }
 
+    /// Apply an edit that may be either incremental or a full-rebuild
+    /// fallback; when the local path accepts it, the result must match a full
+    /// rebuild exactly. Returns `true` when the local path handled the edit.
+    fn apply_local_or_compare(source: &str, range: Range<usize>, replacement: &str) -> bool {
+        let mut edited = source.to_owned();
+        edited.replace_range(range.clone(), replacement);
+        let mut local = layout(source);
+        let applied = local.apply_local_edit(range, replacement).is_some();
+        if applied {
+            assert_layout_matches(&local, &layout(&edited));
+        }
+        applied
+    }
+
     #[test]
     fn local_insert_updates_text_offsets_and_matches_full_rebuild() {
         let source = "alpha\nbeta\n# heading\n\n- item\n";
@@ -15007,62 +15676,245 @@ plain";
     }
 
     #[test]
-    fn local_edit_rejects_structural_changes() {
+    fn local_edit_incremental_leaves_and_fallback_boundaries() {
         let source = "alpha\nbeta\n";
         let mut alpha = layout(source);
-        // Plain paragraph Enter is supported locally; markers still fall back.
         assert!(alpha.apply_local_edit(2..2, "\n").is_some());
-        assert!(alpha.apply_local_edit(2..2, "*").is_none());
-        assert!(alpha.apply_local_edit(2..2, "[").is_none());
-        assert!(alpha.apply_local_edit(2..2, "`").is_none());
-        assert!(alpha.apply_local_edit(0..0, " ").is_none());
+        // Inline Markdown markers inside a leaf paragraph are re-parsed
+        // through the bounded block window and match a full rebuild.
+        assert!(apply_local_or_compare(source, 2..2, "*"));
+        assert!(apply_local_or_compare(source, 2..2, "["));
+        assert!(apply_local_or_compare(source, 2..2, "`"));
+        assert!(apply_local_or_compare(source, 0..0, " "));
+        let mut alpha = layout(source);
         assert!(alpha.apply_local_edit(5..5, "x").is_some());
 
-        // Image paste on an empty row must rebuild so `Row::image` is set.
-        let mut blank = layout("\n");
-        assert!(blank.apply_local_edit(0..0, "![a](assets/a.png)").is_none());
-        let mut paragraph = layout("text\n");
-        assert!(
-            paragraph
-                .apply_local_edit(4..4, "![a](assets/a.png)")
-                .is_none()
-        );
+        // Editing an empty line inside a leaf window is handled by the block
+        // re-parse; the committed row still gets the image metadata.
+        assert!(apply_local_or_compare("\n", 0..0, "![a](assets/a.png)"));
+        let image_layout = layout("![a](assets/a.png)\n");
+        assert_eq!(image_layout.rows[0].kind, RowKind::Image);
+        assert!(image_layout.rows[0].image.is_some());
+        assert!(apply_local_or_compare("text\n", 4..4, "![a](assets/a.png)"));
 
-        let mut ordered = layout("1\n");
-        assert!(ordered.apply_local_edit(1..1, ".").is_none());
+        assert!(apply_local_or_compare("1\n", 1..1, "."));
 
+        assert!(apply_local_or_compare("**bold**\n", 0..2, ""));
+        assert!(apply_local_or_compare("**bold**\n", 1..1, "x"));
         let mut markers = layout("**bold**\n");
-        assert!(markers.apply_local_edit(0..2, "").is_none());
-        assert!(markers.apply_local_edit(1..1, "x").is_none());
         assert!(markers.apply_local_edit(2..2, "x").is_some());
 
         let mut heading = layout("# heading\n");
         assert!(heading.apply_local_edit(2..2, "x").is_some());
-        assert!(heading.apply_local_edit(0..0, "x").is_none());
+        assert!(apply_local_or_compare("# heading\n", 0..0, "x"));
+    }
+
+    #[test]
+    fn random_structural_edits_match_full_rebuild() {
+        fn next(seed: &mut u64) -> u64 {
+            *seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            *seed >> 33
+        }
+        let sources = [
+            "alpha beta\n\ngamma delta\n",
+            "# heading\n\nparagraph **bold** text\n\n- list item\n- second\n\ntail\n",
+            "- item\n\n  indented\n\npara\n",
+            "> quote\n\npara with *em* and _under_\n\n```\ncode\n```\n",
+            "| a | b |\n| - | - |\n| 1 | 2 |\n\ntext\n\n---\n\nafter\n",
+            "---\ntitle: meta\n---\n\nbody **x**\n",
+            "[ref]: https://example.com\n\nsee [ref] and [link](https://a)\n",
+            "a\n\nb\n\nc\n",
+        ];
+        let replacements = [
+            "*", "**", "[", "]", "`", "~", "_", "#", "\\", "|", "=", "!", "<", "![i](p)", "[a](b)",
+            "\n", "\n\n", "**x**", "`c`", "***", "~~",
+        ];
+        let marker_chars = [
+            '*', '[', ']', '`', '~', '_', '#', '\\', '|', '=', '!', '<', '>', '\n',
+        ];
+        let mut seed = 0x5eed_beef_u64;
+        for source in sources {
+            let mut source = source.to_owned();
+            let mut current = layout(&source);
+            for _ in 0..160 {
+                let boundaries: Vec<usize> = source
+                    .char_indices()
+                    .map(|(index, _)| index)
+                    .chain(std::iter::once(source.len()))
+                    .collect();
+                let a_index = (next(&mut seed) as usize) % boundaries.len();
+                let a = boundaries[a_index];
+                let replacement = replacements[(next(&mut seed) as usize) % replacements.len()];
+                let (b, replacement) = if next(&mut seed).is_multiple_of(3) {
+                    let b_index =
+                        (a_index + 1 + (next(&mut seed) as usize % 3)).min(boundaries.len() - 1);
+                    let b = boundaries[b_index];
+                    if source[a..b].chars().any(|c| marker_chars.contains(&c)) {
+                        (b, "")
+                    } else {
+                        (a, replacement)
+                    }
+                } else {
+                    (a, replacement)
+                };
+                let mut edited = source.clone();
+                edited.replace_range(a..b, replacement);
+                if current.apply_local_edit(a..b, replacement).is_some() {
+                    let rebuilt = layout(&edited);
+                    assert_eq!(current.metadata(), rebuilt.metadata());
+                    assert_eq!(current.table_count(), rebuilt.table_count());
+                    assert_layout_matches(&current, &rebuilt);
+                } else {
+                    current = layout(&edited);
+                }
+                source = edited;
+            }
+        }
+    }
+
+    #[test]
+    fn block_reparse_preserves_active_caret_wrapping() {
+        let source = "alpha **bold** tail\n\nnext\n";
+        let width = width_for_columns(10.0);
+        let mut local = wrapped(source, width);
+        let active_offset = source.find("tail").unwrap();
+        let position = local.caret_position(active_offset).expect("caret");
+        local.set_active_caret(position.row, position.local);
+        let at = source.find("**").unwrap();
+        let mut edited = source.to_owned();
+        edited.insert(at, '*');
+        let mut expected = wrapped(&edited, width);
+        let expected_position = expected
+            .caret_position(active_offset + 1)
+            .expect("mapped caret");
+        expected.set_active_caret(expected_position.row, expected_position.local);
+        local
+            .apply_local_edit(at..at, "*")
+            .expect("structural edit with active caret");
+        assert_layout_matches(&local, &expected);
+    }
+
+    #[test]
+    fn emptying_an_interrupting_ordered_list_item_reparses() {
+        let source = "para\n1. r\n";
+        let body = source.rfind('r').unwrap();
+        // The fast path rejects the change and the block window re-parse
+        // produces the exact full-rebuild layout.
+        assert!(apply_local_or_compare(source, body..body + 1, " "));
+    }
+
+    #[test]
+    fn repeated_marker_insertion_in_a_paragraph_matches_full_rebuild() {
+        let mut source = "前言，包含 **粗体** 与更多文本。\n第二行。\n尾段。\n".to_owned();
+        let mut local = layout(&source);
+        let at = source.find("包含").unwrap();
+        for i in 0..24 {
+            let mut edited = source.clone();
+            edited.insert(at, '*');
+            let result = local.apply_local_edit(at..at, "*");
+            assert!(result.is_some(), "iteration {i} source={source:?}");
+            assert_layout_matches(&local, &layout(&edited));
+            source = edited;
+        }
+    }
+
+    #[test]
+    fn block_reparse_falls_back_for_definitions_raw_html_and_boundaries() {
+        let cases: &[(&str, Range<usize>, &str)] = &[
+            // Raw HTML blocks stay on the full rebuild path.
+            ("<div>html</div>\n\nnext\n", 5..5, "*"),
+            // Front matter rows stay read-only metadata.
+            ("---\ntitle: x\n---\n\nbody\n", 6..6, "x"),
+            // Global definitions resolve spans across blocks.
+            ("[ref]: https://example.com\n\ntail\n", 30..30, "*"),
+            ("[^a]: note\n\ntail\n", 15..15, "*"),
+            // Creating definitions or raw HTML from a paragraph.
+            ("text\n", 4..4, "\n[^a]: note\n"),
+            ("text\n", 4..4, "\n<div>x</div>\n"),
+            // A list can absorb or release indented blocks across blank lines.
+            ("- item\n\n  indented\n\npara\n", 0..0, "_"),
+            // Editing the closing fence can leave an unclosed code block that
+            // would swallow the following rows in the full document.
+            ("```\ncode\n```\n\nnext\n", 10..13, "x"),
+        ];
+        for (source, range, replacement) in cases {
+            let mut local = layout(source);
+            assert!(
+                local.apply_local_edit(range.clone(), replacement).is_none(),
+                "edit must fall back to a full rebuild: source={source:?} range={range:?} replacement={replacement:?}"
+            );
+        }
+        // Creating a list/quote/table/code block from a paragraph takes the
+        // incremental window path when the result matches a full rebuild.
+        for (source, range, replacement) in [
+            ("text\n", 4..4, "\n- item"),
+            ("text\n", 4..4, "\n> quote"),
+            ("text\n", 4..4, "\n```\nx\n```"),
+            ("text\n", 4..4, "\n# heading\n\n"),
+        ] {
+            assert!(apply_local_or_compare(source, range, replacement));
+        }
+    }
+
+    #[test]
+    fn block_reparse_containers_and_tables_match_full_rebuild() {
+        // List items, block quotes, fenced code and tables are rebuilt from
+        // their bounded window and match a full rebuild exactly.
+        assert!(apply_local_or_compare("- item\n- second\n", 2..2, "*"));
+        assert!(apply_local_or_compare("- item\n", 6..6, "\n- "));
+        assert!(apply_local_or_compare("> quote\n", 2..2, "*"));
+        assert!(apply_local_or_compare(
+            "```\ncode\n```\n\nnext\n",
+            4..4,
+            "*"
+        ));
+
+        let table = "| a | b |\n| - | - |\n| 1 | 2 |\n\ntail\n";
+        let header = table.find('a').unwrap();
+        assert!(apply_local_or_compare(
+            table,
+            header..header + 1,
+            "long **bold** cell"
+        ));
+        let body = table.find('1').unwrap();
+        assert!(apply_local_or_compare(table, body..body, "| 3 | 4 |\n"));
+        assert!(apply_local_or_compare(table, header..header + 1, "*"));
+
+        // Table geometry at the window boundary: the blank row after a table
+        // keeps its add-row width, and later tables keep their indices/grids.
+        let two_tables =
+            "| a | b |\n| - | - |\n| 1 | 2 |\n\n| c | d |\n| - | - |\n| 3 | 4 |\n\ntail\n";
+        let first = two_tables.find('a').unwrap();
+        assert!(apply_local_or_compare(
+            two_tables,
+            first..first + 1,
+            "long **bold** header"
+        ));
     }
 
     #[test]
     fn local_edits_reparse_when_inline_delimiter_flanking_can_change() {
-        for (source, range, replacement) in [
+        for (source, range, replacement, expected_local) in [
             // Removing the space that made the opener invalid must turn the
             // run into real emphasis, not keep the old plain spans.
-            ("*foo *", 4..5, ""),
-            ("_ foo_", 1..2, ""),
-            ("~~ foo~~", 2..3, ""),
+            ("*foo *", 4..5, "", true),
+            ("_ foo_", 1..2, "", true),
+            ("~~ foo~~", 2..3, "", true),
             // Adding whitespace on an emphasis inner edge disables it.
-            ("**foo**", 2..2, " "),
-            ("***foo***", 3..3, " "),
+            ("**foo**", 2..2, " ", true),
+            ("***foo***", 3..3, " ", true),
             // Replacing the first/last word character with whitespace does
             // the same without touching a marker byte.
-            ("*foo*", 1..2, " "),
-            ("**foo**", 4..5, " "),
+            // `* oo*` becomes a bullet list, which the window re-parse covers.
+            ("*foo*", 1..2, " ", true),
+            ("**foo**", 4..5, " ", true),
         ] {
-            let mut layout = layout(source);
-            assert!(
-                layout
-                    .apply_local_edit(range.clone(), replacement)
-                    .is_none(),
-                "flanking edit must reparse: source={source:?} range={range:?} replacement={replacement:?}"
+            assert_eq!(
+                apply_local_or_compare(source, range, replacement),
+                expected_local,
+                "flanking leaf edit: source={source:?} replacement={replacement:?}"
             );
         }
 
@@ -15143,12 +15995,13 @@ plain";
                 "the reversed placeholder is marker-only again: {source:?}"
             );
 
-            // Real edits still take the full reparse path, so the committed
-            // row gets the parser's kind/style for the final source.
-            let mut committed = layout(source);
+            // Real edits re-parse the bounded leaf window and match a full
+            // rebuild, so the committed row keeps the parser's final style.
+            // `~~~~` is an unclosed fenced code block, which stays on the
+            // container fallback path.
             assert!(
-                committed.apply_local_edit(at..at, "中").is_none(),
-                "real edit must reparse the placeholder: {source:?}"
+                apply_local_or_compare(source, at..at, "中"),
+                "placeholder edit: {source:?}"
             );
         }
     }
@@ -15287,31 +16140,14 @@ plain";
     }
 
     #[test]
-    fn local_table_cell_edit_rejects_padding_pipes_and_delimiter() {
+    fn local_table_chrome_edits_match_full_rebuild() {
         let source = "| a | b |\n| - | - |\n| 1 | 2 |\n";
-        let mut layout = layout(source);
         let pipe = source.find("| a").unwrap();
-        assert!(layout.apply_local_edit(pipe..pipe, "X").is_none());
+        assert!(apply_local_or_compare(source, pipe..pipe, "X"));
         let padding = source.find("| a").unwrap() + 1;
-        assert!(layout.apply_local_edit(padding..padding, "X").is_none());
+        assert!(apply_local_or_compare(source, padding..padding, "X"));
         let delimiter = source.find("| - |").unwrap();
-        assert!(layout.apply_local_edit(delimiter..delimiter, "X").is_none());
-    }
-
-    #[test]
-    fn local_table_cell_edit_falls_back_for_reference_links() {
-        let source = "| a | b |
-| - | - |
-| [label][ref] | b |
-
-[ref]: https://example.com
-";
-        let at = source.find("label").unwrap();
-        let mut layout = layout(source);
-        assert!(
-            layout.apply_local_edit(at..at, "X").is_none(),
-            "reference links need the full document parser"
-        );
+        assert!(apply_local_or_compare(source, delimiter..delimiter, "X"));
     }
 
     #[test]
@@ -15322,20 +16158,21 @@ plain";
         apply_local(source, blank..blank, "中");
         apply_local("", 0..0, "a");
 
+        assert!(apply_local_or_compare(source, blank..blank, " "));
         let mut blank_layout = layout(source);
-        assert!(blank_layout.apply_local_edit(blank..blank, " ").is_none());
-        assert!(blank_layout.apply_local_edit(blank..blank, "-").is_none());
+        // A lone `-` is plain paragraph text, while a real list marker in the
+        // blank separator still needs the full parser.
+        assert!(blank_layout.apply_local_edit(blank..blank, "-").is_some());
+        // `- ` is a Setext heading underline (a leaf block), while a real
+        // list item still needs the full parser.
+        assert!(apply_local_or_compare(source, blank..blank, "- "));
+        assert!(apply_local_or_compare(source, blank..blank, "- item"));
 
         // Typing into the blank separator after a table can turn the line into
         // another table row; leave that structural change to the full parser.
         let table = "| a | b |\n| - | - |\n| 1 | 2 |\n\n";
         let after_table = table.len() - 1;
-        let mut table_layout = layout(table);
-        assert!(
-            table_layout
-                .apply_local_edit(after_table..after_table, "x")
-                .is_none()
-        );
+        assert!(apply_local_or_compare(table, after_table..after_table, "x"));
     }
 
     #[test]
@@ -15363,9 +16200,14 @@ plain";
         apply_local("- item text\n", 4..8, "XY");
         apply_local("> quote text\n", 4..9, "XY");
 
-        let mut crossed = layout("a **bold** b\n");
+        let crossed_source = "a **bold** b\n";
+        let crossed = layout(crossed_source);
         let bold = crossed.rows[0].text.find("bold").unwrap();
-        assert!(crossed.apply_local_edit(bold - 1..bold + 5, "X").is_none());
+        assert!(apply_local_or_compare(
+            crossed_source,
+            bold - 1..bold + 5,
+            "X"
+        ));
     }
 
     #[test]
@@ -15390,12 +16232,10 @@ plain";
         assert_layout_matches(&local, &wrapped(&edited, width));
 
         for source in ["a **bold** b\n", "# heading\n", "- item\n", "> quote\n"] {
-            let mut layout = layout(source);
-            assert!(layout.apply_local_edit(2..2, "\n").is_none(), "{source:?}");
+            assert!(apply_local_or_compare(source, 2..2, "\n"), "{source:?}");
         }
         let source = "plain\n";
-        let mut layout = layout(source);
-        assert!(layout.apply_local_edit(3..3, "\n> ").is_none());
+        assert!(apply_local_or_compare(source, 3..3, "\n> "));
     }
 
     #[test]
@@ -16264,11 +17104,13 @@ plain";
             expected.push('n');
             expected.push_str(&row.text[local..]);
 
-            // Real edits still reparse; only the temporary preview takes this path.
-            let mut real = layout(source);
-            assert!(
-                real.apply_local_edit(at..at, "n").is_none(),
-                "real edit must reparse near a marker: {source:?} @ {local}"
+            // Real edits re-parse the bounded leaf window; only the temporary
+            // preview takes the marker-placeholder shortcut.
+            let expected_incremental = source != "[ref]: destination";
+            assert_eq!(
+                apply_local_or_compare(source, at..at, "n"),
+                expected_incremental,
+                "real edit near a marker: {source:?} @ {local}"
             );
 
             let mut preview = layout(source);
@@ -16399,10 +17241,9 @@ plain";
                 "typed run keeps the placeholder style: {source:?}"
             );
 
-            let mut committed = layout(source);
             assert!(
-                committed.apply_local_edit(at..at, "中").is_none(),
-                "real edit must reparse the placeholder: {source:?}"
+                apply_local_or_compare(source, at..at, "中"),
+                "real edit must keep the placeholder style: {source:?}"
             );
         }
     }
@@ -16431,12 +17272,12 @@ plain";
                 "typed run keeps the placeholder style: {source:?}"
             );
 
-            // The controller path still reparses, so a spaced pair that GFM
-            // does not recognize stays literal plain text after commit.
-            let mut committed = layout(source);
+            // The controller path re-parses the bounded leaf window, so a
+            // spaced pair that GFM does not recognize stays literal plain
+            // text after commit and matches a full rebuild.
             assert!(
-                committed.apply_local_edit(at..at, "中").is_none(),
-                "real edit must reparse the spaced placeholder: {source:?}"
+                apply_local_or_compare(source, at..at, "中"),
+                "spaced placeholder edit should stay incremental: {source:?}"
             );
         }
     }

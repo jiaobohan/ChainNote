@@ -1447,12 +1447,15 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_
     // same parsed revision here so the debounced outline/word-count pass does
     // not parse the whole document again (10 MB costs ~0.2 s).
     let mut document_analysis = None;
+    let mut analysis_cache = None;
     let mut layout = if mode == ViewMode::Source {
         WysiwygLayout::build_source(&source, font_scale, metrics, wrap_width)
     } else {
         let document = markdown::parse(&source);
         if shared.meta_key.get() != Some(document_key) {
-            document_analysis = Some(chainnote::core::analysis::analyze(&document));
+            let cache = chainnote::core::analysis::AnalysisCache::from_doc(&document);
+            document_analysis = Some(cache.analysis());
+            analysis_cache = Some(cache);
         }
         WysiwygLayout::build_owned_with_font_wrap(
             &source, document, font_scale, metrics, wrap_width,
@@ -1540,6 +1543,9 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_
         // A history reload can keep an off-screen caret out of view; the
         // caller owns the viewport and must not pull it back to the caret.
         sync_caret_preserving_viewport(ui, shared);
+    }
+    if let Some(cache) = analysis_cache {
+        shared.store_analysis_cache(document_key, cache);
     }
     if let Some(document_analysis) = document_analysis {
         super::apply_document_meta(ui, shared, document_key, document_analysis);
@@ -5208,11 +5214,13 @@ fn apply_structural_edit(
     cursor: usize,
     anchor: usize,
 ) {
+    end_preedit_preview(ui, shared);
     if shared.tabs.borrow().is_read_only() {
         sync_caret(ui, shared);
         super::refresh_ui_status(ui, shared);
         return;
     }
+    let (old_selection_rows, old_caret_row) = local_edit_visual_context(shared);
     let applied =
         shared
             .tabs
@@ -5220,7 +5228,23 @@ fn apply_structural_edit(
             .replace_source_range_applied(range, replacement, cursor, anchor);
     if let Some(applied) = applied {
         super::dismiss_all_errors(shared);
-        super::after_edit_with_scroll_edit(ui, shared, applied.range, applied.replacement.len());
+        if !try_apply_local_edit(
+            ui,
+            shared,
+            &applied.range,
+            &applied.replacement,
+            &old_selection_rows,
+            old_caret_row,
+            true,
+        ) {
+            super::after_edit_with_scroll_edit(
+                ui,
+                shared,
+                applied.range,
+                applied.replacement.len(),
+            );
+        }
+        refresh_inline_link_completion(ui, shared);
     } else {
         sync_caret(ui, shared);
         super::refresh_ui_status(ui, shared);
@@ -6995,10 +7019,18 @@ fn try_apply_local_edit(
     reveal_caret: bool,
 ) -> bool {
     let started = Instant::now();
-    let (selection, caret) = {
+    let (selection, caret, document_key) = {
         let controller = shared.tabs.borrow();
-        (controller.selection(), controller.cursor())
+        (
+            controller.selection(),
+            controller.cursor(),
+            (
+                controller.document_serial(),
+                controller.document().revision(),
+            ),
+        )
     };
+    let previous_key = (document_key.0, document_key.1.saturating_sub(1));
     // Auto-scrolling edits reveal the caret as usual. History operations pass
     // `false` so an undo never moves a reader who scrolled away from it; the
     // anchor also restores the top row if the active-row wrap resets the model.
@@ -7017,9 +7049,11 @@ fn try_apply_local_edit(
         Some(shared.begin_scroll_restore())
     };
     let mut state = shared.wysiwyg.borrow_mut();
+    let previous_layout = state.layout.clone();
     let Some(mut layout) = state.layout.take() else {
         return false;
     };
+    let analysis_window = layout.analysis_edit_window(range, replacement);
     state.rows_model.detach_layout();
     let Some(edit) = Rc::make_mut(&mut layout).apply_local_edit(range.clone(), replacement) else {
         state.rows_model.update_layout(layout.clone());
@@ -7050,6 +7084,12 @@ fn try_apply_local_edit(
     let old_visual_count = edit.old_visual_count;
     let new_visual_count = edit.new_visual_count;
     let byte_delta = edit.byte_delta;
+    let tables_changed = edit.tables_changed;
+    let table_state = tables_changed.then(|| {
+        let readonly = layout.readonly_ranges();
+        let offsets = table_scroll_offsets_for_layout(ui, previous_layout.as_deref(), &layout);
+        (readonly, offsets)
+    });
     state.rows_model.update_layout(layout.clone());
     if wrap_changed {
         let tail_padding = tail_padding_for(ui, &layout);
@@ -7070,11 +7110,21 @@ fn try_apply_local_edit(
     state.layout = Some(layout);
     drop(state);
 
-    shared
-        .tabs
-        .borrow_mut()
-        .active_mut()
-        .shift_wysiwyg_readonly_cache(range.start, byte_delta);
+    shared.update_analysis_cache_after_edit(previous_key, document_key, analysis_window);
+    if let Some((readonly, offsets)) = table_state {
+        shared
+            .tabs
+            .borrow_mut()
+            .active_mut()
+            .set_wysiwyg_readonly_ranges(readonly);
+        ui.set_table_scroll_offsets(ModelRc::new(VecModel::from(offsets)));
+    } else {
+        shared
+            .tabs
+            .borrow_mut()
+            .active_mut()
+            .shift_wysiwyg_readonly_cache(range.start, byte_delta);
+    }
     if let Some((table_index, limit)) = table_scroll {
         let offsets = ui.get_table_scroll_offsets();
         if let Some(current) = offsets.row_data(table_index)
@@ -10776,6 +10826,81 @@ plain
         assert_eq!(model.resets.get(), 1);
         assert!(model.added.get() > 0);
         assert_eq!(model.row_count(), before + model.added.get());
+    }
+
+    #[test]
+    fn block_reparse_edit_notifies_without_resetting_the_model() {
+        let source = "alpha\n\nbeta\n";
+        let doc = markdown::parse(source);
+        let mut layout = Rc::new(WysiwygLayout::build(source, &doc));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.reset(layout.clone(), 0..0, (0, 0));
+        assert_eq!(model.resets.get(), 1);
+
+        model.detach_layout();
+        let edit = Rc::make_mut(&mut layout)
+            .apply_local_edit(2..2, "*")
+            .expect("block reparse edit");
+        assert_eq!(
+            (edit.old_visual_count, edit.new_visual_count),
+            (1, 1),
+            "a single-line marker insert keeps the row count"
+        );
+        model.update_layout(layout.clone());
+        model.notify_local_edit(edit, &[], None, 3..3, (0, 3));
+        assert_eq!(model.resets.get(), 1, "block reparse must not reset");
+        assert_eq!(model.added.get(), 0);
+        assert_eq!(model.removed.get(), 0);
+        assert!(model.changed.get() > 0);
+        assert_eq!(model.row_data(0).expect("row").text, "al*pha");
+
+        // A multi-row replacement inside one paragraph changes the visual row
+        // count and notifies the removed rows without resetting the model.
+        let source = "alpha\nbeta\n\ntail\n";
+        let doc = markdown::parse(source);
+        let mut layout = Rc::new(WysiwygLayout::build(source, &doc));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.reset(layout.clone(), 0..0, (0, 0));
+        let before = model.row_count();
+        model.detach_layout();
+        let edit = Rc::make_mut(&mut layout)
+            .apply_local_edit(2..9, "X")
+            .expect("multi-row paragraph edit");
+        assert!(edit.old_visual_count > edit.new_visual_count);
+        model.update_layout(layout.clone());
+        model.notify_local_edit(edit, &[], None, 3..3, (0, 3));
+        assert_eq!(model.resets.get(), 1);
+        assert!(model.removed.get() > 0);
+        assert_eq!(model.row_count(), before - model.removed.get());
+        assert_eq!(model.row_data(0).expect("row").text, "alXa");
+
+        // Splitting one paragraph row inserts a visual row through the same
+        // incremental notification path.
+        let source = "alpha\n\nbeta\n";
+        let doc = markdown::parse(source);
+        let mut layout = Rc::new(WysiwygLayout::build(source, &doc));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.reset(layout.clone(), 0..0, (0, 0));
+        let before = model.row_count();
+        model.detach_layout();
+        let edit = Rc::make_mut(&mut layout)
+            .apply_local_edit(2..2, "\n")
+            .expect("paragraph row split");
+        assert_eq!(
+            (edit.old_visual_count, edit.new_visual_count),
+            (1, 2),
+            "the split paragraph publishes two rows"
+        );
+        model.update_layout(layout.clone());
+        model.notify_local_edit(edit, &[], None, 3..3, (1, 0));
+        assert_eq!(model.resets.get(), 1);
+        assert_eq!(model.added.get(), 1);
+        assert_eq!(model.row_count(), before + 1);
+        assert_eq!(model.row_data(0).expect("row").text, "al");
+        assert_eq!(model.row_data(1).expect("row").text, "pha");
     }
 
     #[test]

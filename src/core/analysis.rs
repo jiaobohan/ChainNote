@@ -68,6 +68,233 @@ pub fn analyze_source(source: &str) -> DocumentAnalysis {
     analyze(&super::markdown::parse(source))
 }
 
+/// Incremental outline and word-count cache for one document revision.
+///
+/// The cache stores one entry per top-level parsed block in parallel arrays so
+/// shifting block offsets after an edit only touches compact `usize` runs.
+/// Local edits replace only the blocks covered by the edit window; documents
+/// with global definitions (link references or footnotes) and windows that
+/// cannot be repaired exactly return `false` so callers fall back to a full
+/// analysis.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AnalysisCache {
+    starts: Vec<usize>,
+    ends: Vec<usize>,
+    words_per_block: Vec<usize>,
+    /// Outline items whose `source_range` is relative to the block start.
+    outlines: Vec<Vec<OutlineItem>>,
+    words: usize,
+    has_global_definitions: bool,
+}
+
+impl AnalysisCache {
+    pub fn from_doc(doc: &MarkdownDoc) -> Self {
+        let has_global_definitions =
+            !doc.reference_definitions().is_empty() || blocks_have_footnotes(&doc.blocks);
+        let body_start = doc.body_start();
+        let mut starts = Vec::with_capacity(doc.blocks.len());
+        let mut ends = Vec::with_capacity(doc.blocks.len());
+        let mut words_per_block = Vec::with_capacity(doc.blocks.len());
+        let mut outlines = Vec::with_capacity(doc.blocks.len());
+        let mut words = 0usize;
+        for block in &doc.blocks {
+            if block.range().start < body_start {
+                continue;
+            }
+            let block_words = block_words(block);
+            let range = block.range();
+            let mut outline = Vec::new();
+            collect_block_outline(block, range.start, &mut outline);
+            words += block_words;
+            starts.push(range.start);
+            ends.push(range.end);
+            words_per_block.push(block_words);
+            outlines.push(outline);
+        }
+        Self {
+            starts,
+            ends,
+            words_per_block,
+            outlines,
+            words,
+            has_global_definitions,
+        }
+    }
+
+    /// Materialize the complete analysis for the cached revision.
+    pub fn analysis(&self) -> DocumentAnalysis {
+        let mut outline = Vec::new();
+        for (index, start) in self.starts.iter().enumerate() {
+            for item in &self.outlines[index] {
+                outline.push(OutlineItem {
+                    level: item.level,
+                    text: item.text.clone(),
+                    source_range: (start + item.source_range.start)
+                        ..(start + item.source_range.end),
+                });
+            }
+        }
+        DocumentAnalysis {
+            outline,
+            stats: TextStats {
+                words: self.words,
+                reading_minutes: self.words.div_ceil(200),
+            },
+        }
+    }
+
+    /// Replace the cached blocks inside one source window.
+    ///
+    /// `old_start`/`old_len` describe the old window slice (including the
+    /// trailing newline separator when one follows the window);
+    /// `new_source` is that slice with the edit applied and `new_doc` is its
+    /// standalone parse. Returns `false` when the cache must be discarded.
+    pub fn apply_window(
+        &mut self,
+        old_start: usize,
+        old_len: usize,
+        new_source: &str,
+        new_doc: &MarkdownDoc,
+    ) -> bool {
+        if self.has_global_definitions
+            || new_doc.front_matter().is_some()
+            || !new_doc.reference_definitions().is_empty()
+            || blocks_have_footnotes(&new_doc.blocks)
+        {
+            return false;
+        }
+        if super::markdown::front_matter_range(new_source).is_some() {
+            return false;
+        }
+        if !blocks_supported_for_window(&new_doc.blocks) {
+            return false;
+        }
+        if new_doc
+            .blocks
+            .last()
+            .is_some_and(|block| matches!(block, Block::CodeBlock { .. } | Block::RawHtml { .. }))
+        {
+            let probe = super::markdown::parse(&format!("{new_source}\n\nAnalysisProbe"));
+            if probe.blocks.last().is_some_and(|block| {
+                matches!(block, Block::CodeBlock { .. } | Block::RawHtml { .. })
+            }) {
+                return false;
+            }
+        }
+        let old_end = old_start + old_len;
+        let first = self.starts.partition_point(|&start| start < old_start);
+        if first > 0 && self.ends[first - 1] > old_start {
+            return false;
+        }
+        let mut end = first;
+        while end < self.starts.len() && self.starts[end] < old_end {
+            if self.ends[end] > old_end {
+                return false;
+            }
+            end += 1;
+        }
+        let removed_words: usize = self.words_per_block[first..end].iter().sum();
+        let body_start = new_doc.body_start();
+        let mut new_starts = Vec::with_capacity(new_doc.blocks.len());
+        let mut new_ends = Vec::with_capacity(new_doc.blocks.len());
+        let mut new_words = Vec::with_capacity(new_doc.blocks.len());
+        let mut new_outlines = Vec::with_capacity(new_doc.blocks.len());
+        let mut added_words = 0usize;
+        for block in &new_doc.blocks {
+            if block.range().start < body_start {
+                continue;
+            }
+            let relative = block.range();
+            if relative.end > new_source.len() {
+                return false;
+            }
+            let words = block_words(block);
+            let mut outline = Vec::new();
+            collect_block_outline(block, relative.start, &mut outline);
+            added_words += words;
+            new_starts.push(old_start + relative.start);
+            new_ends.push(old_start + relative.end);
+            new_words.push(words);
+            new_outlines.push(outline);
+        }
+        let byte_delta = new_source.len() as isize - old_len as isize;
+        if byte_delta != 0 {
+            for start in &mut self.starts[end..] {
+                *start = (*start as isize + byte_delta) as usize;
+            }
+            for end_offset in &mut self.ends[end..] {
+                *end_offset = (*end_offset as isize + byte_delta) as usize;
+            }
+        }
+        self.starts.splice(first..end, new_starts);
+        self.ends.splice(first..end, new_ends);
+        self.words_per_block.splice(first..end, new_words);
+        self.outlines.splice(first..end, new_outlines);
+        self.words = self.words - removed_words + added_words;
+        true
+    }
+}
+
+fn blocks_have_footnotes(blocks: &[Block]) -> bool {
+    blocks.iter().any(|block| match block {
+        Block::FootnoteDefinition { .. } => true,
+        Block::BlockQuote { blocks, .. } => blocks_have_footnotes(blocks),
+        Block::List { items, .. } => items.iter().any(|item| blocks_have_footnotes(&item.blocks)),
+        _ => false,
+    })
+}
+
+fn blocks_supported_for_window(blocks: &[Block]) -> bool {
+    blocks.iter().all(|block| match block {
+        Block::BlockQuote { blocks, .. } => blocks_supported_for_window(blocks),
+        Block::List { items, .. } => items
+            .iter()
+            .all(|item| blocks_supported_for_window(&item.blocks)),
+        Block::FootnoteDefinition { .. } => false,
+        _ => true,
+    })
+}
+
+/// Word contribution of one block, matching [`preview_text`] + [`count_words`].
+///
+/// Runs inside one block are concatenated without separators before counting,
+/// so a word split across inline style runs stays one word.
+fn block_words(block: &Block) -> usize {
+    let mut text = String::new();
+    push_blocks(std::slice::from_ref(block), 0, &mut text);
+    count_words(&text)
+}
+
+/// Collect outline headings for one top-level block, keeping ranges relative to
+/// `block_base` so shifting a top-level block needs only one range update.
+fn collect_block_outline(block: &Block, block_base: usize, out: &mut Vec<OutlineItem>) {
+    match block {
+        Block::Heading { level, runs, range } => {
+            out.push(OutlineItem {
+                level: *level,
+                text: plain_text(runs),
+                source_range: (range.start - block_base)..(range.end - block_base),
+            });
+        }
+        Block::List { items, .. } => {
+            for item in items {
+                for child in &item.blocks {
+                    collect_block_outline(child, block_base, out);
+                }
+            }
+        }
+        // Outline excludes block-quote headings; other blocks have none.
+        Block::BlockQuote { .. }
+        | Block::Paragraph { .. }
+        | Block::CodeBlock { .. }
+        | Block::Table { .. }
+        | Block::Rule { .. }
+        | Block::RawHtml { .. }
+        | Block::Image { .. }
+        | Block::FootnoteDefinition { .. } => {}
+    }
+}
+
 /// Extract top-level outline headings in source order.
 ///
 /// Block-quote headings are intentionally excluded in v0.2 (M7 scope).
@@ -369,6 +596,169 @@ fn is_cjk(character: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::core::markdown;
+    use crate::core::wysiwyg::{FontMetrics, WysiwygLayout};
+
+    fn apply_cache_edit(
+        source: &mut String,
+        layout: &mut WysiwygLayout,
+        cache: &mut AnalysisCache,
+        range: Range<usize>,
+        replacement: &str,
+    ) -> bool {
+        let window = layout.analysis_edit_window(&range, replacement);
+        if layout
+            .apply_local_edit(range.clone(), replacement)
+            .is_none()
+        {
+            return false;
+        }
+        source.replace_range(range, replacement);
+        let Some(window) = window else {
+            return false;
+        };
+        let doc = markdown::parse(&window.new_source);
+        assert!(
+            cache.apply_window(window.start, window.old_len, &window.new_source, &doc),
+            "window cache update must succeed for {source:?}"
+        );
+        assert_eq!(cache.analysis(), analyze_source(source));
+        true
+    }
+
+    #[test]
+    fn analysis_cache_from_doc_matches_full_analysis() {
+        let sources = [
+            "# One\n\npara **bold** and *em*\n\n- item\n- second\n\n> quote\n\n```\ncode line\n```\n",
+            "| a | b |\n| - | - |\n| 1 | 2 |\n\ntail\n",
+            "text\n\n<div>raw</div>\n\n[ref]: https://example.com\n\nsee [ref] and [^a]\n\n[^a]: note body\n",
+            "---\ntitle: meta\n---\n\n# Heading\n\nBody words here.\n",
+            "Setext\n===\n\n![alt text](x.png)\n",
+        ];
+        for source in sources {
+            let doc = markdown::parse(source);
+            let cache = AnalysisCache::from_doc(&doc);
+            assert_eq!(
+                cache.analysis(),
+                analyze_source(source),
+                "source {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn random_cache_edits_match_full_analysis_when_accepted() {
+        fn next(seed: &mut u64) -> u64 {
+            *seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            *seed >> 33
+        }
+        let sources = [
+            "# heading\n\nbody **bold** text\n\ntail\n",
+            "- item one\n- item two\n\n> quote\n\npara\n",
+            "| a | b |\n| - | - |\n| 1 | 2 |\n\ntail\n",
+            "```\ncode line\n```\n\npara\n",
+            "---\ntitle: meta\n---\n\n# body heading\n\ntext\n",
+            "raw <div>x</div>\n\n[ref]: https://example.com\n\nsee [ref]\n",
+        ];
+        let replacements = [
+            "*", "**", "[", "]", "~", "_", "#", "\\", "|", "=", "!", "<", "\n", "\n\n", " ", "x",
+            "中", "- ", "> ",
+        ];
+        let mut seed = 0x5eed_cafe_u64;
+        for source in sources {
+            let mut source = source.to_owned();
+            let doc = markdown::parse(&source);
+            let mut layout = WysiwygLayout::build(&source, &doc);
+            let mut cache = AnalysisCache::from_doc(&doc);
+            for _ in 0..80 {
+                if source.is_empty() {
+                    break;
+                }
+                let boundaries: Vec<usize> = source
+                    .char_indices()
+                    .map(|(index, _)| index)
+                    .chain(std::iter::once(source.len()))
+                    .collect();
+                let a_index = (next(&mut seed) as usize) % boundaries.len();
+                let b_index = (a_index + (next(&mut seed) as usize % 3)).min(boundaries.len() - 1);
+                let a = boundaries[a_index];
+                let b = boundaries[b_index];
+                let replacement = replacements[(next(&mut seed) as usize) % replacements.len()];
+                let window = layout.analysis_edit_window(&(a..b), replacement);
+                let mut edited = source.clone();
+                edited.replace_range(a..b, replacement);
+                if layout.apply_local_edit(a..b, replacement).is_some() {
+                    source = edited;
+                    if let Some(window) = window {
+                        let window_doc = markdown::parse(&window.new_source);
+                        if cache.apply_window(
+                            window.start,
+                            window.old_len,
+                            &window.new_source,
+                            &window_doc,
+                        ) {
+                            assert_eq!(
+                                cache.analysis(),
+                                analyze_source(&source),
+                                "source {source:?}"
+                            );
+                        } else {
+                            cache = AnalysisCache::from_doc(&markdown::parse(&source));
+                        }
+                    } else {
+                        cache = AnalysisCache::from_doc(&markdown::parse(&source));
+                    }
+                } else {
+                    source = edited;
+                    let doc = markdown::parse(&source);
+                    layout = WysiwygLayout::build_owned(&source, doc.clone());
+                    cache = AnalysisCache::from_doc(&doc);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn analysis_cache_tracks_local_edits_like_full_analysis() {
+        let mut source = String::from(
+            "# Title\n\npara **bold** and `code`\n\n- item one\n- item two\n\n> quote\n\n```\ncode line\n```\n\ntail\n",
+        );
+        let mut layout = WysiwygLayout::build(&source, &markdown::parse(&source));
+        let mut cache = AnalysisCache::from_doc(&markdown::parse(&source));
+        assert_eq!(cache.analysis(), analyze_source(&source));
+
+        // Deterministic sequence with recalculated offsets after each edit.
+        for needle in ["Title", "bold", "item one", "quote", "code line", "tail"] {
+            let at = source.find(needle).unwrap();
+            assert!(apply_cache_edit(
+                &mut source,
+                &mut layout,
+                &mut cache,
+                at..at,
+                "*"
+            ));
+        }
+        assert_eq!(cache.analysis(), analyze_source(&source));
+
+        // Deleting text inside a paragraph and splitting it with a newline.
+        let at = source.find("para").unwrap() + 2;
+        assert!(apply_cache_edit(
+            &mut source,
+            &mut layout,
+            &mut cache,
+            at..at,
+            "\n"
+        ));
+        assert_eq!(
+            cache.analysis().stats.words,
+            analyze_source(&source).stats.words
+        );
+        assert!(cache.analysis().stats.words > 0);
+        let _ = FontMetrics::default();
+    }
 
     fn outline_of(source: &str) -> Vec<OutlineItem> {
         outline(&super::super::markdown::parse(source))

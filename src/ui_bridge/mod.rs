@@ -42,7 +42,9 @@ use chainnote::app::settings::{self, FolderDisplayMode, Settings, ThemeChoice, W
 use chainnote::app::tab_manager::{
     CloseScope, CloseStep, SaveAsError, TabId, TabManager, TabViewState,
 };
-use chainnote::core::analysis::{self, DocumentAnalysis, HeadingAnchor, OutlineItem};
+use chainnote::core::analysis::{
+    self, AnalysisCache, DocumentAnalysis, HeadingAnchor, OutlineItem,
+};
 use chainnote::core::wysiwyg::{BlockStyle, FontMetrics, InlineStyle};
 
 #[cfg(target_os = "linux")]
@@ -241,6 +243,12 @@ fn clear_recovery_snapshots() {
     let _ = recovery::clear_all();
 }
 
+/// Analysis cache aligned with the document revision it was built from.
+pub(crate) struct AnalysisCacheState {
+    key: (u64, u64),
+    cache: AnalysisCache,
+}
+
 #[derive(Clone)]
 pub(crate) struct Shared {
     tabs: Rc<RefCell<TabManager>>,
@@ -294,6 +302,9 @@ pub(crate) struct Shared {
     transient_error: Rc<RefCell<Option<String>>>,
     meta_generation: Rc<Cell<u64>>,
     meta_key: Rc<Cell<Option<(u64, u64)>>>,
+    /// Last incremental outline/word-count cache (keyed by document serial and
+    /// revision) so local edits do not re-parse the whole document.
+    analysis_cache: Rc<RefCell<Option<AnalysisCacheState>>>,
     top_scroll_generation: Rc<Cell<u64>>,
     tab_model: Rc<VecModel<TabEntry>>,
     /// Locked tabs rendered in the fixed, always-visible prefix.
@@ -328,6 +339,60 @@ pub(crate) struct Shared {
     wysiwyg_scroll_generation: Rc<Cell<u64>>,
     #[cfg(target_os = "linux")]
     ime: Rc<LinuxImeState>,
+}
+
+impl Shared {
+    /// Cached analysis for exactly `key`, if the incremental cache is aligned.
+    pub(crate) fn analysis_cache_analysis(&self, key: (u64, u64)) -> Option<DocumentAnalysis> {
+        let state = self.analysis_cache.borrow();
+        let state = state.as_ref()?;
+        (state.key == key).then(|| state.cache.analysis())
+    }
+
+    /// Install an analysis cache built from the same revision as `key`.
+    pub(crate) fn store_analysis_cache(&self, key: (u64, u64), cache: AnalysisCache) {
+        *self.analysis_cache.borrow_mut() = Some(AnalysisCacheState { key, cache });
+    }
+
+    /// Drop the analysis cache (for example after a document switch).
+    pub(crate) fn clear_analysis_cache(&self) {
+        *self.analysis_cache.borrow_mut() = None;
+    }
+
+    /// Advance the analysis cache through one local edit.
+    ///
+    /// Returns `true` when the cache was updated. Any mismatch (stale key,
+    /// oversized window, unsupported block, parse difference) drops the cache
+    /// so the debounced meta pass falls back to a full analysis.
+    pub(crate) fn update_analysis_cache_after_edit(
+        &self,
+        previous_key: (u64, u64),
+        new_key: (u64, u64),
+        window: Option<chainnote::core::wysiwyg::AnalysisEditWindow>,
+    ) -> bool {
+        let mut state = self.analysis_cache.borrow_mut();
+        let Some(current) = state.as_mut() else {
+            return false;
+        };
+        if current.key != previous_key || previous_key.0 != new_key.0 {
+            *state = None;
+            return false;
+        }
+        let Some(window) = window else {
+            *state = None;
+            return false;
+        };
+        let doc = chainnote::core::markdown::parse(&window.new_source);
+        if !current
+            .cache
+            .apply_window(window.start, window.old_len, &window.new_source, &doc)
+        {
+            *state = None;
+            return false;
+        }
+        current.key = new_key;
+        true
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -410,6 +475,7 @@ impl Shared {
             transient_error: Rc::new(RefCell::new(None)),
             meta_generation: Rc::new(Cell::new(0)),
             meta_key: Rc::new(Cell::new(None)),
+            analysis_cache: Rc::new(RefCell::new(None)),
             top_scroll_generation: Rc::new(Cell::new(0)),
             tab_model: Rc::new(VecModel::<TabEntry>::default()),
             pinned_tab_model: Rc::new(VecModel::<TabEntry>::default()),
@@ -3402,6 +3468,7 @@ fn load_active_tab(ui: &AppWindow, shared: &Shared) {
     // Per-table scroll offsets belong to the previous document.
     wysiwyg::reset_table_scroll_offsets(ui);
     shared.meta_key.set(None);
+    shared.clear_analysis_cache();
     shared.outline_collapsed.borrow_mut().clear();
     let (mode, view, is_image) = {
         let tabs = shared.tabs.borrow();
@@ -4530,7 +4597,7 @@ fn replace_key(ui: &AppWindow, shared: &Shared, text: &str, control: bool, shift
 
 /// Recompute the outline and word count for the current document revision.
 fn refresh_document_meta(ui: &AppWindow, shared: &Shared) {
-    let (key, document_analysis) = {
+    let (key, cached, source) = {
         let controller = shared.tabs.borrow();
         let key = (
             controller.document_serial(),
@@ -4541,7 +4608,22 @@ fn refresh_document_meta(ui: &AppWindow, shared: &Shared) {
             refresh_outline_active(ui, shared);
             return;
         }
-        (key, controller.analysis())
+        let cached = shared.analysis_cache_analysis(key);
+        let source = cached
+            .is_none()
+            .then(|| controller.document().text().to_owned());
+        (key, cached, source)
+    };
+    let document_analysis = match cached {
+        Some(analysis) => analysis,
+        None => {
+            let source = source.unwrap_or_default();
+            let document = chainnote::core::markdown::parse(&source);
+            let cache = AnalysisCache::from_doc(&document);
+            let analysis = cache.analysis();
+            shared.store_analysis_cache(key, cache);
+            analysis
+        }
     };
     apply_document_meta(ui, shared, key, document_analysis);
 }
@@ -4569,22 +4651,53 @@ pub(crate) fn apply_document_meta(
     {
         shared.outline_collapsed.borrow_mut().clear();
     }
+    let same_shape = {
+        let outline = shared.outline.borrow();
+        outline.len() == document_analysis.outline.len()
+            && outline
+                .iter()
+                .zip(&document_analysis.outline)
+                .all(|(old, new)| old.level == new.level && old.text == new.text)
+    };
+    if same_shape {
+        // Only source offsets/words changed: keep the outline model entries and
+        // remap collapsed keys to the shifted heading starts by index.
+        {
+            let old_outline = shared.outline.borrow();
+            let mut collapsed = shared.outline_collapsed.borrow_mut();
+            if !collapsed.is_empty() {
+                let mut next = HashSet::with_capacity(collapsed.len());
+                for (old, new) in old_outline.iter().zip(&document_analysis.outline) {
+                    if collapsed.contains(&old.source_range.start) {
+                        next.insert(new.source_range.start);
+                    }
+                }
+                *collapsed = next;
+            }
+        }
+        *shared.outline.borrow_mut() = document_analysis.outline;
+        shared.meta_key.set(Some(key));
+        set_status_words(ui, &document_analysis.stats);
+        refresh_outline_active(ui, shared);
+        return;
+    }
     *shared.outline.borrow_mut() = document_analysis.outline;
     shared.meta_key.set(Some(key));
+    set_status_words(ui, &document_analysis.stats);
+    refresh_outline_model(ui, shared);
+}
+
+fn set_status_words(ui: &AppWindow, stats: &analysis::TextStats) {
     ui.set_status_words(
         i18n::trf(
             "{words} words · about {minutes} min",
             &[
-                ("words", document_analysis.stats.words.to_string()),
-                (
-                    "minutes",
-                    document_analysis.stats.reading_minutes.to_string(),
-                ),
+                ("words", stats.words.to_string()),
+                ("minutes", stats.reading_minutes.to_string()),
             ],
         )
         .into(),
     );
-    refresh_outline_model(ui, shared);
 }
 
 /// Rebuild the visible outline rows from the current collapse state.
@@ -7874,6 +7987,46 @@ mod font_fallback_tests {
             &proportional,
             true
         ));
+    }
+}
+
+#[cfg(test)]
+mod analysis_cache_tests {
+    use super::*;
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::WysiwygLayout;
+
+    #[test]
+    fn shared_analysis_cache_advances_through_local_edits() {
+        let source = "# Title\n\nbody **bold** text\n\ntail\n";
+        let doc = markdown::parse(source);
+        let mut layout = WysiwygLayout::build(source, &doc);
+        let cache = AnalysisCache::from_doc(&doc);
+        let shared = Shared::new(
+            TabManager::new(),
+            Settings::default(),
+            FolderTree::default(),
+            None,
+        );
+        shared.store_analysis_cache((1, 0), cache);
+        assert_eq!(
+            shared.analysis_cache_analysis((1, 0)),
+            Some(analysis::analyze_source(source))
+        );
+
+        let at = source.find("bold").unwrap();
+        let window = layout.analysis_edit_window(&(at..at), "*");
+        layout.apply_local_edit(at..at, "*").expect("local edit");
+        let edited = source.replacen("bold", "*bold", 1);
+        assert!(shared.update_analysis_cache_after_edit((1, 0), (1, 1), window));
+        assert_eq!(
+            shared.analysis_cache_analysis((1, 1)),
+            Some(analysis::analyze_source(&edited))
+        );
+
+        // A mismatched revision drops the cache instead of serving stale data.
+        assert!(!shared.update_analysis_cache_after_edit((1, 0), (1, 2), None));
+        assert_eq!(shared.analysis_cache_analysis((1, 1)), None);
     }
 }
 

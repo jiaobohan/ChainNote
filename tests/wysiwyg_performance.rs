@@ -6,6 +6,7 @@
 use std::fmt::Write as _;
 use std::time::Instant;
 
+use chainnote::core::analysis::AnalysisCache;
 use chainnote::core::markdown;
 use chainnote::core::wysiwyg::{FontMetrics, RowKind, WysiwygLayout};
 
@@ -571,4 +572,227 @@ fn rewrap_10mb() {
         layout.visual_line_count()
     );
     assert!(p95 < 1000.0, "10 MB rewrap p95 exceeded 1 s: {p95:.3} ms");
+}
+
+/// Position inside a styled top-level paragraph near the document middle.
+///
+/// The block-level incremental path handles a Markdown marker inserted there:
+/// the single-row fast path rejects `*` because it changes inline syntax, and
+/// only the touched paragraph window is re-parsed instead of the document.
+fn structural_paragraph_position(layout: &WysiwygLayout) -> usize {
+    let middle = layout.row_count() / 2;
+    let row = layout
+        .rows
+        .iter()
+        .skip(middle)
+        .chain(layout.rows.iter().take(middle))
+        .find(|row| {
+            row.kind == RowKind::Paragraph
+                && row.quote_depth == 0
+                && row.list_depth == 0
+                && !row.readonly
+                && row.table.is_none()
+                && row.text.contains("包含")
+        })
+        .expect("benchmark source has a styled paragraph");
+    let offset = row.text.find("包含").expect("paragraph marker");
+    row.source_start + offset
+}
+
+#[test]
+#[ignore = "manual release benchmark; not part of the default gate"]
+fn structural_edit_1mb() {
+    let source = sample_markdown();
+    let doc = markdown::parse(&source);
+    let mut layout = WysiwygLayout::build(&source, &doc);
+    let at = structural_paragraph_position(&layout);
+    let mut samples = Vec::with_capacity(SAMPLES);
+    for _ in 0..SAMPLES {
+        let started = Instant::now();
+        let edit = layout
+            .apply_local_edit(at..at, "*")
+            .expect("structural paragraph edit stays incremental");
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(edit.byte_delta, 1);
+    }
+    samples.sort_by(f64::total_cmp);
+    let median = samples[samples.len() / 2];
+    let p95 = samples[(samples.len() * 95 / 100).min(samples.len() - 1)];
+    println!(
+        "wysiwyg_structural_edit_1mb: samples={} median_ms={median:.3} p95_ms={p95:.3} rows={}",
+        samples.len(),
+        layout.row_count()
+    );
+    assert!(
+        p95 < 5.0,
+        "1 MB structural WYSIWYG edit p95 exceeded 5 ms: {p95:.3} ms"
+    );
+}
+
+#[test]
+#[ignore = "manual release benchmark; not part of the default gate"]
+fn structural_edit_10mb() {
+    let source = sample_10mb();
+    let doc = markdown::parse(&source);
+    let mut layout = WysiwygLayout::build(&source, &doc);
+    let at = structural_paragraph_position(&layout);
+    let mut samples = Vec::with_capacity(8);
+    for _ in 0..8 {
+        let started = Instant::now();
+        let edit = layout
+            .apply_local_edit(at..at, "*")
+            .expect("10 MB structural paragraph edit stays incremental");
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(edit.byte_delta, 1);
+    }
+    samples.sort_by(f64::total_cmp);
+    let median = samples[samples.len() / 2];
+    let p95 = samples[(samples.len() * 95 / 100).min(samples.len() - 1)];
+    println!(
+        "wysiwyg_structural_edit_10mb: samples={} median_ms={median:.3} p95_ms={p95:.3} rows={}",
+        samples.len(),
+        layout.row_count()
+    );
+    assert!(
+        p95 < 5.0,
+        "10 MB structural WYSIWYG edit p95 exceeded 5 ms: {p95:.3} ms"
+    );
+}
+
+#[test]
+#[ignore = "manual release benchmark; not part of the default gate"]
+fn undo_block_edit_10mb() {
+    let source = sample_10mb();
+    let doc = markdown::parse(&source);
+    let mut layout = WysiwygLayout::build(&source, &doc);
+    let mut cache = AnalysisCache::from_doc(&doc);
+    let at = structural_paragraph_position(&layout);
+    let mut samples = Vec::with_capacity(8);
+    for index in 0..8 {
+        let position = at;
+        let edit_window = layout
+            .analysis_edit_window(&(position..position), "*")
+            .unwrap_or_else(|| {
+                let row = &layout.rows[layout.row_for_offset(position)];
+                panic!(
+                    "edit analysis window iter={index} pos={position} row={:?} text={:?} len={}",
+                    row.kind,
+                    row.text,
+                    layout.row_count()
+                )
+            });
+        layout
+            .apply_local_edit(position..position, "*")
+            .expect("block edit applies incrementally");
+        let edit_doc = markdown::parse(&edit_window.new_source);
+        assert!(cache.apply_window(
+            edit_window.start,
+            edit_window.old_len,
+            &edit_window.new_source,
+            &edit_doc
+        ));
+        let undo_window = layout
+            .analysis_edit_window(&(position..position + 1), "")
+            .expect("undo analysis window");
+        let started = Instant::now();
+        layout
+            .apply_local_edit(position..position + 1, "")
+            .expect("undo applies incrementally");
+        let undo_doc = markdown::parse(&undo_window.new_source);
+        assert!(cache.apply_window(
+            undo_window.start,
+            undo_window.old_len,
+            &undo_window.new_source,
+            &undo_doc
+        ));
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let median = samples[samples.len() / 2];
+    let p95 = samples[(samples.len() * 95 / 100).min(samples.len() - 1)];
+    println!(
+        "wysiwyg_undo_block_10mb: samples={} median_ms={median:.3} p95_ms={p95:.3}",
+        samples.len()
+    );
+    assert!(
+        p95 < 5.0,
+        "10 MB single-block undo p95 exceeded 5 ms: {p95:.3} ms"
+    );
+    assert_eq!(
+        cache.analysis(),
+        chainnote::core::analysis::analyze_source(&source)
+    );
+}
+
+fn container_position(layout: &WysiwygLayout) -> usize {
+    let middle = layout.row_count() / 2;
+    let row = layout
+        .rows
+        .iter()
+        .skip(middle)
+        .chain(layout.rows.iter().take(middle))
+        .find(|row| row.text.starts_with("- ") && row.list_depth > 0 && row.table.is_none())
+        .expect("benchmark source has a list item near the middle");
+    row.source_start + 2
+}
+
+#[test]
+#[ignore = "manual release benchmark; not part of the default gate"]
+fn structural_container_edit_10mb() {
+    let source = sample_10mb();
+    let doc = markdown::parse(&source);
+    let mut layout = WysiwygLayout::build(&source, &doc);
+    let at = container_position(&layout);
+    let mut samples = Vec::with_capacity(8);
+    for _ in 0..8 {
+        let started = Instant::now();
+        let edit = layout
+            .apply_local_edit(at..at, "*")
+            .expect("10 MB list structure edit stays incremental");
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(edit.byte_delta, 1);
+    }
+    samples.sort_by(f64::total_cmp);
+    let median = samples[samples.len() / 2];
+    let p95 = samples[(samples.len() * 95 / 100).min(samples.len() - 1)];
+    println!(
+        "wysiwyg_structural_container_edit_10mb: samples={} median_ms={median:.3} p95_ms={p95:.3}",
+        samples.len()
+    );
+    assert!(
+        p95 < 10.0,
+        "10 MB container structure edit p95 exceeded 10 ms: {p95:.3} ms"
+    );
+}
+
+#[test]
+#[ignore = "manual release benchmark; not part of the default gate"]
+fn structural_table_edit_10mb() {
+    let source = table_sample(sample_10mb()).0;
+    let doc = markdown::parse(&source);
+    let mut layout = WysiwygLayout::build(&source, &doc);
+    let header = source
+        .rfind("| A | B |")
+        .map(|index| index + 2)
+        .expect("benchmark table header");
+    let mut samples = Vec::with_capacity(8);
+    for _ in 0..8 {
+        let started = Instant::now();
+        let edit = layout
+            .apply_local_edit(header..header, "*")
+            .expect("10 MB table structure edit stays incremental");
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(edit.byte_delta, 1);
+    }
+    samples.sort_by(f64::total_cmp);
+    let median = samples[samples.len() / 2];
+    let p95 = samples[(samples.len() * 95 / 100).min(samples.len() - 1)];
+    println!(
+        "wysiwyg_structural_table_edit_10mb: samples={} median_ms={median:.3} p95_ms={p95:.3}",
+        samples.len()
+    );
+    assert!(
+        p95 < 10.0,
+        "10 MB table structure edit p95 exceeded 10 ms: {p95:.3} ms"
+    );
 }
