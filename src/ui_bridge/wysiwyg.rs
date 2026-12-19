@@ -1011,9 +1011,10 @@ pub(crate) struct WysiwygState {
     metadata_expanded: bool,
     /// Document serial that owns `metadata_expanded`.
     metadata_serial: Option<u64>,
-    /// Active inline link destination completion while typing `[text](...)`.
-    /// `replace` is the destination token; `headings` is the current document
-    /// snapshot captured when the completion session starts.
+    /// Active inline link/image destination completion while typing
+    /// `[text](...)` or `![alt](...)`. `replace` is the destination token;
+    /// `headings` is the current document snapshot captured when the
+    /// completion session starts.
     inline_link: Option<InlineLinkCompletion>,
 }
 
@@ -3164,10 +3165,12 @@ fn headings_for_target(
 
 /// Refresh inline destination suggestions from the current caret.
 ///
-/// The destination prefix before `#` selects the source: empty means the
-/// current document, a local Markdown path means that target (open tab first,
-/// then disk). Headings are captured once per target/completion session; typing
-/// only filters the captured list.
+/// Links and images share the same local file/directory suggestions. For a
+/// link destination, the prefix before `#` selects a heading source: empty
+/// means the current document, a local Markdown path means that target (open
+/// tab first, then disk). Image destinations have no heading fragments, so
+/// they never show the heading list. Headings are captured once per
+/// target/completion session; typing only filters the captured list.
 pub(crate) fn refresh_inline_link_completion(ui: &AppWindow, shared: &Shared) {
     // Keep the source borrowed for the whole scan: copying a 10 MB document on
     // every typed character would defeat the incremental edit path.
@@ -3181,11 +3184,13 @@ pub(crate) fn refresh_inline_link_completion(ui: &AppWindow, shared: &Shared) {
         hide_inline_link_completion(ui, shared);
         return;
     }
-    let Some(range) = markdown::link_destination_at(source, cursor) else {
+    let Some(destination_at) = markdown::inline_destination_at(source, cursor) else {
         drop(tabs);
         hide_inline_link_completion(ui, shared);
         return;
     };
+    let range = destination_at.range;
+    let image = destination_at.image;
     let destination = source.get(range.clone()).unwrap_or_default();
     if destination.is_empty() {
         drop(tabs);
@@ -3214,7 +3219,7 @@ pub(crate) fn refresh_inline_link_completion(ui: &AppWindow, shared: &Shared) {
     }
     let document_path = controller.path().map(Path::to_path_buf);
     let (path_part, fragment) = markdown::split_fragment(destination);
-    let entries = if fragment.is_some() {
+    let entries = if !image && fragment.is_some() {
         let hash = range.start + path_part.len();
         if cursor <= hash {
             drop(tabs);

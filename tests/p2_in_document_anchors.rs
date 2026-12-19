@@ -13,7 +13,8 @@ use chainnote::core::analysis::{
     anchor_offset, heading_anchors, heading_matches, resolve_anchor, slugify_heading,
 };
 use chainnote::core::markdown::{
-    LinkKind, classify_link, link_destination_at, parse, split_fragment,
+    InlineDestination, LinkKind, classify_link, inline_destination_at, link_destination_at, parse,
+    split_fragment,
 };
 use chainnote::core::wysiwyg::WysiwygLayout;
 
@@ -230,7 +231,28 @@ fn inline_link_destination_recognizes_incomplete_anchor_syntax() {
         Some(source.find('#').unwrap()..cursor)
     );
     assert_eq!(link_destination_at("[x](#ok)", 0), None);
-    assert_eq!(link_destination_at("![x](#he", 9), None);
+    let image = "![x](#he";
+    let cursor = image.len();
+    assert_eq!(
+        link_destination_at(image, cursor),
+        Some(image.find('#').unwrap()..cursor)
+    );
+    assert_eq!(
+        inline_destination_at(image, cursor),
+        Some(InlineDestination {
+            range: image.find('#').unwrap()..cursor,
+            image: true,
+        })
+    );
+    let local_image = "before ![alt](assets/pic.png";
+    let cursor = local_image.len();
+    assert_eq!(
+        inline_destination_at(local_image, cursor),
+        Some(InlineDestination {
+            range: local_image.find("assets").unwrap()..cursor,
+            image: true,
+        })
+    );
 }
 
 #[test]
@@ -245,7 +267,8 @@ fn editor_inline_link_suggestions_are_wired() {
     assert!(WINDOW.contains("self.content-y = -top"));
     assert!(WINDOW.contains("LinkHeadingList {"));
     assert!(WINDOW.contains("root.caret-viewport-y"));
-    assert!(BRIDGE.contains("markdown::link_destination_at"));
+    assert!(BRIDGE.contains("markdown::inline_destination_at"));
+    assert!(BRIDGE.contains("!image && fragment.is_some()"));
     assert!(BRIDGE.contains("refresh_inline_link_completion"));
     assert!(BRIDGE.contains("apply_inline_link_completion"));
     assert!(BRIDGE.contains("move_inline_link_cursor"));

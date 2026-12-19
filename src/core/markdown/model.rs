@@ -231,18 +231,27 @@ pub fn split_fragment(destination: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// The destination token of the inline Markdown link around `cursor`.
+/// The destination token of an inline Markdown link or image around `cursor`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineDestination {
+    /// Destination bytes, without surrounding whitespace, title, or closing `)`.
+    pub range: Range<usize>,
+    /// `true` for image syntax `![alt](destination)`, `false` for `[text](...)`.
+    pub image: bool,
+}
+
+/// The destination token of the inline Markdown link or image around `cursor`.
 ///
 /// This is a source-only helper for editor completions: it recognizes an
-/// incomplete `[text](destination` while the user is typing, including nested
-/// brackets in the link text and escaped parentheses in the destination. It
-/// returns only the destination token (without surrounding whitespace, title,
-/// or the closing `)`), and only when `cursor` is inside that token.
+/// incomplete `[text](destination` or `![alt](destination` while the user is
+/// typing, including nested brackets in the link/alt text and escaped
+/// parentheses in the destination. It returns only the destination token
+/// (without surrounding whitespace, title, or the closing `)`) and whether it
+/// belongs to image syntax, and only when `cursor` is inside that token.
 ///
 /// It intentionally does not parse Markdown or inspect code spans/blocks; the
-/// UI layer can reject read-only/code rows before showing completions. Images
-/// (`![alt](...)`) return `None`.
-pub fn link_destination_at(source: &str, cursor: usize) -> Option<Range<usize>> {
+/// UI layer can reject read-only/code rows before showing completions.
+pub fn inline_destination_at(source: &str, cursor: usize) -> Option<InlineDestination> {
     if cursor > source.len() || !source.is_char_boundary(cursor) {
         return None;
     }
@@ -295,9 +304,8 @@ pub fn link_destination_at(source: &str, cursor: usize) -> Option<Range<usize>> 
         }
     }
     let text_start = text_start?;
-    if text_start > line_start && bytes[text_start - 1] == b'!' && !is_escaped(text_start - 1) {
-        return None;
-    }
+    let image =
+        text_start > line_start && bytes[text_start - 1] == b'!' && !is_escaped(text_start - 1);
 
     let mut start = close_text + 2;
     while start < line_end && matches!(bytes[start], b' ' | b'\t') {
@@ -330,7 +338,18 @@ pub fn link_destination_at(source: &str, cursor: usize) -> Option<Range<usize>> 
         }
         end += character.len_utf8();
     }
-    (cursor >= start && cursor <= end).then_some(start..end)
+    (cursor >= start && cursor <= end).then_some(InlineDestination {
+        range: start..end,
+        image,
+    })
+}
+
+/// Destination token range of an inline Markdown link or image around `cursor`.
+///
+/// Wrapper around [`inline_destination_at`] for callers that only need the
+/// replaceable token range.
+pub fn link_destination_at(source: &str, cursor: usize) -> Option<Range<usize>> {
+    inline_destination_at(source, cursor).map(|destination| destination.range)
 }
 
 /// A flattened inline run with the styles that apply to it.
@@ -939,7 +958,7 @@ mod tests {
     }
 
     #[test]
-    fn link_destination_at_recognizes_incomplete_and_complete_anchor_links() {
+    fn inline_destination_recognizes_incomplete_and_complete_anchor_links() {
         let source = "[title](#hello";
         assert_eq!(
             link_destination_at(source, source.len()),
@@ -960,12 +979,54 @@ mod tests {
     }
 
     #[test]
-    fn link_destination_at_handles_escapes_images_and_plain_text() {
+    fn inline_destination_tracks_image_syntax_and_nested_alt_brackets() {
+        let link = "[x](#hello";
+        assert_eq!(
+            inline_destination_at(link, link.len()),
+            Some(InlineDestination {
+                range: 4..link.len(),
+                image: false,
+            })
+        );
+        let image = "![a [nested] alt](images/pic.png";
+        let start = image.find("images").unwrap();
+        let expected = InlineDestination {
+            range: start..image.len(),
+            image: true,
+        };
+        assert_eq!(inline_destination_at(image, image.len()), Some(expected));
+        assert_eq!(
+            link_destination_at(image, image.len()),
+            Some(start..image.len())
+        );
+    }
+
+    #[test]
+    fn inline_destination_handles_escapes_images_and_plain_text() {
         let escaped = "[x](a\\)#hello";
         let cursor = escaped.find("#hello").unwrap();
         assert_eq!(link_destination_at(escaped, cursor), Some(4..escaped.len()));
         let image = "![x](#hello";
-        assert_eq!(link_destination_at(image, image.len()), None);
+        let start = image.find('#').unwrap();
+        assert_eq!(
+            inline_destination_at(image, image.len()),
+            Some(InlineDestination {
+                range: start..image.len(),
+                image: true,
+            })
+        );
+        assert_eq!(
+            link_destination_at(image, image.len()),
+            Some(start..image.len())
+        );
+        let escaped_image = "\\![x](a.png";
+        assert_eq!(
+            inline_destination_at(escaped_image, escaped_image.len()),
+            Some(InlineDestination {
+                range: escaped_image.find("a.png").unwrap()..escaped_image.len(),
+                image: false,
+            })
+        );
         let plain = "just text";
         assert_eq!(link_destination_at(plain, plain.len()), None);
         let closed = "[x](#hello) tail";

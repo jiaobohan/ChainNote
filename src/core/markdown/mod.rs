@@ -14,9 +14,10 @@ mod table;
 
 pub use front_matter::front_matter_range;
 pub use model::{
-    Block, FootnoteRef, ImageInfo, LinkKind, LinkTarget, ListItem, MarkdownDoc,
+    Block, FootnoteRef, ImageInfo, InlineDestination, LinkKind, LinkTarget, ListItem, MarkdownDoc,
     ReferenceDefinition, StyledRun, TableAlignment, TableCell, classify_link, has_uri_scheme,
-    is_allowed_link, link_destination_at, plain_text, split_fragment, styled_markdown,
+    inline_destination_at, is_allowed_link, link_destination_at, plain_text, split_fragment,
+    styled_markdown,
 };
 pub use parse::parse;
 pub use rewrite::{

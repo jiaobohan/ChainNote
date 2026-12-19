@@ -4,6 +4,12 @@ All notable changes to ChainNote are recorded here. `1.0.3` is the first publish
 
 ## [Unreleased]
 
+### 图片语法本地路径补全（2026-12-19）
+
+#### Fixed
+
+- 修复 Wysiwyg 中 `![alt](路径` 没有本地文件/目录建议的问题：行内补全的源文本扫描现在同时识别 `[text](...)` 与 `![alt](...)`，图片目标共享工作区/当前文档目录、打开标签和最近文件候选，选择目录仍追加 `/` 并刷新；图片目标不显示 `#` 标题建议，转义的 `\!` 仍按普通链接处理。
+
 ### 行内图片（2026-12-18）
 
 #### Added
