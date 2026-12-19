@@ -2,7 +2,7 @@
 
 All notable changes to ChainNote are recorded here. `1.0.3` is the first published release: the `1.0.0` section adds P1 local Markdown links, P2 heading anchors, W5 footnotes/HTML text, P11 image tabs, P12 node reference sync and P13 folder demotion, plus later fixes; the `0.1.0` section records the M0–M10.9 development cycle, including W1–W4 Wysiwyg, S1 source virtualization, P7 local images, P9 non-Markdown defaults and P10 UI localization, and was not tagged or published on its own; the `1.0.1` section lists the fixes merged after the `v1.0.0` tag, the `1.0.2` section lists the Windows short-path handling fix merged after the `v1.0.1` tag, and the `1.0.3` section lists the Windows folder-operation short-path fix merged after the `v1.0.2` tag; the tag CI for `v1.0.0`, `v1.0.1` and `v1.0.2` failed before publishing any artifact. Packaging is limited to the portable Windows 11 amd64 ZIP and Debian 13 amd64 tar.gz; installers, code signing, macOS and other platforms remain out of scope, and M9 acceptance is two-platform only (2026-11-30 platform scope, ADR-0017).
 
-## [Unreleased]
+## [1.1.0] — 2026-12-19
 
 ### 分块行存储与块相对坐标（P14，2026-12-19）
 
