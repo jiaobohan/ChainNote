@@ -2320,8 +2320,8 @@ mod tests {
         let source = "before\n![x](y.png)\nafter\n";
         let layout = wysiwyg::WysiwygLayout::build(source, &markdown::parse(source));
         let image = source.find("![").unwrap();
-        let row = &layout.rows[layout.row_for_offset(image)];
-        let newline = row.source_end..row.source_end + 1;
+        let row = layout.row(layout.row_for_offset(image));
+        let newline = row.source_end()..row.source_end() + 1;
         let mut controller =
             EditorController::from_document(Document::from_text(source.to_owned()));
         controller.set_wysiwyg_readonly_ranges(layout.readonly_ranges());

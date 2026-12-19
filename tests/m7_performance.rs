@@ -78,7 +78,7 @@ fn meta_position(layout: &WysiwygLayout) -> usize {
         .find(|row| row.text.contains("包含"))
         .expect("benchmark source has a styled paragraph");
     let offset = row.text.find("包含").expect("paragraph marker");
-    row.source_start + offset
+    row.source_start() + offset
 }
 
 fn incremental_analysis_bench(bytes: usize, samples: usize) {

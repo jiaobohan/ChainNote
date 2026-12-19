@@ -1,6 +1,6 @@
-# Wysiwyg 结构化编辑毫秒级增量方案（P8.1–P8.4 已完成；P8.0 拆分为候选 P14）
+# Wysiwyg 结构化编辑毫秒级增量方案（P8.1–P8.4、P14 已完成）
 
-> 日期：2026-11-15 状态：**P8.1–P8.4 已完成（2026-12-19）；P8.0 块相对坐标/分块行存储拆分为候选 P14（未排期）**。目标是把 10 MB 文档的结构编辑从约 0.8 s 降到毫秒级；不改变 W2/W3/M9 的验收状态，也不承诺进入 v1.0。关联：[verification.md 7.2](../verification.md)。
+> 日期：2026-11-15 状态：**P8.1–P8.4 已完成（2026-12-19）；P14 分块行存储与块相对坐标已完成（2026-12-19）**。目标是把 10 MB 文档的结构编辑从约 0.8 s 降到毫秒级；不改变 W2/W3/M9 的验收状态，也不承诺进入 v1.0。关联：[verification.md 7.2](../verification.md)。
 
 ## 1. 当前成本（10 MB）
 
@@ -64,5 +64,5 @@
 
 - P8.1 已交付（2026-12-19）：[P8 块级增量重解析](../milestones/P8-incremental-wysiwyg.md)、[ADR-0024](../decisions/ADR-0024-incremental-block-reparse.md)。叶子块（段落/标题/分隔线/独立图片）内的 Markdown 标记与段落内跨行编辑按空行边界取最小完整窗口重解析并拼接行，复用既有 `LayoutEdit` 与行模型通知；结果与全量重建差分一致，10 MB 段落结构编辑 p95 达到本文件 P1 的 <5 ms 目标（数据见 `verification.md` 7.2）。
 - P8.2–P8.4 已完成（2026-12-19，[ADR-0025](../decisions/ADR-0025-incremental-containers-analysis.md)）：列表/引用/代码块与表格进入同一块窗口重解析（表格网格/索引/边界与 UI 只读/滚动状态同步，P2 目标 <10 ms 达成）；`AnalysisCache` 按顶层块增量更新 outline/字数并在 UI 桥接按 serial/revision 缓存（P3 目标 <10 ms 达成）；单块撤销复用局部布局与缓存更新（P4 目标 <5 ms 达成），`row_widths` 并行缓存替代收缩宽度时的逐行扫描；未引入 chunked text/rope。
-- 已拆分：P0 块相对坐标、前缀和/Fenwick 索引与分块行存储不在 P8 范围，拆分为候选 P14（未排期，见 `roadmap.md` 第 8 节）。普通单行插入/删除 p95 约 2.2 ms 已达到 <3 ms，但普通段落回车仍为 `Vec<Row>` 行插入与后续行绝对字段平移（10 MB p95 约 9.5 ms，未达到 <3 ms）；原因与优化计划见 `verification.md` 7.2 与 P8 里程碑第 6 节。
-- 原始 HTML 块、引用/脚注定义、front matter 与超大窗口（>2048 行或 >64 KiB）仍回退全量重建/全文分析；P14 进入实现前需补对应 ADR、差分测试基线并评估内存。
+- P0/P14 已完成（2026-12-19，[ADR-0026](../decisions/ADR-0026-chunked-row-storage.md)、[P14](../milestones/P14-chunked-row-storage.md)）：`WysiwygLayout::rows` 改为按 128 行目标分块的 `RowStore`，`Row` 改为块相对坐标 + Fenwick 前缀索引 + `RowView` 访问器，表格网格与 span 仍用文档绝对坐标；普通段落回车 10 MB p95 约 0.1 ms（原约 9.5 ms，目标 <3 ms 达成），`Row` 216 B（原 240 B），10 MB 打开工作集峰值约 267.9 MB（同机优化前约 280.4 MB）。文本缓冲仍是控制器单一 `String`，未引入 rope；P8 的块窗口重解析与块级分析缓存继续使用既有顶层块窗口。
+- 原始 HTML 块、引用/脚注定义、front matter 与超大窗口（>2048 行或 >64 KiB）仍回退全量重建/全文分析。

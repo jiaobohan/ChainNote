@@ -25,7 +25,8 @@
 | [ADR-0021](ADR-0021-folder-demotion.md) | 删除最后子节点时文件夹节点还原为文件节点 |
 | [ADR-0022](ADR-0022-image-refresh.md) | 本地图片刷新（手动强制刷新与激活元数据复核） |
 | [ADR-0023](ADR-0023-inline-images.md) | 行内本地图片（有界行内槽与源码显隐） |
-
-各 ADR 的状态（accepted / superseded 等）以对应 ADR 文首为准；本索引只维护链接与标题。
 | [ADR-0024](ADR-0024-incremental-block-reparse.md) | WYSIWYG 块级增量重解析（P8.1） |
 | [ADR-0025](ADR-0025-incremental-containers-analysis.md) | WYSIWYG 容器/表格增量与块级分析缓存（P8.2–P8.4） |
+| [ADR-0026](ADR-0026-chunked-row-storage.md) | WYSIWYG 分块行存储与块相对坐标（P14） |
+
+各 ADR 的状态（accepted / superseded 等）以对应 ADR 文首为准；本索引只维护链接与标题。

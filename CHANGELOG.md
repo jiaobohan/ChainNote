@@ -4,6 +4,14 @@ All notable changes to ChainNote are recorded here. `1.0.3` is the first publish
 
 ## [Unreleased]
 
+### 分块行存储与块相对坐标（P14，2026-12-19）
+
+#### Changed
+
+- WYSIWYG 行布局由单一 `Vec<Row>` 改为按 128 行目标分块的行块存储（超过 256 行拆分、过小合并，合并后不超过 256 行）；行不再保存文档全局源码偏移、顶部坐标与视觉行号，改由块内数据与 Fenwick 前缀索引经 `RowView`/布局访问器计算，插入、删除与块级替换只改动命中块和 `O(log blocks)` 索引，后续行不再整体平移字段（ADR-0026，验收见 `doc/milestones/P14-chunked-row-storage.md`）。
+- 10 MB 文档普通段落回车 p95 由约 9.5 ms 降到约 0.1 ms（目标 <3 ms 达成），单行增量输入、块级/容器/表格结构编辑、单块撤销与 rewrap 同步改善；`Row` 由 240 B 降到 216 B，10 MB 打开工作集峰值由同机约 280.4 MB 降到约 267.9 MB，整文打开仍约 0.63 s（性能口径见 `doc/verification.md` 7.2）。
+- 迁移核心、UI 桥接、示例与测试中的全局行坐标访问到 `RowView`/`WysiwygLayout` 访问器；表格网格继续使用文档绝对坐标并在局部编辑时平移，Markdown、光标、选区、IME、表格与撤销行为不变。
+
 ### WYSIWYG 结构化编辑增量（P8，2026-12-19）
 
 #### Added

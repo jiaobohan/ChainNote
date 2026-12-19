@@ -441,7 +441,7 @@ fn image_only_line_renders_as_an_editable_image_row_without_a_blank_line() {
     assert_eq!(layout.rows[1].kind, RowKind::Image);
     assert!(!layout.rows[1].readonly);
     assert!(
-        layout.is_editable_range(&(layout.rows[1].source_start..layout.rows[1].source_start + 1))
+        layout.is_editable_range(&(layout.row(1).source_start()..layout.row(1).source_start() + 1))
     );
     assert_eq!(layout.rows[1].text, "![alt](./a.jpg)");
     assert!(layout.rows[1].spans.iter().all(|span| !span.marker));
@@ -913,7 +913,7 @@ fn block_quotes_keep_depth_and_render_nested_blocks() {
         quote.content_x,
         "hidden quote markers must not shift the active content"
     );
-    let revealed = visible_markers_for_caret(quote, 0);
+    let revealed = visible_markers_for_caret(&quote, 0);
     let prefix_start = quote.visible_text_start(&revealed, 0);
     assert_eq!(prefix_start, PADDING_X);
     assert_eq!(
@@ -927,12 +927,12 @@ fn block_quotes_keep_depth_and_render_nested_blocks() {
         marker_width > 0.0,
         "the inline quote prefix occupies its source cells"
     );
-    let content_visible = visible_markers_for_caret(quote, quote.text.len());
+    let content_visible = visible_markers_for_caret(&quote, quote.text.len());
     assert!(
         !content_visible.is_empty(),
         "the active quote row keeps its real prefix visible from the content caret"
     );
-    assert!(quote_prefix_visible(quote, &content_visible));
+    assert!(quote_prefix_visible(&quote, &content_visible));
     assert!(
         (quote.x_at_local_visible(quote_content, &content_visible) - (prefix_start + marker_width))
             .abs()
@@ -940,12 +940,12 @@ fn block_quotes_keep_depth_and_render_nested_blocks() {
         "the active quote text keeps the source indentation after the prefix"
     );
     assert!(
-        !visible_markers_for_caret(quote, 0).is_empty(),
+        !visible_markers_for_caret(&quote, 0).is_empty(),
         "the prefix is visible at the line start too"
     );
     assert!(quote_prefix_visible(
-        quote,
-        &visible_markers_for_caret(quote, 0)
+        &quote,
+        &visible_markers_for_caret(&quote, 0)
     ));
     assert_eq!(row("> > nested").quote_depth, 2);
     assert_eq!(
@@ -966,7 +966,7 @@ fn block_quotes_keep_depth_and_render_nested_blocks() {
 
     let empty_quote = row("> ");
     assert_eq!(empty_quote.quote_depth, 1);
-    assert!(!visible_markers_for_caret(empty_quote, empty_quote.text.len()).is_empty());
+    assert!(!visible_markers_for_caret(&empty_quote, empty_quote.text.len()).is_empty());
 }
 
 #[test]
@@ -1032,7 +1032,7 @@ fn front_matter_is_readonly_while_reference_definitions_edit_like_links() {
             info.spans.iter().all(|span| !span.marker),
             "{text:?} metadata must stay visible"
         );
-        assert!(!layout.is_editable_range(&(info.source_start..info.source_start + 1)));
+        assert!(!layout.is_editable_range(&(info.source_start()..info.source_start() + 1)));
     }
 
     // A reference definition is editable prose: only `[ref]` shows while the
@@ -1053,7 +1053,7 @@ fn front_matter_is_readonly_while_reference_definitions_edit_like_links() {
             .iter()
             .any(|span| span.link && !span.marker)
     );
-    assert!(layout.is_editable_range(&(definition.source_start..definition.source_start + 1)));
+    assert!(layout.is_editable_range(&(definition.source_start()..definition.source_start() + 1)));
 
     assert!(!row("body").readonly);
     assert!(
@@ -1211,12 +1211,14 @@ fn front_matter_detection_requires_column_zero_fences() {
     // metadata early or turn the following lines into Setext headings.
     let block_scalar = "---\ndesc: |\n  line1\n  ---\n  line2\n---\n\nbody\n";
     let layout = WysiwygLayout::build(block_scalar, &markdown::parse(block_scalar));
-    let readonly: Vec<&str> = layout
-        .rows
-        .iter()
-        .take_while(|row| row.readonly)
-        .map(|row| row.text.as_str())
-        .collect();
+    let mut readonly: Vec<&str> = Vec::new();
+    for index in 0..layout.row_count() {
+        let row = &layout.rows[index];
+        if !row.readonly {
+            break;
+        }
+        readonly.push(row.text.as_str());
+    }
     assert_eq!(
         readonly,
         vec!["---", "desc: |", "  line1", "  ---", "  line2", "---"]
@@ -1234,7 +1236,7 @@ fn front_matter_detection_requires_column_zero_fences() {
         .find(|row| row.text == "body")
         .expect("body row");
     assert!(!body.readonly);
-    assert!(layout.is_editable_range(&(body.source_start..body.source_end)));
+    assert!(layout.is_editable_range(&(body.source_start()..body.source_end())));
 
     // An indented `---` is a Markdown rule, not a front-matter opener.
     let indented = "  ---\ntitle: Demo\n---\n\nbody\n";
@@ -1366,13 +1368,13 @@ fn inline_footnote_reference_is_a_superscript_on_inactive_rows() {
     assert_eq!(row.text.get(footnote.range.clone()), Some("[^1]"));
     // The caret must be on the citation itself; elsewhere on the line the
     // superscript stays rendered.
-    let far = visible_markers_for_caret(row, 0);
+    let far = visible_markers_for_caret(&row, 0);
     assert!(
         !far.iter().any(|range| {
             range.start <= footnote.range.start && range.end >= footnote.range.end
         })
     );
-    let visible = visible_markers_for_caret(row, footnote.range.start);
+    let visible = visible_markers_for_caret(&row, footnote.range.start);
     assert!(
         visible.iter().any(|range| {
             range.start <= footnote.range.start && range.end >= footnote.range.end
@@ -1620,8 +1622,8 @@ fn quotes_inside_list_items_render_and_continue() {
         assert_eq!(row.content_x, PADDING_X + QUOTE_INDENT + LIST_INDENT);
         assert_eq!(row.quote_bar_positions().len(), 1);
         assert!(quote_prefix_visible(
-            row,
-            &visible_markers_for_caret(row, 0)
+            &row,
+            &visible_markers_for_caret(&row, 0)
         ));
     }
 

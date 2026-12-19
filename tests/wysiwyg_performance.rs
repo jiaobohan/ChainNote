@@ -254,7 +254,7 @@ fn editable_insert_position(layout: &WysiwygLayout) -> usize {
                 }
                 let text = row.text.get(span.range.clone())?;
                 let local = text.char_indices().nth(1)?.0;
-                (local < text.len()).then_some(row.source_start + span.range.start + local)
+                (local < text.len()).then_some(row.source_start() + span.range.start + local)
             })
         })
         .expect("benchmark source has a plain text span")
@@ -388,7 +388,7 @@ fn plain_paragraph_position(layout: &WysiwygLayout) -> usize {
             row.text[..4]
                 .char_indices()
                 .last()
-                .map(|(_, _)| row.source_start + 4)
+                .map(|(_, _)| row.source_start() + 4)
         })
         .expect("benchmark source has a plain paragraph")
 }
@@ -537,8 +537,8 @@ fn local_enter_10mb() {
         times.len()
     );
     assert!(
-        p95 < 50.0,
-        "10 MB local Enter p95 exceeded 50 ms: {p95:.3} ms"
+        p95 < 3.0,
+        "10 MB local Enter p95 exceeded 3 ms: {p95:.3} ms"
     );
 }
 
@@ -596,7 +596,7 @@ fn structural_paragraph_position(layout: &WysiwygLayout) -> usize {
         })
         .expect("benchmark source has a styled paragraph");
     let offset = row.text.find("包含").expect("paragraph marker");
-    row.source_start + offset
+    row.source_start() + offset
 }
 
 #[test]
@@ -733,7 +733,7 @@ fn container_position(layout: &WysiwygLayout) -> usize {
         .chain(layout.rows.iter().take(middle))
         .find(|row| row.text.starts_with("- ") && row.list_depth > 0 && row.table.is_none())
         .expect("benchmark source has a list item near the middle");
-    row.source_start + 2
+    row.source_start() + 2
 }
 
 #[test]

@@ -844,7 +844,11 @@ fn install_callbacks(ui: &WysiwygSpike, state: &Rc<RefCell<State>>) {
             };
             let mut state = state.borrow_mut();
             let row = row.max(0) as usize;
-            let content_y = state.layout.rows.get(row).map_or(0.0, |info| info.top + y);
+            let content_y = state
+                .layout
+                .rows
+                .get(row)
+                .map_or(0.0, |info| info.top() + y);
             let offset = state.layout.hit_test(x, content_y);
             if control
                 && let Some(url) = state
@@ -878,7 +882,11 @@ fn install_callbacks(ui: &WysiwygSpike, state: &Rc<RefCell<State>>) {
             };
             let mut state = state.borrow_mut();
             let row = row.max(0) as usize;
-            let content_y = state.layout.rows.get(row).map_or(0.0, |info| info.top + y);
+            let content_y = state
+                .layout
+                .rows
+                .get(row)
+                .map_or(0.0, |info| info.top() + y);
             let offset = state.layout.hit_test(x, content_y);
             let anchor = state.controller.anchor();
             state.controller.update_cursor(offset, anchor);
@@ -932,12 +940,12 @@ fn install_callbacks(ui: &WysiwygSpike, state: &Rc<RefCell<State>>) {
                 return;
             }
             let row = state.layout.row_for_offset(state.controller.cursor());
-            let info = &state.layout.rows[row];
+            let info = state.layout.row(row);
             if info.readonly || info.text == text.as_str() {
                 sync_caret(&ui, &mut state);
                 return;
             }
-            let line_range = info.source_start..info.source_end;
+            let line_range = info.source_start()..info.source_end();
             let cursor = line_range.start + ui.get_hidden_cursor().max(0) as usize;
             let anchor = line_range.start + ui.get_hidden_anchor().max(0) as usize;
             apply_range(&ui, &mut state, line_range, text.as_str(), cursor, anchor);
@@ -1659,23 +1667,23 @@ fn sync_caret(ui: &WysiwygSpike, state: &mut State) {
     if state.source_mode {
         return;
     }
-    let row = &state.layout.rows[caret.row];
+    let row = state.layout.row(caret.row);
     let local_cursor = state
         .controller
         .cursor()
-        .clamp(row.source_start, row.source_end)
-        - row.source_start;
+        .clamp(row.source_start(), row.source_end())
+        - row.source_start();
     let local_anchor = state
         .controller
         .anchor()
-        .clamp(row.source_start, row.source_end)
-        - row.source_start;
+        .clamp(row.source_start(), row.source_end())
+        - row.source_start();
     if state.caret_split != Some((caret.row, local_cursor)) {
         let (prefix, suffix) = {
-            let info = &state.layout.rows[caret.row];
+            let info = state.layout.row(caret.row);
             (
-                ui_spans_for_range(info, 0..local_cursor),
-                ui_spans_for_range(info, local_cursor..info.text.len()),
+                ui_spans_for_range(&info, 0..local_cursor),
+                ui_spans_for_range(&info, local_cursor..info.text.len()),
             )
         };
         if let Some(ui_row) = state.rows.get_mut(caret.row) {
@@ -1707,10 +1715,9 @@ fn rebuild(ui: &WysiwygSpike, state: &mut State) {
     let selection = state.controller.selection();
     let cursor = state.controller.cursor();
     let caret_row = layout.row_for_offset(cursor);
-    let caret_local = cursor.clamp(
-        layout.rows[caret_row].source_start,
-        layout.rows[caret_row].source_end,
-    ) - layout.rows[caret_row].source_start;
+    let caret_row_view = layout.row(caret_row);
+    let caret_local = cursor.clamp(caret_row_view.source_start(), caret_row_view.source_end())
+        - caret_row_view.source_start();
     let rows = build_rows(&layout, &selection, (caret_row, caret_local));
     state.rows_model.set_vec(rows.clone());
     state.rows = rows;
@@ -1748,11 +1755,11 @@ fn build_rows(
         .iter()
         .enumerate()
         .map(|(index, row)| {
-            let spans = ui_spans_for_range(row, 0..row.text.len());
+            let spans = ui_spans_for_range(&row, 0..row.text.len());
             let (prefix_spans, suffix_spans) = if index == caret.0 {
                 (
-                    ui_spans_for_range(row, 0..caret.1),
-                    ui_spans_for_range(row, caret.1..row.text.len()),
+                    ui_spans_for_range(&row, 0..caret.1),
+                    ui_spans_for_range(&row, caret.1..row.text.len()),
                 )
             } else {
                 (Vec::new(), Vec::new())
@@ -1775,7 +1782,7 @@ fn build_rows(
                 sel_x1: geometry.map_or(0.0, |value| value.0),
                 sel_x2: geometry.map_or(0.0, |value| value.1),
                 sel_visible: geometry.is_some(),
-                source_start: row.source_start as i32,
+                source_start: row.source_start() as i32,
             }
         })
         .collect()

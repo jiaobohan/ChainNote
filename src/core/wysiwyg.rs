@@ -575,15 +575,13 @@ pub struct FootnoteRowInfo {
 }
 
 /// A source line ready for rich rendering.
+///
+/// Rows do not store document-global coordinates. A [`RowStore`] keeps rows
+/// in chunked blocks and exposes document offsets/tops/visual indices through
+/// [`RowView`] and layout accessors, so inserting a row never walks or shifts
+/// the remaining rows.
 #[derive(Debug, Clone)]
 pub struct Row {
-    /// Byte range of the line in the full document, excluding `\n`.
-    pub source_start: usize,
-    pub source_end: usize,
-    /// Visual top of the row in the full content coordinate space.
-    pub top: f32,
-    /// Index of the first visual line in the flat `ListView` model.
-    pub visual_start: usize,
     /// Visual height of the row (sum of its visual lines).
     pub height: f32,
     pub line_height: f32,
@@ -662,18 +660,28 @@ impl Row {
         info.grid.rows.get(info.row)
     }
 
+    /// Document-global start of this table row derived from its shared grid.
+    ///
+    /// Rows in the store only carry block-relative coordinates; table cell
+    /// ranges live in the absolute document coordinate space, so table
+    /// helpers recover the row's global start from the grid row they own.
+    fn table_row_start(&self) -> Option<usize> {
+        self.table_grid_row().map(|row| row.range.start)
+    }
+
     /// Row-local byte range of one table cell's trimmed content.
     pub fn table_cell_content_local(&self, index: usize) -> Option<Range<usize>> {
+        let row_start = self.table_row_start()?;
         let cell = self.table_grid_row()?.cells.get(index)?;
         let start = cell
             .content
             .start
-            .saturating_sub(self.source_start)
+            .saturating_sub(row_start)
             .min(self.text.len());
         let end = cell
             .content
             .end
-            .saturating_sub(self.source_start)
+            .saturating_sub(row_start)
             .min(self.text.len())
             .max(start);
         Some(start..end)
@@ -743,16 +751,17 @@ impl Row {
 
     /// Raw Markdown of one table cell including the padding the parser trims.
     pub fn table_cell_padded_text(&self, index: usize) -> Option<&str> {
+        let row_start = self.table_row_start()?;
         let cell = self.table_grid_row()?.cells.get(index)?;
         let start = cell
             .range
             .start
-            .saturating_sub(self.source_start)
+            .saturating_sub(row_start)
             .min(self.text.len());
         let end = cell
             .range
             .end
-            .saturating_sub(self.source_start)
+            .saturating_sub(row_start)
             .min(self.text.len())
             .max(start);
         self.text.get(start..end)
@@ -766,15 +775,16 @@ impl Row {
     /// stays out of it (otherwise the next character would turn the original
     /// padding into extra spaces).
     pub fn table_cell_input_local(&self, index: usize, offset: usize) -> Option<Range<usize>> {
+        let row_start = self.table_row_start()?;
         let cell = self.table_grid_row()?.cells.get(index)?;
         let content = self.table_cell_content_local(index)?;
         let padded_end = cell
             .range
             .end
-            .saturating_sub(self.source_start)
+            .saturating_sub(row_start)
             .min(self.text.len());
         let end = offset
-            .saturating_sub(self.source_start)
+            .saturating_sub(row_start)
             .clamp(content.end, padded_end);
         Some(content.start..end)
     }
@@ -858,6 +868,7 @@ impl Row {
         index: usize,
         visible_local: usize,
     ) -> Option<usize> {
+        let row_start = self.table_row_start()?;
         let cell = self.table_grid_row()?.cells.get(index)?;
         let content = self.table_cell_content_local(index)?;
         let mut visible = 0usize;
@@ -876,10 +887,10 @@ impl Row {
             let len = end - start;
             if visible_local <= visible + len {
                 let offset = (visible_local - visible).min(len);
-                return Some(self.source_start + start + offset);
+                return Some(row_start + start + offset);
             }
             visible += len;
-            last_end = self.source_start + end;
+            last_end = row_start + end;
         }
         Some(if has_non_marker {
             last_end
@@ -914,25 +925,27 @@ impl Row {
 
     /// First editable raw offset after any leading Markdown markers.
     pub fn table_cell_editable_start(&self, index: usize) -> Option<usize> {
+        let row_start = self.table_row_start()?;
         let content = self.table_cell_content_local(index)?;
         for span in &self.spans {
             if !span.marker && span.range.start >= content.start && span.range.start < content.end {
-                return Some(self.source_start + span.range.start);
+                return Some(row_start + span.range.start);
             }
         }
-        Some(self.source_start + content.start)
+        Some(row_start + content.start)
     }
 
     /// Last editable raw offset before any trailing Markdown markers.
     pub fn table_cell_editable_end(&self, index: usize) -> Option<usize> {
+        let row_start = self.table_row_start()?;
         let content = self.table_cell_content_local(index)?;
         let mut end = None;
         for span in &self.spans {
             if !span.marker && span.range.start >= content.start && span.range.end <= content.end {
-                end = Some(self.source_start + span.range.end);
+                end = Some(row_start + span.range.end);
             }
         }
-        Some(end.unwrap_or(self.source_start + content.end))
+        Some(end.unwrap_or(row_start + content.end))
     }
 
     /// Snap a cell-local offset out of hidden/revealed marker runs.
@@ -942,10 +955,11 @@ impl Row {
     /// reach them), while only offsets strictly inside a marker run snap to
     /// the nearest marker edge.
     pub fn table_cell_snap_editable_local(&self, index: usize, local: usize) -> Option<usize> {
+        let row_start = self.table_row_start()?;
         let content = self.table_cell_content_local(index)?;
         let raw_len = content.end.saturating_sub(content.start);
         let local = local.min(raw_len);
-        let global = self.source_start + content.start + local;
+        let global = row_start + content.start + local;
         for span in &self.spans {
             if !span.marker {
                 continue;
@@ -972,7 +986,7 @@ impl Row {
                 } else {
                     end
                 };
-                return Some(target.saturating_sub(self.source_start + content.start));
+                return Some(target.saturating_sub(row_start + content.start));
             }
         }
         Some(local)
@@ -986,8 +1000,9 @@ impl Row {
     /// so the caret only rests at positions where typing cannot split the
     /// Markdown. The cell content boundaries stay valid positions.
     fn table_cell_marker_jump(&self, index: usize, local: usize, forward: bool) -> Option<usize> {
+        let row_start = self.table_row_start()?;
         let content = self.table_cell_content_local(index)?;
-        let global = self.source_start + content.start + local;
+        let global = row_start + content.start + local;
         for span in &self.spans {
             if !span.marker {
                 continue;
@@ -996,7 +1011,7 @@ impl Row {
             let end = span.range.end.min(content.end);
             if start < global && global < end {
                 let target = if forward { end } else { start };
-                return Some(target.saturating_sub(self.source_start + content.start));
+                return Some(target.saturating_sub(row_start + content.start));
             }
         }
         Some(local)
@@ -1077,6 +1092,7 @@ impl Row {
     /// inactive cell paints, so a selection highlight keeps covering the
     /// rendered text instead of the raw Markdown source.
     pub fn table_cell_relative_x_visible(&self, index: usize, local: usize) -> Option<f32> {
+        let row_start = self.table_row_start()?;
         let cell = self.table_grid_row()?.cells.get(index)?;
         let content = self.table_cell_content_local(index)?;
         let content_len = content.end.saturating_sub(content.start);
@@ -1084,10 +1100,10 @@ impl Row {
         let endpoint = content.start.saturating_add(local);
         let mut visible = String::new();
         for run in &cell.runs {
-            if run.range.start >= self.source_start + endpoint {
+            if run.range.start >= row_start + endpoint {
                 break;
             }
-            let visible_len = if run.range.end <= self.source_start + endpoint {
+            let visible_len = if run.range.end <= row_start + endpoint {
                 run.text.len()
             } else {
                 // Count only the non-marker bytes before the endpoint so code
@@ -1099,12 +1115,12 @@ impl Row {
                     .iter()
                     .filter(|span| !span.marker)
                     .map(|span| {
-                        let start = (self.source_start + span.range.start)
+                        let start = (row_start + span.range.start)
                             .max(run.range.start)
-                            .max(self.source_start + content.start);
-                        let end = (self.source_start + span.range.end)
+                            .max(row_start + content.start);
+                        let end = (row_start + span.range.end)
                             .min(run.range.end)
-                            .min(self.source_start + endpoint);
+                            .min(row_start + endpoint);
                         end.saturating_sub(start)
                     })
                     .sum::<usize>();
@@ -1656,11 +1672,6 @@ impl Row {
         };
     }
 
-    /// Byte offset in the full document for a row-local byte offset.
-    pub fn source_offset(&self, local: usize) -> usize {
-        self.source_start + local.min(self.text.len())
-    }
-
     /// Convert a row-local byte offset into a visual column.
     pub fn column_at_local(&self, local: usize) -> f32 {
         columns_up_to(&self.text, local, &self.metrics)
@@ -1674,11 +1685,6 @@ impl Row {
     /// Horizontal caret position for a row-local byte offset.
     pub fn x_at_local(&self, local: usize) -> f32 {
         self.content_x + self.width_px_up_to(local)
-    }
-
-    /// Horizontal caret position for a global source offset.
-    pub fn x_at_source(&self, offset: usize) -> f32 {
-        self.x_at_local(offset.saturating_sub(self.source_start))
     }
 
     /// Append the non-marker text inside a row-local range.
@@ -1729,17 +1735,19 @@ impl Row {
         if table_row.kind == TableRowKind::Delimiter {
             return;
         }
-        let range = range.start.max(self.source_start)..range.end.min(self.source_end);
+        let row_start = table_row.range.start;
+        let range = range.start.min(self.text.len())..range.end.min(self.text.len());
         if range.start >= range.end {
             return;
         }
         let mut first = true;
         for cell in &table_row.cells {
-            let content = &cell.content;
-            let selected = if content.start == content.end {
-                range.start <= content.start && range.end > content.start
+            let content_start = cell.content.start.saturating_sub(row_start);
+            let content_end = cell.content.end.saturating_sub(row_start);
+            let selected = if content_start == content_end {
+                range.start <= content_start && range.end > content_start
             } else {
-                range.start < content.end && range.end > content.start
+                range.start < content_end && range.end > content_start
             };
             if !selected {
                 continue;
@@ -1748,14 +1756,11 @@ impl Row {
                 output.push('\t');
             }
             first = false;
-            if range.start <= content.start && range.end >= content.end {
+            if range.start <= content_start && range.end >= content_end {
                 output.push_str(&cell.text);
             } else {
-                let start = range
-                    .start
-                    .max(content.start)
-                    .saturating_sub(self.source_start);
-                let end = range.end.min(content.end).saturating_sub(self.source_start);
+                let start = range.start.max(content_start);
+                let end = range.end.min(content_end);
                 if start < end {
                     self.push_visible_text(output, start..end);
                 }
@@ -2087,11 +2092,6 @@ impl Row {
         offset
     }
 
-    /// Horizontal display position for a global source offset.
-    pub fn x_at_source_visible(&self, offset: usize, visible_markers: &[Range<usize>]) -> f32 {
-        self.x_at_local_visible(offset.saturating_sub(self.source_start), visible_markers)
-    }
-
     /// Row-local byte offset nearest a content-space x position.
     ///
     /// Uses the same per-span rounded widths as [`Self::x_at_local_visible`].
@@ -2168,11 +2168,6 @@ impl Row {
     /// Horizontal display position for a row-local byte offset.
     pub fn display_x_at_local(&self, local: usize, hide_markers: bool) -> f32 {
         self.content_x + self.display_columns_up_to(local, hide_markers) * self.char_width()
-    }
-
-    /// Horizontal display position for a global source offset.
-    pub fn display_x_at_source(&self, offset: usize, hide_markers: bool) -> f32 {
-        self.display_x_at_local(offset.saturating_sub(self.source_start), hide_markers)
     }
 }
 
@@ -2263,15 +2258,888 @@ impl MetadataInfo {
     }
 }
 
+/// Target row count per chunked row block.
+///
+/// Small enough that inserting into or rebuilding one block touches only a
+/// bounded slice of rows, large enough to keep the block count (and the
+/// Fenwick prefix index) tiny for 10 MB documents.
+const ROW_BLOCK_TARGET: usize = 128;
+/// Split a row block once it grows beyond this many rows.
+const ROW_BLOCK_MAX: usize = 256;
+/// Merge a small block into its neighbour when the combined size fits.
+const ROW_BLOCK_MIN: usize = ROW_BLOCK_TARGET / 2;
+
+/// Fenwick prefix-sum tree over unsigned block totals.
+#[derive(Debug, Clone, Default)]
+struct FenwickU64 {
+    tree: Vec<u64>,
+}
+
+impl FenwickU64 {
+    fn rebuild(&mut self, values: &[u64]) {
+        let n = values.len();
+        self.tree.clear();
+        self.tree.resize(n + 1, 0);
+        for (index, value) in values.iter().enumerate() {
+            self.tree[index + 1] = *value;
+        }
+        for index in 1..=n {
+            let parent = index + (index & index.wrapping_neg());
+            if parent <= n {
+                self.tree[parent] = self.tree[parent].wrapping_add(self.tree[index]);
+            }
+        }
+    }
+
+    fn prefix(&self, count: usize) -> u64 {
+        let mut index = count.min(self.tree.len().saturating_sub(1));
+        let mut sum = 0u64;
+        while index > 0 {
+            sum = sum.wrapping_add(self.tree[index]);
+            index &= index - 1;
+        }
+        sum
+    }
+
+    fn total(&self) -> u64 {
+        self.prefix(self.tree.len().saturating_sub(1))
+    }
+
+    fn add(&mut self, index: usize, delta: u64) {
+        if delta == 0 {
+            return;
+        }
+        let mut cursor = index + 1;
+        while cursor < self.tree.len() {
+            self.tree[cursor] = self.tree[cursor].wrapping_add(delta);
+            cursor += cursor & cursor.wrapping_neg();
+        }
+    }
+
+    fn sub(&mut self, index: usize, delta: u64) {
+        if delta == 0 {
+            return;
+        }
+        let mut cursor = index + 1;
+        while cursor < self.tree.len() {
+            self.tree[cursor] = self.tree[cursor].wrapping_sub(delta);
+            cursor += cursor & cursor.wrapping_neg();
+        }
+    }
+
+    fn update(&mut self, index: usize, old: u64, new: u64) {
+        if new > old {
+            self.add(index, new - old);
+        } else if old > new {
+            self.sub(index, old - new);
+        }
+    }
+
+    /// Largest block prefix `k` whose cumulative sum is `<= target`.
+    ///
+    /// Returns `(k, prefix(k))`; callers guarantee `target` is inside the
+    /// total sum so a block remains at index `k`.
+    fn locate_prefix(&self, block_count: usize, target: u64) -> (usize, u64) {
+        let mut index = 0usize;
+        let mut accumulated = 0u64;
+        if block_count == 0 {
+            return (0, 0);
+        }
+        let mut step = 1usize << (usize::BITS - 1 - block_count.leading_zeros());
+        while step > 0 {
+            let next = index + step;
+            if next <= block_count {
+                let candidate = accumulated.wrapping_add(self.tree.get(next).copied().unwrap_or(0));
+                if candidate <= target {
+                    index = next;
+                    accumulated = candidate;
+                }
+            }
+            step >>= 1;
+        }
+        (index, accumulated)
+    }
+}
+
+/// Fenwick prefix-sum tree over floating-point block heights.
+#[derive(Debug, Clone, Default)]
+struct FenwickF64 {
+    tree: Vec<f64>,
+}
+
+impl FenwickF64 {
+    fn rebuild(&mut self, values: &[f64]) {
+        let n = values.len();
+        self.tree.clear();
+        self.tree.resize(n + 1, 0.0);
+        for (index, value) in values.iter().enumerate() {
+            self.tree[index + 1] = *value;
+        }
+        for index in 1..=n {
+            let parent = index + (index & index.wrapping_neg());
+            if parent <= n {
+                self.tree[parent] += self.tree[index];
+            }
+        }
+    }
+
+    fn prefix(&self, count: usize) -> f64 {
+        let mut index = count.min(self.tree.len().saturating_sub(1));
+        let mut sum = 0.0f64;
+        while index > 0 {
+            sum += self.tree[index];
+            index &= index - 1;
+        }
+        sum
+    }
+
+    fn total(&self) -> f64 {
+        self.prefix(self.tree.len().saturating_sub(1))
+    }
+
+    fn add_delta(&mut self, index: usize, delta: f64) {
+        if delta == 0.0 {
+            return;
+        }
+        let mut cursor = index + 1;
+        while cursor < self.tree.len() {
+            self.tree[cursor] += delta;
+            cursor += cursor & cursor.wrapping_neg();
+        }
+    }
+
+    fn update(&mut self, index: usize, old: f64, new: f64) {
+        self.add_delta(index, new - old);
+    }
+}
+
+/// One chunk of rows, widths and their chunk-local totals.
+#[derive(Debug, Clone, Default)]
+struct RowBlock {
+    rows: Vec<Row>,
+    widths: Vec<f32>,
+    /// Sum of `text.len() + 1` for every row in this block (source bytes plus
+    /// the separator newline that precedes the next row).
+    source_span: u64,
+    height: f64,
+    visual_count: u64,
+}
+
+impl RowBlock {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            rows: Vec::with_capacity(capacity),
+            widths: Vec::with_capacity(capacity),
+            source_span: 0,
+            height: 0.0,
+            visual_count: 0,
+        }
+    }
+
+    fn from_parts(rows: Vec<Row>, widths: Vec<f32>) -> Self {
+        debug_assert_eq!(rows.len(), widths.len());
+        let mut block = Self {
+            rows,
+            widths,
+            source_span: 0,
+            height: 0.0,
+            visual_count: 0,
+        };
+        block.recompute_totals();
+        block
+    }
+
+    fn recompute_totals(&mut self) {
+        let mut source_span = 0u64;
+        let mut height = 0.0f64;
+        let mut visual_count = 0u64;
+        for row in &self.rows {
+            source_span += row.text.len() as u64 + 1;
+            height += row.height as f64;
+            visual_count += row.line_count() as u64;
+        }
+        self.source_span = source_span;
+        self.height = height;
+        self.visual_count = visual_count;
+    }
+
+    /// Chunk-local source offset, top and visual start of a row.
+    fn offsets_before(&self, local: usize) -> (usize, f32, usize) {
+        let mut source = 0usize;
+        let mut top = 0.0f64;
+        let mut visual = 0usize;
+        let end = local.min(self.rows.len());
+        for row in &self.rows[..end] {
+            source += row.text.len() + 1;
+            top += row.height as f64;
+            visual += row.line_count();
+        }
+        (source, top as f32, visual)
+    }
+
+    fn totals(&self) -> (u64, f64, u64, usize) {
+        (
+            self.source_span,
+            self.height,
+            self.visual_count,
+            self.rows.len(),
+        )
+    }
+}
+
+/// Chunked row storage with block-relative coordinates and a Fenwick index.
+///
+/// Rows no longer carry document-global `source_start`/`top`/`visual_start`
+/// fields. Each block stores only its own rows and totals; global coordinates
+/// are recovered from the block prefix index, so inserting a row or changing
+/// one row's height only touches the bounded block that owns it plus `O(log
+/// blocks)` prefix updates.
+#[derive(Debug, Clone)]
+pub struct RowStore {
+    blocks: Vec<RowBlock>,
+    source_tree: FenwickU64,
+    height_tree: FenwickF64,
+    visual_tree: FenwickU64,
+    row_tree: FenwickU64,
+    len: usize,
+}
+
+impl RowStore {
+    fn with_capacity(row_capacity: usize) -> Self {
+        Self {
+            blocks: Vec::with_capacity(row_capacity / ROW_BLOCK_TARGET + 1),
+            source_tree: FenwickU64::default(),
+            height_tree: FenwickF64::default(),
+            visual_tree: FenwickU64::default(),
+            row_tree: FenwickU64::default(),
+            len: 0,
+        }
+    }
+
+    /// Append one row while building a layout; call [`Self::finish_build`]
+    /// once all rows are pushed.
+    fn push_row(&mut self, row: Row, width: f32) {
+        let needs_block = self
+            .blocks
+            .last()
+            .is_none_or(|block| block.rows.len() >= ROW_BLOCK_TARGET);
+        if needs_block {
+            self.blocks.push(RowBlock::with_capacity(ROW_BLOCK_TARGET));
+        }
+        if let Some(block) = self.blocks.last_mut() {
+            block.source_span += row.text.len() as u64 + 1;
+            block.height += row.height as f64;
+            block.visual_count += row.line_count() as u64;
+            block.rows.push(row);
+            block.widths.push(width);
+        }
+        self.len += 1;
+    }
+
+    fn finish_build(&mut self) {
+        self.rebuild_trees();
+    }
+
+    fn rebuild_trees(&mut self) {
+        let source: Vec<u64> = self.blocks.iter().map(|block| block.source_span).collect();
+        let height: Vec<f64> = self.blocks.iter().map(|block| block.height).collect();
+        let visual: Vec<u64> = self.blocks.iter().map(|block| block.visual_count).collect();
+        let rows: Vec<u64> = self
+            .blocks
+            .iter()
+            .map(|block| block.rows.len() as u64)
+            .collect();
+        self.source_tree.rebuild(&source);
+        self.height_tree.rebuild(&height);
+        self.visual_tree.rebuild(&visual);
+        self.row_tree.rebuild(&rows);
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn total_height(&self) -> f32 {
+        self.height_tree.total() as f32
+    }
+
+    fn total_visual(&self) -> usize {
+        self.visual_tree.total() as usize
+    }
+
+    fn locate_row(&self, index: usize) -> (usize, usize) {
+        debug_assert!(index < self.len);
+        let (block, base) = self.row_tree.locate_prefix(self.blocks.len(), index as u64);
+        let block = block.min(self.blocks.len().saturating_sub(1));
+        (block, index - base as usize)
+    }
+
+    fn view_at(&self, index: usize) -> RowView<'_> {
+        let (block_index, local) = self.locate_row(index);
+        let block = &self.blocks[block_index];
+        let (local_source, local_top, local_visual) = block.offsets_before(local);
+        let source_start = self.source_tree.prefix(block_index) as usize + local_source;
+        let top = (self.height_tree.prefix(block_index) + local_top as f64) as f32;
+        let visual_start = self.visual_tree.prefix(block_index) as usize + local_visual;
+        RowView {
+            row: &block.rows[local],
+            source_start,
+            top,
+            visual_start,
+        }
+    }
+
+    pub fn get(&self, index: usize) -> Option<RowView<'_>> {
+        (index < self.len).then(|| self.view_at(index))
+    }
+
+    fn raw_row(&self, index: usize) -> &Row {
+        let (block_index, local) = self.locate_row(index);
+        &self.blocks[block_index].rows[local]
+    }
+
+    fn row_mut(&mut self, index: usize) -> &mut Row {
+        let (block_index, local) = self.locate_row(index);
+        &mut self.blocks[block_index].rows[local]
+    }
+
+    #[cfg(test)]
+    fn width_at(&self, index: usize) -> f32 {
+        let (block_index, local) = self.locate_row(index);
+        self.blocks[block_index]
+            .widths
+            .get(local)
+            .copied()
+            .unwrap_or(0.0)
+    }
+
+    fn source_start_at(&self, index: usize) -> usize {
+        let (block_index, local) = self.locate_row(index);
+        let (local_source, _, _) = self.blocks[block_index].offsets_before(local);
+        self.source_tree.prefix(block_index) as usize + local_source
+    }
+
+    fn source_end_at(&self, index: usize) -> usize {
+        let (block_index, local) = self.locate_row(index);
+        let row = &self.blocks[block_index].rows[local];
+        self.source_start_at(index) + row.text.len()
+    }
+
+    fn visual_start_at(&self, index: usize) -> usize {
+        let (block_index, local) = self.locate_row(index);
+        let (_, _, local_visual) = self.blocks[block_index].offsets_before(local);
+        self.visual_tree.prefix(block_index) as usize + local_visual
+    }
+
+    fn update_block_trees(&mut self, block_index: usize, old: (u64, f64, u64, usize)) {
+        let new = self.blocks[block_index].totals();
+        self.source_tree.update(block_index, old.0, new.0);
+        self.height_tree.update(block_index, old.1, new.1);
+        self.visual_tree.update(block_index, old.2, new.2);
+        self.row_tree
+            .update(block_index, old.3 as u64, new.3 as u64);
+    }
+
+    /// Recompute block totals and prefix index after mutating `row_mut` rows.
+    fn touch_rows(&mut self, range: Range<usize>) {
+        if self.len == 0 || range.start >= range.end {
+            return;
+        }
+        let start = range.start.min(self.len - 1);
+        let end = range.end.min(self.len);
+        let mut cursor = start;
+        while cursor < end {
+            let (block_index, local) = self.locate_row(cursor);
+            let old = self.blocks[block_index].totals();
+            self.blocks[block_index].recompute_totals();
+            self.update_block_trees(block_index, old);
+            let block_len = self.blocks[block_index].rows.len();
+            let next = cursor - local + block_len;
+            if next <= cursor {
+                break;
+            }
+            cursor = next;
+        }
+    }
+
+    /// Replace one row in place and refresh its block totals/index.
+    fn set_row(&mut self, index: usize, row: Row, width: f32) {
+        let (block_index, local) = self.locate_row(index);
+        let old = self.blocks[block_index].totals();
+        self.blocks[block_index].rows[local] = row;
+        self.blocks[block_index].widths[local] = width;
+        self.blocks[block_index].recompute_totals();
+        self.update_block_trees(block_index, old);
+    }
+
+    /// Insert rows at `index`, splitting oversized blocks.
+    fn insert_rows_at(&mut self, index: usize, rows: Vec<Row>, widths: Vec<f32>) {
+        debug_assert_eq!(rows.len(), widths.len());
+        if rows.is_empty() {
+            return;
+        }
+        let old_len = self.len;
+        let index = index.min(old_len);
+        if self.blocks.is_empty() {
+            let total = rows.len();
+            let mut rows = rows.into_iter().zip(widths);
+            let mut remaining = total;
+            while remaining > 0 {
+                let take = remaining.min(ROW_BLOCK_TARGET);
+                let mut block_rows = Vec::with_capacity(take);
+                let mut block_widths = Vec::with_capacity(take);
+                for _ in 0..take {
+                    if let Some((row, width)) = rows.next() {
+                        block_rows.push(row);
+                        block_widths.push(width);
+                    }
+                }
+                self.blocks
+                    .push(RowBlock::from_parts(block_rows, block_widths));
+                remaining -= take;
+            }
+            self.len = total;
+            self.rebuild_trees();
+            return;
+        }
+        let (block_index, local) = if index == old_len {
+            let last = self.blocks.len() - 1;
+            (last, self.blocks[last].rows.len())
+        } else {
+            self.locate_row(index)
+        };
+        let old = self.blocks[block_index].totals();
+        let added = rows.len();
+        self.blocks[block_index].rows.splice(local..local, rows);
+        self.blocks[block_index].widths.splice(local..local, widths);
+        self.blocks[block_index].recompute_totals();
+        self.len += added;
+
+        let mut structure_changed = false;
+        let mut affected_end = block_index;
+        let mut scan = block_index;
+        while scan <= affected_end {
+            if self.blocks[scan].rows.len() > ROW_BLOCK_MAX {
+                let split_at = self.blocks[scan].rows.len() / 2;
+                let rows_tail = self.blocks[scan].rows.split_off(split_at);
+                let widths_tail = self.blocks[scan].widths.split_off(split_at);
+                self.blocks[scan].recompute_totals();
+                let tail = RowBlock::from_parts(rows_tail, widths_tail);
+                self.blocks.insert(scan + 1, tail);
+                structure_changed = true;
+                affected_end += 1;
+                // Recheck the left half before moving on.
+                continue;
+            }
+            scan += 1;
+        }
+        if structure_changed {
+            self.rebuild_trees();
+        } else {
+            self.update_block_trees(block_index, old);
+        }
+    }
+
+    /// Remove rows in `[range.start, range.end)`.
+    fn remove_range(&mut self, range: Range<usize>) {
+        let start = range.start.min(self.len);
+        let end = range.end.min(self.len);
+        if start >= end {
+            return;
+        }
+        let removed = end - start;
+        if start == 0 && end == self.len {
+            self.blocks.clear();
+            self.len = 0;
+            self.rebuild_trees();
+            return;
+        }
+        let (start_block, start_local) = self.locate_row(start);
+        if end == self.len {
+            let block = &mut self.blocks[start_block];
+            block.rows.drain(start_local..);
+            block.widths.drain(start_local..);
+            block.recompute_totals();
+            self.blocks.truncate(start_block + 1);
+            if self.blocks[start_block].rows.is_empty() && start_block > 0 {
+                self.blocks.remove(start_block);
+            }
+        } else {
+            let (end_block, end_local) = self.locate_row(end);
+            if start_block == end_block {
+                let block = &mut self.blocks[start_block];
+                block.rows.drain(start_local..end_local);
+                block.widths.drain(start_local..end_local);
+                if block.rows.is_empty() {
+                    self.blocks.remove(start_block);
+                } else {
+                    block.recompute_totals();
+                }
+            } else {
+                {
+                    let start = &mut self.blocks[start_block];
+                    start.rows.drain(start_local..);
+                    start.widths.drain(start_local..);
+                    if !start.rows.is_empty() {
+                        start.recompute_totals();
+                    }
+                }
+                {
+                    let finish = &mut self.blocks[end_block];
+                    finish.rows.drain(..end_local);
+                    finish.widths.drain(..end_local);
+                    finish.recompute_totals();
+                }
+                if self.blocks[start_block].rows.is_empty() {
+                    // Remove the empty start block and the fully removed middle
+                    // blocks, leaving the drained end block at `start_block`.
+                    self.blocks.drain(start_block..end_block);
+                } else {
+                    self.blocks.drain(start_block + 1..end_block);
+                }
+            }
+        }
+        self.len -= removed;
+        if self.blocks.is_empty() {
+            self.len = 0;
+            self.rebuild_trees();
+            return;
+        }
+        // Merge small neighbours so repeated edits cannot leave many tiny
+        // blocks; full-size neighbours stay split to avoid insert/delete
+        // thrash around the split threshold.
+        let mut cursor = 0usize;
+        while cursor + 1 < self.blocks.len() {
+            let left = self.blocks[cursor].rows.len();
+            let right = self.blocks[cursor + 1].rows.len();
+            if (left < ROW_BLOCK_MIN || right < ROW_BLOCK_MIN) && left + right <= ROW_BLOCK_MAX {
+                let mut tail = self.blocks.remove(cursor + 1);
+                let block = &mut self.blocks[cursor];
+                block.rows.append(&mut tail.rows);
+                block.widths.append(&mut tail.widths);
+                block.recompute_totals();
+                cursor = cursor.saturating_sub(1);
+            } else {
+                cursor += 1;
+            }
+        }
+        self.rebuild_trees();
+    }
+
+    /// Replace `range` with `rows`, reusing blocks for equal-length rewrites.
+    fn replace_range(&mut self, range: Range<usize>, rows: Vec<Row>, widths: Vec<f32>) {
+        debug_assert_eq!(rows.len(), widths.len());
+        let start = range.start.min(self.len);
+        let end = range.end.min(self.len);
+        let replaced = end.saturating_sub(start);
+        if replaced == rows.len() && replaced > 0 {
+            let mut rows = rows.into_iter();
+            let mut widths = widths.into_iter();
+            let mut cursor = start;
+            while cursor < end {
+                let (block_index, local) = self.locate_row(cursor);
+                let available = self.blocks[block_index].rows.len() - local;
+                let take = available.min(end - cursor);
+                let old = self.blocks[block_index].totals();
+                for offset in 0..take {
+                    if let (Some(row), Some(width)) = (rows.next(), widths.next()) {
+                        self.blocks[block_index].rows[local + offset] = row;
+                        self.blocks[block_index].widths[local + offset] = width;
+                    }
+                }
+                self.blocks[block_index].recompute_totals();
+                self.update_block_trees(block_index, old);
+                cursor += take;
+            }
+            return;
+        }
+        self.remove_range(start..end);
+        self.insert_rows_at(start, rows, widths);
+    }
+
+    /// Move all rows and widths out of the store (used for small windows).
+    fn into_rows_and_widths(self) -> (Vec<Row>, Vec<f32>) {
+        let capacity = self.len;
+        let mut rows = Vec::with_capacity(capacity);
+        let mut widths = Vec::with_capacity(capacity);
+        for block in self.blocks {
+            rows.extend(block.rows);
+            widths.extend(block.widths);
+        }
+        (rows, widths)
+    }
+
+    pub fn iter(&self) -> RowsIter<'_> {
+        self.iter_range(0..self.len)
+    }
+
+    pub fn iter_range(&self, range: Range<usize>) -> RowsIter<'_> {
+        let start = range.start.min(self.len);
+        let end = range.end.min(self.len).max(start);
+        if start >= end {
+            return RowsIter {
+                store: self,
+                front: start,
+                back: start,
+                block: self.blocks.len(),
+                local: 0,
+                source_start: 0,
+                top: 0.0,
+                visual_start: 0,
+            };
+        }
+        let (block, local) = self.locate_row(start);
+        let (local_source, local_top, local_visual) = self.blocks[block].offsets_before(local);
+        RowsIter {
+            store: self,
+            front: start,
+            back: end,
+            block,
+            local,
+            source_start: self.source_tree.prefix(block) as usize + local_source,
+            top: self.height_tree.prefix(block) + local_top as f64,
+            visual_start: self.visual_tree.prefix(block) as usize + local_visual,
+        }
+    }
+
+    pub fn first(&self) -> Option<RowView<'_>> {
+        self.get(0)
+    }
+
+    pub fn last(&self) -> Option<RowView<'_>> {
+        self.len.checked_sub(1).and_then(|index| self.get(index))
+    }
+
+    fn partition_point<F>(&self, mut predicate: F) -> usize
+    where
+        F: FnMut(RowView<'_>) -> bool,
+    {
+        let mut lo = 0usize;
+        let mut hi = self.len;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if predicate(self.view_at(mid)) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    fn row_for_offset(&self, offset: usize) -> usize {
+        if self.len == 0 {
+            return 0;
+        }
+        let mut lo = 0usize;
+        let mut hi = self.len;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if self.source_start_at(mid) <= offset {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo.saturating_sub(1).min(self.len - 1)
+    }
+
+    fn row_for_visual(&self, visual: usize) -> Option<(usize, usize)> {
+        if self.len == 0 {
+            return None;
+        }
+        let visual = visual.min(self.total_visual().saturating_sub(1));
+        let mut lo = 0usize;
+        let mut hi = self.len;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if self.visual_start_at(mid) <= visual {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        let row = lo.saturating_sub(1).min(self.len - 1);
+        Some((row, visual - self.visual_start_at(row)))
+    }
+
+    fn max_width(&self, minimum: f32) -> f32 {
+        let mut width = minimum;
+        for block in &self.blocks {
+            for value in &block.widths {
+                width = width.max(*value);
+            }
+        }
+        width
+    }
+
+    fn for_each_row_mut_from<F>(&mut self, from: usize, mut apply: F)
+    where
+        F: FnMut(&mut Row),
+    {
+        if self.len == 0 || from >= self.len {
+            return;
+        }
+        let (block_index, local) = self.locate_row(from);
+        for (index, block) in self.blocks.iter_mut().enumerate().skip(block_index) {
+            let start = if index == block_index { local } else { 0 };
+            for row in &mut block.rows[start..] {
+                apply(row);
+            }
+        }
+    }
+}
+
+impl<'a> IntoIterator for &'a RowStore {
+    type Item = RowView<'a>;
+    type IntoIter = RowsIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl std::ops::Index<usize> for RowStore {
+    type Output = Row;
+
+    fn index(&self, index: usize) -> &Row {
+        self.raw_row(index)
+    }
+}
+
+/// Borrowed view of one row with its document-global coordinates resolved
+/// from the owning [`RowStore`].
+#[derive(Debug, Clone, Copy)]
+pub struct RowView<'a> {
+    row: &'a Row,
+    source_start: usize,
+    top: f32,
+    visual_start: usize,
+}
+
+impl RowView<'_> {
+    pub fn row(&self) -> &Row {
+        self.row
+    }
+
+    /// Byte offset of the row start in the full document.
+    pub fn source_start(&self) -> usize {
+        self.source_start
+    }
+
+    /// Byte offset just past the row text (excluding the newline).
+    pub fn source_end(&self) -> usize {
+        self.source_start + self.row.text.len()
+    }
+
+    /// Visual top of the row in the full content coordinate space.
+    pub fn top(&self) -> f32 {
+        self.top
+    }
+
+    /// Index of the first visual line in the flat `ListView` model.
+    pub fn visual_start(&self) -> usize {
+        self.visual_start
+    }
+
+    /// Byte offset in the full document for a row-local byte offset.
+    pub fn source_offset(&self, local: usize) -> usize {
+        self.source_start + local.min(self.row.text.len())
+    }
+
+    /// Horizontal caret position for a global source offset.
+    pub fn x_at_source(&self, offset: usize) -> f32 {
+        self.row
+            .x_at_local(offset.saturating_sub(self.source_start))
+    }
+
+    /// Horizontal display position for a global source offset.
+    pub fn x_at_source_visible(&self, offset: usize, visible_markers: &[Range<usize>]) -> f32 {
+        self.row
+            .x_at_local_visible(offset.saturating_sub(self.source_start), visible_markers)
+    }
+
+    /// Horizontal display position for a global source offset.
+    pub fn display_x_at_source(&self, offset: usize, hide_markers: bool) -> f32 {
+        self.row
+            .display_x_at_local(offset.saturating_sub(self.source_start), hide_markers)
+    }
+}
+
+impl std::ops::Deref for RowView<'_> {
+    type Target = Row;
+
+    fn deref(&self) -> &Row {
+        self.row
+    }
+}
+
+pub struct RowsIter<'a> {
+    store: &'a RowStore,
+    front: usize,
+    back: usize,
+    block: usize,
+    local: usize,
+    source_start: usize,
+    top: f64,
+    visual_start: usize,
+}
+
+impl<'a> Iterator for RowsIter<'a> {
+    type Item = RowView<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.front >= self.back {
+            return None;
+        }
+        while self.block < self.store.blocks.len()
+            && self.local >= self.store.blocks[self.block].rows.len()
+        {
+            self.block += 1;
+            self.local = 0;
+        }
+        let block = self.store.blocks.get(self.block)?;
+        let row = block.rows.get(self.local)?;
+        let view = RowView {
+            row,
+            source_start: self.source_start,
+            top: self.top as f32,
+            visual_start: self.visual_start,
+        };
+        self.local += 1;
+        self.front += 1;
+        self.source_start += row.text.len() + 1;
+        self.top += row.height as f64;
+        self.visual_start += row.line_count();
+        Some(view)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.back.saturating_sub(self.front);
+        (remaining, Some(remaining))
+    }
+}
+
+impl DoubleEndedIterator for RowsIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        if self.front >= self.back {
+            return None;
+        }
+        self.back -= 1;
+        Some(self.store.view_at(self.back))
+    }
+}
+
+impl ExactSizeIterator for RowsIter<'_> {}
+
 /// A parsed row/layout snapshot for one document revision.
 #[derive(Debug, Clone)]
 pub struct WysiwygLayout {
-    pub rows: Vec<Row>,
-    /// Cached `row_right_edge` for each row.
-    ///
-    /// Kept in parallel with `rows` so shrinking `content_width` scans a
-    /// compact `f32` array instead of touching every `Row`.
-    row_widths: Vec<f32>,
+    pub rows: RowStore,
     pub total_height: f32,
     /// Natural content width when wrapping is disabled (W1 behaviour).
     pub content_width: f32,
@@ -2419,13 +3287,8 @@ impl WysiwygLayout {
         // and the glyphs would overflow into the next line.
         let line_height = (font_size * 1.25).max(metrics.caret_box() * font_size);
         let char_width = font_size * metrics.cell;
-        let row_capacity = line_starts.len() + (line_starts.len() / 64).max(16);
-        let mut rows: Vec<Row> = Vec::with_capacity(row_capacity);
-        let mut row_widths: Vec<f32> =
-            Vec::with_capacity(line_starts.len() + (line_starts.len() / 64).max(16));
+        let mut rows = RowStore::with_capacity(line_starts.len());
         let mut content_width = PADDING_X * 2.0 * font_scale;
-        let mut top = 0.0f32;
-        let mut visual_start = 0usize;
 
         for line in 1..=line_starts.len() {
             let start = line_starts[line - 1];
@@ -2456,8 +3319,6 @@ impl WysiwygLayout {
             };
             let raw_columns = columns_of(&text, &metrics);
             let mut row = Row {
-                source_start: start,
-                source_end: end,
                 text,
                 kind: RowKind::Paragraph,
                 level: 0,
@@ -2473,11 +3334,9 @@ impl WysiwygLayout {
                 char_width,
                 metrics,
                 line_height,
-                top,
                 height: line_height,
                 raw_columns,
                 visual_lines: VisualLines::One(VisualLine { start: 0, end: 0 }),
-                visual_start,
                 content_x,
                 setext_underline: false,
                 table: None,
@@ -2489,16 +3348,14 @@ impl WysiwygLayout {
             row.apply_wrap(wrap_width, right_padding, &[]);
             let row_width = row_right_edge(&row, right_padding);
             content_width = content_width.max(row_width);
-            row_widths.push(row_width);
-            top += row.height;
-            visual_start += row.line_count();
-            rows.push(row);
+            rows.push_row(row, row_width);
         }
+        rows.finish_build();
+        let total_height = rows.total_height();
 
         Self {
             rows,
-            row_widths,
-            total_height: top,
+            total_height,
             content_width,
             wrap_width,
             right_padding,
@@ -2535,13 +3392,11 @@ impl WysiwygLayout {
         let line_index = LineIndex::new(source);
         let line_starts = line_index.line_starts().to_vec();
 
-        let row_capacity = line_starts.len() + (line_starts.len() / 64).max(16);
-        let mut rows: Vec<Row> = Vec::with_capacity(row_capacity);
+        let mut rows = RowStore::with_capacity(line_starts.len());
+        let mut previous_table: Option<(usize, usize, f32, f32)> = None;
         let mut active: Vec<usize> = Vec::new();
         let mut ended_spans: Vec<usize> = Vec::new();
         let mut span_cursor = 0usize;
-        let mut top = 0.0f32;
-        let mut visual_start = 0usize;
         let mut content_width = PADDING_X * 2.0 * font_scale;
         let mut table_widths: HashMap<usize, (Arc<[f32]>, f32)> = HashMap::new();
         let mut table_indices: HashMap<usize, usize> = HashMap::new();
@@ -2819,18 +3674,14 @@ impl WysiwygLayout {
                     table_index,
                 })
             });
-            let table_after = rows.last().and_then(|previous| {
-                let info = previous.table.as_ref()?;
-                if info.row + 1 < info.grid.rows.len() {
+            let table_after = previous_table.and_then(|(table_row, grid_rows, indent, width)| {
+                if table_row + 1 < grid_rows {
                     return None;
                 }
                 if !(text.trim().is_empty() || empty_quote_content(&text)) {
                     return None;
                 }
-                Some(TableAfterInfo {
-                    indent: previous.content_x,
-                    width: info.total_width,
-                })
+                Some(TableAfterInfo { indent, width })
             });
             // The parser only produces table syntax once it has a complete
             // header + delimiter pair. A line that merely starts with `|`
@@ -2997,8 +3848,6 @@ impl WysiwygLayout {
             };
             let raw_columns = columns_of(&text, &metrics);
             let mut row = Row {
-                source_start: start,
-                source_end: end,
                 text,
                 kind,
                 level: match kind {
@@ -3017,11 +3866,9 @@ impl WysiwygLayout {
                 char_width: font_size * metrics.cell,
                 metrics,
                 line_height,
-                top,
                 height: line_height,
                 raw_columns,
                 visual_lines: VisualLines::One(VisualLine { start: 0, end: 0 }),
-                visual_start,
                 content_x,
                 setext_underline,
                 table: table_info.map(Box::new),
@@ -3033,42 +3880,55 @@ impl WysiwygLayout {
             row.apply_wrap(wrap_width, right_padding, &[]);
             let right = row_right_edge(&row, right_padding);
             content_width = content_width.max(right);
-            top += row.height;
-            visual_start += row.line_count();
-            rows.push(row);
+            previous_table = row.table.as_ref().map(|info| {
+                (
+                    info.row,
+                    info.grid.rows.len(),
+                    row.content_x,
+                    info.total_width,
+                )
+            });
+            rows.push_row(row, right);
         }
+        rows.finish_build();
 
-        for index in 0..rows.len() {
-            let Some(info) = rows[index].table.as_ref() else {
-                continue;
-            };
-            if info.row + 1 < info.grid.rows.len() {
-                continue;
+        let mut base = 0usize;
+        let mut add_row_targets: Vec<usize> = Vec::new();
+        for block in &rows.blocks {
+            for (local, row) in block.rows.iter().enumerate() {
+                let index = base + local;
+                let Some(info) = row.table.as_ref() else {
+                    continue;
+                };
+                if info.row + 1 < info.grid.rows.len() {
+                    continue;
+                }
+                let has_blank_after = rows
+                    .get(index + 1)
+                    .is_some_and(|next| next.table_after.is_some());
+                if has_blank_after {
+                    continue;
+                }
+                // A header-only table's delimiter row is only 1 px tall; put the
+                // fallback control on the header row instead.
+                let target = if info.kind() == TableRowKind::Delimiter {
+                    index.saturating_sub(1)
+                } else {
+                    index
+                };
+                if rows.get(target).is_some_and(|row| row.table.is_some()) {
+                    add_row_targets.push(target);
+                }
             }
-            let has_blank_after = rows
-                .get(index + 1)
-                .is_some_and(|next| next.table_after.is_some());
-            if has_blank_after {
-                continue;
-            }
-            // A header-only table's delimiter row is only 1 px tall; put the
-            // fallback control on the header row instead.
-            let target = if info.kind() == TableRowKind::Delimiter {
-                index.saturating_sub(1)
-            } else {
-                index
-            };
-            if rows.get(target).is_some_and(|row| row.table.is_some()) {
-                rows[target].table_add_row = true;
-            }
+            base += block.rows.len();
         }
-
-        let mut row_widths: Vec<f32> = Vec::with_capacity(rows.len() + (rows.len() / 64).max(16));
-        row_widths.extend(rows.iter().map(|row| row_right_edge(row, right_padding)));
+        for target in add_row_targets {
+            rows.row_mut(target).table_add_row = true;
+        }
+        let total_height = rows.total_height();
         Self {
             rows,
-            row_widths,
-            total_height: top,
+            total_height,
             content_width,
             wrap_width,
             right_padding,
@@ -3098,7 +3958,7 @@ impl WysiwygLayout {
         let visible = METADATA_COLLAPSED_LINES.min(metadata.lines);
         self.rows
             .get(visible.saturating_sub(1))
-            .map(|row| row.source_end)
+            .map(|row| row.source_end())
     }
 
     /// Source end of the last currently visible front-matter line.
@@ -3110,7 +3970,7 @@ impl WysiwygLayout {
         let visible = metadata.visible_lines();
         self.rows
             .get(visible.saturating_sub(1))
-            .map(|row| row.source_end)
+            .map(|row| row.source_end())
     }
 
     /// Collapse or expand the leading front-matter card.
@@ -3132,16 +3992,19 @@ impl WysiwygLayout {
         }
         metadata.collapsed = collapsed;
         let visible = metadata.visible_lines();
-        for (index, row) in self.rows.iter_mut().enumerate().take(lines) {
+        let touched = lines.min(self.rows.len());
+        for index in 0..touched {
+            let row = self.rows.row_mut(index);
             row.hidden = index >= visible;
             row.refresh_height();
         }
-        self.reflow_from(0);
+        self.rows.touch_rows(0..touched);
+        self.total_height = self.rows.total_height();
         // Hidden lines must not widen the horizontal scroll range.
         let mut width = self.block_left * 2.0;
-        for row in &self.rows {
+        for row in self.rows.iter() {
             if !row.hidden {
-                width = width.max(row_right_edge(row, self.right_padding));
+                width = width.max(row_right_edge(&row, self.right_padding));
             }
         }
         self.content_width = width;
@@ -3189,16 +4052,20 @@ impl WysiwygLayout {
         let Some(width) = self.wrap_width else {
             return false;
         };
-        if !self.rows[previous.row].wrap_tracks_markers() {
+        let row = self.rows.view_at(previous.row);
+        if !row.wrap_tracks_markers() {
             return false;
         }
-        let old_local = previous.local.min(self.rows[previous.row].text.len());
-        let old_visible = visible_markers_for_caret(&self.rows[previous.row], old_local);
+        let old_local = previous.local.min(row.text.len());
+        let old_visible = visible_markers_for_caret(&row, old_local);
         if old_visible.is_empty() {
             return false;
         }
-        self.rows[previous.row].apply_wrap(Some(width), self.right_padding, &[]);
-        self.reflow_from(previous.row);
+        self.rows
+            .row_mut(previous.row)
+            .apply_wrap(Some(width), self.right_padding, &[]);
+        self.rows.touch_rows(previous.row..previous.row + 1);
+        self.total_height = self.rows.total_height();
         true
     }
 
@@ -3216,7 +4083,7 @@ impl WysiwygLayout {
             return false;
         }
         let row = row.min(self.rows.len() - 1);
-        let local = local.min(self.rows[row].text.len());
+        let local = local.min(self.rows.view_at(row).text.len());
         let next = ActiveCaret { row, local };
         if self.active == Some(next) {
             return false;
@@ -3226,35 +4093,36 @@ impl WysiwygLayout {
         let Some(width) = self.wrap_width else {
             return false;
         };
-        let new_visible = visible_markers_for_caret(&self.rows[row], local);
+        let current = self.rows.view_at(row);
+        let new_visible = visible_markers_for_caret(&current, local);
         let mut targets: Vec<(usize, Vec<Range<usize>>)> = Vec::new();
         match previous {
             Some(previous) if previous.row == row => {
-                if !self.rows[row].wrap_tracks_markers() {
+                if !current.wrap_tracks_markers() {
                     return false;
                 }
-                let old_local = previous.local.min(self.rows[row].text.len());
-                let old_visible = visible_markers_for_caret(&self.rows[row], old_local);
+                let old_local = previous.local.min(current.text.len());
+                let old_visible = visible_markers_for_caret(&current, old_local);
                 if old_visible == new_visible {
                     return false;
                 }
                 targets.push((row, new_visible));
             }
             Some(previous) => {
-                if self.rows[previous.row].wrap_tracks_markers() {
-                    let old_local = previous.local.min(self.rows[previous.row].text.len());
-                    let old_visible =
-                        visible_markers_for_caret(&self.rows[previous.row], old_local);
+                let previous_row = self.rows.view_at(previous.row);
+                if previous_row.wrap_tracks_markers() {
+                    let old_local = previous.local.min(previous_row.text.len());
+                    let old_visible = visible_markers_for_caret(&previous_row, old_local);
                     if !old_visible.is_empty() {
                         targets.push((previous.row, Vec::new()));
                     }
                 }
-                if self.rows[row].wrap_tracks_markers() && !new_visible.is_empty() {
+                if current.wrap_tracks_markers() && !new_visible.is_empty() {
                     targets.push((row, new_visible));
                 }
             }
             None => {
-                if self.rows[row].wrap_tracks_markers() && !new_visible.is_empty() {
+                if current.wrap_tracks_markers() && !new_visible.is_empty() {
                     targets.push((row, new_visible));
                 }
             }
@@ -3263,11 +4131,15 @@ impl WysiwygLayout {
             return false;
         }
         targets.sort_by_key(|(row, _)| *row);
-        let from = targets[0].0;
+        let first = targets[0].0;
+        let last = targets[targets.len() - 1].0;
         for (row, visible) in targets {
-            self.rows[row].apply_wrap(Some(width), self.right_padding, &visible);
+            self.rows
+                .row_mut(row)
+                .apply_wrap(Some(width), self.right_padding, &visible);
         }
-        self.reflow_from(from);
+        self.rows.touch_rows(first..last + 1);
+        self.total_height = self.rows.total_height();
         true
     }
 
@@ -3277,31 +4149,7 @@ impl WysiwygLayout {
     /// common large-file case) find another row at the old maximum immediately
     /// instead of measuring every row on each shrinking edit.
     fn shrink_content_width(&mut self, _previous_width: f32) {
-        self.content_width = self
-            .row_widths
-            .iter()
-            .copied()
-            .fold(self.right_padding * 2.0, f32::max);
-    }
-
-    /// Recompute row tops and visual indices from one row onward.
-    fn reflow_from(&mut self, from: usize) {
-        let (mut top, mut visual_start) = if from == 0 {
-            (0.0, 0)
-        } else {
-            let previous = &self.rows[from - 1];
-            (
-                previous.top + previous.height,
-                previous.visual_start + previous.line_count(),
-            )
-        };
-        for row in &mut self.rows[from..] {
-            row.top = top;
-            row.visual_start = visual_start;
-            top += row.height;
-            visual_start += row.line_count();
-        }
-        self.total_height = top;
+        self.content_width = self.rows.max_width(self.right_padding * 2.0);
     }
 
     /// Left edge of the visual writing column (body/heading text edge).
@@ -3369,25 +4217,25 @@ impl WysiwygLayout {
             return false;
         }
         self.wrap_width = wrap_width;
-        let mut top = 0.0f32;
-        let mut visual_start = 0usize;
         let active = self.active;
         let read_only = self.read_only;
-        for (index, row) in self.rows.iter_mut().enumerate() {
-            let visible = match active {
-                Some(active) if !read_only && active.row == index => {
-                    let local = active.local.min(row.text.len());
-                    visible_markers_for_caret(row, local)
-                }
-                _ => Vec::new(),
-            };
-            row.apply_wrap(wrap_width, self.right_padding, &visible);
-            row.top = top;
-            row.visual_start = visual_start;
-            top += row.height;
-            visual_start += row.line_count();
+        let mut index = 0usize;
+        for block in &mut self.rows.blocks {
+            for row in &mut block.rows {
+                let visible = match active {
+                    Some(active) if !read_only && active.row == index => {
+                        let local = active.local.min(row.text.len());
+                        visible_markers_for_caret(row, local)
+                    }
+                    _ => Vec::new(),
+                };
+                row.apply_wrap(wrap_width, self.right_padding, &visible);
+                index += 1;
+            }
+            block.recompute_totals();
         }
-        self.total_height = top;
+        self.rows.rebuild_trees();
+        self.total_height = self.rows.total_height();
         true
     }
 
@@ -3447,8 +4295,8 @@ impl WysiwygLayout {
             return None;
         }
         let (first, mut last) = self.incremental_window_rows(range)?;
-        let window_start = self.rows[first].source_start;
-        let window_end = self.rows[last].source_end;
+        let window_start = self.rows.source_start_at(first);
+        let window_end = self.rows.source_end_at(last);
         if range.start < window_start || range.end > window_end {
             return None;
         }
@@ -3459,11 +4307,12 @@ impl WysiwygLayout {
             last += 1;
         }
         if last - first + 1 > ANALYSIS_WINDOW_MAX_ROWS
-            || self.rows[last].source_end.saturating_sub(window_start) > ANALYSIS_WINDOW_MAX_BYTES
+            || self.rows.source_end_at(last).saturating_sub(window_start)
+                > ANALYSIS_WINDOW_MAX_BYTES
         {
             return None;
         }
-        let mut old_source = window_row_source(&self.rows[first..=last]);
+        let mut old_source = window_row_source(&self.rows, first..last + 1);
         if last + 1 < self.rows.len() {
             old_source.push('\n');
         }
@@ -3535,19 +4384,19 @@ impl WysiwygLayout {
 
         let row_index = self.row_for_offset(range.start);
         let row = self.rows.get(row_index)?;
-        if range.start < row.source_start || range.end > row.source_end {
+        if range.start < row.source_start() || range.end > row.source_end() {
             return None;
         }
         if row.kind == RowKind::Table {
             return self.apply_local_table_edit(row_index, range, replacement);
         }
-        let marker_local = range.start.saturating_sub(row.source_start)
-            ..range.end.saturating_sub(row.source_start);
+        let marker_local = range.start.saturating_sub(row.source_start())
+            ..range.end.saturating_sub(row.source_start());
         // Empty toolbar formatting placeholders (`****`, `~~~~`, `**`, `` `` ``)
         // are marker-only/plain rows. Previewing an IME composition inside them
         // must stay inline so the closing markers remain visible instead of
         // being covered by the fallback overlay.
-        let empty_marker_insert = empty_marker_pair_insert(row, &marker_local, replacement);
+        let empty_marker_insert = empty_marker_pair_insert(&row, &marker_local, replacement);
         if !preedit && empty_marker_insert.is_some() {
             // A real edit inside an empty toolbar placeholder must reparse so
             // e.g. `- ~~~~` becomes a list item with a strike run instead of
@@ -3559,7 +4408,7 @@ impl WysiwygLayout {
                 empty_marker_insert.or_else(|| {
                     replacement
                         .is_empty()
-                        .then(|| empty_marker_pair_removal(row, &marker_local))
+                        .then(|| empty_marker_pair_removal(&row, &marker_local))
                         .flatten()
                 })
             })
@@ -3595,15 +4444,17 @@ impl WysiwygLayout {
         let blank_first = row.kind == RowKind::Blank
             && row.text.is_empty()
             && row.table_after.is_none()
-            && (row_index == 0
-                || (self.rows[row_index - 1].list_depth == 0
-                    && self.rows[row_index - 1].quote_depth == 0
+            && (row_index == 0 || {
+                let previous = self.rows.view_at(row_index - 1);
+                previous.list_depth == 0
+                    && previous.quote_depth == 0
                     && !matches!(
-                        self.rows[row_index - 1].kind,
+                        previous.kind,
                         RowKind::List | RowKind::ListItem | RowKind::BlockQuote
-                    )))
+                    )
+            })
             && range.is_empty()
-            && range.start == row.source_start
+            && range.start == row.source_start()
             && !replacement.is_empty();
         // A blank row otherwise accepts its first plain character locally, but
         // a pasted image block needs the parser's image metadata; let the full
@@ -3618,7 +4469,7 @@ impl WysiwygLayout {
             return None;
         }
 
-        let local = range.start - row.source_start..range.end - row.source_start;
+        let local = range.start - row.source_start()..range.end - row.source_start();
         if local.start > row.text.len()
             || local.end > row.text.len()
             || !row.text.is_char_boundary(local.start)
@@ -3648,7 +4499,7 @@ impl WysiwygLayout {
         {
             return None;
         }
-        let whole_plain = single_plain_span_covers(row);
+        let whole_plain = single_plain_span_covers(&row);
         let replaced = !local.is_empty() && !replacement.is_empty();
         let emptied = !row.plain && new_text.is_empty();
         if emptied {
@@ -3658,14 +4509,16 @@ impl WysiwygLayout {
                 || row.quote_depth != 0
                 || row.list_depth != 0
                 || !whole_plain
-                || (row_index > 0
-                    && (self.rows[row_index - 1].table.is_some()
-                        || self.rows[row_index - 1].list_depth > 0
-                        || self.rows[row_index - 1].quote_depth > 0
+                || (row_index > 0 && {
+                    let previous = self.rows.view_at(row_index - 1);
+                    previous.table.is_some()
+                        || previous.list_depth > 0
+                        || previous.quote_depth > 0
                         || matches!(
-                            self.rows[row_index - 1].kind,
+                            previous.kind,
                             RowKind::List | RowKind::ListItem | RowKind::BlockQuote
-                        )))
+                        )
+                })
             {
                 return None;
             }
@@ -3680,7 +4533,7 @@ impl WysiwygLayout {
             && empty_marker_spans.is_none()
             && !row.plain
             && !blank_first
-            && inline_edit_needs_reparse(row, &local, replacement, &new_text)
+            && inline_edit_needs_reparse(&row, &local, replacement, &new_text)
         {
             return None;
         }
@@ -3732,7 +4585,7 @@ impl WysiwygLayout {
                 plan_replace_spans(&row.spans, local.clone(), replacement.len())?
             }
         } else if preedit {
-            plan_preedit_insert_spans(row, local.start, replacement.len())?
+            plan_preedit_insert_spans(&row, local.start, replacement.len())?
         } else {
             plan_insert_spans(&row.spans, local.start, replacement.len())?
         };
@@ -3740,67 +4593,64 @@ impl WysiwygLayout {
 
         let old_visual_count = row.line_count();
         let old_height = row.height;
-        let old_row_width = row_right_edge(row, self.right_padding);
+        let old_row_width = row_right_edge(&row, self.right_padding);
         let removed = local.end - local.start;
         let byte_delta = replacement.len() as isize - removed as isize;
         let active = self.active.filter(|active| active.row == row_index);
 
-        let row = &mut self.rows[row_index];
-        row.text = new_text;
-        row.spans = new_spans;
-        row.source_end = (row.source_end as isize + byte_delta) as usize;
-        row.raw_columns = columns_of(&row.text, &row.metrics);
-        row.kind = new_kind;
-        if matches!(new_kind, RowKind::Blank) {
-            row.level = 0;
-            row.readonly = false;
-            row.footnote_body = false;
-        }
-        if blank_first || emptied {
-            // Typing into the blank line after a table removes its "add row"
-            // affordance; emptying a paragraph does not create one.
-            row.table_after = None;
-            row.table_add_row = false;
-        }
-        let next_active = active.map(|active| {
-            let local = if local.end <= active.local {
-                (active.local as isize + byte_delta).max(0) as usize
-            } else if local.start <= active.local {
-                local.start + replacement.len()
-            } else {
-                active.local
-            };
-            local.min(row.text.len())
-        });
-        let visible = next_active
-            .map(|local| visible_markers_for_caret(row, local))
-            .unwrap_or_default();
-        row.apply_wrap(self.wrap_width, self.right_padding, &visible);
-        let new_visual_count = row.line_count();
-        let new_height = row.height;
-        let new_row_width = row_right_edge(row, self.right_padding);
-        self.row_widths[row_index] = new_row_width;
-        if let Some(local) = next_active {
-            self.active = Some(ActiveCaret {
-                row: row_index,
-                local,
+        let new_row_width;
+        let new_visual_count;
+        let new_height;
+        {
+            let row = self.rows.row_mut(row_index);
+            row.text = new_text;
+            row.spans = new_spans;
+            row.raw_columns = columns_of(&row.text, &row.metrics);
+            row.kind = new_kind;
+            if matches!(new_kind, RowKind::Blank) {
+                row.level = 0;
+                row.readonly = false;
+                row.footnote_body = false;
+            }
+            if blank_first || emptied {
+                // Typing into the blank line after a table removes its "add row"
+                // affordance; emptying a paragraph does not create one.
+                row.table_after = None;
+                row.table_add_row = false;
+            }
+            let next_active = active.map(|active| {
+                let local = if local.end <= active.local {
+                    (active.local as isize + byte_delta).max(0) as usize
+                } else if local.start <= active.local {
+                    local.start + replacement.len()
+                } else {
+                    active.local
+                };
+                local.min(row.text.len())
             });
-        }
-        let visual_delta = new_visual_count as isize - old_visual_count as isize;
-        let height_delta = new_height - old_height;
-
-        if byte_delta != 0 || visual_delta != 0 || height_delta != 0.0 {
-            for later in &mut self.rows[row_index + 1..] {
-                later.source_start = (later.source_start as isize + byte_delta) as usize;
-                later.source_end = (later.source_end as isize + byte_delta) as usize;
-                later.top += height_delta;
-                later.visual_start = (later.visual_start as isize + visual_delta) as usize;
+            let visible = next_active
+                .map(|local| visible_markers_for_caret(row, local))
+                .unwrap_or_default();
+            row.apply_wrap(self.wrap_width, self.right_padding, &visible);
+            new_visual_count = row.line_count();
+            new_height = row.height;
+            new_row_width = row_right_edge(row, self.right_padding);
+            if let Some(local) = next_active {
+                self.active = Some(ActiveCaret {
+                    row: row_index,
+                    local,
+                });
             }
-            if byte_delta != 0 && self.table_count > 0 {
-                self.shift_tables_from(row_index + 1, byte_delta);
-            }
         }
-        self.total_height += height_delta;
+        let (block_index, local_row) = self.rows.locate_row(row_index);
+        let old_totals = self.rows.blocks[block_index].totals();
+        self.rows.blocks[block_index].widths[local_row] = new_row_width;
+        self.rows.blocks[block_index].recompute_totals();
+        self.rows.update_block_trees(block_index, old_totals);
+        if byte_delta != 0 && self.table_count > 0 {
+            self.shift_tables_from(row_index + 1, byte_delta);
+        }
+        self.total_height = self.rows.total_height();
         self.source_len = (self.source_len as isize + byte_delta) as usize;
 
         if new_row_width > self.content_width + 0.01 {
@@ -3812,7 +4662,7 @@ impl WysiwygLayout {
 
         Some(LayoutEdit {
             row: row_index,
-            visual: self.rows[row_index].visual_start,
+            visual: self.rows.visual_start_at(row_index),
             old_visual_count,
             new_visual_count,
             old_height,
@@ -3874,23 +4724,24 @@ impl WysiwygLayout {
         if first + table_len > self.rows.len() {
             return None;
         }
-        let edited_source_start = self.rows[row_index].source_start;
-        let old_line_len = self.rows[row_index].text.len();
-        let old_total_width = self.rows[row_index].table.as_ref()?.total_width;
-        let old_row_width = self.rows[row_index].content_x
+        let edited_source_start = self.rows.source_start_at(row_index);
+        let old_line_len = self.rows.view_at(row_index).text.len();
+        let old_total_width = self.rows.view_at(row_index).table.as_ref()?.total_width;
+        let old_row_width = self.rows.view_at(row_index).content_x
             + old_total_width
             + TABLE_ACTION_WIDTH
             + self.right_padding;
-        let old_height = self.rows[row_index].height;
-        let old_visual_count = self.rows[row_index].line_count();
-        let local_start = range.start - self.rows[row_index].source_start;
-        let local_end = range.end - self.rows[row_index].source_start;
-        let mut new_text = self.rows[row_index].text.clone();
+        let old_height = self.rows.view_at(row_index).height;
+        let old_visual_count = self.rows.view_at(row_index).line_count();
+        let local_start = range.start - edited_source_start;
+        let local_end = range.end - edited_source_start;
+        let mut new_text = self.rows.view_at(row_index).text.clone();
         new_text.replace_range(local_start..local_end, replacement);
 
-        let mut lines = Vec::with_capacity(table_len);
+        let mut lines: Vec<String> = Vec::with_capacity(table_len);
         for offset in 0..table_len {
-            let same = self.rows[first + offset]
+            let view = self.rows.view_at(first + offset);
+            let same = view
                 .table
                 .as_ref()
                 .is_some_and(|info| info.table_index == table_index && info.row == offset);
@@ -3898,13 +4749,14 @@ impl WysiwygLayout {
                 return None;
             }
             lines.push(if offset == table_ordinal {
-                new_text.as_str()
+                new_text.clone()
             } else {
-                self.rows[first + offset].text.as_str()
+                view.text.clone()
             });
         }
+        let line_refs: Vec<&str> = lines.iter().map(String::as_str).collect();
         let new_grid =
-            grid.with_replaced_row_line(table_ordinal, &new_text, &lines, edited_source_start)?;
+            grid.with_replaced_row_line(table_ordinal, &new_text, &line_refs, edited_source_start)?;
         let byte_delta = new_text.len() as isize - old_line_len as isize;
         let (widths, total_width) = measure_table_widths(&new_grid, font_scale, metrics);
         let runs: Vec<LayoutInline> = new_grid.rows[table_ordinal]
@@ -3917,10 +4769,7 @@ impl WysiwygLayout {
         let mut edited_spans = Some(spans);
 
         for offset in 0..table_len {
-            let layout_row = &mut self.rows[first + offset];
-            let grid_row = &grid.rows[offset];
-            layout_row.source_start = grid_row.range.start;
-            layout_row.source_end = grid_row.range.end;
+            let layout_row = self.rows.row_mut(first + offset);
             layout_row.table = Some(Box::new(TableRowInfo {
                 grid: grid.clone(),
                 row: offset,
@@ -3935,26 +4784,27 @@ impl WysiwygLayout {
                 layout_row.apply_wrap(self.wrap_width, self.right_padding, &[]);
             }
         }
+        for offset in 0..table_len {
+            let width = row_right_edge(&self.rows.view_at(first + offset), self.right_padding);
+            let (block_index, local_row) = self.rows.locate_row(first + offset);
+            self.rows.blocks[block_index].widths[local_row] = width;
+        }
+        self.rows.touch_rows(first..first + table_len);
 
         let table_end = first + table_len;
-        for later in &mut self.rows[table_end..] {
-            later.source_start = (later.source_start as isize + byte_delta).max(0) as usize;
-            later.source_end = (later.source_end as isize + byte_delta).max(0) as usize;
-        }
         if byte_delta != 0 {
             self.shift_tables_from(table_end, byte_delta);
         }
         let mut notify_end = table_end;
-        if let Some(after) = self.rows.get_mut(table_end)
-            && let Some(info) = after.table_after.as_mut()
+        if let Some(after) = self.rows.get(table_end)
+            && after.table_after.is_some()
         {
-            info.width = total_width;
+            if let Some(info) = self.rows.row_mut(table_end).table_after.as_mut() {
+                info.width = total_width;
+            }
             notify_end += 1;
         }
 
-        for index in first..first + table_len {
-            self.row_widths[index] = row_right_edge(&self.rows[index], self.right_padding);
-        }
         if let Some(active) = self.active.filter(|active| active.row == row_index) {
             let local = if local_end <= active.local {
                 (active.local as isize + byte_delta).max(0) as usize
@@ -3965,12 +4815,13 @@ impl WysiwygLayout {
             };
             self.active = Some(ActiveCaret {
                 row: row_index,
-                local: local.min(self.rows[row_index].text.len()),
+                local: local.min(self.rows.view_at(row_index).text.len()),
             });
         }
+        self.total_height = self.rows.total_height();
         self.source_len = (self.source_len as isize + byte_delta) as usize;
 
-        let new_row_width = row_right_edge(&self.rows[row_index], self.right_padding);
+        let new_row_width = row_right_edge(&self.rows.view_at(row_index), self.right_padding);
         if new_row_width > self.content_width + 0.01 {
             self.content_width = new_row_width;
         } else if old_row_width >= self.content_width - 0.01 {
@@ -3980,7 +4831,7 @@ impl WysiwygLayout {
 
         Some(LayoutEdit {
             row: row_index,
-            visual: self.rows[row_index].visual_start,
+            visual: self.rows.visual_start_at(row_index),
             old_visual_count,
             new_visual_count: old_visual_count,
             old_height,
@@ -4005,7 +4856,7 @@ impl WysiwygLayout {
         }
         let row_index = self.row_for_offset(range.start);
         let row = self.rows.get(row_index)?;
-        let local = range.start.checked_sub(row.source_start)?;
+        let local = range.start.checked_sub(row.source_start())?;
         if local > row.text.len() || !row.text.is_char_boundary(local) || range.end != range.start {
             return None;
         }
@@ -4018,7 +4869,7 @@ impl WysiwygLayout {
             && !row.setext_underline
             && row.table.is_none()
             && row.image.is_none()
-            && single_plain_span_covers(row)
+            && single_plain_span_covers(&row)
             && content_block_prefix(&row.text) == RowKind::Paragraph;
         if !row.plain && !rich_blank && !rich_plain {
             return None;
@@ -4054,7 +4905,8 @@ impl WysiwygLayout {
             RowKind::Paragraph
         };
 
-        let template = row.clone();
+        let template = (*row).clone();
+        let is_plain = row.plain;
         let old_visual_count = template.line_count();
         let old_height = template.height;
         let old_row_width = row_right_edge(&template, self.right_padding);
@@ -4068,12 +4920,11 @@ impl WysiwygLayout {
         first.table_after = None;
         first.table_add_row = false;
         first.image = None;
-        first.spans = if row.plain {
+        first.spans = if is_plain {
             plain_spans(&first.text)
         } else {
             plain_split_spans(&first.text, false)
         };
-        first.source_end = first.source_start + first.text.len();
         first.footnote_body = !first.text.is_empty() && first.footnote_body;
         first.raw_columns = columns_of(&first.text, &first.metrics);
         first.apply_wrap(self.wrap_width, self.right_padding, &[]);
@@ -4087,45 +4938,34 @@ impl WysiwygLayout {
         second.table_after = None;
         second.table_add_row = false;
         second.image = None;
-        second.spans = if row.plain {
+        second.spans = if is_plain {
             plain_spans(&second.text)
         } else {
             plain_split_spans(&second.text, true)
         };
-        second.source_start = first.source_start + first.text.len() + 1;
-        second.source_end = second.source_start + second.text.len();
         // The new line starts without the definition's indentation, so it is
         // outside the footnote body until a full rebuild proves otherwise.
         second.footnote_body = false;
         second.raw_columns = columns_of(&second.text, &second.metrics);
-        second.top = first.top + first.height;
-        second.visual_start = first.visual_start + first.line_count();
         second.apply_wrap(self.wrap_width, self.right_padding, &[]);
 
         let new_visual_count = first.line_count() + second.line_count();
-        let visual_delta = new_visual_count as isize - old_visual_count as isize;
-        let height_delta = first.height + second.height - old_height;
-        let new_row_width = row_right_edge(&first, self.right_padding)
-            .max(row_right_edge(&second, self.right_padding));
         let new_height = first.height + second.height;
-        let inserted_visual = Some((second.visual_start, second.line_count()));
         let first_width = row_right_edge(&first, self.right_padding);
         let second_width = row_right_edge(&second, self.right_padding);
-        self.rows[row_index] = first;
-        self.rows.insert(row_index + 1, second);
-        self.row_widths[row_index] = first_width;
-        self.row_widths.insert(row_index + 1, second_width);
-
-        for later in &mut self.rows[row_index + 2..] {
-            later.source_start += 1;
-            later.source_end += 1;
-            later.top += height_delta;
-            later.visual_start = (later.visual_start as isize + visual_delta) as usize;
-        }
+        let new_row_width = first_width.max(second_width);
+        self.rows.set_row(row_index, first, first_width);
+        self.rows
+            .insert_rows_at(row_index + 1, vec![second], vec![second_width]);
+        let second_visual_start = self.rows.visual_start_at(row_index + 1);
+        let inserted_visual = Some((
+            second_visual_start,
+            self.rows.view_at(row_index + 1).line_count(),
+        ));
         if self.table_count > 0 {
             self.shift_tables_from(row_index + 2, 1);
         }
-        self.total_height += height_delta;
+        self.total_height = self.rows.total_height();
         self.source_len += 1;
         self.active = self.active.map(|active| {
             if active.row < row_index {
@@ -4159,7 +4999,7 @@ impl WysiwygLayout {
 
         Some(LayoutEdit {
             row: row_index,
-            visual: self.rows[row_index].visual_start,
+            visual: self.rows.visual_start_at(row_index),
             old_visual_count,
             new_visual_count,
             old_height,
@@ -4189,14 +5029,14 @@ impl WysiwygLayout {
             return None;
         }
         let (first, last) = self.incremental_window_rows(&range)?;
-        if first > 0 && self.rows[first - 1].kind != RowKind::Blank {
+        if first > 0 && self.rows.view_at(first - 1).kind != RowKind::Blank {
             return None;
         }
-        if last + 1 < self.rows.len() && self.rows[last + 1].kind != RowKind::Blank {
+        if last + 1 < self.rows.len() && self.rows.view_at(last + 1).kind != RowKind::Blank {
             return None;
         }
-        let window_start = self.rows[first].source_start;
-        let window_end = self.rows[last].source_end;
+        let window_start = self.rows.source_start_at(first);
+        let window_end = self.rows.source_end_at(last);
         if range.start < window_start || range.end > window_end {
             return None;
         }
@@ -4205,13 +5045,14 @@ impl WysiwygLayout {
         {
             return None;
         }
-        if !self.rows[first..=last]
-            .iter()
-            .all(is_incremental_window_row)
+        if !self
+            .rows
+            .iter_range(first..last + 1)
+            .all(|row| is_incremental_window_row(&row))
         {
             return None;
         }
-        let old_window_source = window_row_source(&self.rows[first..=last]);
+        let old_window_source = window_row_source(&self.rows, first..last + 1);
         debug_assert_eq!(old_window_source.len(), window_end - window_start);
         let local_start = range.start - window_start;
         let local_end = range.end - window_start;
@@ -4228,9 +5069,9 @@ impl WysiwygLayout {
         // parser instead of the standalone window parse.
         let preceding_list = (0..first)
             .rev()
-            .find(|&index| self.rows[index].kind != RowKind::Blank)
+            .find(|&index| self.rows.view_at(index).kind != RowKind::Blank)
             .is_some_and(|index| {
-                let row = &self.rows[index];
+                let row = self.rows.view_at(index);
                 row.list_depth > 0 || matches!(row.kind, RowKind::List | RowKind::ListItem)
             });
         if preceding_list && new_window_source.starts_with([' ', '\t']) {
@@ -4261,12 +5102,13 @@ impl WysiwygLayout {
             // A list can absorb or release indented blocks across blank
             // lines; keep both old and new list windows away from an indented
             // following block that the standalone window parse cannot see.
-            let window_has_list = self.rows[first..=last].iter().any(|row| {
+            let window_has_list = self.rows.iter_range(first..last + 1).any(|row| {
                 row.list_depth > 0 || matches!(row.kind, RowKind::List | RowKind::ListItem)
             }) || matches!(doc.blocks.last(), Some(Block::List { .. }));
             if window_has_list {
-                let next_non_blank = self.rows[last + 1..]
-                    .iter()
+                let next_non_blank = self
+                    .rows
+                    .iter_range(last + 1..self.rows.len())
                     .find(|row| row.kind != RowKind::Blank);
                 if next_non_blank.is_some_and(|row| row.text.starts_with([' ', '\t'])) {
                     return None;
@@ -4274,12 +5116,12 @@ impl WysiwygLayout {
             }
         }
         let (font_scale, metrics) = {
-            let row = &self.rows[first];
+            let row = self.rows.view_at(first);
             (row.font_scale, row.metrics())
         };
         let (old_table_count, old_first_table_index) = {
             let mut indices: Vec<usize> = Vec::new();
-            for row in &self.rows[first..=last] {
+            for row in self.rows.iter_range(first..last + 1) {
                 if let Some(info) = row.table.as_ref()
                     && !indices.contains(&info.table_index)
                 {
@@ -4297,7 +5139,7 @@ impl WysiwygLayout {
         );
         if sub.metadata.is_some()
             || sub.has_global_definitions
-            || !sub.rows.iter().all(is_incremental_window_row)
+            || !sub.rows.iter().all(|row| is_incremental_window_row(&row))
         {
             return None;
         }
@@ -4309,8 +5151,8 @@ impl WysiwygLayout {
         let old_active = self.active;
         let mapped_in_window = match old_active {
             Some(active) if active.row >= first && active.row <= last => {
-                let old_row = &self.rows[active.row];
-                let offset = old_row.source_start + active.local.min(old_row.text.len());
+                let old_row = self.rows.view_at(active.row);
+                let offset = old_row.source_start() + active.local.min(old_row.text.len());
                 let mapped = map_offset_through_edit(offset, &range, replacement.len());
                 let local = mapped.saturating_sub(window_start);
                 Some(local.min(new_window_source.len()))
@@ -4324,40 +5166,42 @@ impl WysiwygLayout {
                 sub.set_active_caret(position.row, position.local);
                 Some((position.row, position.local))
             });
-        let new_rows = sub.rows;
-        let new_visual_count = new_rows
-            .last()
-            .map_or(0, |row| row.visual_start + row.line_count());
-        let new_height = new_rows.last().map_or(0.0, |row| row.top + row.height);
-        let old_visual_count: usize = self.rows[first..=last].iter().map(Row::line_count).sum();
-        let old_height: f32 = self.rows[first..=last].iter().map(|row| row.height).sum();
-        let base_top = self.rows[first].top;
-        let base_visual = self.rows[first].visual_start;
-        let old_width = self.rows[first..=last]
-            .iter()
-            .map(|row| row_right_edge(row, self.right_padding))
+        let new_visual_count = sub.rows.total_visual();
+        let new_height = sub.rows.total_height();
+        let (mut shifted, _) = sub.rows.into_rows_and_widths();
+        let old_visual_count: usize = self
+            .rows
+            .iter_range(first..last + 1)
+            .map(|row| row.line_count())
+            .sum();
+        let old_height: f32 = self
+            .rows
+            .iter_range(first..last + 1)
+            .map(|row| row.height)
+            .sum();
+        let base_visual = self.rows.visual_start_at(first);
+        let old_width = self
+            .rows
+            .iter_range(first..last + 1)
+            .map(|row| row_right_edge(&row, self.right_padding))
             .fold(0.0f32, f32::max);
         let old_row_count = last - first + 1;
-        let new_row_count = new_rows.len();
+        let new_row_count = shifted.len();
         let row_delta = new_row_count as isize - old_row_count as isize;
-        let visual_delta = new_visual_count as isize - old_visual_count as isize;
-        let height_delta = new_height - old_height;
         let base_table_index = match old_first_table_index {
             Some(index) => index,
-            None if new_table_count > 0 => self.rows[..first]
-                .iter()
-                .rev()
-                .find_map(|row| row.table.as_ref().map(|info| info.table_index + 1))
-                .unwrap_or(0),
+            None if new_table_count > 0 => {
+                let mut found = 0;
+                for index in (0..first).rev() {
+                    if let Some(info) = self.rows.view_at(index).table.as_ref() {
+                        found = info.table_index + 1;
+                        break;
+                    }
+                }
+                found
+            }
             None => 0,
         };
-        let mut shifted = new_rows;
-        for row in &mut shifted {
-            row.source_start += window_start;
-            row.source_end += window_start;
-            row.top += base_top;
-            row.visual_start += base_visual;
-        }
         // Rebase table grids into document coordinates and continue the
         // parent's sequential table indices. A table ending at the window's
         // last line includes its trailing newline in the full document, while
@@ -4405,37 +5249,16 @@ impl WysiwygLayout {
             .map(|row| row_right_edge(row, self.right_padding))
             .collect();
         let new_width = new_widths.iter().copied().fold(0.0f32, f32::max);
-        if new_row_count == old_row_count {
-            for (slot, row) in self.rows[first..=last].iter_mut().zip(shifted) {
-                *slot = row;
-            }
-            for (slot, width) in self.row_widths[first..=last].iter_mut().zip(new_widths) {
-                *slot = width;
-            }
-        } else {
-            self.rows.splice(first..=last, shifted);
-            self.row_widths.splice(first..=last, new_widths);
-        }
+        self.rows
+            .replace_range(first..last + 1, shifted, new_widths);
         let after = first + new_row_count;
         let table_delta = new_table_count as isize - old_table_count as isize;
-        if byte_delta != 0 {
-            for later in &mut self.rows[after..] {
-                later.source_start = (later.source_start as isize + byte_delta) as usize;
-                later.source_end = (later.source_end as isize + byte_delta) as usize;
-            }
-        }
-        if height_delta != 0.0 || visual_delta != 0 {
-            for later in &mut self.rows[after..] {
-                later.top += height_delta;
-                later.visual_start = (later.visual_start as isize + visual_delta) as usize;
-            }
-        }
         if table_delta != 0 {
-            for later in &mut self.rows[after..] {
-                if let Some(info) = later.table.as_mut() {
+            self.rows.for_each_row_mut_from(after, |row| {
+                if let Some(info) = row.table.as_mut() {
                     info.table_index = (info.table_index as isize + table_delta) as usize;
                 }
-            }
+            });
         }
         if byte_delta != 0 && self.table_count > 0 {
             self.shift_tables_from(after, byte_delta);
@@ -4444,7 +5267,7 @@ impl WysiwygLayout {
         // Keep the row after the window aligned with the new table tail:
         // standalone window parses always treat the window end as EOF.
         let table_after_info = {
-            let last_row = &self.rows[after - 1];
+            let last_row = self.rows.view_at(after - 1);
             last_row.table.as_ref().and_then(|info| {
                 (info.row + 1 == info.grid.rows.len()).then_some(TableAfterInfo {
                     indent: last_row.content_x,
@@ -4455,7 +5278,9 @@ impl WysiwygLayout {
         if after < self.rows.len() {
             if table_after_info.is_some() {
                 let last_index = after - 1;
-                let clear_target = if self.rows[last_index]
+                let clear_target = if self
+                    .rows
+                    .view_at(last_index)
                     .table
                     .as_ref()
                     .is_some_and(|info| info.kind() == TableRowKind::Delimiter)
@@ -4464,18 +5289,14 @@ impl WysiwygLayout {
                 } else {
                     last_index
                 };
-                if let Some(target) = self.rows.get_mut(clear_target) {
-                    target.table_add_row = false;
-                }
-                if let Some(last) = self.rows.get_mut(last_index) {
-                    last.table_add_row = false;
-                }
+                self.rows.row_mut(clear_target).table_add_row = false;
+                self.rows.row_mut(last_index).table_add_row = false;
             }
-            if self.rows[after].kind == RowKind::Blank {
-                self.rows[after].table_after = table_after_info;
+            if self.rows.view_at(after).kind == RowKind::Blank {
+                self.rows.row_mut(after).table_after = table_after_info;
             }
         }
-        self.total_height += height_delta;
+        self.total_height = self.rows.total_height();
         self.source_len = (self.source_len as isize + byte_delta) as usize;
         if new_width > self.content_width + 0.01 {
             self.content_width = new_width;
@@ -4517,7 +5338,7 @@ impl WysiwygLayout {
     /// Rich layouts mark blank rows with `RowKind::Blank`; Source layouts use
     /// plain rows for every line and detect empty lines by their text.
     fn window_blank(&self, index: usize) -> bool {
-        let row = &self.rows[index];
+        let row = self.rows.view_at(index);
         row.kind == RowKind::Blank || (row.plain && row.text.trim().is_empty())
     }
 
@@ -4541,7 +5362,7 @@ impl WysiwygLayout {
         };
         // An edit that reaches past the last row's text touches its trailing
         // newline; include the following row so the window covers every byte.
-        if range.end > self.rows[edit_last].source_end && edit_last + 1 < self.rows.len() {
+        if range.end > self.rows.source_end_at(edit_last) && edit_last + 1 < self.rows.len() {
             edit_last += 1;
         }
         let mut first = edit_first;
@@ -4591,9 +5412,9 @@ impl WysiwygLayout {
             return;
         }
         let mut shifted: HashMap<usize, Arc<TableGrid>> = HashMap::new();
-        for row in &mut self.rows[from..] {
+        self.rows.for_each_row_mut_from(from, |row| {
             let Some(info) = row.table.as_mut() else {
-                continue;
+                return;
             };
             let grid = if let Some(grid) = shifted.get(&info.table_index) {
                 grid.clone()
@@ -4603,7 +5424,7 @@ impl WysiwygLayout {
                 grid
             };
             info.grid = grid;
-        }
+        });
     }
 
     /// Read-only source ranges, merged across adjacent rows.
@@ -4613,47 +5434,40 @@ impl WysiwygLayout {
     /// placeholder rows.
     pub fn readonly_ranges(&self) -> Vec<Range<usize>> {
         let mut ranges: Vec<Range<usize>> = Vec::new();
-        for row in &self.rows {
+        for row in self.rows.iter() {
+            let row_start = row.source_start();
+            let row_end = row.source_end();
             if row.table.is_some() {
                 let Some(info) = row.table.as_ref() else {
                     continue;
                 };
                 let Some(table_row) = info.grid.rows.get(info.row) else {
-                    push_readonly_range(
-                        &mut ranges,
-                        row.source_start..row.source_end.saturating_add(1),
-                    );
+                    push_readonly_range(&mut ranges, row_start..row_end.saturating_add(1));
                     continue;
                 };
                 if table_row.kind == TableRowKind::Delimiter {
-                    push_readonly_range(
-                        &mut ranges,
-                        row.source_start..row.source_end.saturating_add(1),
-                    );
+                    push_readonly_range(&mut ranges, row_start..row_end.saturating_add(1));
                     continue;
                 }
-                let mut cursor = row.source_start;
+                let mut cursor = row_start;
                 for cell in &table_row.cells {
                     // Padding stays editable so a caret after a typed trailing
                     // space can delete/format that space; pipes and prefixes
                     // remain read-only table chrome.
-                    let start = cell.range.start.clamp(row.source_start, row.source_end);
-                    let end = cell.range.end.clamp(row.source_start, row.source_end);
+                    let start = cell.range.start.clamp(row_start, row_end);
+                    let end = cell.range.end.clamp(row_start, row_end);
                     if cursor < start {
                         push_readonly_range(&mut ranges, cursor..start);
                     }
                     cursor = cursor.max(end);
                 }
-                if cursor <= row.source_end {
-                    push_readonly_range(&mut ranges, cursor..row.source_end.saturating_add(1));
+                if cursor <= row_end {
+                    push_readonly_range(&mut ranges, cursor..row_end.saturating_add(1));
                 }
                 continue;
             }
             if row.readonly {
-                push_readonly_range(
-                    &mut ranges,
-                    row.source_start..row.source_end.saturating_add(1),
-                );
+                push_readonly_range(&mut ranges, row_start..row_end.saturating_add(1));
             }
         }
         // Prefix ranges were prepended out of row order; merge them with the
@@ -4684,7 +5498,9 @@ impl WysiwygLayout {
         let last = self.row_for_offset(end.saturating_sub(1));
         let mut output = String::new();
         for index in first..=last {
-            let row = &self.rows[index];
+            let row = self.rows.view_at(index);
+            let row_start = row.source_start();
+            let row_end = row.source_end();
             // The delimiter row has no painted cell content, so plain text
             // skips it instead of emitting a row of `---` or a blank line.
             if row
@@ -4694,24 +5510,21 @@ impl WysiwygLayout {
             {
                 continue;
             }
-            let local_start = start.saturating_sub(row.source_start).min(row.text.len());
+            let local_start = start.saturating_sub(row_start).min(row.text.len());
             let local_end = end
-                .min(row.source_end)
-                .saturating_sub(row.source_start)
+                .min(row_end)
+                .saturating_sub(row_start)
                 .min(row.text.len());
             if local_start < local_end {
                 if row.table.is_some() {
-                    row.push_table_visible_text(
-                        &mut output,
-                        row.source_start + local_start..row.source_start + local_end,
-                    );
+                    row.push_table_visible_text(&mut output, local_start..local_end);
                 } else {
                     row.push_visible_text(&mut output, local_start..local_end);
                 }
             }
             // Preserve selected newlines between source rows. A selection that
             // ends exactly at the row end does not include its newline.
-            if end > row.source_end && source.as_bytes().get(row.source_end) == Some(&b'\n') {
+            if end > row_end && source.as_bytes().get(row_end) == Some(&b'\n') {
                 output.push('\n');
             }
         }
@@ -4751,31 +5564,31 @@ impl WysiwygLayout {
     fn clipboard_bounds(&self, source: &str, start: usize, end: usize) -> (usize, usize) {
         let first = self.row_for_offset(start);
         let last = self.row_for_offset(end.saturating_sub(1));
-        let start_row = &self.rows[first];
-        let end_row = &self.rows[last];
+        let start_row = self.rows.view_at(first);
+        let end_row = self.rows.view_at(last);
         if start_row.table.is_some() || end_row.table.is_some() {
             return (start, end);
         }
         let mut bounds = (
-            clipboard_escape_start(start_row, start),
-            clipboard_escape_end(end_row, end),
+            clipboard_escape_start(&start_row, start_row.source_start(), start),
+            clipboard_escape_end(&end_row, end_row.source_start(), end),
         );
-        let start_local = start.saturating_sub(start_row.source_start);
-        let end_local = end.saturating_sub(end_row.source_start);
+        let start_local = start.saturating_sub(start_row.source_start());
+        let end_local = end.saturating_sub(end_row.source_start());
         // A partial boundary keeps the exact selected bytes instead of adding
         // one side of a marker pair.
-        if !clipboard_boundary_is_span_boundary(start_row, start_local)
-            || !clipboard_boundary_is_span_boundary(end_row, end_local)
+        if !clipboard_boundary_is_span_boundary(&start_row, start_local)
+            || !clipboard_boundary_is_span_boundary(&end_row, end_local)
         {
             return bounds;
         }
         // Whole rows already include every marker in the raw source range.
-        if start <= start_row.source_start && end >= end_row.source_end {
+        if start <= start_row.source_start() && end >= end_row.source_end() {
             return (start, end);
         }
-        let start_styled = clipboard_span_at_or_after(start_row, start_local)
+        let start_styled = clipboard_span_at_or_after(&start_row, start_local)
             .is_some_and(style_span_has_inline_style);
-        let end_styled = clipboard_span_at_or_before(end_row, end_local)
+        let end_styled = clipboard_span_at_or_before(&end_row, end_local)
             .is_some_and(style_span_has_inline_style);
         if !start_styled && !end_styled {
             return bounds;
@@ -4818,12 +5631,15 @@ impl WysiwygLayout {
         if start >= end || self.rows.is_empty() {
             return start..end;
         }
-        let row = &self.rows[self.row_for_offset(start)];
-        let end_row = &self.rows[self.row_for_offset(end.saturating_sub(1))];
+        let row = self.rows.view_at(self.row_for_offset(start));
+        let end_row = self
+            .rows
+            .view_at(self.row_for_offset(end.saturating_sub(1)));
         if row.table.is_some() || end_row.table.is_some() {
             return start..end;
         }
-        clipboard_escape_start(row, start)..clipboard_escape_end(end_row, end)
+        clipboard_escape_start(&row, row.source_start(), start)
+            ..clipboard_escape_end(&end_row, end_row.source_start(), end)
     }
 
     /// Whether every painted span inside an inline construct is selected.
@@ -4840,13 +5656,13 @@ impl WysiwygLayout {
         let first = self.row_for_offset(construct.start);
         let last = self.row_for_offset(construct.end.saturating_sub(1));
         let mut has_content = false;
-        for row in &self.rows[first..=last] {
+        for row in self.rows.iter_range(first..last + 1) {
             if row.table.is_some() {
                 return false;
             }
             for span in row.spans.iter().filter(|span| !span.marker) {
-                let span_start = row.source_start + span.range.start;
-                let span_end = row.source_start + span.range.end;
+                let span_start = row.source_start() + span.range.start;
+                let span_end = row.source_start() + span.range.end;
                 if span_end <= construct.start || span_start >= construct.end {
                     continue;
                 }
@@ -4861,36 +5677,30 @@ impl WysiwygLayout {
 
     /// Total number of visual lines (the flat `ListView` model length).
     pub fn visual_line_count(&self) -> usize {
-        self.rows
-            .last()
-            .map_or(0, |row| row.visual_start + row.line_count())
+        self.rows.total_visual()
     }
 
     /// First flat visual index for a source row.
     pub fn visual_for_row(&self, row: usize) -> usize {
-        self.rows.get(row).map_or(0, |row| row.visual_start)
+        self.rows.get(row).map_or(0, |row| row.visual_start())
     }
 
     /// Source row and line index for a flat visual index.
     pub fn row_for_visual(&self, visual: usize) -> Option<(usize, usize)> {
-        if self.rows.is_empty() {
-            return None;
-        }
-        let visual = visual.min(self.visual_line_count().saturating_sub(1));
-        let row = self
-            .rows
-            .partition_point(|row| row.visual_start <= visual)
-            .saturating_sub(1)
-            .min(self.rows.len() - 1);
-        Some((row, visual - self.rows[row].visual_start))
+        self.rows.row_for_visual(visual)
+    }
+
+    /// Borrow one row with document-global coordinates resolved.
+    pub fn row(&self, index: usize) -> RowView<'_> {
+        self.rows.view_at(index)
     }
 
     /// Flat visual index for a source byte offset.
     pub fn visual_for_offset(&self, offset: usize) -> usize {
         let row = self.row_for_offset(offset);
-        let info = &self.rows[row];
-        let local = offset.clamp(info.source_start, info.source_end) - info.source_start;
-        info.visual_start + info.line_for_local(local)
+        let info = self.rows.view_at(row);
+        let local = offset.clamp(info.source_start(), info.source_end()) - info.source_start();
+        info.visual_start() + info.line_for_local(local)
     }
 
     /// Number of rendered source lines.
@@ -4904,25 +5714,23 @@ impl WysiwygLayout {
             return 0;
         }
         let offset = offset.min(self.source_len);
-        self.rows
-            .partition_point(|row| row.source_start <= offset)
-            .saturating_sub(1)
-            .min(self.rows.len() - 1)
+        self.rows.row_for_offset(offset)
     }
 
     /// Row index and visual column for a source byte offset.
     pub fn row_col_for_offset(&self, offset: usize) -> (usize, f32) {
         let row = self.row_for_offset(offset);
-        let local = offset.clamp(self.rows[row].source_start, self.rows[row].source_end)
-            - self.rows[row].source_start;
-        (row, self.rows[row].column_at_local(local))
+        let info = self.rows.view_at(row);
+        let local = offset.clamp(info.source_start(), info.source_end()) - info.source_start();
+        (row, info.column_at_local(local))
     }
 
     /// Source byte offset for a row and raw column (first visual line).
     pub fn offset_for_row_col(&self, row: usize, column: f32) -> usize {
         let row = row.min(self.rows.len().saturating_sub(1));
-        let local = self.rows[row].local_at_column(column);
-        self.rows[row].source_offset(local)
+        let info = self.rows.view_at(row);
+        let local = info.local_at_column(column);
+        info.source_offset(local)
     }
 
     /// Source byte offset for a column inside one visual line.
@@ -4952,7 +5760,7 @@ impl WysiwygLayout {
     /// Source byte offset for a row-local x coordinate (first visual line).
     pub fn offset_for_row_x(&self, row: usize, x: f32) -> usize {
         let row = row.min(self.rows.len().saturating_sub(1));
-        let info = &self.rows[row];
+        let info = self.rows.view_at(row);
         let column = if info.char_width() <= f32::EPSILON {
             0.0
         } else {
@@ -4967,8 +5775,8 @@ impl WysiwygLayout {
             return None;
         }
         let row = self.row_for_offset(offset);
-        let info = &self.rows[row];
-        let local = offset.clamp(info.source_start, info.source_end) - info.source_start;
+        let info = self.rows.view_at(row);
+        let local = offset.clamp(info.source_start(), info.source_end()) - info.source_start();
         let line = info.line_for_local(local);
         Some(CaretPosition {
             row,
@@ -4986,14 +5794,14 @@ impl WysiwygLayout {
             local: 0,
             column: 0.0,
         });
-        let info = &self.rows[position.row];
+        let info = self.rows.view_at(position.row);
         let caret_height = info.font_size * 1.2;
         Caret {
             row: position.row,
             line: position.line,
-            visual: info.visual_start + position.line,
+            visual: info.visual_start() + position.line,
             x: info.content_x + position.column * info.char_width(),
-            y: info.top
+            y: info.top()
                 + position.line as f32 * info.line_height
                 + (info.line_height - caret_height) * 0.5,
             height: caret_height,
@@ -5008,13 +5816,13 @@ impl WysiwygLayout {
         }
         let row = self
             .rows
-            .partition_point(|info| info.top + info.height <= y)
+            .partition_point(|info| info.top() + info.height <= y)
             .min(self.rows.len() - 1);
-        let info = &self.rows[row];
+        let info = self.rows.view_at(row);
         let line = if info.line_height <= f32::EPSILON {
             0
         } else {
-            (((y - info.top).max(0.0) / info.line_height).floor() as usize)
+            (((y - info.top()).max(0.0) / info.line_height).floor() as usize)
                 .min(info.line_count().saturating_sub(1))
         };
         let local = info.local_at_column_in_line(line, (x - info.content_x) / info.char_width());
@@ -5041,8 +5849,8 @@ impl WysiwygLayout {
         if selection.is_empty() {
             return None;
         }
-        let start = selection.start.max(info.source_start);
-        let end = selection.end.min(info.source_end);
+        let start = selection.start.max(info.source_start());
+        let end = selection.end.min(info.source_end());
         if start >= end {
             return None;
         }
@@ -5062,8 +5870,8 @@ impl WysiwygLayout {
         if selection.is_empty() {
             return None;
         }
-        let start = selection.start.max(info.source_start);
-        let end = selection.end.min(info.source_end);
+        let start = selection.start.max(info.source_start());
+        let end = selection.end.min(info.source_end());
         if start >= end {
             return None;
         }
@@ -5088,8 +5896,11 @@ impl WysiwygLayout {
         // The selection is global, while visual lines and the x helpers below
         // are row-local. Convert once; comparing global offsets with
         // row-local line bounds skipped every row after the first one.
-        let start = selection.start.clamp(info.source_start, info.source_end) - info.source_start;
-        let end = selection.end.clamp(info.source_start, info.source_end) - info.source_start;
+        let start = selection
+            .start
+            .clamp(info.source_start(), info.source_end())
+            - info.source_start();
+        let end = selection.end.clamp(info.source_start(), info.source_end()) - info.source_start();
         if start >= end {
             return Vec::new();
         }
@@ -5149,11 +5960,11 @@ impl WysiwygLayout {
         if range.start > range.end || range.end > self.source_len || self.rows.is_empty() {
             return false;
         }
-        let row = &self.rows[self.row_for_offset(range.start)];
-        if range.start < row.source_start || range.end > row.source_end || row.table.is_some() {
+        let row = self.rows.view_at(self.row_for_offset(range.start));
+        if range.start < row.source_start() || range.end > row.source_end() || row.table.is_some() {
             return false;
         }
-        let local = range.start - row.source_start..range.end - row.source_start;
+        let local = range.start - row.source_start()..range.end - row.source_start();
         if row.line_for_local(local.start) != row.line_for_local(local.end.saturating_sub(1)) {
             return false;
         }
@@ -5168,7 +5979,7 @@ impl WysiwygLayout {
             return false;
         }
         if range.is_empty() {
-            let row = &self.rows[self.row_for_offset(range.start)];
+            let row = self.rows.view_at(self.row_for_offset(range.start));
             if let Some(info) = row.table.as_ref() {
                 let Some(table_row) = info.grid.rows.get(info.row) else {
                     return false;
@@ -5188,7 +5999,7 @@ impl WysiwygLayout {
         let first = self.row_for_offset(range.start);
         let last = self.row_for_offset(range.end.saturating_sub(1));
         if first == last
-            && let Some(info) = self.rows[first].table.as_ref()
+            && let Some(info) = self.rows.view_at(first).table.as_ref()
         {
             let Some(table_row) = info.grid.rows.get(info.row) else {
                 return false;
@@ -5201,7 +6012,10 @@ impl WysiwygLayout {
                 .iter()
                 .any(|cell| cell.range.start <= range.start && range.end <= cell.range.end);
         }
-        !self.rows[first..=last].iter().any(|row| row.readonly)
+        !self
+            .rows
+            .iter_range(first..last + 1)
+            .any(|row| row.readonly)
     }
 
     /// Whether the row at a source offset is read-only.
@@ -5228,7 +6042,8 @@ impl WysiwygLayout {
     /// link run. Local targets are resolved by the app layer.
     pub fn link_at(&self, offset: usize) -> Option<&LinkTarget> {
         let row = self.rows.get(self.row_for_offset(offset))?;
-        let local = offset.clamp(row.source_start, row.source_end) - row.source_start;
+        let local = offset.clamp(row.source_start(), row.source_end()) - row.source_start();
+        let row = self.rows.raw_row(self.row_for_offset(offset));
         row.spans
             .iter()
             .find(|span| span.range.contains(&local))
@@ -5241,11 +6056,15 @@ impl WysiwygLayout {
     /// row text, so pointer navigation can recover the label from the source
     /// without storing it per span. An escaped `\[^label]` is not a reference.
     pub fn footnote_label_at(&self, offset: usize) -> Option<&str> {
-        let row = self.rows.get(self.row_for_offset(offset))?;
-        let local = offset.saturating_sub(row.source_start).min(row.text.len());
+        let index = self.row_for_offset(offset);
+        let view = self.rows.get(index)?;
+        let local = offset
+            .saturating_sub(view.source_start())
+            .min(view.text.len());
         // Include the caret byte and the next one so a reference starting at
         // the click offset (`[^a]`, caret on `[` or `^`) still resolves.
-        let probe_end = (local + 2).min(row.text.len());
+        let probe_end = (local + 2).min(view.text.len());
+        let row = self.rows.raw_row(index);
         let before = row.text.get(..probe_end)?;
         let open = before.rfind("[^")?;
         if open > local || before.get(..open).is_some_and(|text| text.ends_with('\\')) {
@@ -5265,7 +6084,9 @@ impl WysiwygLayout {
     /// definition marker cannot be mistaken for a forward reference.
     pub fn footnote_reference_label_at(&self, offset: usize) -> Option<&str> {
         let row = self.rows.get(self.row_for_offset(offset))?;
-        let local = offset.saturating_sub(row.source_start).min(row.text.len());
+        let local = offset
+            .saturating_sub(row.source_start())
+            .min(row.text.len());
         if !row
             .spans
             .iter()
@@ -5281,7 +6102,7 @@ impl WysiwygLayout {
         self.rows.iter().find_map(|row| {
             let info = row.footnote.as_ref()?;
             (info.label == label || info.label.eq_ignore_ascii_case(label))
-                .then_some(row.source_start + info.prefix.end)
+                .then_some(row.source_start() + info.prefix.end)
         })
     }
 
@@ -5295,10 +6116,10 @@ impl WysiwygLayout {
             let mut from = row.footnote.as_ref().map_or(0, |info| info.prefix.end);
             while let Some(relative) = row.text.get(from..)?.find("[^") {
                 let at = from + relative;
-                if let Some(found) = self.footnote_label_at(row.source_start + at)
+                if let Some(found) = self.footnote_label_at(row.source_start() + at)
                     && found.eq_ignore_ascii_case(label)
                 {
-                    return Some(row.source_start + at);
+                    return Some(row.source_start() + at);
                 }
                 from = at + 2;
             }
@@ -5333,9 +6154,9 @@ impl WysiwygLayout {
             return column;
         }
         let from_start =
-            info.visible_text_start(&visible_markers_for_caret(info, local), from_line);
+            info.visible_text_start(&visible_markers_for_caret(&info, local), from_line);
         let to_start = info.visible_text_start(
-            &visible_markers_for_caret(info, info.visual_line(to_line).start),
+            &visible_markers_for_caret(&info, info.visual_line(to_line).start),
             to_line,
         );
         (column + (from_start - to_start) / char_width).max(0.0)
@@ -5359,7 +6180,7 @@ impl WysiwygLayout {
                 .table_cell_snap_editable_local(cell, local)
                 .unwrap_or(local);
             if let Some(content) = info.table_cell_content_local(cell) {
-                return info.source_start + content.start + local.min(content.len());
+                return info.source_start() + content.start + local.min(content.len());
             }
         }
         self.offset_for_line_col(row, line, column)
@@ -5384,20 +6205,20 @@ impl WysiwygLayout {
                 self.keep_out_of_hidden_rows(offset, next_grapheme(source, offset))
             }
             CaretMotion::WordLeft => {
-                let row = &self.rows[row];
-                let local = offset.saturating_sub(row.source_start);
-                let target = visible_word_motion(row, local, true).map_or_else(
+                let row = self.rows.view_at(row);
+                let local = offset.saturating_sub(row.source_start());
+                let target = visible_word_motion(&row, local, true).map_or_else(
                     || word_left(source, offset),
-                    |local| row.source_start + local,
+                    |local| row.source_start() + local,
                 );
                 self.keep_out_of_hidden_rows(offset, target)
             }
             CaretMotion::WordRight => {
-                let row = &self.rows[row];
-                let local = offset.saturating_sub(row.source_start);
-                let target = visible_word_motion(row, local, false).map_or_else(
+                let row = self.rows.view_at(row);
+                let local = offset.saturating_sub(row.source_start());
+                let target = visible_word_motion(&row, local, false).map_or_else(
                     || word_right(source, offset),
-                    |local| row.source_start + local,
+                    |local| row.source_start() + local,
                 );
                 self.keep_out_of_hidden_rows(offset, target)
             }
@@ -5415,7 +6236,7 @@ impl WysiwygLayout {
                     );
                     self.offset_for_line_col(position.row, position.line - 1, column)
                 } else if let Some(previous) = self.previous_non_delimiter_row(position.row) {
-                    let line = self.rows[previous].line_count().saturating_sub(1);
+                    let line = self.rows.view_at(previous).line_count().saturating_sub(1);
                     self.offset_in_row_at_column(previous, line, position.column)
                 } else {
                     offset
@@ -5425,7 +6246,7 @@ impl WysiwygLayout {
                 let Some(position) = self.caret_position(offset) else {
                     return offset;
                 };
-                if position.line + 1 < self.rows[position.row].line_count() {
+                if position.line + 1 < self.rows.view_at(position.row).line_count() {
                     let column = self.column_in_adjacent_line(
                         position.row,
                         position.line,
@@ -5442,11 +6263,11 @@ impl WysiwygLayout {
             }
             CaretMotion::LineStart => {
                 let (row, _) = self.row_col_for_offset(offset);
-                self.rows[row].source_start
+                self.rows.source_start_at(row)
             }
             CaretMotion::LineEnd => {
                 let (row, _) = self.row_col_for_offset(offset);
-                self.rows[row].source_end
+                self.rows.source_end_at(row)
             }
             CaretMotion::DocStart => 0,
             CaretMotion::DocEnd => source.len(),
@@ -5471,7 +6292,7 @@ impl WysiwygLayout {
             return offset;
         }
         let index = self.row_for_offset(offset);
-        let row = &self.rows[index];
+        let row = self.rows.view_at(index);
         let Some(info) = row.table.as_ref() else {
             return offset;
         };
@@ -5503,7 +6324,7 @@ impl WysiwygLayout {
 
     /// First editable raw offset of the table cell containing `offset`.
     pub fn table_editable_start_at(&self, offset: usize) -> usize {
-        let row = &self.rows[self.row_for_offset(offset)];
+        let row = self.rows.view_at(self.row_for_offset(offset));
         if let Some((cell, _)) = row.table_cell_at_offset(offset)
             && let Some(start) = row.table_cell_editable_start(cell)
         {
@@ -5514,7 +6335,7 @@ impl WysiwygLayout {
 
     /// Snap an offset in a table cell out of marker runs for vertical navigation.
     pub fn table_snap_editable_offset(&self, offset: usize) -> usize {
-        let row = &self.rows[self.row_for_offset(offset)];
+        let row = self.rows.view_at(self.row_for_offset(offset));
         let Some(info) = row.table.as_ref() else {
             return offset;
         };
@@ -5628,13 +6449,16 @@ impl WysiwygLayout {
     /// Next row that paints content (skips table delimiter and hidden rows).
     fn next_non_delimiter_row(&self, row: usize) -> Option<usize> {
         let mut next = row + 1;
-        while next < self.rows.len()
-            && (self.rows[next].hidden
-                || self.rows[next]
+        while next < self.rows.len() {
+            let view = self.rows.view_at(next);
+            if !(view.hidden
+                || view
                     .table
                     .as_ref()
                     .is_some_and(|info| info.kind() == TableRowKind::Delimiter))
-        {
+            {
+                break;
+            }
             next += 1;
         }
         (next < self.rows.len()).then_some(next)
@@ -5650,11 +6474,11 @@ impl WysiwygLayout {
         let bottom = top + viewport_height.max(1.0);
         let first = self
             .rows
-            .partition_point(|row| row.top + row.height <= top)
+            .partition_point(|row| row.top() + row.height <= top)
             .min(self.rows.len());
         let last = self
             .rows
-            .partition_point(|row| row.top < bottom)
+            .partition_point(|row| row.top() < bottom)
             .min(self.rows.len());
         first..last.max(first)
     }
@@ -5696,11 +6520,11 @@ impl WysiwygLayout {
         let y = if y.is_finite() { y.max(0.0) } else { 0.0 };
         let row = self
             .rows
-            .partition_point(|row| row.top + row.height <= y)
+            .partition_point(|row| row.top() + row.height <= y)
             .min(self.rows.len() - 1);
-        let info = &self.rows[row];
+        let info = self.rows.view_at(row);
         let line = if info.line_height > f32::EPSILON {
-            (((y - info.top).max(0.0) / info.line_height).floor() as usize)
+            (((y - info.top()).max(0.0) / info.line_height).floor() as usize)
                 .min(info.line_count().saturating_sub(1))
         } else {
             0
@@ -5711,7 +6535,7 @@ impl WysiwygLayout {
     /// Content-space top of one visual line.
     pub fn visual_top(&self, row: usize, line: usize) -> f32 {
         self.rows.get(row).map_or(0.0, |info| {
-            info.top + info.line_height * line.min(info.line_count().saturating_sub(1)) as f32
+            info.top() + info.line_height * line.min(info.line_count().saturating_sub(1)) as f32
         })
     }
 
@@ -5734,7 +6558,7 @@ impl WysiwygLayout {
         let Some((row, line)) = self.visual_at_content_y(self.visual_top(row, line) + y) else {
             return 0;
         };
-        self.rows[row].visual_start + line
+        self.rows.visual_start_at(row) + line
     }
 
     /// Visual line at a y offset below the current viewport top.
@@ -5770,7 +6594,7 @@ impl WysiwygLayout {
             return Some(last + 1);
         }
         let (row, line) = self.visual_at_content_y(target)?;
-        Some(self.rows[row].visual_start + line)
+        Some(self.rows.visual_start_at(row) + line)
     }
 
     /// First flat visual line that should sit at the viewport top when
@@ -5785,7 +6609,7 @@ impl WysiwygLayout {
         while anchor > 0 {
             let height = self
                 .row_for_visual(anchor - 1)
-                .map_or(0.0, |(row, _)| self.rows[row].line_height);
+                .map_or(0.0, |(row, _)| self.rows.view_at(row).line_height);
             if above + height > context {
                 break;
             }
@@ -8816,10 +9640,15 @@ fn block_inline_runs(block: &Block) -> Option<Arc<[LayoutInline]>> {
 ///
 /// Rows exclude their terminating newline, so joining them with `\n` restores
 /// the original bytes from the first row's start through the last row's end.
-fn window_row_source(rows: &[Row]) -> String {
-    let len = rows.iter().map(|row| row.text.len()).sum::<usize>() + rows.len().saturating_sub(1);
+fn window_row_source(rows: &RowStore, range: Range<usize>) -> String {
+    let count = range.end.saturating_sub(range.start);
+    let len = rows
+        .iter_range(range.clone())
+        .map(|row| row.text.len())
+        .sum::<usize>()
+        + count.saturating_sub(1);
     let mut source = String::with_capacity(len);
-    for (index, row) in rows.iter().enumerate() {
+    for (index, row) in rows.iter_range(range).enumerate() {
         if index > 0 {
             source.push('\n');
         }
@@ -11479,8 +12308,8 @@ fn clipboard_span_at_or_before(row: &Row, local: usize) -> Option<&StyleSpan> {
 /// Wysiwyg hides `\` before ASCII punctuation. Copying a range that starts at
 /// the escaped character must keep the backslash, otherwise pasting changes
 /// literal punctuation back into Markdown syntax (`\*text` vs `*text`).
-fn clipboard_escape_start(row: &Row, start: usize) -> usize {
-    let local = start.saturating_sub(row.source_start);
+fn clipboard_escape_start(row: &Row, row_start: usize, start: usize) -> usize {
+    let local = start.saturating_sub(row_start);
     if local == 0 || local >= row.text.len() {
         return start;
     }
@@ -11516,8 +12345,8 @@ fn clipboard_escape_start(row: &Row, start: usize) -> usize {
 /// Hit testing can put a selection end just after the hidden `\` but before
 /// the escaped character. Keeping that lone backslash would paste an escape
 /// with nothing to escape, so the selection ends before it instead.
-fn clipboard_escape_end(row: &Row, end: usize) -> usize {
-    let local = end.saturating_sub(row.source_start);
+fn clipboard_escape_end(row: &Row, row_start: usize, end: usize) -> usize {
+    let local = end.saturating_sub(row_start);
     if local == 0 || local >= row.text.len() {
         return end;
     }
@@ -11562,10 +12391,10 @@ mod tests {
         let source = SAMPLE;
         let layout = layout(source);
         assert_eq!(layout.row_count(), source.lines().count() + 1);
-        assert_eq!(layout.rows[0].text, "# 标题");
-        assert_eq!(layout.rows[0].kind, RowKind::Heading(1));
-        assert!(layout.rows[0].spans.iter().any(|span| span.marker));
-        assert!(!layout.rows[0].spans.iter().any(|span| span.bold));
+        assert_eq!(layout.row(0).text, "# 标题");
+        assert_eq!(layout.row(0).kind, RowKind::Heading(1));
+        assert!(layout.row(0).spans.iter().any(|span| span.marker));
+        assert!(!layout.row(0).spans.iter().any(|span| span.bold));
         assert!(
             layout
                 .rows
@@ -11596,8 +12425,8 @@ mod tests {
     fn trailing_space_at_heading_end_moves_the_caret() {
         let plain = layout("# 标题\n");
         let spaced = layout("# 标题 \n");
-        let plain_row = &plain.rows[0];
-        let spaced_row = &spaced.rows[0];
+        let plain_row = plain.row(0);
+        let spaced_row = spaced.row(0);
         assert_eq!(spaced_row.text, "# 标题 ");
         assert!(
             spaced_row.spans.last().is_some_and(|span| !span.marker),
@@ -11605,8 +12434,8 @@ mod tests {
             spaced_row.spans
         );
 
-        let plain_visible = visible_markers_for_caret(plain_row, plain_row.text.len());
-        let spaced_visible = visible_markers_for_caret(spaced_row, spaced_row.text.len());
+        let plain_visible = visible_markers_for_caret(&plain_row, plain_row.text.len());
+        let spaced_visible = visible_markers_for_caret(&spaced_row, spaced_row.text.len());
         let plain_x = plain_row.x_at_local_visible(plain_row.text.len(), &plain_visible);
         let spaced_x = spaced_row.x_at_local_visible(spaced_row.text.len(), &spaced_visible);
         assert!(
@@ -11618,7 +12447,7 @@ mod tests {
     #[test]
     fn closing_heading_markers_stay_hidden_when_trailing_space_follows() {
         let layout = layout("## 标题 ## \n");
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let last = row.spans.last().expect("trailing space span");
         assert!(!last.marker);
         assert_eq!(&row.text[last.range.clone()], " ");
@@ -11635,7 +12464,7 @@ mod tests {
     fn empty_atx_heading_keeps_its_marker_visible() {
         for source in ["#\n", "# \n", "  ##\n", "# #\n", "# ###\t\n"] {
             let layout = layout(source);
-            let row = &layout.rows[0];
+            let row = layout.row(0);
             assert!(matches!(row.kind, RowKind::Heading(_)), "source {source:?}");
             assert!(
                 !row.spans.iter().any(|span| span.marker),
@@ -11690,7 +12519,7 @@ mod tests {
     #[test]
     fn setext_underline_markers_stay_hidden() {
         let layout = layout("Title\n===\n");
-        let underline = &layout.rows[1];
+        let underline = layout.row(1);
         assert!(underline.setext_underline);
         assert!(
             underline.spans.iter().all(|span| span.marker),
@@ -11708,14 +12537,15 @@ mod tests {
         let target = layout.rows.len() - 1;
         let context = 48.0;
         let anchor = layout.anchor_row_for_context(target, context);
-        let above: f32 = layout.rows[anchor..target]
-            .iter()
+        let above: f32 = layout
+            .rows
+            .iter_range(anchor..target)
             .map(|row| row.height)
             .sum();
         assert!(above <= context, "context {above} exceeds {context}");
         if anchor > 0 {
             assert!(
-                above + layout.rows[anchor - 1].height > context,
+                above + layout.row(anchor - 1).height > context,
                 "anchor could have included one more row"
             );
         }
@@ -11748,7 +12578,7 @@ mod tests {
     fn click_rounds_to_the_nearest_grapheme_boundary() {
         let source = "a b 中😀👨‍👩‍👧‍👦e\u{0301}x";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let cell = row.char_width();
         let click = |offset: usize, fraction: f32| {
             let grapheme_len = source[offset..].graphemes(true).next().map_or(0, str::len);
@@ -11772,7 +12602,7 @@ mod tests {
     fn table_cell_click_rounds_to_the_nearest_character_boundary() {
         let source = "| ab | c |\n| - | - |\n| 1 | 2 |\n";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let text_x = row.table_cell_x(0).unwrap() + TABLE_CELL_PADDING_X;
         let cell = row.char_width();
         assert_eq!(row.table_cell_at_x(text_x + cell * 0.25), Some((0, 0)));
@@ -11785,7 +12615,7 @@ mod tests {
     fn hidden_marker_click_rounds_to_the_nearest_visible_boundary() {
         let source = "a **b** c";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let b = source.find('b').unwrap();
         assert_eq!(row.local_at_display_column(2.25, true), b);
         assert_eq!(
@@ -11797,7 +12627,7 @@ mod tests {
     #[test]
     fn monospace_metrics_match_the_ui_font_assumptions() {
         let layout = layout("a中😀");
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let cell = row.char_width();
         assert!((row.x_at_source(1) - (row.content_x + cell)).abs() < 0.01);
         let cjk = 12.0 / 7.0;
@@ -11819,7 +12649,7 @@ mod tests {
         let source = "a😀👨‍👩‍👧‍👦🇨🇳❤️b";
         let doc = markdown::parse(source);
         let layout = WysiwygLayout::build_with_font(source, &doc, 1.0, metrics);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let cell = 14.0 * metrics.cell;
         // a + emoji + ZWJ family + flag pair + VS16 heart + b.
         assert!((row.columns() - 12.4).abs() < 0.01);
@@ -11841,7 +12671,7 @@ mod tests {
         };
         let doc = markdown::parse("✓☀");
         let layout = WysiwygLayout::build_with_font("✓☀", &doc, 1.0, metrics);
-        assert!((layout.rows[0].columns() - 2.0).abs() < 0.01);
+        assert!((layout.row(0).columns() - 2.0).abs() < 0.01);
     }
 
     #[test]
@@ -11854,7 +12684,7 @@ mod tests {
         let source = "a b";
         let doc = markdown::parse(source);
         let layout = WysiwygLayout::build_with_font(source, &doc, 1.0, metrics);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let cell = 14.0 * metrics.cell;
         assert!((row.x_at_source(1) - row.content_x - cell).abs() < 0.01);
         assert!((row.x_at_source(2) - row.content_x - (0.5 + 0.75) * 14.0).abs() < 0.01);
@@ -11875,7 +12705,7 @@ mod tests {
         let source = "ab";
         let doc = markdown::parse(source);
         let layout = WysiwygLayout::build_with_font(source, &doc, 1.0, metrics);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         // 2 * 14 * 0.501 = 14.028: ceil is 15, round would be 14.
         let end = row.x_at_local_in_line_visible(2, 0, &[]);
         assert!((end - row.content_x - 15.0).abs() < 0.01);
@@ -12000,14 +12830,14 @@ mod tests {
         // 1.448 em box must raise the row so the caret and descenders do not
         // overflow into the next line.
         let source = WysiwygLayout::build_source("text", 1.0, noto, None);
-        let source_row = &source.rows[0];
+        let source_row = source.row(0);
         assert!((source_row.font_size - font_size).abs() < 1e-4);
         assert!((source_row.line_height - font_box * font_size).abs() < 1e-4);
 
         // Rich text keeps its 1.5 em pitch because that already fits the box.
         let doc = markdown::parse("text");
         let rich = WysiwygLayout::build_with_font("text", &doc, 1.0, noto);
-        let rich_row = &rich.rows[0];
+        let rich_row = rich.row(0);
         assert!((rich_row.line_height - rich_row.font_size * 1.5).abs() < 1e-4);
 
         // Fixed-height chrome rows are not forced to the font box.
@@ -12016,7 +12846,7 @@ mod tests {
         let header = metadata
             .rows
             .iter()
-            .find(|row| row.kind == RowKind::FrontMatter && row.source_start == 0)
+            .find(|row| row.kind == RowKind::FrontMatter && row.source_start() == 0)
             .expect("front matter header row");
         assert!((header.line_height - 30.0).abs() < 1e-4);
 
@@ -12028,7 +12858,7 @@ mod tests {
             ..FontMetrics::default()
         };
         let tall_source = WysiwygLayout::build_source("text", 1.0, latin, None);
-        let tall_row = &tall_source.rows[0];
+        let tall_row = tall_source.row(0);
         assert!((tall_row.line_height - 1.448 * tall_row.font_size).abs() < 1e-4);
     }
 
@@ -12099,9 +12929,9 @@ mod tests {
             },
         );
 
-        assert!((scaled.rows[0].font_size - baseline.rows[0].font_size * 2.0).abs() < 0.01);
-        assert!((scaled.rows[0].height - baseline.rows[0].height * 2.0).abs() < 0.01);
-        assert!((scaled.rows[2].char_width() - scaled.rows[2].font_size * 0.5).abs() < 0.01);
+        assert!((scaled.row(0).font_size - baseline.row(0).font_size * 2.0).abs() < 0.01);
+        assert!((scaled.row(0).height - baseline.row(0).height * 2.0).abs() < 0.01);
+        assert!((scaled.row(2).char_width() - scaled.row(2).font_size * 0.5).abs() < 0.01);
         assert!((scaled.total_height - baseline.total_height * 2.0).abs() < 0.01);
         assert!(scaled.content_width > baseline.content_width);
 
@@ -12115,8 +12945,8 @@ mod tests {
                 ..FontMetrics::default()
             },
         );
-        assert_eq!(fallback.rows[0].font_size, baseline.rows[0].font_size);
-        assert_eq!(fallback.rows[0].char_width(), baseline.rows[0].char_width());
+        assert_eq!(fallback.row(0).font_size, baseline.row(0).font_size);
+        assert_eq!(fallback.row(0).char_width(), baseline.row(0).char_width());
     }
 
     #[test]
@@ -12146,16 +12976,16 @@ mod tests {
     fn selection_segments_are_row_local_for_later_rows_and_wrapped_lines() {
         let source = "first\none two three four five six seven eight\nlast";
         let layout = wrapped(source, width_for_columns(10.0));
-        let row = &layout.rows[1];
+        let row = layout.row(1);
         assert!(row.line_count() > 1);
-        let selection = row.source_start..row.source_end;
+        let selection = row.source_start()..row.source_end();
         let segments = layout.selection_segments_for_row_visible(1, &selection, &[]);
         assert_eq!(segments.len(), row.line_count());
         let local_start = 2;
         let local_end = row.text.len() - 1;
         let partial = layout.selection_segments_for_row_visible(
             1,
-            &(row.source_start + local_start..row.source_start + local_end),
+            &(row.source_start() + local_start..row.source_start() + local_end),
             &[],
         );
         assert!(!partial.is_empty());
@@ -12220,7 +13050,7 @@ mod tests {
     fn reference_definition_lines_render_like_links_and_stay_editable() {
         let source = "[ref]: https://example.com/ref \"标题\"\n\nbody\n";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert_eq!(row.kind, RowKind::ReferenceDefinition);
         assert!(!row.readonly);
         let label = row
@@ -12246,7 +13076,7 @@ mod tests {
     fn reference_definition_collapses_to_its_label() {
         let source = "[青子链接]: ./picture.jpg\n\nbody\n";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert!(!row.readonly);
         let visible: String = row
             .spans
@@ -12273,11 +13103,11 @@ mod tests {
     fn reference_definition_reveals_its_target_on_the_caret_row() {
         let source = "[ref]: ./a.md\n\nbody\n";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let suffix = row.spans.last().expect("suffix marker");
         assert!(suffix.marker);
         assert!(
-            visible_markers_for_caret(row, 1).contains(&suffix.range),
+            visible_markers_for_caret(&row, 1).contains(&suffix.range),
             "the hidden destination must reveal while the caret edits the row"
         );
     }
@@ -12291,10 +13121,11 @@ mod tests {
             .apply_local_edit(at..at, "www.")
             .expect("the definition must stay on the incremental path");
         assert_eq!(edit.byte_delta, 4);
-        assert_eq!(layout.rows[0].kind, RowKind::ReferenceDefinition);
-        assert_eq!(layout.rows[0].text, "[ref]: https://www.example.com");
+        assert_eq!(layout.row(0).kind, RowKind::ReferenceDefinition);
+        assert_eq!(layout.row(0).text, "[ref]: https://www.example.com");
         assert!(
-            layout.rows[0]
+            layout
+                .row(0)
                 .spans
                 .iter()
                 .any(|span| span.link && !span.marker)
@@ -12311,30 +13142,30 @@ mod tests {
             .apply_local_edit(at..at + 7, "")
             .expect("delete inside the destination");
         assert_eq!(edit.byte_delta, -7);
-        assert_eq!(layout.rows[0].text, "[ref]: https://.com/a");
+        assert_eq!(layout.row(0).text, "[ref]: https://.com/a");
 
-        let end = layout.rows[0].source_end;
+        let end = layout.row(0).source_end();
         let edit = layout
             .apply_local_edit(end..end, "b")
             .expect("append to the destination");
         assert_eq!(edit.byte_delta, 1);
-        assert_eq!(layout.rows[0].text, "[ref]: https://.com/ab");
+        assert_eq!(layout.row(0).text, "[ref]: https://.com/ab");
 
         // Inserting at the closing bracket extends the visible label.
         let label_end =
-            layout.rows[0].source_start + layout.rows[0].spans.last().unwrap().range.start;
+            layout.row(0).source_start() + layout.row(0).spans.last().unwrap().range.start;
         let edit = layout
             .apply_local_edit(label_end..label_end, "x")
             .expect("insert before the closing bracket");
         assert_eq!(edit.byte_delta, 1);
-        assert_eq!(layout.rows[0].text, "[refx]: https://.com/ab");
+        assert_eq!(layout.row(0).text, "[refx]: https://.com/ab");
     }
 
     #[test]
     fn quoted_reference_definition_hides_its_container_prefix() {
         let source = "> [ref]: ./a.md\n\nbody\n";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert!(!row.readonly);
         assert_eq!(row.quote_depth, 1);
         assert!(
@@ -12357,9 +13188,9 @@ mod tests {
         // read-only placeholder.
         let source = "foo\n[bar]: baz\n";
         let layout = layout(source);
-        assert_eq!(layout.rows[0].kind, RowKind::Paragraph);
-        assert_eq!(layout.rows[1].kind, RowKind::Paragraph);
-        assert!(!layout.rows[1].readonly);
+        assert_eq!(layout.row(0).kind, RowKind::Paragraph);
+        assert_eq!(layout.row(1).kind, RowKind::Paragraph);
+        assert!(!layout.row(1).readonly);
         assert!(layout.is_editable_range(&(4..5)));
     }
 
@@ -12373,40 +13204,41 @@ mod tests {
             Some("标题")
         );
         let layout = WysiwygLayout::build(source, &doc);
-        assert_eq!(layout.rows[0].kind, RowKind::ReferenceDefinition);
-        assert_eq!(layout.rows[1].kind, RowKind::ReferenceDefinition);
-        assert!(!layout.rows[1].readonly);
-        assert!(layout.rows[1].spans.iter().all(|span| span.link));
+        assert_eq!(layout.row(0).kind, RowKind::ReferenceDefinition);
+        assert_eq!(layout.row(1).kind, RowKind::ReferenceDefinition);
+        assert!(!layout.row(1).readonly);
+        assert!(layout.row(1).spans.iter().all(|span| span.link));
     }
 
     #[test]
     fn reference_definition_inside_quote_keeps_the_quote_depth() {
         let source = "> [ref]: https://example.com\n\nbody\n";
         let layout = layout(source);
-        assert_eq!(layout.rows[0].kind, RowKind::ReferenceDefinition);
-        assert!(!layout.rows[0].readonly);
-        assert_eq!(layout.rows[0].quote_depth, 1);
+        assert_eq!(layout.row(0).kind, RowKind::ReferenceDefinition);
+        assert!(!layout.row(0).readonly);
+        assert_eq!(layout.row(0).quote_depth, 1);
     }
 
     #[test]
     fn definition_syntax_inside_a_code_fence_is_not_metadata() {
         let source = "```\n[ref]: https://example.com\n```\n";
         let layout = layout(source);
-        assert_eq!(layout.rows[1].kind, RowKind::CodeBlock);
-        assert!(!layout.rows[1].readonly);
+        assert_eq!(layout.row(1).kind, RowKind::CodeBlock);
+        assert!(!layout.row(1).readonly);
     }
 
     #[test]
     fn footnote_definition_renders_in_place_with_an_editable_body() {
         let source = "[^a]: note body\n\nref[^a]\n";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert_eq!(row.kind, RowKind::FootnoteDefinition);
         assert!(!row.readonly);
         let info = row.footnote.as_ref().expect("footnote info");
         assert_eq!(info.number, Some(1));
         assert_eq!(
-            source.get(row.source_start + info.prefix.start..row.source_start + info.prefix.end),
+            source
+                .get(row.source_start() + info.prefix.start..row.source_start() + info.prefix.end),
             Some("[^a]:")
         );
 
@@ -12422,7 +13254,7 @@ mod tests {
         // The prefix is source on the caret row. The reveal covers the whole
         // row, not just the prefix bytes under the caret.
         for caret in [body, info.prefix.end] {
-            let markers = visible_markers_for_caret(row, caret);
+            let markers = visible_markers_for_caret(&row, caret);
             assert!(
                 markers
                     .iter()
@@ -12431,7 +13263,7 @@ mod tests {
             );
         }
         assert!(layout.is_editable_range(
-            &(row.source_start + info.prefix.start..row.source_start + info.prefix.end)
+            &(row.source_start() + info.prefix.start..row.source_start() + info.prefix.end)
         ));
     }
 
@@ -12442,7 +13274,7 @@ mod tests {
         // must keep its footnote identity instead of flipping to a link.
         for (source, expected_prefix) in [("[^]: note\n", "[^]:"), ("[^  ]: note\n", "[^  ]:")] {
             let built = layout(source);
-            let row = &built.rows[0];
+            let row = built.row(0);
             assert_eq!(row.kind, RowKind::FootnoteDefinition);
             assert!(row.footnote_body);
             assert!(!row.readonly);
@@ -12453,7 +13285,7 @@ mod tests {
             assert!(built.is_editable_range(&(0..info.prefix.end)));
             assert!(!built.is_readonly_at(info.prefix.start));
             assert!(
-                visible_markers_for_caret(row, info.prefix.start + 1)
+                visible_markers_for_caret(&row, info.prefix.start + 1)
                     .iter()
                     .any(|range| range.start <= info.prefix.start && range.end >= info.prefix.end)
             );
@@ -12464,7 +13296,7 @@ mod tests {
 
         let quoted = "> [^]: note\n";
         let quoted_layout = layout(quoted);
-        let row = &quoted_layout.rows[0];
+        let row = quoted_layout.row(0);
         assert_eq!(row.kind, RowKind::FootnoteDefinition);
         assert_eq!(
             quoted.get(row.footnote.as_ref().unwrap().prefix.clone()),
@@ -12473,19 +13305,19 @@ mod tests {
 
         // A normal link definition keeps its link row.
         let normal = layout("[ref]: note\n");
-        assert_eq!(normal.rows[0].kind, RowKind::ReferenceDefinition);
+        assert_eq!(normal.row(0).kind, RowKind::ReferenceDefinition);
         // Filling the label reparses as a real footnote.
         let filled = layout("[^b]: note\n");
-        assert_eq!(filled.rows[0].kind, RowKind::FootnoteDefinition);
-        assert_eq!(filled.rows[0].footnote.as_ref().unwrap().label, "b");
+        assert_eq!(filled.row(0).kind, RowKind::FootnoteDefinition);
+        assert_eq!(filled.row(0).footnote.as_ref().unwrap().label, "b");
     }
 
     #[test]
     fn footnote_definition_continuation_lines_stay_editable_prose() {
         let source = "[^a]: first\n  second\n\nref[^a]\n";
         let layout = layout(source);
-        assert_eq!(layout.rows[0].kind, RowKind::FootnoteDefinition);
-        assert_eq!(layout.rows[1].kind, RowKind::Paragraph);
+        assert_eq!(layout.row(0).kind, RowKind::FootnoteDefinition);
+        assert_eq!(layout.row(1).kind, RowKind::Paragraph);
         let second = source.find("second").unwrap();
         assert!(layout.is_editable_range(&(second..second + 1)));
     }
@@ -12494,11 +13326,11 @@ mod tests {
     fn footnote_definition_in_a_quote_reveals_the_source_on_the_caret_row() {
         let source = "> [^a]: note\n\nref[^a]\n";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert_eq!(row.kind, RowKind::FootnoteDefinition);
         assert_eq!(row.quote_depth, 1);
         let info = row.footnote.as_ref().expect("footnote info");
-        let markers = visible_markers_for_caret(row, info.prefix.end);
+        let markers = visible_markers_for_caret(&row, info.prefix.end);
         assert!(
             markers
                 .iter()
@@ -12525,8 +13357,8 @@ mod tests {
             .apply_local_edit(body..body, "x")
             .expect("the body must stay on the incremental path");
         assert_eq!(edit.byte_delta, 1);
-        assert_eq!(layout.rows[0].text, "[^a]: xnote");
-        assert_eq!(layout.rows[0].kind, RowKind::FootnoteDefinition);
+        assert_eq!(layout.row(0).text, "[^a]: xnote");
+        assert_eq!(layout.row(0).kind, RowKind::FootnoteDefinition);
         assert!(layout.is_editable_range(&(0..1)));
     }
 
@@ -12656,7 +13488,7 @@ mod tests {
         );
         assert!(layout.is_editable_range(&(body..body + 4)));
         assert!(
-            layout.rows[0].spans.iter().all(|span| !span.footnote),
+            layout.row(0).spans.iter().all(|span| !span.footnote),
             "an undefined citation stays literal text"
         );
     }
@@ -12665,10 +13497,11 @@ mod tests {
     fn footnote_body_rows_share_the_definition_card() {
         let source = "[^a]: first\n    second\n\n    third\n\n[^b]: other\n";
         let layout = layout(source);
-        let flags: Vec<(&str, bool)> = layout
-            .rows
-            .iter()
-            .map(|row| (row.text.as_str(), row.footnote_body))
+        let flags: Vec<(&str, bool)> = (0..layout.rows.len())
+            .map(|index| {
+                let row = layout.rows.raw_row(index);
+                (row.text.as_str(), row.footnote_body)
+            })
             .collect();
         assert_eq!(
             flags,
@@ -12684,8 +13517,8 @@ mod tests {
                 ("", false),
             ]
         );
-        assert!(layout.rows[0].footnote.is_some());
-        assert!(layout.rows[5].footnote.is_some());
+        assert!(layout.row(0).footnote.is_some());
+        assert!(layout.row(5).footnote.is_some());
     }
 
     #[test]
@@ -12715,7 +13548,7 @@ mod tests {
     fn footnote_citations_use_an_atomic_superscript_chip() {
         let source = "text[^1] after\n\n[^1]: note\n";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let span = row
             .spans
             .iter()
@@ -12740,12 +13573,12 @@ mod tests {
 
         // A caret elsewhere on the line keeps the superscript chip; moving
         // onto the citation reveals the full source width.
-        let far = visible_markers_for_caret(row, 0);
+        let far = visible_markers_for_caret(&row, 0);
         assert!(
             !far.iter()
                 .any(|range| { range.start <= span.range.start && range.end >= span.range.end })
         );
-        let visible = visible_markers_for_caret(row, span.range.start);
+        let visible = visible_markers_for_caret(&row, span.range.start);
         let source_end = row.x_at_local_in_line_visible(span.range.end, 0, &visible);
         assert!(source_end > end + chip);
 
@@ -12759,7 +13592,7 @@ mod tests {
             FontMetrics::default(),
             Some(80.0),
         );
-        let row = &wrapped.rows[0];
+        let row = wrapped.row(0);
         let span = row
             .spans
             .iter()
@@ -12779,10 +13612,8 @@ mod tests {
     fn footnote_references_in_table_cells_stay_source_text() {
         let source = "| a |\n| - |\n| x[^1] |\n\n[^1]: note\n";
         let layout = layout(source);
-        let span = layout
-            .rows
-            .iter()
-            .flat_map(|row| row.spans.iter())
+        let span = (0..layout.rows.len())
+            .flat_map(|index| layout.rows[index].spans.iter())
             .find(|span| span.footnote)
             .expect("footnote span");
         // Table cells are painted from parser runs, so the source stays
@@ -12848,8 +13679,8 @@ mod tests {
     fn footnote_definition_inside_a_code_fence_is_not_metadata() {
         let source = "```\n[^a]: note\n```\n";
         let layout = layout(source);
-        assert_eq!(layout.rows[1].kind, RowKind::CodeBlock);
-        assert!(layout.rows[1].footnote.is_none());
+        assert_eq!(layout.row(1).kind, RowKind::CodeBlock);
+        assert!(layout.row(1).footnote.is_none());
     }
 
     #[test]
@@ -12864,7 +13695,7 @@ mod tests {
         assert_eq!(html.kind, RowKind::RawHtml);
         assert!(!html.readonly);
         assert!(html.spans.iter().all(|span| !span.marker));
-        assert!(layout.is_editable_range(&(html.source_start..html.source_start + 1)));
+        assert!(layout.is_editable_range(&(html.source_start()..html.source_start() + 1)));
 
         // Inline HTML at the start of a paragraph must not turn the line into
         // a literal HTML row.
@@ -12874,7 +13705,7 @@ mod tests {
             .find(|row| row.text == "<span>inline</span>")
             .unwrap();
         assert_eq!(inline.kind, RowKind::Paragraph);
-        assert!(layout.is_editable_range(&(inline.source_start..inline.source_start + 1)));
+        assert!(layout.is_editable_range(&(inline.source_start()..inline.source_start() + 1)));
 
         // Script content stays visible source text and is never executed.
         assert!(
@@ -12904,7 +13735,7 @@ mod tests {
         let source =
             "---\ntags:\n  - a\n  > quoted\nnote: |\n  | x | y |\n  | - | - |\n---\n\nbody\n";
         let layout = layout(source);
-        let front: Vec<&Row> = layout.rows.iter().take_while(|row| row.readonly).collect();
+        let front: Vec<RowView<'_>> = layout.rows.iter().take_while(|row| row.readonly).collect();
         assert_eq!(
             front.len(),
             8,
@@ -12938,14 +13769,14 @@ mod tests {
             .expect("body row");
         assert_eq!(body.kind, RowKind::Paragraph);
         assert!(!body.readonly);
-        assert!(layout.is_editable_range(&(body.source_start..body.source_end)));
+        assert!(layout.is_editable_range(&(body.source_start()..body.source_end())));
     }
 
     #[test]
     fn block_scalar_dashes_keep_the_whole_front_matter_readonly() {
         let source = "---\ndesc: |\n  line1\n  ---\n  line2\n---\n\nbody\n";
         let layout = layout(source);
-        let front: Vec<&Row> = layout.rows.iter().take_while(|row| row.readonly).collect();
+        let front: Vec<RowView<'_>> = layout.rows.iter().take_while(|row| row.readonly).collect();
         assert_eq!(front.len(), 6);
         assert!(
             front.iter().all(|row| row.kind == RowKind::FrontMatter),
@@ -12963,7 +13794,7 @@ mod tests {
             .find(|row| row.text == "body")
             .expect("body row");
         assert!(!body.readonly);
-        assert!(layout.is_editable_range(&(body.source_start..body.source_end)));
+        assert!(layout.is_editable_range(&(body.source_start()..body.source_end())));
     }
 
     #[test]
@@ -12980,7 +13811,7 @@ mod tests {
             assert!(layout.readonly_ranges().is_empty());
         }
         let unterminated = layout("---\ntitle: Demo\n\nbody\n");
-        assert_eq!(unterminated.rows[0].kind, RowKind::Rule);
+        assert_eq!(unterminated.row(0).kind, RowKind::Rule);
     }
 
     #[test]
@@ -13003,16 +13834,16 @@ body
         assert!(!metadata.collapsed);
         assert_eq!(metadata.visible_lines(), 9);
         assert_eq!(layout.rows.len(), 11, "trailing blank line row");
-        assert_eq!(layout.rows[9].text, "body");
-        let expanded_body_top = layout.rows[9].top;
+        assert_eq!(layout.row(9).text, "body");
+        let expanded_body_top = layout.row(9).top();
         assert_eq!(
             layout.metadata_visible_end(),
-            Some(layout.rows[8].source_end),
+            Some(layout.row(8).source_end()),
             "expanded metadata shows the closing fence"
         );
         assert_eq!(
             layout.metadata_collapse_end(),
-            Some(layout.rows[0].source_end),
+            Some(layout.row(0).source_end()),
             "collapsing keeps only the opening fence row"
         );
 
@@ -13020,25 +13851,25 @@ body
         let metadata = layout.metadata().expect("front matter");
         assert!(metadata.collapsed);
         assert_eq!(metadata.visible_lines(), 1);
-        assert!(!layout.rows[0].hidden);
-        assert!(layout.rows[0].height > 0.0);
-        for row in &layout.rows[1..9] {
+        assert!(!layout.row(0).hidden);
+        assert!(layout.row(0).height > 0.0);
+        for row in layout.rows.iter_range(1..9) {
             assert!(row.hidden, "{:?}", row.text);
             assert_eq!(row.height, 0.0, "{:?}", row.text);
         }
         assert_eq!(
             layout.metadata_visible_end(),
-            Some(layout.rows[0].source_end),
+            Some(layout.row(0).source_end()),
             "the collapsed card is one header row"
         );
         // Hidden rows keep their source range and text so mapping/copy stays
         // byte-exact; only the painted height disappears.
-        assert_eq!(layout.rows[8].text, "---");
+        assert_eq!(layout.row(8).text, "---");
         assert_eq!(
-            layout.rows[9].top,
-            layout.rows[0].top + layout.rows[0].height
+            layout.row(9).top(),
+            layout.row(0).top() + layout.row(0).height
         );
-        assert!(layout.rows[9].top < expanded_body_top);
+        assert!(layout.row(9).top() < expanded_body_top);
         assert!(
             layout
                 .readonly_ranges()
@@ -13049,10 +13880,10 @@ body
 
         // Width changes re-wrap every row; hidden rows must stay hidden.
         layout.rewrap(Some(240.0));
-        assert!(layout.rows[1..9].iter().all(|row| row.hidden));
+        assert!(layout.rows.iter_range(1..9).all(|row| row.hidden));
         assert_eq!(
-            layout.rows[9].top,
-            layout.rows[0].top + layout.rows[0].height
+            layout.row(9).top(),
+            layout.row(0).top() + layout.row(0).height
         );
 
         assert!(layout.set_metadata_collapsed(false));
@@ -13062,7 +13893,7 @@ body
                 .iter()
                 .all(|row| !row.hidden && row.height > 0.0)
         );
-        assert_eq!(layout.rows[9].top, expanded_body_top);
+        assert_eq!(layout.row(9).top(), expanded_body_top);
     }
 
     #[test]
@@ -13083,9 +13914,9 @@ body
         );
         let mut layout = layout(&source);
         let expanded_width = layout.content_width;
-        assert!(!layout.rows[7].hidden);
+        assert!(!layout.row(7).hidden);
         assert!(layout.set_metadata_collapsed(true));
-        assert!(layout.rows[7].hidden, "the long YAML line is hidden");
+        assert!(layout.row(7).hidden, "the long YAML line is hidden");
         assert!(
             layout.content_width < expanded_width,
             "hidden lines must not create horizontal scroll"
@@ -13106,11 +13937,11 @@ body
         assert!(!metadata.collapsed);
         assert!(layout.set_metadata_collapsed(true));
         assert_eq!(layout.metadata().expect("front matter").visible_lines(), 1);
-        assert!(!layout.rows[0].hidden);
-        assert!(layout.rows[1].hidden && layout.rows[2].hidden);
+        assert!(!layout.row(0).hidden);
+        assert!(layout.row(1).hidden && layout.row(2).hidden);
         assert_eq!(
             layout.metadata_visible_end(),
-            Some(layout.rows[0].source_end)
+            Some(layout.row(0).source_end())
         );
         assert!(layout.set_metadata_collapsed(false));
         assert!(layout.rows.iter().all(|row| !row.hidden));
@@ -13131,7 +13962,7 @@ body
 ";
         let mut layout = layout(source);
         layout.set_metadata_collapsed(true);
-        let header_end = layout.rows[0].source_end;
+        let header_end = layout.row(0).source_end();
         let body = source.find("body").unwrap();
 
         // Leaving the card horizontally must not land in a zero-height row.
@@ -13156,15 +13987,15 @@ body
             9,
             "the collapsed card is a single visual stop"
         );
-        assert!(layout.rows[8].hidden);
+        assert!(layout.row(8).hidden);
     }
 
     #[test]
     fn incomplete_table_prefix_is_an_editable_paragraph() {
         let source = "|";
         let layout = layout(source);
-        assert_eq!(layout.rows[0].kind, RowKind::Paragraph);
-        assert!(!layout.rows[0].readonly);
+        assert_eq!(layout.row(0).kind, RowKind::Paragraph);
+        assert!(!layout.row(0).readonly);
         assert!(layout.readonly_ranges().is_empty());
         assert!(layout.is_editable_range(&(0..1)));
         assert!(layout.is_editable_range(&(1..1)));
@@ -13175,7 +14006,7 @@ body
         let source = "| a |\n| - |\n\n|\n";
         let layout = layout(source);
         let pipe = source.rfind('|').unwrap();
-        let row = &layout.rows[layout.row_for_offset(pipe)];
+        let row = layout.row(layout.row_for_offset(pipe));
         assert_eq!(row.kind, RowKind::Paragraph);
         assert!(!row.readonly);
         assert!(layout.is_editable_range(&(pipe..pipe)));
@@ -13194,7 +14025,7 @@ body
 | 1 | 2 |
 ";
         let layout = layout(source);
-        let header = &layout.rows[0];
+        let header = layout.row(0);
         let a = source.find('a').unwrap();
         let b = source.find('b').unwrap();
         let one = source.find('1').unwrap();
@@ -13255,9 +14086,9 @@ body
 
         assert_eq!(header.table_next_cell(a, true), Some(b));
         assert_eq!(header.table_next_cell(b, true), Some(one));
-        assert_eq!(layout.rows[2].table_next_cell(one, true), Some(two));
-        assert_eq!(layout.rows[2].table_next_cell(two, true), None);
-        assert_eq!(layout.rows[2].table_next_cell(one, false), Some(b));
+        assert_eq!(layout.row(2).table_next_cell(one, true), Some(two));
+        assert_eq!(layout.row(2).table_next_cell(two, true), None);
+        assert_eq!(layout.row(2).table_next_cell(one, false), Some(b));
 
         assert!(layout.is_editable_range(&(a..a + 1)));
         assert!(!layout.is_editable_range(&(0..1)));
@@ -13293,7 +14124,7 @@ body
             Some(markdown::Block::Table { .. })
         ));
         let updated_layout = self::layout(&updated);
-        let row = &updated_layout.rows[updated_layout.row_for_offset(cursor_after)];
+        let row = updated_layout.row(updated_layout.row_for_offset(cursor_after));
         assert_eq!(row.kind, RowKind::Blank);
         assert_eq!(row.text, "");
         assert!(updated_layout.is_editable_range(&(cursor_after..cursor_after)));
@@ -13352,7 +14183,7 @@ body
         assert_eq!(edit.replacement, "\n> ");
         let updated = format!("{source}{}", edit.replacement);
         let updated_layout = self::layout(&updated);
-        let row = &updated_layout.rows[updated_layout.row_for_offset(edit.cursor_after)];
+        let row = updated_layout.row(updated_layout.row_for_offset(edit.cursor_after));
         assert_eq!(row.text, "> ");
 
         // A list item's continuation lines use the same indent as generated
@@ -13366,7 +14197,7 @@ body
         assert_eq!(edit.replacement, "\n  ");
         let updated = format!("{source}{}", edit.replacement);
         let updated_layout = self::layout(&updated);
-        let row = &updated_layout.rows[updated_layout.row_for_offset(edit.cursor_after)];
+        let row = updated_layout.row(updated_layout.row_for_offset(edit.cursor_after));
         assert_eq!(row.kind, RowKind::Blank);
         assert!(updated_layout.is_editable_range(&(edit.cursor_after..edit.cursor_after)));
     }
@@ -13378,9 +14209,9 @@ body
         // One row above the header: a blanket column-to-offset mapping used to
         // land on the leading pipe or cell padding, where the caret is not
         // painted and typing is rejected.
-        let above = layout.rows[1].source_start;
+        let above = layout.row(1).source_start();
         let down = layout.move_caret(source, above, CaretMotion::Down);
-        let header = &layout.rows[layout.row_for_offset(down)];
+        let header = layout.row(layout.row_for_offset(down));
         assert!(header.table.is_some(), "Down enters the table header");
         assert_eq!(header.table_cell_at_offset(down), Some((0, 0)));
         assert!(layout.is_editable_range(&(down..down)));
@@ -13388,9 +14219,9 @@ body
         // One row below the table: the last body row keeps the caret inside a
         // cell instead of on its trailing pipe.
         let body_row = layout.row_for_offset(source.find('1').unwrap());
-        let below = layout.rows[body_row + 1].source_start;
+        let below = layout.row(body_row + 1).source_start();
         let up = layout.move_caret(source, below, CaretMotion::Up);
-        let body = &layout.rows[layout.row_for_offset(up)];
+        let body = layout.row(layout.row_for_offset(up));
         assert!(body.table.is_some(), "Up enters the last table row");
         assert!(body.table_cell_at_offset(up).is_some());
         assert!(layout.is_editable_range(&(up..up)));
@@ -13499,7 +14330,7 @@ body
 | 1 | 2 |
 ";
         let layout = layout(source);
-        let header = &layout.rows[0];
+        let header = layout.row(0);
         let a = source.find('a').unwrap();
         let typed_space = a + 1;
         let caret = typed_space + 1;
@@ -13510,7 +14341,7 @@ body
         let input = header.table_cell_input_local(0, caret).expect("cell input");
         assert_eq!(&header.text[input.clone()], "a ");
         assert_eq!(
-            header.source_start + input.start,
+            header.source_start() + input.start,
             a,
             "hidden input starts at the trimmed content"
         );
@@ -13542,12 +14373,12 @@ body
         assert_eq!(range, 2..2);
         assert_eq!(replacement, "b");
         let mut typed = source.to_owned();
-        let at = header.source_start + input.start + range.start;
+        let at = header.source_start() + input.start + range.start;
         typed.replace_range(at..at, &replacement);
         assert!(typed.starts_with("| a b | b |"), "{typed:?}");
         let reparsed = WysiwygLayout::build(&typed, &markdown::parse(&typed));
         assert_eq!(
-            reparsed.rows[0].table.as_ref().unwrap().cells()[0].text,
+            reparsed.row(0).table.as_ref().unwrap().cells()[0].text,
             "a b"
         );
     }
@@ -13559,7 +14390,7 @@ body
 | 1 | 2 |
 ";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let raw = row.table_cell_raw_text(0).unwrap();
         let start = row.content_x + 8.0;
         let (cell, local) = row.table_cell_at_x_visible(0, start).unwrap();
@@ -13568,12 +14399,15 @@ body
         let end = start + row.char_width();
         let (_, local) = row.table_cell_at_x_visible(0, end).unwrap();
         assert_eq!(&raw[local..], "**");
-        assert_eq!(row.table_cell_editable_start(0), Some(row.source_start + 4));
-        assert_eq!(row.table_cell_editable_end(0), Some(row.source_start + 5));
-        let start = row.source_start + 4;
-        let end = row.source_start + 5;
-        let content_start = row.source_start + 2;
-        let content_end = row.source_start + 7;
+        assert_eq!(
+            row.table_cell_editable_start(0),
+            Some(row.source_start() + 4)
+        );
+        assert_eq!(row.table_cell_editable_end(0), Some(row.source_start() + 5));
+        let start = row.source_start() + 4;
+        let end = row.source_start() + 5;
+        let content_start = row.source_start() + 2;
+        let content_end = row.source_start() + 7;
         // Plain arrows move over whole marker runs so the caret can reach the
         // cell content edges (before/after the `**` pair).
         assert_eq!(
@@ -13609,7 +14443,7 @@ body
     fn table_cell_click_in_padding_reaches_content_edges() {
         let source = "| **a** | b |\n| - | - |\n| 1 | 2 |\n";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let cell_x = row.table_cell_x(0).unwrap();
         let width = row.table.as_ref().unwrap().widths[0];
         let (_, local) = row.table_cell_at_x_visible(0, cell_x + 1.0).unwrap();
@@ -13628,10 +14462,10 @@ body
     fn table_cell_arrows_reach_the_edges_around_markers() {
         let source = "| **test** |\n| - |\n| a |\n";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let content = row.table_cell_content_local(0).expect("cell content");
-        let content_start = row.source_start + content.start;
-        let content_end = row.source_start + content.end;
+        let content_start = row.source_start() + content.start;
+        let content_end = row.source_start() + content.end;
         let inside = source.find("test").unwrap() + 2;
 
         let mut left = inside;
@@ -13647,8 +14481,8 @@ body
             right = next;
         }
         assert_eq!(right, content_end, "Right reaches after the closing **");
-        let body = &layout.rows[2];
-        let body_start = body.source_start + body.table_cell_content_local(0).unwrap().start;
+        let body = layout.row(2);
+        let body_start = body.source_start() + body.table_cell_content_local(0).unwrap().start;
         assert_eq!(
             layout.move_caret(source, content_end, CaretMotion::Right),
             body_start,
@@ -13690,10 +14524,10 @@ body
 | 1 | 2 |
 ";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let content_start = row.table_cell_content_local(1).unwrap().start;
-        let start = row.table_cell_editable_start(1).unwrap() - row.source_start - content_start;
-        let end = row.table_cell_editable_end(1).unwrap() - row.source_start - content_start;
+        let start = row.table_cell_editable_start(1).unwrap() - row.source_start() - content_start;
+        let end = row.table_cell_editable_end(1).unwrap() - row.source_start() - content_start;
         assert_eq!(start, 2);
         assert_eq!(end, 3);
         assert_eq!(row.table_cell_snap_editable_local(1, 1), Some(start));
@@ -13731,7 +14565,7 @@ body
         // Mouse hit testing puts the start after the opening marker and the end
         // at the row end, so the clipboard path must complete the opening pair.
         let rendered = WysiwygLayout::build("**bold**", &markdown::parse("**bold**"));
-        let row = &rendered.rows[0];
+        let row = rendered.row(0);
         let start = rendered.offset_for_line_visible_x(0, 0, row.content_x, &[]);
         let end = rendered.offset_for_line_visible_x(
             0,
@@ -13935,7 +14769,7 @@ body
 | [link](https://example.com) | 2 |
 ";
         let layout = layout(source);
-        let header = &layout.rows[0];
+        let header = layout.row(0);
         assert_eq!(header.table_cell_raw_text(0), Some("**a**"));
         assert_eq!(header.table_cell_raw_text(1), Some("`b`"));
         assert!(
@@ -13945,11 +14779,11 @@ body
                 .any(|span| { span.marker && header.text[span.range.clone()].contains("**") })
         );
         assert_eq!(
-            layout.visible_text_for_range(source, &(0..header.source_end)),
+            layout.visible_text_for_range(source, &(0..header.source_end())),
             "a\tb"
         );
         assert_eq!(
-            layout.markdown_text_for_range(source, &(0..header.source_end)),
+            layout.markdown_text_for_range(source, &(0..header.source_end())),
             "| **a** | `b` |"
         );
         let link = source.find("link").unwrap();
@@ -13966,7 +14800,7 @@ body
     fn table_visible_relative_x_skips_hidden_markers() {
         let source = "| **ab** | c |\n| - | - |\n| 1 | 2 |\n";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let unit = row.char_width();
         let pad = TABLE_CELL_PADDING_X;
         assert_eq!(row.table_cell_raw_text(0), Some("**ab**"));
@@ -14191,36 +15025,36 @@ code
         // plain paragraph column instead of the list item's text column.
         let source = "- 列表项\n没有标记的文本\n";
         let lazy = layout(source);
-        assert_eq!(lazy.rows[0].list_depth, 1);
-        assert_eq!(lazy.rows[0].content_x, PADDING_X + LIST_INDENT);
-        assert_eq!(lazy.rows[1].list_depth, 0);
-        assert_eq!(lazy.rows[1].content_x, PADDING_X);
+        assert_eq!(lazy.row(0).list_depth, 1);
+        assert_eq!(lazy.row(0).content_x, PADDING_X + LIST_INDENT);
+        assert_eq!(lazy.row(1).list_depth, 0);
+        assert_eq!(lazy.row(1).content_x, PADDING_X);
 
         // An explicitly indented continuation line still aligns with the item
         // text, so the fix does not flatten real continuation lines.
         let source = "- 列表项\n  续行\n";
         let indented = layout(source);
-        assert_eq!(indented.rows[1].list_depth, 1);
-        assert_eq!(indented.rows[1].content_x, PADDING_X + LIST_INDENT);
+        assert_eq!(indented.row(1).list_depth, 1);
+        assert_eq!(indented.row(1).content_x, PADDING_X + LIST_INDENT);
 
         // A lazy line after a nested list drops every inherited list level.
         let source = "- 列表项\n  - 嵌套\n没有标记的文本\n";
         let nested = layout(source);
-        assert_eq!(nested.rows[2].list_depth, 0);
-        assert_eq!(nested.rows[2].content_x, PADDING_X);
+        assert_eq!(nested.row(2).list_depth, 0);
+        assert_eq!(nested.row(2).content_x, PADDING_X);
 
         // A quote that lazily continues a list keeps the quote indent only.
         let source = "> - 列表项\n> 没有标记的文本\n";
         let quoted = layout(source);
-        assert_eq!(quoted.rows[1].quote_depth, 1);
-        assert_eq!(quoted.rows[1].list_depth, 0);
-        assert_eq!(quoted.rows[1].content_x, PADDING_X + QUOTE_INDENT);
+        assert_eq!(quoted.row(1).quote_depth, 1);
+        assert_eq!(quoted.row(1).list_depth, 0);
+        assert_eq!(quoted.row(1).content_x, PADDING_X + QUOTE_INDENT);
 
         // A blank-separated paragraph outside the list is unchanged.
         let source = "- 列表项\n\n普通段落\n";
         let separated = layout(source);
-        assert_eq!(separated.rows[2].list_depth, 0);
-        assert_eq!(separated.rows[2].content_x, PADDING_X);
+        assert_eq!(separated.row(2).list_depth, 0);
+        assert_eq!(separated.row(2).content_x, PADDING_X);
     }
 
     #[test]
@@ -14230,31 +15064,31 @@ code
         // with quote bars, tint or indentation.
         let source = "> 引用\n普通文本\n";
         let lazy = layout(source);
-        assert_eq!(lazy.rows[0].kind, RowKind::BlockQuote);
-        assert_eq!(lazy.rows[0].quote_depth, 1);
-        assert_eq!(lazy.rows[1].quote_depth, 0);
-        assert_eq!(lazy.rows[1].content_x, PADDING_X);
-        assert!(lazy.rows[1].quote_bar_positions().is_empty());
+        assert_eq!(lazy.row(0).kind, RowKind::BlockQuote);
+        assert_eq!(lazy.row(0).quote_depth, 1);
+        assert_eq!(lazy.row(1).quote_depth, 0);
+        assert_eq!(lazy.row(1).content_x, PADDING_X);
+        assert!(lazy.row(1).quote_bar_positions().is_empty());
 
         // The marker does not need a following space.
         let tight = layout(">引用\n普通文本\n");
-        assert_eq!(tight.rows[0].quote_depth, 1);
-        assert_eq!(tight.rows[1].quote_depth, 0);
-        assert_eq!(tight.rows[1].content_x, PADDING_X);
+        assert_eq!(tight.row(0).quote_depth, 1);
+        assert_eq!(tight.row(1).quote_depth, 0);
+        assert_eq!(tight.row(1).content_x, PADDING_X);
 
         // A nested quote continuation with one explicit marker renders one
         // level instead of inheriting the parser's nested depth.
         let source = "> > 嵌套\n> 引用\n";
         let nested = layout(source);
-        assert_eq!(nested.rows[0].quote_depth, 2);
-        assert_eq!(nested.rows[1].quote_depth, 1);
-        assert_eq!(nested.rows[1].content_x, PADDING_X + QUOTE_INDENT);
+        assert_eq!(nested.row(0).quote_depth, 2);
+        assert_eq!(nested.row(1).quote_depth, 1);
+        assert_eq!(nested.row(1).content_x, PADDING_X + QUOTE_INDENT);
 
         // Marked continuation lines and code blocks inside a quote keep their
         // full depth.
         let source = "> 引用\n> 续行\n>\n> ```\n> code\n> ```\n";
         let continued = layout(source);
-        for row in &continued.rows[..6] {
+        for row in continued.rows.iter_range(0..6) {
             assert_eq!(row.quote_depth, 1, "{:?}", row.text);
         }
 
@@ -14262,32 +15096,32 @@ code
         // plain line while keeping the item's explicit list indent.
         let source = "- 列表项\n  > 引用\n  普通文本\n";
         let listed = layout(source);
-        assert_eq!(listed.rows[2].quote_depth, 0);
-        assert_eq!(listed.rows[2].list_depth, 1);
-        assert_eq!(listed.rows[2].content_x, PADDING_X + LIST_INDENT);
+        assert_eq!(listed.row(2).quote_depth, 0);
+        assert_eq!(listed.row(2).list_depth, 1);
+        assert_eq!(listed.row(2).content_x, PADDING_X + LIST_INDENT);
     }
 
     #[test]
     fn nested_lists_and_indented_child_blocks_keep_their_list_depth() {
         let source = "- 列表项\n  - 嵌套\n    - 更深\n";
         let nested = layout(source);
-        assert_eq!(nested.rows[0].list_depth, 1);
-        assert_eq!(nested.rows[1].list_depth, 2);
-        assert_eq!(nested.rows[1].content_x, PADDING_X + 2.0 * LIST_INDENT);
-        assert_eq!(nested.rows[2].list_depth, 3);
-        assert_eq!(nested.rows[2].content_x, PADDING_X + 3.0 * LIST_INDENT);
+        assert_eq!(nested.row(0).list_depth, 1);
+        assert_eq!(nested.row(1).list_depth, 2);
+        assert_eq!(nested.row(1).content_x, PADDING_X + 2.0 * LIST_INDENT);
+        assert_eq!(nested.row(2).list_depth, 3);
+        assert_eq!(nested.row(2).content_x, PADDING_X + 3.0 * LIST_INDENT);
 
         // A quote/code block indented under the item keeps the item indent.
         let source = "- 列表项\n  > 引用\n  ```\n  code\n  ```\n";
         let with_children = layout(source);
-        assert_eq!(with_children.rows[1].kind, RowKind::BlockQuote);
-        assert_eq!(with_children.rows[1].list_depth, 1);
-        assert_eq!(with_children.rows[1].quote_depth, 1);
+        assert_eq!(with_children.row(1).kind, RowKind::BlockQuote);
+        assert_eq!(with_children.row(1).list_depth, 1);
+        assert_eq!(with_children.row(1).quote_depth, 1);
         assert_eq!(
-            with_children.rows[1].content_x,
+            with_children.row(1).content_x,
             PADDING_X + QUOTE_INDENT + LIST_INDENT
         );
-        for row in &with_children.rows[2..5] {
+        for row in with_children.rows.iter_range(2..5) {
             assert_eq!(row.kind, RowKind::CodeBlock);
             assert_eq!(row.list_depth, 1);
             assert_eq!(row.content_x, PADDING_X + CODE_INDENT + LIST_INDENT);
@@ -14296,10 +15130,10 @@ code
         // Whitespace after the quote marker still counts as item indentation.
         let source = "> - 列表项\n>   续行\n";
         let continued = layout(source);
-        assert_eq!(continued.rows[1].list_depth, 1);
-        assert_eq!(continued.rows[1].quote_depth, 1);
+        assert_eq!(continued.row(1).list_depth, 1);
+        assert_eq!(continued.row(1).quote_depth, 1);
         assert_eq!(
-            continued.rows[1].content_x,
+            continued.row(1).content_x,
             PADDING_X + QUOTE_INDENT + LIST_INDENT
         );
     }
@@ -14321,7 +15155,7 @@ code
                 .iter()
                 .find(|row| row.text == text)
                 .unwrap_or_else(|| panic!("missing row {text:?}"));
-            let visible = visible_markers_for_caret(row, 0);
+            let visible = visible_markers_for_caret(&row, 0);
             let content_start = row
                 .spans
                 .iter()
@@ -14363,7 +15197,7 @@ code
 
             // Any caret position on the active row keeps the block prefix
             // visible; the text follows the same source column.
-            let content_visible = visible_markers_for_caret(row, content_start);
+            let content_visible = visible_markers_for_caret(&row, content_start);
             assert!(
                 content_visible
                     .iter()
@@ -14381,19 +15215,19 @@ code
     fn block_prefixes_stay_on_the_active_row_and_inline_styles_follow_the_caret() {
         let source = "# 标题 **粗体** 文本";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert!(
-            visible_markers_for_caret(row, 0)
+            visible_markers_for_caret(&row, 0)
                 .iter()
                 .any(|range| range.start == 0)
         );
         let middle = source.find('题').unwrap();
-        let visible = visible_markers_for_caret(row, middle);
+        let visible = visible_markers_for_caret(&row, middle);
         assert!(visible.iter().any(|range| range.start == 0));
         assert_eq!(visible.len(), 1);
 
         let bold = source.find('粗').unwrap();
-        let visible = visible_markers_for_caret(row, bold);
+        let visible = visible_markers_for_caret(&row, bold);
         assert!(visible.iter().any(|range| range.end == bold));
         assert!(
             visible
@@ -14404,19 +15238,19 @@ code
 
         let task = "- [ ] todo";
         let task_layout = WysiwygLayout::build(task, &markdown::parse(task));
-        let task_row = &task_layout.rows[0];
+        let task_row = task_layout.row(0);
         assert!(
-            visible_markers_for_caret(task_row, 0)
+            visible_markers_for_caret(&task_row, 0)
                 .iter()
                 .any(|range| range.start == 0)
         );
         let task_content = task.find("todo").unwrap();
         assert!(
-            visible_markers_for_caret(task_row, task_content).is_empty(),
+            visible_markers_for_caret(&task_row, task_content).is_empty(),
             "task rows keep the checkbox; the raw `- [ ] ` stays near the marker"
         );
         assert!(
-            visible_markers_for_caret(task_row, 0)
+            visible_markers_for_caret(&task_row, 0)
                 .iter()
                 .any(|range| range.start == 0),
             "the task prefix is visible when the caret reaches the marker"
@@ -14424,10 +15258,10 @@ code
 
         let strike = "~~删除线~~、后续";
         let strike_layout = WysiwygLayout::build(strike, &markdown::parse(strike));
-        let strike_row = &strike_layout.rows[0];
+        let strike_row = strike_layout.row(0);
         let strike_end = strike.find('、').unwrap();
         for caret in [0, 1, 2, 5, strike_end - 1, strike_end] {
-            let visible = visible_markers_for_caret(strike_row, caret);
+            let visible = visible_markers_for_caret(&strike_row, caret);
             assert!(
                 visible.iter().any(|range| range.start == 0),
                 "opening marker for caret {caret}: {visible:?}"
@@ -14447,7 +15281,7 @@ code
 
         let source = "- *foo* bar";
         let list_layout = layout(source);
-        let row = &list_layout.rows[0];
+        let row = list_layout.row(0);
         assert_eq!(
             row.spans[0].range,
             0..2,
@@ -14456,41 +15290,41 @@ code
         assert_eq!(row.spans[1].range, 2..3);
         let plain = source.find("bar").unwrap();
         assert_eq!(
-            visible_markers_for_caret(row, plain),
+            visible_markers_for_caret(&row, plain),
             vec![0..2],
             "plain text after the emphasis keeps only the list prefix"
         );
         let italic = source.find('f').unwrap();
-        let visible = visible_markers_for_caret(row, italic);
+        let visible = visible_markers_for_caret(&row, italic);
         assert!(visible.contains(&(0..2)));
         assert!(visible.contains(&(2..3)));
         assert!(visible.contains(&(6..7)));
 
         let bold = "- **foo** bar";
         let bold_layout = layout(bold);
-        let bold_row = &bold_layout.rows[0];
+        let bold_row = bold_layout.row(0);
         assert_eq!(bold_row.spans[0].range, 0..2);
         assert_eq!(
-            visible_markers_for_caret(bold_row, bold.find("bar").unwrap()),
+            visible_markers_for_caret(&bold_row, bold.find("bar").unwrap()),
             vec![0..2]
         );
 
         let nested = "- - *foo* bar";
         let nested_layout = layout(nested);
-        let nested_row = &nested_layout.rows[0];
+        let nested_row = nested_layout.row(0);
         assert_eq!(nested_row.spans[0].range, 0..4);
         assert_eq!(
-            visible_markers_for_caret(nested_row, nested.find("bar").unwrap()),
+            visible_markers_for_caret(&nested_row, nested.find("bar").unwrap()),
             vec![0..4],
             "nested list markers stay structural while the emphasis marker stays inline"
         );
 
         let task = "- [ ] *foo* bar";
         let task_layout = layout(task);
-        let task_row = &task_layout.rows[0];
+        let task_row = task_layout.row(0);
         assert_eq!(task_row.spans[0].range, 0..6);
         let task_italic = task.find('f').unwrap();
-        let visible = visible_markers_for_caret(task_row, task_italic);
+        let visible = visible_markers_for_caret(&task_row, task_italic);
         assert!(
             !visible.iter().any(|range| range.start == 0),
             "the raw task prefix stays hidden while the checkbox is shown: {visible:?}"
@@ -14498,7 +15332,7 @@ code
         assert!(visible.contains(&(6..7)));
         assert!(visible.contains(&(10..11)));
         assert!(
-            visible_markers_for_caret(task_row, task.find("bar").unwrap()).is_empty(),
+            visible_markers_for_caret(&task_row, task.find("bar").unwrap()).is_empty(),
             "plain task text keeps the checkbox and hides the raw prefix"
         );
     }
@@ -14510,9 +15344,9 @@ code
         // indentation because the first matching span won.
         let indented = "  *foo*";
         let indented_layout = layout(indented);
-        let indented_row = &indented_layout.rows[0];
+        let indented_row = indented_layout.row(0);
         for caret in [0, 2] {
-            let visible = visible_markers_for_caret(indented_row, caret);
+            let visible = visible_markers_for_caret(&indented_row, caret);
             assert!(
                 visible.contains(&(0..2)),
                 "indent at caret {caret}: {visible:?}"
@@ -14527,8 +15361,8 @@ code
         // inline marker immediately after it must still be revealed.
         let heading = "# *foo*";
         let heading_layout = layout(heading);
-        let heading_row = &heading_layout.rows[0];
-        let visible = visible_markers_for_caret(heading_row, 2);
+        let heading_row = heading_layout.row(0);
+        let visible = visible_markers_for_caret(&heading_row, 2);
         assert!(visible.contains(&(0..2)), "heading prefix: {visible:?}");
         assert!(
             visible.contains(&(2..3)) && visible.contains(&(6..7)),
@@ -14540,8 +15374,8 @@ code
         // stays structural.
         let list = "- *foo*";
         let list_layout = layout(list);
-        let list_row = &list_layout.rows[0];
-        let visible = visible_markers_for_caret(list_row, 2);
+        let list_row = list_layout.row(0);
+        let visible = visible_markers_for_caret(&list_row, 2);
         assert!(visible.contains(&(0..2)), "list prefix: {visible:?}");
         assert!(
             visible.contains(&(2..3)) && visible.contains(&(6..7)),
@@ -14553,8 +15387,8 @@ code
         // must be shown.
         let task = "- [ ] *foo*";
         let task_layout = layout(task);
-        let task_row = &task_layout.rows[0];
-        let visible = visible_markers_for_caret(task_row, 6);
+        let task_row = task_layout.row(0);
+        let visible = visible_markers_for_caret(&task_row, 6);
         assert!(
             !visible.iter().any(|range| range.start == 0),
             "raw task prefix stays hidden: {visible:?}"
@@ -14569,7 +15403,7 @@ code
     fn hidden_markers_map_display_columns_back_to_source() {
         let source = "a **b** c";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let b = source.find('b').unwrap();
         assert!(row.is_marker_at(source.find('*').unwrap()));
         assert_eq!(row.display_columns_up_to(b, true), 2.0);
@@ -14634,7 +15468,7 @@ code
         let layout = layout(&edited);
         let header = layout.rows[0].table.as_ref().expect("parsed header grid");
         assert_eq!(header.cells().len(), 2);
-        assert!(layout.rows[2].table.is_some());
+        assert!(layout.row(2).table.is_some());
 
         let no_trailing_pipe = "| a | b";
         let edit = enter_edit(no_trailing_pipe, no_trailing_pipe.len()).expect("header edit");
@@ -14741,12 +15575,12 @@ Sub
 ---
 ",
         );
-        assert_eq!(layout.rows[0].kind, RowKind::Heading(1));
-        assert!(!layout.rows[0].setext_underline);
-        assert_eq!(layout.rows[1].text, "=====");
-        assert!(layout.rows[1].setext_underline);
-        assert_eq!(layout.rows[3].kind, RowKind::Heading(2));
-        assert!(layout.rows[4].setext_underline);
+        assert_eq!(layout.row(0).kind, RowKind::Heading(1));
+        assert!(!layout.row(0).setext_underline);
+        assert_eq!(layout.row(1).text, "=====");
+        assert!(layout.row(1).setext_underline);
+        assert_eq!(layout.row(3).kind, RowKind::Heading(2));
+        assert!(layout.row(4).setext_underline);
     }
 
     #[test]
@@ -14754,9 +15588,9 @@ Sub
         let source = "## 带 **强调** 和 `代码` 的标题
 ";
         let layout = layout(source);
-        let row = &layout.rows[0];
-        let local = row.source_end - row.source_start;
-        let visible = visible_markers_for_caret(row, local);
+        let row = layout.row(0);
+        let local = row.source_end() - row.source_start();
+        let visible = visible_markers_for_caret(&row, local);
         // Each visible Slint Text span rounds up to whole pixels; the final
         // span contains a leading space and three CJK characters. The heading
         // prefix is inline and part of the visible x geometry.
@@ -14959,7 +15793,7 @@ Sub
     fn soft_wrap_covers_every_byte_without_empty_lines() {
         let source = "one two three four five six seven eight nine";
         let layout = wrapped(source, width_for_columns(10.0));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert!(
             row.line_count() > 1,
             "expected wrapping: {:?}",
@@ -14979,7 +15813,7 @@ Sub
     fn soft_wrap_prefers_word_boundaries_and_breaks_long_words() {
         let source = "alpha beta gamma delta";
         let layout = wrapped(source, width_for_columns(12.0));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert!(row.line_count() > 1);
         for line in row.visual_lines.iter().skip(1) {
             assert!(
@@ -14990,7 +15824,7 @@ Sub
 
         let long = "abcdefghijklmnopqrstuvwxyz";
         let layout = wrapped(long, width_for_columns(5.0));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert!(row.line_count() >= 5);
         assert_eq!(row.visual_lines.last().unwrap().end, long.len());
     }
@@ -14999,7 +15833,7 @@ Sub
     fn soft_wrap_breaks_cjk_without_splitting_graphemes() {
         let source = "中文换行测试内容继续延伸";
         let layout = wrapped(source, width_for_columns(6.0));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert!(row.line_count() > 1);
         for line in row.visual_lines.iter() {
             assert!(source.is_char_boundary(line.start));
@@ -15011,12 +15845,12 @@ Sub
     fn soft_wrap_keeps_cjk_closing_punctuation_off_line_start() {
         let source = "测试。后续内容继续延伸";
         let layout = wrapped(source, width_for_columns(6.0));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert_eq!(
-            visual_texts(row),
+            visual_texts(&row),
             vec!["测试。", "后续内", "容继续", "延伸"]
         );
-        for text in visual_texts(row).into_iter().skip(1) {
+        for text in visual_texts(&row).into_iter().skip(1) {
             assert!(
                 !text.chars().next().is_some_and(is_cjk_line_start_forbidden),
                 "visual line starts with closing punctuation: {text:?}"
@@ -15025,17 +15859,17 @@ Sub
 
         let source = "中。」后续";
         let layout = wrapped(source, width_for_columns(4.0));
-        let row = &layout.rows[0];
-        assert_eq!(visual_texts(row), vec!["中。」", "后续"]);
+        let row = layout.row(0);
+        assert_eq!(visual_texts(&row), vec!["中。」", "后续"]);
     }
 
     #[test]
     fn soft_wrap_keeps_cjk_opening_punctuation_off_line_end() {
         let source = "中文（引用内容）后续";
         let layout = wrapped(source, width_for_columns(6.0));
-        let row = &layout.rows[0];
-        assert_eq!(visual_texts(row), vec!["中文", "（引用", "内容）", "后续"]);
-        for text in visual_texts(row) {
+        let row = layout.row(0);
+        assert_eq!(visual_texts(&row), vec!["中文", "（引用", "内容）", "后续"]);
+        for text in visual_texts(&row) {
             assert!(
                 !text
                     .chars()
@@ -15050,12 +15884,12 @@ Sub
     fn soft_wrap_uses_rendered_width_and_reveals_the_link_on_the_active_row() {
         let source = "普通段落：**粗体**、*斜体*、~~删除线~~、`行内代码`、[示例链接](https://example.com/docs)。";
         let mut layout = wrapped(source, width_for_columns(62.0));
-        assert_eq!(visual_texts(&layout.rows[0]), vec![source]);
+        assert_eq!(visual_texts(&layout.row(0)), vec![source]);
 
         let caret = source.find("示例链接").unwrap() + 2;
         assert!(layout.set_active_caret(0, caret));
         assert_eq!(
-            visual_texts(&layout.rows[0]),
+            visual_texts(&layout.row(0)),
             vec![
                 "普通段落：**粗体**、*斜体*、~~删除线~~、`行内代码`、[示例链接](https://example.c",
                 "om/docs)。",
@@ -15063,7 +15897,7 @@ Sub
         );
 
         assert!(layout.set_active_caret(0, source.len()));
-        assert_eq!(visual_texts(&layout.rows[0]), vec![source]);
+        assert_eq!(visual_texts(&layout.row(0)), vec![source]);
     }
 
     #[test]
@@ -15084,21 +15918,21 @@ Sub
         );
 
         assert!(layout.rewrap(None));
-        assert_eq!(visual_texts(&layout.rows[0]), vec![source]);
+        assert_eq!(visual_texts(&layout.row(0)), vec![source]);
     }
 
     #[test]
     fn inactive_rows_ignore_hidden_inline_marker_widths() {
         let source = "前缀 **粗体** 后缀";
         let mut layout = wrapped(source, width_for_columns(15.0));
-        assert_eq!(visual_texts(&layout.rows[0]), vec![source]);
+        assert_eq!(visual_texts(&layout.row(0)), vec![source]);
 
         let caret = source.find("粗体").unwrap() + 1;
         assert!(layout.set_active_caret(0, caret));
         assert!(
-            layout.rows[0].line_count() > 1,
+            layout.row(0).line_count() > 1,
             "revealed markers should reflow the active row: {:?}",
-            visual_texts(&layout.rows[0])
+            visual_texts(&layout.row(0))
         );
     }
 
@@ -15106,33 +15940,33 @@ Sub
     fn read_only_layout_keeps_active_markers_hidden() {
         let source = "# 标题 **粗体** 后续文本继续延伸\n\nplain";
         let mut layout = wrapped(source, width_for_columns(12.0));
-        let hidden = layout.rows[0].visual_lines.to_vec();
+        let hidden = layout.row(0).visual_lines.to_vec();
         let caret = source.find('标').unwrap();
         assert!(layout.set_active_caret(0, caret));
-        assert_ne!(layout.rows[0].visual_lines.to_vec(), hidden);
+        assert_ne!(layout.row(0).visual_lines.to_vec(), hidden);
 
         assert!(layout.set_read_only(true));
         assert!(layout.is_read_only());
         assert_eq!(layout.active_caret(), None);
-        assert_eq!(layout.rows[0].visual_lines.to_vec(), hidden);
+        assert_eq!(layout.row(0).visual_lines.to_vec(), hidden);
 
         // Clicking/caret moves in read-only mode never reveal markers again.
         assert!(!layout.set_active_caret(0, caret));
         assert_eq!(layout.active_caret(), None);
-        assert_eq!(layout.rows[0].visual_lines.to_vec(), hidden);
+        assert_eq!(layout.row(0).visual_lines.to_vec(), hidden);
 
         // Leaving read-only restores the normal caret-driven reveal.
         assert!(!layout.set_read_only(false));
         assert!(!layout.is_read_only());
         assert!(layout.set_active_caret(0, caret));
-        assert_ne!(layout.rows[0].visual_lines.to_vec(), hidden);
+        assert_ne!(layout.row(0).visual_lines.to_vec(), hidden);
     }
 
     #[test]
     fn soft_wrap_breaks_an_overlong_link_without_losing_bytes() {
         let source = "[这是一个非常长的链接标签文本](https://example.com/a/very/long/path)";
         let layout = wrapped(source, width_for_columns(8.0));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert!(row.line_count() > 2);
         assert_eq!(row.visual_lines[0].start, 0);
         assert_eq!(row.visual_lines.last().unwrap().end, source.len());
@@ -15146,26 +15980,26 @@ Sub
     fn soft_wrap_keeps_ascii_words_and_hangs_an_unplaceable_closing_mark() {
         let source = "alpha beta.";
         let layout = wrapped(source, width_for_columns(6.0));
-        let row = &layout.rows[0];
-        assert_eq!(visual_texts(row), vec!["alpha ", "beta."]);
+        let row = layout.row(0);
+        assert_eq!(visual_texts(&row), vec!["alpha ", "beta."]);
 
         let source = "test 。next";
         let layout = wrapped(source, width_for_columns(6.0));
-        let row = &layout.rows[0];
-        assert_eq!(visual_texts(row), vec!["test 。", "next"]);
+        let row = layout.row(0);
+        assert_eq!(visual_texts(&row), vec!["test 。", "next"]);
 
         let source = "test 。 next";
         let layout = wrapped(source, width_for_columns(6.0));
-        let row = &layout.rows[0];
-        assert_eq!(visual_texts(row), vec!["test 。 ", "next"]);
+        let row = layout.row(0);
+        assert_eq!(visual_texts(&row), vec!["test 。 ", "next"]);
     }
 
     #[test]
     fn source_soft_wrap_applies_the_same_cjk_prohibitions() {
         let source = "测试。后续";
         let layout = source_layout(source, Some(width_for_columns(6.0)));
-        let row = &layout.rows[0];
-        assert_eq!(visual_texts(row), vec!["测试。", "后续"]);
+        let row = layout.row(0);
+        assert_eq!(visual_texts(&row), vec!["测试。", "后续"]);
     }
 
     #[test]
@@ -15196,9 +16030,9 @@ Sub
         let layout = wrapped(source, width_for_columns(10.0));
         for (offset, _) in source.char_indices() {
             let position = layout.caret_position(offset).unwrap();
-            let info = &layout.rows[position.row];
+            let info = layout.row(position.row);
             let visual = info.visual_line(position.line);
-            let local = offset - info.source_start;
+            let local = offset - info.source_start();
             assert!(local >= visual.start && local <= visual.end);
             let visible: Vec<Range<usize>> = Vec::new();
             let x = info.x_at_local_in_line_visible(local, position.line, &visible);
@@ -15211,7 +16045,7 @@ Sub
     fn up_and_down_cross_visual_lines_and_home_end_stay_logical() {
         let source = "one two three four five six seven eight";
         let layout = wrapped(source, width_for_columns(10.0));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert!(row.line_count() > 2);
         let first = 0;
         let second = row.visual_lines[1].start;
@@ -15230,10 +16064,10 @@ Sub
     fn active_wrapped_list_continuation_aligns_with_the_text_after_its_prefix() {
         let source = "- one two three four five six seven eight nine ten";
         let layout = wrapped(source, width_for_columns(10.0));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert!(row.line_count() > 1, "expected a wrapped list item");
         // The prefix is revealed for the whole active list item.
-        let visible = visible_markers_for_caret(row, 0);
+        let visible = visible_markers_for_caret(&row, 0);
         let prefix = row.spans.first().expect("list prefix");
         assert!(prefix.marker && prefix.range.start == 0);
         let text_start = row
@@ -15265,18 +16099,18 @@ Sub
     fn up_down_across_wrapped_list_lines_preserves_horizontal_position() {
         let source = "- one two three four five six seven eight nine ten";
         let layout = wrapped(source, width_for_columns(10.0));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert!(row.line_count() > 1, "expected a wrapped list item");
-        let offset = row.source_start + row.visual_line(1).start;
+        let offset = row.source_start() + row.visual_line(1).start;
 
         let up = layout.move_caret(source, offset, CaretMotion::Up);
         assert!(up < offset);
-        let up_line = row.line_for_local(up - row.source_start);
+        let up_line = row.line_for_local(up - row.source_start());
         assert_eq!(up_line, 0);
-        let down_markers = visible_markers_for_caret(row, offset - row.source_start);
-        let up_markers = visible_markers_for_caret(row, up - row.source_start);
-        let x_down = row.x_at_local_in_line_visible(offset - row.source_start, 1, &down_markers);
-        let x_up = row.x_at_local_in_line_visible(up - row.source_start, 0, &up_markers);
+        let down_markers = visible_markers_for_caret(&row, offset - row.source_start());
+        let up_markers = visible_markers_for_caret(&row, up - row.source_start());
+        let x_down = row.x_at_local_in_line_visible(offset - row.source_start(), 1, &down_markers);
+        let x_up = row.x_at_local_in_line_visible(up - row.source_start(), 0, &up_markers);
         assert!(
             (x_up - x_down).abs() < row.char_width(),
             "vertical movement must not jump by the whole prefix: {x_up} vs {x_down}"
@@ -15288,7 +16122,7 @@ Sub
     fn selection_geometry_is_split_per_visual_line() {
         let source = "one two three four five six seven";
         let layout = wrapped(source, width_for_columns(10.0));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert!(row.line_count() > 2);
         let segments = layout.selection_segments_for_row_visible(0, &(0..source.len()), &[]);
         assert_eq!(segments.len(), row.line_count());
@@ -15310,7 +16144,7 @@ Sub
         assert!(count >= 3);
         for (row, info) in layout.rows.iter().enumerate() {
             for line in 0..info.line_count() {
-                let visual = info.visual_start + line;
+                let visual = info.visual_start() + line;
                 let top = layout.visual_top(row, line);
                 let y = top + info.line_height * 0.5;
                 assert_eq!(
@@ -15325,13 +16159,13 @@ Sub
         // map the same source offset back to a new visual line.
         let top = layout.total_height * 0.5;
         let (row, line) = layout.visual_at_content_y(top).unwrap();
-        let info = &layout.rows[row];
+        let info = layout.row(row);
         let visual_line = info.visual_line(line);
         let within = top - layout.visual_top(row, line);
         assert!(within >= 0.0 && within <= info.line_height);
 
         assert!(layout.rewrap(Some(width_for_columns(7.0))));
-        let info = &layout.rows[row];
+        let info = layout.row(row);
         let new_line = info.line_for_local(visual_line.start.min(info.text.len()));
         let target = layout.visual_top(row, new_line) + within.min(info.line_height);
         assert!(target.is_finite() && target >= 0.0);
@@ -15343,7 +16177,7 @@ Sub
     fn viewport_offsets_map_to_visual_lines_after_the_pressed_row_is_gone() {
         let source = "one two three four five six seven eight nine ten eleven twelve\n\nsecond paragraph continues after the first visual block\n";
         let layout = wrapped(source, width_for_columns(10.0));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert!(row.line_count() >= 3);
         let line_height = row.line_height;
 
@@ -15375,7 +16209,7 @@ Sub
     fn drag_offsets_cross_visual_lines_in_both_directions() {
         let source = "one two three four five six seven eight nine ten eleven twelve\n\nsecond paragraph continues after the first visual block\n";
         let layout = wrapped(source, width_for_columns(10.0));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert!(row.line_count() >= 3);
         assert_eq!(layout.visual_for_drag(0, 0.0), 0);
         assert_eq!(layout.visual_for_drag(0, row.line_height * 1.5), 1);
@@ -15384,7 +16218,7 @@ Sub
         // A press on a later source row still maps to the real visual-line
         // sequence instead of the ListView's average-height virtual space.
         let later = layout.rows.len() - 1;
-        let later_visual = layout.rows[later].visual_start;
+        let later_visual = layout.row(later).visual_start();
         assert_eq!(layout.visual_for_drag(later_visual, 0.0), later_visual);
         assert_eq!(
             layout.visual_for_drag(0, layout.total_height + 100.0),
@@ -15402,7 +16236,7 @@ Sub
         // heading/body/code row heights mixed around it.
         for (row, info) in layout.rows.iter().enumerate() {
             for line in 0..info.line_count() {
-                let visual = info.visual_start + line;
+                let visual = info.visual_start() + line;
                 assert_eq!(
                     layout.visual_for_drag(visual, info.line_height * 0.5),
                     visual,
@@ -15425,18 +16259,20 @@ Sub
 
 plain";
         let mut layout = wrapped(source, width_for_columns(12.0));
-        let before = layout.rows[0].visual_lines.to_vec();
+        let before = layout.row(0).visual_lines.to_vec();
         let caret = source.find('标').unwrap();
         assert!(layout.set_active_caret(0, caret));
-        assert_ne!(layout.rows[0].visual_lines.to_vec(), before);
-        let visible = visible_markers_for_caret(&layout.rows[0], caret);
+        assert_ne!(layout.row(0).visual_lines.to_vec(), before);
+        let visible = visible_markers_for_caret(&layout.row(0), caret);
         assert!(!visible.is_empty());
-        for line in 0..layout.rows[0].line_count() {
-            let _ = layout.rows[0].x_at_local_in_line_visible(caret, line, &visible);
+        for line in 0..layout.row(0).line_count() {
+            let _ = layout
+                .row(0)
+                .x_at_local_in_line_visible(caret, line, &visible);
         }
 
         assert!(layout.set_active_caret(2, 0));
-        assert_eq!(layout.rows[0].visual_lines.to_vec(), before);
+        assert_eq!(layout.row(0).visual_lines.to_vec(), before);
     }
 
     #[test]
@@ -15444,14 +16280,14 @@ plain";
         let source = "one two three four five six seven eight nine ten";
         let mut layout = layout(source);
         let unwrapped_height = layout.total_height;
-        assert_eq!(layout.rows[0].line_count(), 1);
+        assert_eq!(layout.row(0).line_count(), 1);
         assert!(layout.rewrap(Some(width_for_columns(10.0))));
-        assert!(layout.rows[0].line_count() > 1);
+        assert!(layout.row(0).line_count() > 1);
         assert!(layout.total_height > unwrapped_height);
-        assert_eq!(layout.visual_line_count(), layout.rows[0].line_count());
+        assert_eq!(layout.visual_line_count(), layout.row(0).line_count());
         assert!(!layout.rewrap(Some(width_for_columns(10.0))));
         assert!(layout.rewrap(None));
-        assert_eq!(layout.rows[0].line_count(), 1);
+        assert_eq!(layout.row(0).line_count(), 1);
         assert!((layout.total_height - unwrapped_height).abs() < 0.01);
         assert_eq!(layout.visual_line_count(), layout.row_count());
     }
@@ -15488,8 +16324,12 @@ plain";
         );
         for (index, (left, right)) in left.rows.iter().zip(&right.rows).enumerate() {
             assert_eq!(left.text, right.text, "row {index} text");
-            assert_eq!(left.source_start, right.source_start, "row {index} start");
-            assert_eq!(left.source_end, right.source_end, "row {index} end");
+            assert_eq!(
+                left.source_start(),
+                right.source_start(),
+                "row {index} start"
+            );
+            assert_eq!(left.source_end(), right.source_end(), "row {index} end");
             assert_eq!(left.kind, right.kind, "row {index} kind");
             assert_eq!(left.level, right.level, "row {index} level");
             assert_eq!(left.quote_depth, right.quote_depth, "row {index} quote");
@@ -15521,14 +16361,18 @@ plain";
                 "row {index} table add row"
             );
             assert_eq!(left.raw_columns, right.raw_columns, "row {index} columns");
-            assert_eq!(left.visual_start, right.visual_start, "row {index} visual");
+            assert_eq!(
+                left.visual_start(),
+                right.visual_start(),
+                "row {index} visual"
+            );
             assert_eq!(left.visual_lines, right.visual_lines, "row {index} lines");
             assert_eq!(
                 normalized_spans(&left.spans),
                 normalized_spans(&right.spans),
                 "row {index} spans"
             );
-            assert!((left.top - right.top).abs() < 0.01, "row {index} top");
+            assert!((left.top() - right.top()).abs() < 0.01, "row {index} top");
             assert!(
                 (left.height - right.height).abs() < 0.01,
                 "row {index} height"
@@ -15584,13 +16428,13 @@ plain";
     fn local_insert_updates_text_offsets_and_matches_full_rebuild() {
         let source = "alpha\nbeta\n# heading\n\n- item\n";
         let layout = apply_local(source, 2..2, "X");
-        assert_eq!(layout.rows[0].text, "alXpha");
-        assert_eq!(layout.rows[1].source_start, 7);
-        assert_eq!(layout.rows[1].visual_start, 1);
+        assert_eq!(layout.row(0).text, "alXpha");
+        assert_eq!(layout.row(1).source_start(), 7);
+        assert_eq!(layout.row(1).visual_start(), 1);
         assert_eq!(layout.source_len, source.len() + 1);
         assert!(spans_cover_text(
-            &layout.rows[0].spans,
-            layout.rows[0].text.len()
+            &layout.row(0).spans,
+            layout.row(0).text.len()
         ));
     }
 
@@ -15635,14 +16479,14 @@ plain";
         let mut edited = source.to_owned();
         edited.replace_range(at..at, " extra words");
         let mut layout = wrapped(source, width);
-        let old_visual = layout.rows[0].line_count();
+        let old_visual = layout.row(0).line_count();
         let edit = layout
             .apply_local_edit(at..at, " extra words")
             .expect("wrapped local edit");
         assert!(edit.new_visual_count > old_visual);
         assert_eq!(
-            layout.rows[1].visual_start,
-            layout.rows[0].visual_start + layout.rows[0].line_count()
+            layout.row(1).visual_start(),
+            layout.row(0).visual_start() + layout.row(0).line_count()
         );
         assert_layout_matches(&layout, &wrapped(&edited, width));
     }
@@ -15659,7 +16503,7 @@ plain";
         // Selections spanning wrapped visual lines use the overlay fallback
         // because the hidden IME input only owns the caret's visual line.
         let wrapped = wrapped("one two three four five six seven\n", 120.0);
-        assert!(wrapped.rows[0].line_count() > 1);
+        assert!(wrapped.row(0).line_count() > 1);
         assert!(!wrapped.supports_preview_replacement(&(2..30)));
         // Markdown markers need the full parser when the preview ends.
         let markers = layout("**bold** tail\n");
@@ -15667,8 +16511,8 @@ plain";
         assert!(markers.supports_preview_replacement(&(2..6)));
         // Table cells keep the overlay path.
         let table = layout("| a | b |\n| - | - |\n| one | two |\n");
-        let one = table.rows[2].text.find("one").unwrap();
-        let start = table.rows[2].source_start + one;
+        let one = table.row(2).text.find("one").unwrap();
+        let start = table.row(2).source_start() + one;
         assert!(!table.supports_preview_replacement(&(start..start + 3)));
         // Source rows are unparsed and accept Markdown marker text in place.
         let source = WysiwygLayout::build_source("# heading\n", 1.0, FontMetrics::default(), None);
@@ -15693,8 +16537,8 @@ plain";
         // re-parse; the committed row still gets the image metadata.
         assert!(apply_local_or_compare("\n", 0..0, "![a](assets/a.png)"));
         let image_layout = layout("![a](assets/a.png)\n");
-        assert_eq!(image_layout.rows[0].kind, RowKind::Image);
-        assert!(image_layout.rows[0].image.is_some());
+        assert_eq!(image_layout.row(0).kind, RowKind::Image);
+        assert!(image_layout.row(0).image.is_some());
         assert!(apply_local_or_compare("text\n", 4..4, "![a](assets/a.png)"));
 
         assert!(apply_local_or_compare("1\n", 1..1, "."));
@@ -15926,7 +16770,7 @@ plain";
             .expect("delete inside bold run");
         assert!(edit.byte_delta == -1);
         assert!(
-            bold.rows[0]
+            bold.row(0)
                 .spans
                 .iter()
                 .any(|span| span.bold && span.range == (2..8))
@@ -15947,10 +16791,10 @@ plain";
         let run = placeholder.rows[0]
             .spans
             .iter()
-            .find(|span| &placeholder.rows[0].text[span.range.clone()] == "中")
+            .find(|span| &placeholder.row(0).text[span.range.clone()] == "中")
             .expect("typed run");
         assert!(run.italic && !run.marker);
-        assert_eq!(placeholder.rows[0].text, "*中*");
+        assert_eq!(placeholder.row(0).text, "*中*");
     }
 
     #[test]
@@ -15966,11 +16810,11 @@ plain";
                 preview.apply_local_preedit(at..at, "中").is_some(),
                 "placeholder preview must stay inline: {source:?}"
             );
-            assert_eq!(preview.rows[0].text, expected);
+            assert_eq!(preview.row(0).text, expected);
             let run = preview.rows[0]
                 .spans
                 .iter()
-                .find(|span| &preview.rows[0].text[span.range.clone()] == "中")
+                .find(|span| &preview.row(0).text[span.range.clone()] == "中")
                 .expect("typed run");
             assert!(!run.marker);
             assert!(
@@ -15984,9 +16828,10 @@ plain";
                     .is_some(),
                 "placeholder preview must reverse locally: {source:?}"
             );
-            assert_eq!(preview.rows[0].text, source);
+            assert_eq!(preview.row(0).text, source);
             assert_eq!(
-                preview.rows[0]
+                preview
+                    .row(0)
                     .spans
                     .iter()
                     .filter(|span| !span.marker)
@@ -16004,6 +16849,263 @@ plain";
                 "placeholder edit: {source:?}"
             );
         }
+    }
+
+    fn assert_row_store_matches_flat(store: &RowStore, expected: &[Row], right_padding: f32) {
+        assert_eq!(store.len(), expected.len());
+        let mut source = 0usize;
+        let mut top = 0.0f64;
+        let mut visual = 0usize;
+        for (index, row) in expected.iter().enumerate() {
+            let view = store.view_at(index);
+            assert_eq!(view.source_start(), source, "row {index} source_start");
+            assert_eq!(
+                view.source_end(),
+                source + row.text.len(),
+                "row {index} source_end"
+            );
+            assert_eq!(view.visual_start(), visual, "row {index} visual_start");
+            assert!(
+                (view.top() - top as f32).abs() < 0.05,
+                "row {index} top: {} vs {}",
+                view.top(),
+                top
+            );
+            assert_eq!(view.text, row.text, "row {index} text");
+            assert_eq!(view.line_count(), row.line_count(), "row {index} lines");
+            assert!(
+                (store.width_at(index) - row_right_edge(row, right_padding)).abs() < 0.01,
+                "row {index} width"
+            );
+            source += row.text.len() + 1;
+            top += row.height as f64;
+            visual += row.line_count();
+        }
+        assert!((store.total_height() - top as f32).abs() < 0.05);
+        assert_eq!(store.total_visual(), visual);
+    }
+
+    #[test]
+    fn chunked_row_store_splits_merges_and_replaces_with_exact_coordinates() {
+        let mut source = String::new();
+        for index in 0..320 {
+            let width = (index % 11) + 3;
+            source.push_str(&"x".repeat(width));
+            source.push('\n');
+        }
+        let layout = WysiwygLayout::build_source(&source, 1.0, FontMetrics::default(), Some(180.0));
+        let right_padding = layout.right_padding;
+        let wrap_width = layout.wrap_width();
+        let mut store = layout.rows.clone();
+        let mut expected: Vec<Row> = layout.rows.iter().map(|row| row.row().clone()).collect();
+        let initial_blocks = store.blocks.len();
+        assert!(initial_blocks >= 3);
+        assert_row_store_matches_flat(&store, &expected, right_padding);
+
+        let mut previous_blocks = initial_blocks;
+        let mut saw_split = false;
+        let mut saw_merge = false;
+        let template = expected[0].clone();
+        for step in 0..180 {
+            let index = 20 + (step * 13) % (expected.len().min(200));
+            let mut row = template.clone();
+            row.text = format!("inserted {step}");
+            row.spans = plain_spans(&row.text);
+            row.raw_columns = columns_of(&row.text, &row.metrics);
+            row.apply_wrap(wrap_width, right_padding, &[]);
+            let width = row_right_edge(&row, right_padding);
+            expected.insert(index, row.clone());
+            store.insert_rows_at(index, vec![row], vec![width]);
+            assert_row_store_matches_flat(&store, &expected, right_padding);
+            let blocks = store.blocks.len();
+            saw_split |= blocks > previous_blocks;
+            previous_blocks = blocks;
+        }
+
+        // A single large insertion must split every oversized block.
+        let mut bulk_rows = Vec::new();
+        let mut bulk_widths = Vec::new();
+        for index in 0..700 {
+            let mut row = template.clone();
+            row.text = format!("bulk {index}");
+            row.spans = plain_spans(&row.text);
+            row.raw_columns = columns_of(&row.text, &row.metrics);
+            row.apply_wrap(wrap_width, right_padding, &[]);
+            bulk_widths.push(row_right_edge(&row, right_padding));
+            bulk_rows.push(row);
+        }
+        let bulk_at = 17;
+        expected.splice(bulk_at..bulk_at, bulk_rows.clone());
+        store.insert_rows_at(bulk_at, bulk_rows, bulk_widths);
+        assert_row_store_matches_flat(&store, &expected, right_padding);
+        assert!(
+            store
+                .blocks
+                .iter()
+                .all(|block| !block.rows.is_empty() && block.rows.len() <= ROW_BLOCK_MAX)
+        );
+        saw_split |= store.blocks.len() > previous_blocks;
+        previous_blocks = store.blocks.len();
+
+        // Removing across several blocks shrinks and merges small neighbours.
+        let start = 40;
+        let end = 260;
+        expected.drain(start..end);
+        store.remove_range(start..end);
+        assert_row_store_matches_flat(&store, &expected, right_padding);
+        let blocks = store.blocks.len();
+        saw_merge |= blocks < previous_blocks;
+        previous_blocks = blocks;
+        assert!(
+            store
+                .blocks
+                .iter()
+                .all(|block| !block.rows.is_empty() && block.rows.len() <= ROW_BLOCK_MAX)
+        );
+
+        // Replace a multi-block range with a different number of rows and
+        // fewer rows again to exercise both grow and shrink paths.
+        let replacement_count = 190;
+        let mut rows = Vec::with_capacity(replacement_count);
+        let mut widths = Vec::with_capacity(replacement_count);
+        for index in 0..replacement_count {
+            let mut row = template.clone();
+            row.text = format!("replacement {index}");
+            row.spans = plain_spans(&row.text);
+            row.raw_columns = columns_of(&row.text, &row.metrics);
+            row.apply_wrap(wrap_width, right_padding, &[]);
+            widths.push(row_right_edge(&row, right_padding));
+            rows.push(row);
+        }
+        expected.splice(10..120, rows.clone());
+        store.replace_range(10..120, rows, widths);
+        assert_row_store_matches_flat(&store, &expected, right_padding);
+        let blocks = store.blocks.len();
+        saw_split |= blocks > previous_blocks;
+        saw_merge |= blocks < previous_blocks;
+        previous_blocks = blocks;
+
+        let mut shortened = template.clone();
+        shortened.text = "short".to_owned();
+        shortened.spans = plain_spans(&shortened.text);
+        shortened.raw_columns = columns_of(&shortened.text, &shortened.metrics);
+        shortened.apply_wrap(wrap_width, right_padding, &[]);
+        expected[5] = shortened.clone();
+        expected.drain(6..175);
+        let width = row_right_edge(&shortened, right_padding);
+        store.replace_range(5..175, vec![shortened], vec![width]);
+        let blocks = store.blocks.len();
+        saw_split |= blocks > previous_blocks;
+        saw_merge |= blocks < previous_blocks;
+        assert_row_store_matches_flat(&store, &expected, right_padding);
+
+        assert!(saw_split, "direct insert/replace must split a block");
+        assert!(saw_merge, "removal must merge or drop blocks");
+    }
+
+    #[test]
+    fn multi_block_incremental_edits_match_full_rebuild() {
+        fn build(source: &str, wrap_width: f32) -> WysiwygLayout {
+            WysiwygLayout::build_with_font_wrap(
+                source,
+                &markdown::parse(source),
+                1.0,
+                FontMetrics::default(),
+                Some(wrap_width),
+            )
+        }
+
+        let mut source: String = (0..400)
+            .map(|index| format!("paragraph {index} with some tail text\n\n"))
+            .collect();
+        let mut current = build(&source, 120.0);
+        assert!(current.rows.blocks.len() >= 3);
+        let mut applied = 0usize;
+        for step in 0..120 {
+            let row_count = current.row_count();
+            let mut target = None;
+            for probe in 0..row_count {
+                let index = (step * 29 + probe) % row_count;
+                let row = current.row(index);
+                if row.kind == RowKind::Paragraph
+                    && row.quote_depth == 0
+                    && row.list_depth == 0
+                    && !row.readonly
+                    && row.table.is_none()
+                    && row.spans.len() == 1
+                    && !row.spans[0].marker
+                    && row.text.chars().count() >= 4
+                {
+                    target = Some((index, row.text.len()));
+                    break;
+                }
+            }
+            let Some((index, len)) = target else {
+                continue;
+            };
+            let row = current.row(index);
+            let insert = step % 2 == 0;
+            let local = if insert {
+                row.text
+                    .char_indices()
+                    .nth(row.text.chars().count() / 2)
+                    .map_or(0, |(offset, _)| offset)
+            } else {
+                row.text
+                    .char_indices()
+                    .nth((row.text.chars().count() / 2).max(1))
+                    .map_or(len - 1, |(offset, _)| offset)
+                    .min(len - 1)
+            };
+            let end = if insert { local } else { (local + 1).min(len) };
+            let global = row.source_start() + local;
+            let global_end = row.source_start() + end;
+            let replacement = if insert { "x" } else { "" };
+            let mut source_after = source.clone();
+            source_after.replace_range(global..global_end, replacement);
+            assert!(
+                current
+                    .apply_local_edit(global..global_end, replacement)
+                    .is_some(),
+                "plain multi-block edit must stay incremental"
+            );
+            source = source_after;
+            assert_layout_matches(&current, &build(&source, 120.0));
+            applied += 1;
+        }
+        assert!(applied >= 80, "edit sequence must exercise the layout");
+
+        // Rewrap and block-window structural edits stay exact across blocks.
+        assert!(current.rewrap(Some(90.0)));
+        assert_layout_matches(&current, &build(&source, 90.0));
+        let row_count = current.row_count();
+        let index = (0..row_count)
+            .find(|&index| {
+                let row = current.row(index);
+                row.kind == RowKind::Paragraph
+                    && row.quote_depth == 0
+                    && row.list_depth == 0
+                    && !row.readonly
+                    && row.spans.len() == 1
+                    && !row.spans[0].marker
+                    && row.text.chars().count() >= 4
+            })
+            .expect("multi-block fixture has a plain paragraph");
+        let row = current.row(index);
+        let position = row.source_start() + row.text.len() / 2;
+        let position = source
+            .get(position..)
+            .and_then(|rest| rest.chars().next())
+            .map(|character| position + character.len_utf8())
+            .unwrap_or(position)
+            .min(row.source_end());
+        let mut source_after = source.clone();
+        source_after.insert(position, '*');
+        assert!(
+            current.apply_local_edit(position..position, "*").is_some(),
+            "structural edit must stay on the block-window path"
+        );
+        assert_layout_matches(&current, &build(&source_after, 90.0));
     }
 
     #[test]
@@ -16033,7 +17135,7 @@ plain";
             let mut current = layout(&source);
             for _ in 0..160 {
                 let row_index = (next(&mut seed) as usize) % current.rows.len();
-                let row = &current.rows[row_index];
+                let row = current.row(row_index);
                 let Some(span) = row
                     .spans
                     .iter()
@@ -16068,8 +17170,8 @@ plain";
                     }
                     (start..end, String::new())
                 };
-                let global = row.source_start + span.range.start + local.start;
-                let global_end = row.source_start + span.range.start + local.end;
+                let global = row.source_start() + span.range.start + local.start;
+                let global_end = row.source_start() + span.range.start + local.end;
                 let mut source_after = source.clone();
                 source_after.replace_range(global..global_end, &replacement);
                 if let Some(_edit) = current.apply_local_edit(global..global_end, &replacement) {
@@ -16202,7 +17304,7 @@ plain";
 
         let crossed_source = "a **bold** b\n";
         let crossed = layout(crossed_source);
-        let bold = crossed.rows[0].text.find("bold").unwrap();
+        let bold = crossed.row(0).text.find("bold").unwrap();
         assert!(apply_local_or_compare(
             crossed_source,
             bold - 1..bold + 5,
@@ -16251,23 +17353,23 @@ plain";
     fn image_rows_are_editable_wysiwyg_lines() {
         let source = "before\n![alt](pic.png)\nafter\n";
         let layout = layout(source);
-        let row = &layout.rows[1];
+        let row = layout.row(1);
         assert_eq!(row.kind, RowKind::Image);
         assert!(row.image.is_some());
         assert!(!row.readonly);
         assert_eq!(row.line_height, IMAGE_ROW_HEIGHT);
-        assert!(layout.is_editable_range(&(row.source_start..row.source_end)));
-        assert!(layout.is_editable_range(&(row.source_end..row.source_end)));
+        assert!(layout.is_editable_range(&(row.source_start()..row.source_end())));
+        assert!(layout.is_editable_range(&(row.source_end()..row.source_end())));
 
         // Backspace from the next line deletes the newline that touches the
         // image row; it must stay editable now that image source is a normal
         // Wysiwyg line.
-        assert!(layout.is_editable_range(&(row.source_end..row.source_end + 1)));
+        assert!(layout.is_editable_range(&(row.source_end()..row.source_end() + 1)));
         assert!(
             layout
                 .readonly_ranges()
                 .iter()
-                .all(|range| !range.contains(&row.source_start)),
+                .all(|range| !range.contains(&row.source_start())),
             "image source must not be in the readonly ranges"
         );
     }
@@ -16276,7 +17378,7 @@ plain";
     fn inline_images_use_atomic_slots_and_reveal_source_at_the_caret() {
         let source = "say ![alt](pic.png) now\n";
         let layout = layout(source);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let image = row
             .spans
             .iter()
@@ -16305,16 +17407,16 @@ plain";
         // The caret touching the syntax reveals the raw Markdown and restores
         // the source width; positions outside keep the bounded image slot.
         assert!(
-            visible_markers_for_caret(row, image.range.start)
+            visible_markers_for_caret(&row, image.range.start)
                 .iter()
                 .any(|range| range == &image.range)
         );
         assert!(
-            !visible_markers_for_caret(row, image.range.start.saturating_sub(1))
+            !visible_markers_for_caret(&row, image.range.start.saturating_sub(1))
                 .iter()
                 .any(|range| range == &image.range)
         );
-        let visible = visible_markers_for_caret(row, image.range.start);
+        let visible = visible_markers_for_caret(&row, image.range.start);
         let source_start = row.x_at_local_in_line_visible(image.range.start, 0, &visible);
         let source_end = row.x_at_local_in_line_visible(image.range.end, 0, &visible);
         assert!(source_end - source_start > width);
@@ -16324,14 +17426,14 @@ plain";
     fn inline_image_at_a_lazy_quote_continuation_start_is_not_a_block_prefix() {
         let source = "> quote\n![alt](pic.png) text\n";
         let layout = layout(source);
-        let row = &layout.rows[1];
+        let row = layout.row(1);
         let image = row
             .spans
             .iter()
             .find(|span| span.image.is_some())
             .expect("inline image span");
         let caret = row.text.find("text").expect("text");
-        let visible = visible_markers_for_caret(row, caret);
+        let visible = visible_markers_for_caret(&row, caret);
         assert!(
             !visible.iter().any(|range| range == &image.range),
             "a caret in the continuation text must not reveal the leading image"
@@ -16343,7 +17445,7 @@ plain";
     fn inline_images_stay_atomic_when_soft_wrapping() {
         let source = "one two three four ![alt](pic.png) five six";
         let layout = wrapped(source, width_for_columns(14.0));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let image = row
             .spans
             .iter()
@@ -16370,9 +17472,10 @@ plain";
     fn table_and_nested_link_images_stay_source_text() {
         let table = "| a | b |\n| - | - |\n| ![x](pic.png) | y |\n";
         let table_layout = layout(table);
-        assert_eq!(table_layout.rows[2].kind, RowKind::Table);
+        assert_eq!(table_layout.row(2).kind, RowKind::Table);
         assert!(
-            table_layout.rows[2]
+            table_layout
+                .row(2)
                 .spans
                 .iter()
                 .all(|span| span.image.is_none())
@@ -16381,7 +17484,8 @@ plain";
         let nested = "[![alt](pic.png)](https://example.com)\n";
         let nested_layout = layout(nested);
         assert!(
-            nested_layout.rows[0]
+            nested_layout
+                .row(0)
                 .spans
                 .iter()
                 .all(|span| span.image.is_none()),
@@ -16414,19 +17518,19 @@ plain";
     fn blank_lines_after_a_code_block_are_blank() {
         let source = "```rust\nfn main() {}\n```\n\n\n文本\n";
         let layout = layout(source);
-        assert_eq!(layout.rows[0].kind, RowKind::CodeBlock);
-        assert_eq!(layout.rows[2].kind, RowKind::CodeBlock);
-        assert_eq!(layout.rows[3].kind, RowKind::Blank);
-        assert_eq!(layout.rows[4].kind, RowKind::Blank);
-        assert_eq!(layout.rows[5].kind, RowKind::Paragraph);
+        assert_eq!(layout.row(0).kind, RowKind::CodeBlock);
+        assert_eq!(layout.row(2).kind, RowKind::CodeBlock);
+        assert_eq!(layout.row(3).kind, RowKind::Blank);
+        assert_eq!(layout.row(4).kind, RowKind::Blank);
+        assert_eq!(layout.row(5).kind, RowKind::Paragraph);
     }
 
     #[test]
     fn blank_lines_inside_a_code_block_stay_code() {
         let source = "```\na\n\nb\n```\n";
         let layout = layout(source);
-        assert_eq!(layout.rows[2].kind, RowKind::CodeBlock);
-        assert!(layout.rows[2].text.is_empty());
+        assert_eq!(layout.row(2).kind, RowKind::CodeBlock);
+        assert!(layout.row(2).text.is_empty());
     }
 
     #[test]
@@ -16435,9 +17539,9 @@ plain";
         let layout = wrapped(source, width_for_columns(9.0));
         for (row, info) in layout.rows.iter().enumerate() {
             for line in 0..info.line_count() {
-                let visual = info.visual_start + line;
+                let visual = info.visual_start() + line;
                 assert_eq!(layout.row_for_visual(visual), Some((row, line)));
-                assert_eq!(layout.visual_for_row(row), info.visual_start);
+                assert_eq!(layout.visual_for_row(row), info.visual_start());
             }
         }
     }
@@ -16447,14 +17551,14 @@ plain";
         let source = "# 标题\n\n- [ ] task **bold**\n| a | b |\n";
         let layout = source_layout(source, None);
         assert_eq!(layout.rows.len(), 5);
-        assert_eq!(layout.rows[0].text, "# 标题");
-        assert_eq!(layout.rows[0].kind, RowKind::Paragraph);
-        assert!(!layout.rows[0].readonly);
-        assert_eq!(layout.rows[0].spans.len(), 1);
-        assert_eq!(layout.rows[0].spans[0].range, 0.."# 标题".len());
-        assert!(!layout.rows[0].spans[0].marker);
-        assert_eq!(layout.rows[1].source_start, "# 标题\n".len());
-        assert_eq!(layout.rows[2].source_start, "# 标题\n\n".len());
+        assert_eq!(layout.row(0).text, "# 标题");
+        assert_eq!(layout.row(0).kind, RowKind::Paragraph);
+        assert!(!layout.row(0).readonly);
+        assert_eq!(layout.row(0).spans.len(), 1);
+        assert_eq!(layout.row(0).spans[0].range, 0.."# 标题".len());
+        assert!(!layout.row(0).spans[0].marker);
+        assert_eq!(layout.row(1).source_start(), "# 标题\n".len());
+        assert_eq!(layout.row(2).source_start(), "# 标题\n\n".len());
         assert!(layout.readonly_ranges().is_empty());
         assert_eq!(layout.table_count(), 0);
         assert!(layout.rows.iter().all(|row| row.table.is_none()));
@@ -16470,7 +17574,7 @@ plain";
             ..FontMetrics::default()
         };
         let layout = WysiwygLayout::build_source("①a", 1.0, metrics, None);
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert!((row.column_at_local("①".len()) - 2.0).abs() < 1e-4);
         assert!((row.column_at_local(row.text.len()) - 3.0).abs() < 1e-4);
     }
@@ -16479,7 +17583,7 @@ plain";
     fn source_layout_wraps_and_round_trips_caret_offsets() {
         let source = "one two three four five six seven\nsecond line";
         let layout = source_layout(source, Some(width_for_columns(10.0)));
-        assert!(layout.rows[0].line_count() > 1);
+        assert!(layout.row(0).line_count() > 1);
         for (offset, _) in source
             .char_indices()
             .chain(std::iter::once((source.len(), ' ')))
@@ -16491,7 +17595,11 @@ plain";
         }
         assert_eq!(
             layout.visual_line_count(),
-            layout.rows.iter().map(Row::line_count).sum::<usize>()
+            layout
+                .rows
+                .iter()
+                .map(|row| row.line_count())
+                .sum::<usize>()
         );
     }
 
@@ -16499,9 +17607,9 @@ plain";
     fn source_layout_local_edit_keeps_later_rows_in_sync() {
         let mut layout = source_layout("abc\ndef\n", None);
         let edit = layout.apply_local_edit(1..1, "X").unwrap();
-        assert_eq!(layout.rows[0].text, "aXbc");
-        assert_eq!(layout.rows[1].source_start, 5);
-        assert_eq!(layout.rows[1].source_end, 8);
+        assert_eq!(layout.row(0).text, "aXbc");
+        assert_eq!(layout.row(1).source_start(), 5);
+        assert_eq!(layout.row(1).source_end(), 8);
         assert_eq!(edit.visual, 0);
         assert_eq!(edit.byte_delta, 1);
     }
@@ -16514,18 +17622,18 @@ plain";
 ",
             None,
         );
-        assert!(layout.rows[0].plain);
+        assert!(layout.row(0).plain);
         let marker = layout.apply_local_edit(0..0, "#").unwrap();
         assert_eq!(marker.byte_delta, 1);
-        assert_eq!(layout.rows[0].text, "### heading");
+        assert_eq!(layout.row(0).text, "### heading");
 
-        let empty = layout.rows[1].source_start;
+        let empty = layout.row(1).source_start();
         let first = layout.apply_local_edit(empty..empty, "x").unwrap();
         assert_eq!(first.byte_delta, 1);
-        assert_eq!(layout.rows[1].text, "x");
-        assert_eq!(layout.rows[1].spans.len(), 1);
-        assert_eq!(layout.rows[1].spans[0].range, 0..1);
-        assert!(!layout.rows[1].spans[0].marker);
+        assert_eq!(layout.row(1).text, "x");
+        assert_eq!(layout.row(1).spans.len(), 1);
+        assert_eq!(layout.row(1).spans[0].range, 0..1);
+        assert!(!layout.row(1).spans[0].marker);
     }
 
     #[test]
@@ -16535,12 +17643,12 @@ plain";
         let selection = 2..source.len() - 2;
         for (row, info) in layout.rows.iter().enumerate() {
             let segments = layout.selection_segments_for_row_visible(row, &selection, &[]);
-            let expected = if selection.start < info.source_end && selection.end > info.source_start
-            {
-                info.line_count()
-            } else {
-                0
-            };
+            let expected =
+                if selection.start < info.source_end() && selection.end > info.source_start() {
+                    info.line_count()
+                } else {
+                    0
+                };
             assert_eq!(segments.len(), expected, "row {row}");
             for segment in segments {
                 assert!(segment.x2 >= segment.x1);
@@ -16702,7 +17810,7 @@ plain";
                     .block_spans
                     .iter()
                     .filter(|span| {
-                        span.range.start <= row.source_end && span.range.end > row.source_start
+                        span.range.start <= row.source_end() && span.range.end > row.source_start()
                     })
                     .filter_map(|span| {
                         span.runs
@@ -16712,9 +17820,15 @@ plain";
                     .min_by_key(|(len, _)| *len)
                     .map(|(_, runs)| runs);
                 let runs = line_runs.as_deref().unwrap_or(&[]);
-                let expected =
-                    reference_style_line(&row.text, row.kind, row.readonly, row.source_start, runs);
-                let actual = style_line(&row.text, row.kind, row.readonly, row.source_start, runs);
+                let expected = reference_style_line(
+                    &row.text,
+                    row.kind,
+                    row.readonly,
+                    row.source_start(),
+                    runs,
+                );
+                let actual =
+                    style_line(&row.text, row.kind, row.readonly, row.source_start(), runs);
                 assert_eq!(
                     actual.as_ref(),
                     expected.as_ref(),
@@ -16934,25 +18048,25 @@ plain";
     fn word_selection_skips_markdown_markers() {
         let source = "**粗体** plain [链接](https://example.com) `代码`\n";
         let rich = layout(source);
-        let row = &rich.rows[0];
+        let row = rich.row(0);
         let cjk = row.text.find("粗体").unwrap();
-        assert_eq!(word_range_excluding_markers(row, cjk + 1), 2..8);
+        assert_eq!(word_range_excluding_markers(&row, cjk + 1), 2..8);
         // Selecting from either end of the word never absorbs the markers.
-        assert_eq!(word_range_excluding_markers(row, 0), 2..8);
-        assert_eq!(word_range_excluding_markers(row, 8), 2..8);
+        assert_eq!(word_range_excluding_markers(&row, 0), 2..8);
+        assert_eq!(word_range_excluding_markers(&row, 8), 2..8);
         let plain = row.text.find("plain").unwrap();
         assert_eq!(
-            word_range_excluding_markers(row, plain + 1),
+            word_range_excluding_markers(&row, plain + 1),
             plain..plain + "plain".len()
         );
         let link = row.text.find("链接").unwrap();
         assert_eq!(
-            word_range_excluding_markers(row, link + 1),
+            word_range_excluding_markers(&row, link + 1),
             link..link + "链接".len()
         );
         let code = row.text.find("代码").unwrap();
         assert_eq!(
-            word_range_excluding_markers(row, code + 1),
+            word_range_excluding_markers(&row, code + 1),
             code..code + "代码".len()
         );
 
@@ -16960,25 +18074,25 @@ plain";
         // a cell stays inside that cell and inside the clicked run.
         let table = "| **a** | b |\n| - | - |\n| one | two |\n";
         let table = layout(table);
-        let header = &table.rows[0];
+        let header = table.row(0);
         let a = header.text.find('a').unwrap();
-        assert_eq!(word_range_excluding_markers(header, a), a..a + 1);
+        assert_eq!(word_range_excluding_markers(&header, a), a..a + 1);
         let b = header.text.find('b').unwrap();
-        assert_eq!(word_range_excluding_markers(header, b), b..b + 1);
-        let body = &table.rows[2];
+        assert_eq!(word_range_excluding_markers(&header, b), b..b + 1);
+        let body = table.row(2);
         let two = body.text.find("two").unwrap();
         assert_eq!(
-            word_range_excluding_markers(body, two + 1),
+            word_range_excluding_markers(&body, two + 1),
             two..two + "two".len()
         );
 
         // Plain prose keeps the old whitespace-delimited range (including
         // adjacent punctuation) and Source rows keep their raw source bytes.
         let prose = layout("hello, world\n");
-        let row = &prose.rows[0];
-        assert_eq!(word_range_excluding_markers(row, 1), 0..6);
+        let row = prose.row(0);
+        assert_eq!(word_range_excluding_markers(&row, 1), 0..6);
         let source = WysiwygLayout::build_source("**bold**\n", 1.0, FontMetrics::default(), None);
-        assert_eq!(word_range_excluding_markers(&source.rows[0], 3), 0..8);
+        assert_eq!(word_range_excluding_markers(&source.row(0), 3), 0..8);
     }
 
     #[test]
@@ -17006,9 +18120,9 @@ plain";
             layout.apply_local_preedit(2..8, "nihao").is_some(),
             "selection preview must replace the visible run"
         );
-        assert_eq!(layout.rows[0].text, "~~nihao~~");
+        assert_eq!(layout.row(0).text, "~~nihao~~");
         assert_eq!(
-            layout.rows[0].spans.last().map(|span| span.range.clone()),
+            layout.row(0).spans.last().map(|span| span.range.clone()),
             Some(7..9),
             "the closing marker must stay after the replacement run"
         );
@@ -17019,9 +18133,9 @@ plain";
             layout.apply_local_preedit(2..7, "文本").is_some(),
             "selection preview must reverse locally"
         );
-        assert_eq!(layout.rows[0].text, "~~文本~~");
+        assert_eq!(layout.row(0).text, "~~文本~~");
         assert_eq!(
-            layout.rows[0].spans.last().map(|span| span.range.clone()),
+            layout.row(0).spans.last().map(|span| span.range.clone()),
             Some(8..10)
         );
     }
@@ -17043,19 +18157,20 @@ plain";
                 layout.apply_local_preedit(selection, "nihao").is_some(),
                 "selection preview must stay local: {source:?}"
             );
-            assert_eq!(layout.rows[0].text, expected);
+            assert_eq!(layout.row(0).text, expected);
             assert!(
-                spans_cover_text(&layout.rows[0].spans, layout.rows[0].text.len()),
+                spans_cover_text(&layout.row(0).spans, layout.row(0).text.len()),
                 "preview spans must cover the row: {source:?}"
             );
-            let marker_end = layout.rows[0]
+            let marker_end = layout
+                .row(0)
                 .spans
                 .iter()
                 .rposition(|span| span.marker)
-                .map(|index| layout.rows[0].spans[index].range.end);
+                .map(|index| layout.row(0).spans[index].range.end);
             assert_eq!(
                 marker_end,
-                Some(layout.rows[0].text.len()),
+                Some(layout.row(0).text.len()),
                 "closing marker must stay after the run: {source:?}"
             );
         }
@@ -17098,8 +18213,8 @@ plain";
         for &(source, local) in cases {
             let original = layout(source);
             let row_index = 0;
-            let row = &original.rows[row_index];
-            let at = row.source_start + local;
+            let row = original.row(row_index);
+            let at = row.source_start() + local;
             let mut expected: String = row.text[..local].to_owned();
             expected.push('n');
             expected.push_str(&row.text[local..]);
@@ -17119,11 +18234,12 @@ plain";
                 "preedit must stay inline: {source:?} @ {local}"
             );
             assert_eq!(
-                preview.rows[row_index].text, expected,
+                preview.row(row_index).text,
+                expected,
                 "{source:?} @ {local}"
             );
             assert!(
-                spans_cover_text(&preview.rows[row_index].spans, expected.len()),
+                spans_cover_text(&preview.row(row_index).spans, expected.len()),
                 "preview spans must cover the row: {source:?} @ {local}"
             );
 
@@ -17132,15 +18248,17 @@ plain";
                 "preedit reversal must stay local: {source:?} @ {local}"
             );
             assert_eq!(
-                preview.rows[row_index].text, row.text,
+                preview.row(row_index).text,
+                row.text,
                 "{source:?} @ {local}"
             );
             assert!(
-                spans_cover_text(&preview.rows[row_index].spans, row.text.len()),
+                spans_cover_text(&preview.row(row_index).spans, row.text.len()),
                 "reversed spans must cover the row: {source:?} @ {local}"
             );
             assert_eq!(
-                preview.rows[row_index].spans, row.spans,
+                preview.row(row_index).spans,
+                row.spans,
                 "reversal must restore the original spans: {source:?} @ {local}"
             );
         }
@@ -17154,23 +18272,23 @@ plain";
         let at = source.find("(").expect("link destination");
 
         assert!(preview.apply_local_preedit(at..at, "ni").is_some());
-        assert_eq!(preview.rows[0].text, "[abc]ni(url) after");
+        assert_eq!(preview.row(0).text, "[abc]ni(url) after");
         let marker = preview.rows[0]
             .spans
             .iter()
             .find(|span| span.marker && span.range.start <= at && at + 2 <= span.range.end)
             .expect("composition stays inside the extended marker span");
-        assert_eq!(&preview.rows[0].text[marker.range.clone()], "]ni(url)");
+        assert_eq!(&preview.row(0).text[marker.range.clone()], "]ni(url)");
 
         // Appending and replacing the candidate keep the composition folded into
         // the same marker span instead of falling back mid-composition.
         assert!(preview.apply_local_preedit(at + 2..at + 2, "h").is_some());
-        assert_eq!(preview.rows[0].text, "[abc]nih(url) after");
+        assert_eq!(preview.row(0).text, "[abc]nih(url) after");
         assert!(preview.apply_local_preedit(at..at + 3, "你好").is_some());
-        assert_eq!(preview.rows[0].text, "[abc]你好(url) after");
+        assert_eq!(preview.row(0).text, "[abc]你好(url) after");
         assert!(spans_cover_text(
-            &preview.rows[0].spans,
-            preview.rows[0].text.len()
+            &preview.row(0).spans,
+            preview.row(0).text.len()
         ));
 
         let replaced_len = "你好".len();
@@ -17179,8 +18297,8 @@ plain";
                 .apply_local_preedit(at..at + replaced_len, "")
                 .is_some()
         );
-        assert_eq!(preview.rows[0].text, source);
-        assert_eq!(preview.rows[0].spans, original.rows[0].spans);
+        assert_eq!(preview.row(0).text, source);
+        assert_eq!(preview.row(0).spans, original.row(0).spans);
     }
 
     #[test]
@@ -17192,19 +18310,19 @@ plain";
             ("> **bold** after", 1),
         ] {
             let original = layout(source);
-            let at = original.rows[0].source_start + local;
-            let mut expected = original.rows[0].text.clone();
+            let at = original.row(0).source_start() + local;
+            let mut expected = original.row(0).text.clone();
             expected.insert(local, 'n');
             let mut preview = layout(source);
             assert!(
                 preview.apply_local_preedit(at..at, "n").is_some(),
                 "preedit must stay inline after a block prefix: {source:?} @ {local}"
             );
-            assert_eq!(preview.rows[0].text, expected, "{source:?} @ {local}");
+            assert_eq!(preview.row(0).text, expected, "{source:?} @ {local}");
             assert!(preview.apply_local_preedit(at..at + 1, "").is_some());
-            assert_eq!(preview.rows[0].text, source, "{source:?} @ {local}");
+            assert_eq!(preview.row(0).text, source, "{source:?} @ {local}");
             assert!(
-                spans_cover_text(&preview.rows[0].spans, source.len()),
+                spans_cover_text(&preview.row(0).spans, source.len()),
                 "reversed spans must cover the row: {source:?} @ {local}"
             );
         }
@@ -17226,15 +18344,15 @@ plain";
                 preview.apply_local_preedit(at..at, "中").is_some(),
                 "inline placeholder preview must stay local: {source:?}"
             );
-            assert_eq!(preview.rows[0].text, expected);
+            assert_eq!(preview.row(0).text, expected);
             assert!(
-                spans_cover_text(&preview.rows[0].spans, preview.rows[0].text.len()),
+                spans_cover_text(&preview.row(0).spans, preview.row(0).text.len()),
                 "preview spans must cover the row: {source:?}"
             );
             let run = preview.rows[0]
                 .spans
                 .iter()
-                .find(|span| &preview.rows[0].text[span.range.clone()] == "中")
+                .find(|span| &preview.row(0).text[span.range.clone()] == "中")
                 .expect("typed run");
             assert!(
                 run.bold || run.italic || run.strikethrough || run.code,
@@ -17260,11 +18378,11 @@ plain";
                 preview.apply_local_preedit(at..at, "中").is_some(),
                 "spaced placeholder preview must stay inline: {source:?}"
             );
-            assert_eq!(preview.rows[0].text, expected);
+            assert_eq!(preview.row(0).text, expected);
             let run = preview.rows[0]
                 .spans
                 .iter()
-                .find(|span| &preview.rows[0].text[span.range.clone()] == "中")
+                .find(|span| &preview.row(0).text[span.range.clone()] == "中")
                 .expect("typed run");
             assert!(!run.marker);
             assert!(
@@ -17303,10 +18421,11 @@ plain";
             let edit = layout
                 .apply_local_edit(at..at, "nihao")
                 .unwrap_or_else(|| panic!("run-end edit must stay local: {source:?}"));
-            assert_eq!(layout.rows[0].text, expected);
+            assert_eq!(layout.row(0).text, expected);
             assert!(edit.byte_delta == "nihao".len() as isize);
             assert!(
-                layout.rows[0]
+                layout
+                    .row(0)
                     .spans
                     .iter()
                     .any(|span| span.marker && span.range.end == expected.len()),

@@ -202,7 +202,7 @@ fn each_table_gets_its_own_index_and_scrollbar_row() {
     let tables: Vec<_> = layout
         .rows
         .iter()
-        .filter_map(|row| row.table.as_ref())
+        .filter_map(|row| row.table.clone())
         .map(|info| (info.table_index, info.is_scrollbar_row()))
         .collect();
     assert_eq!(

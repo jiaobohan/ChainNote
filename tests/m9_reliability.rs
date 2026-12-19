@@ -106,10 +106,10 @@ proptest! {
         let layout = WysiwygLayout::build(&source, &doc);
         prop_assert_eq!(layout.row_count(), source.split('\n').count());
         for row in &layout.rows {
-            prop_assert!(row.source_start <= row.source_end);
-            prop_assert!(row.source_end <= source.len());
-            prop_assert!(source.is_char_boundary(row.source_start));
-            prop_assert!(source.is_char_boundary(row.source_end));
+            prop_assert!(row.source_start() <= row.source_end());
+            prop_assert!(row.source_end() <= source.len());
+            prop_assert!(source.is_char_boundary(row.source_start()));
+            prop_assert!(source.is_char_boundary(row.source_end()));
             prop_assert!(row.font_size.is_finite() && row.font_size > 0.0);
             prop_assert!(row.height.is_finite() && row.height > 0.0);
             prop_assert!(row.char_width().is_finite() && row.char_width() > 0.0);
@@ -148,8 +148,8 @@ proptest! {
             prop_assert!((row.height - row.line_height * row.line_count() as f32).abs() < 0.01);
             for line in row.visual_lines.iter() {
                 prop_assert!(line.start <= line.end);
-                prop_assert!(source.is_char_boundary(row.source_start + line.start));
-                prop_assert!(source.is_char_boundary(row.source_start + line.end));
+                prop_assert!(source.is_char_boundary(row.source_start() + line.start));
+                prop_assert!(source.is_char_boundary(row.source_start() + line.end));
                 if !row.text.is_empty() {
                     prop_assert!(line.start < line.end);
                 }
@@ -160,9 +160,9 @@ proptest! {
         }
         for (offset, _) in source.char_indices().chain(std::iter::once((source.len(), ' '))) {
             let position = layout.caret_position(offset).unwrap();
-            let row = &layout.rows[position.row];
+            let row = layout.row(position.row);
             let line = row.visual_line(position.line);
-            let local = offset - row.source_start;
+            let local = offset - row.source_start();
             prop_assert!(local >= line.start && local <= line.end);
             prop_assert!(position.column.is_finite() && position.column >= 0.0);
             let x = row.x_at_local_in_line_visible(local, position.line, &[]);
@@ -172,8 +172,8 @@ proptest! {
             // offset ambiguous at the same x; require a valid boundary inside
             // the same visual line instead of byte equality.
             prop_assert!(source.is_char_boundary(hit));
-            prop_assert!(hit >= row.source_start + line.start);
-            prop_assert!(hit <= row.source_start + line.end);
+            prop_assert!(hit >= row.source_start() + line.start);
+            prop_assert!(hit <= row.source_start() + line.end);
         }
     }
 

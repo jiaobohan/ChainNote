@@ -39,7 +39,7 @@ fn line_edit_keeps_unsupported_syntax_bytes_and_round_trips() {
         .find(|row| row.text.contains("普通段落"))
         .expect("paragraph row");
     let start = paragraph
-        .source_start
+        .source_start()
         .saturating_add(paragraph.text.find("普通段落").unwrap());
     let end = start + "普通段落".len();
     assert!(layout.is_editable_range(&(start..end)));

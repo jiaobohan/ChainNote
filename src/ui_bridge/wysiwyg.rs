@@ -621,7 +621,7 @@ impl WysiwygRowsModel {
                         .is_some_and(|image| targets.contains(image.destination.as_str()))
                 });
                 if standalone || inline {
-                    rows.extend(row.visual_start..row.visual_start + row.line_count());
+                    rows.extend(row.visual_start()..row.visual_start() + row.line_count());
                 }
             }
         }
@@ -815,7 +815,7 @@ impl WysiwygRowsModel {
                     changed.extend(*rows.start()..=*rows.end());
                 }
                 if let Some(info) = layout.rows.get(caret.0) {
-                    changed.push(info.visual_start + info.line_for_local(caret.1));
+                    changed.push(info.visual_start() + info.line_for_local(caret.1));
                 }
             }
         }
@@ -824,7 +824,7 @@ impl WysiwygRowsModel {
             if let Some(layout) = data.layout.as_ref() {
                 for index in rows {
                     if let Some(info) = layout.rows.get(index) {
-                        changed.push(info.visual_start);
+                        changed.push(info.visual_start());
                     }
                 }
             }
@@ -860,7 +860,7 @@ impl WysiwygRowsModel {
             if let Some(layout) = data.layout.as_ref() {
                 for (row, local) in [old_caret, caret] {
                     if let Some(info) = layout.rows.get(row) {
-                        changed.push(info.visual_start + info.line_for_local(local));
+                        changed.push(info.visual_start() + info.line_for_local(local));
                     }
                 }
                 // Clicking any wrapped line activates the whole list item, so
@@ -873,8 +873,9 @@ impl WysiwygRowsModel {
                         if let Some(info) = layout.rows.get(row)
                             && info.has_inline_block_prefix()
                         {
-                            changed
-                                .extend(info.visual_start..info.visual_start + info.line_count());
+                            changed.extend(
+                                info.visual_start()..info.visual_start() + info.line_count(),
+                            );
                         }
                     }
                 }
@@ -1730,11 +1731,11 @@ fn scroll_anchor_for_visual(
     offset: f32,
 ) -> Option<ScrollAnchor> {
     let (row, line) = layout.row_for_visual(visual)?;
-    let info = &layout.rows[row];
+    let info = layout.row(row);
     let visual_line = info.visual_line(line);
     let within = if offset.is_finite() { offset } else { 0.0 };
     Some(ScrollAnchor {
-        source: info.source_start + visual_line.start,
+        source: info.source_start() + visual_line.start,
         within: within.clamp(0.0, info.line_height),
     })
 }
@@ -2136,7 +2137,7 @@ fn table_scroll_offsets_for_layout(
                 continue;
             };
             offsets_by_table
-                .entry(row.source_start)
+                .entry(row.source_start())
                 .or_insert_with(|| previous_offsets.row_data(info.table_index).unwrap_or(0.0));
         }
     }
@@ -2152,9 +2153,9 @@ fn table_scroll_offsets_for_layout(
             continue;
         }
         initialized[index] = true;
-        let limit = layout.table_scroll_limit(row);
+        let limit = layout.table_scroll_limit(&row);
         let current = offsets_by_table
-            .get(&row.source_start)
+            .get(&row.source_start())
             .copied()
             .unwrap_or(0.0);
         offsets[index] = if current.is_finite() {
@@ -2488,14 +2489,14 @@ fn sync_caret_inner(ui: &AppWindow, shared: &Shared, mode: CaretSyncMode) {
             return;
         };
         let caret_row = position.row;
-        let row = &layout.rows[caret_row];
+        let row = layout.row(caret_row);
         let read_only = layout.is_read_only() || document_read_only;
         let line = position.line;
         let visual_line = row.visual_line(line);
         let local_cursor = position.local;
-        let local_anchor = anchor.clamp(row.source_start, row.source_end) - row.source_start;
-        let caret_height = caret_height_for_row(row);
-        let visual = row.visual_start + line;
+        let local_anchor = anchor.clamp(row.source_start(), row.source_end()) - row.source_start();
+        let caret_height = caret_height_for_row(&row);
+        let visual = row.visual_start() + line;
         let caret_row_top = listview_row_height(ui, layout) * visual as f32;
 
         let table_cell = row
@@ -2540,7 +2541,7 @@ fn sync_caret_inner(ui: &AppWindow, shared: &Shared, mode: CaretSyncMode) {
                 snapped_anchor
             };
             let display_local =
-                cell.content.start.saturating_sub(row.source_start) + snapped_cursor;
+                cell.content.start.saturating_sub(row.source_start()) + snapped_cursor;
             // The row model needs the raw caret inside trailing padding so the
             // IME preedit is anchored after the spaces the user just typed.
             let row_caret_local = if cursor > cell.content.end {
@@ -2563,7 +2564,7 @@ fn sync_caret_inner(ui: &AppWindow, shared: &Shared, mode: CaretSyncMode) {
                 (
                     info.table_index,
                     caret_x - row.content_x,
-                    layout.table_visible_width(row),
+                    layout.table_visible_width(&row),
                     info.total_width,
                 )
             });
@@ -2612,7 +2613,7 @@ fn sync_caret_inner(ui: &AppWindow, shared: &Shared, mode: CaretSyncMode) {
                         .map_or(0, |preview| preview.text.len()),
                 )
                 .min(row.text.len());
-            let visible = visible_markers_at_caret(layout, row, marker_local);
+            let visible = visible_markers_at_caret(layout, &row, marker_local);
             let caret_x = row.x_at_local_in_line_visible(local_cursor, line, &visible);
             let caret_y = caret_row_top + (row.line_height - caret_height) * 0.5;
             (
@@ -2698,7 +2699,7 @@ fn sync_caret_inner(ui: &AppWindow, shared: &Shared, mode: CaretSyncMode) {
         let Some(layout) = state.layout.as_ref() else {
             return;
         };
-        let row = &layout.rows[caret_row];
+        let row = layout.row(caret_row);
         if row.table.is_some() {
             table_cell_caret_measure(row, cursor).map_or_else(
                 || CaretMeasure::disabled(row.font_size),
@@ -2728,10 +2729,10 @@ fn sync_caret_inner(ui: &AppWindow, shared: &Shared, mode: CaretSyncMode) {
                         .map_or(0, |preview| preview.text.len()),
                 )
                 .min(row.text.len());
-            let visible = visible_markers_at_caret(layout, row, marker_local);
+            let visible = visible_markers_at_caret(layout, &row, marker_local);
             let visual = row.visual_line(line);
             CaretMeasure {
-                spans: ui_spans_for_range(row, visual.start..local_cursor, &visible),
+                spans: ui_spans_for_range(&row, visual.start..local_cursor, &visible),
                 start: row.visible_text_start(&visible, line),
                 font_size: row.font_size,
                 heading: matches!(row.kind, RowKind::Heading(_)),
@@ -2841,7 +2842,7 @@ fn table_delete_actions_at(layout: &WysiwygLayout, cursor: usize) -> (bool, bool
     if layout.rows.is_empty() {
         return (false, false);
     }
-    let row = &layout.rows[layout.row_for_offset(cursor)];
+    let row = layout.row(layout.row_for_offset(cursor));
     let Some(info) = row.table.as_ref() else {
         return (false, false);
     };
@@ -3208,7 +3209,7 @@ pub(crate) fn refresh_inline_link_completion(ui: &AppWindow, shared: &Shared) {
         if state.preedit_active {
             true
         } else if let Some(layout) = state.layout.as_ref() {
-            let row = &layout.rows[layout.row_for_offset(cursor)];
+            let row = layout.row(layout.row_for_offset(cursor));
             row.readonly
                 || row
                     .spans
@@ -3813,12 +3814,14 @@ fn begin_ime_replacement(ui: &AppWindow, shared: &Shared) {
         };
         // Rectangular table selections are cleared by Delete, not replaced by
         // typed text; keep the old behavior for them and for read-only rows.
-        let table_rectangle = layout
-            .rows
-            .get(layout.row_for_offset(selection.start))
-            .and_then(|row| row.table.as_ref())
-            .and_then(|info| info.grid.cell_selection(&selection))
-            .is_some();
+        let row_index = layout.row_for_offset(selection.start);
+        let table_rectangle = (row_index < layout.rows.len())
+            && layout
+                .row(row_index)
+                .table
+                .as_ref()
+                .and_then(|info| info.grid.cell_selection(&selection))
+                .is_some();
         if table_rectangle || !layout.is_editable_range(&selection) {
             return;
         }
@@ -3915,12 +3918,14 @@ fn start_preedit_preview(ui: &AppWindow, shared: &Shared, preedit: &str) -> bool
             let Some(layout) = state.layout.as_ref() else {
                 return false;
             };
-            let table_rectangle = layout
-                .rows
-                .get(layout.row_for_offset(selection.start))
-                .and_then(|row| row.table.as_ref())
-                .and_then(|info| info.grid.cell_selection(&selection))
-                .is_some();
+            let row_index = layout.row_for_offset(selection.start);
+            let table_rectangle = (row_index < layout.rows.len())
+                && layout
+                    .row(row_index)
+                    .table
+                    .as_ref()
+                    .and_then(|info| info.grid.cell_selection(&selection))
+                    .is_some();
             !table_rectangle
                 && layout.is_editable_range(&selection)
                 && layout.supports_preview_replacement(&selection)
@@ -4026,7 +4031,7 @@ fn capture_preedit_preview(layout: &WysiwygLayout, cursor: usize) -> Option<Pree
         restore: None,
         start: cursor,
         hidden_line_text: line_text,
-        hidden_line_start: row.source_start + visual.start,
+        hidden_line_start: row.source_start() + visual.start,
         hidden_line_cursor: line_cursor,
         hidden_line_anchor: line_cursor,
         hidden_offset: row.column_in_line(position.local) * row.char_width(),
@@ -4206,7 +4211,7 @@ fn visual_for_source_offset(shared: &Shared, offset: usize) -> Option<usize> {
     let layout = state.layout.as_ref()?;
     let row = layout.row_for_offset(offset);
     let info = layout.rows.get(row)?;
-    Some(info.visual_start + info.line_for_local(offset.saturating_sub(info.source_start)))
+    Some(info.visual_start() + info.line_for_local(offset.saturating_sub(info.source_start())))
 }
 
 /// Common UTF-8 prefix/suffix lengths for one preedit replacement.
@@ -4313,12 +4318,13 @@ pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) 
         let table_rectangle = {
             let state = shared.wysiwyg.borrow();
             state.layout.as_ref().is_some_and(|layout| {
-                layout
-                    .rows
-                    .get(layout.row_for_offset(selection.start))
-                    .and_then(|row| row.table.as_ref())
-                    .and_then(|info| info.grid.cell_selection(&selection))
-                    .is_some()
+                let row_index = layout.row_for_offset(selection.start);
+                row_index < layout.rows.len()
+                    && layout.rows[row_index]
+                        .table
+                        .as_ref()
+                        .and_then(|info| info.grid.cell_selection(&selection))
+                        .is_some()
             })
         };
         if table_rectangle {
@@ -4347,12 +4353,12 @@ pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) 
             let Some(position) = layout.caret_position(cursor) else {
                 return;
             };
-            let row = &layout.rows[position.row];
+            let row = layout.row(position.row);
             let table_values = if row
                 .table
                 .as_ref()
                 .is_some_and(|info| info.kind() != markdown::TableRowKind::Delimiter)
-                && let Some(input) = table_cell_input(row, row.source_start + position.local)
+                && let Some(input) = table_cell_input(row, row.source_start() + position.local)
             {
                 Some((
                     input.start,
@@ -4366,7 +4372,7 @@ pub(crate) fn handle_hidden_edited(ui: &AppWindow, shared: &Shared, text: &str) 
             table_values.unwrap_or_else(|| {
                 let visual = row.visual_line(position.line);
                 (
-                    row.source_start + visual.start,
+                    row.source_start() + visual.start,
                     row.text
                         .get(visual.start..visual.end)
                         .unwrap_or_default()
@@ -4653,7 +4659,10 @@ pub(crate) fn footnote_definition_clicked(ui: &AppWindow, shared: &Shared, visua
         if line != 0 {
             return;
         }
-        let Some(info) = layout.rows.get(row).and_then(|row| row.footnote.as_ref()) else {
+        if row >= layout.rows.len() {
+            return;
+        }
+        let Some(info) = layout.rows[row].footnote.as_ref() else {
             return;
         };
         layout.footnote_reference_offset(&info.label)
@@ -4693,7 +4702,7 @@ pub(crate) fn toggle_task_at_visual(ui: &AppWindow, shared: &Shared, visual: i32
         if line != 0 {
             return;
         }
-        layout.rows[row].source_start
+        layout.row(row).source_start()
     };
     let changed = shared.tabs.borrow_mut().toggle_task_at(offset);
     if changed {
@@ -4721,7 +4730,7 @@ fn table_line_start_at_visual(shared: &Shared, visual: usize) -> Option<usize> {
     let (row, _) = layout.row_for_visual(visual)?;
     let row = layout.rows.get(row)?;
     row.table.as_ref()?;
-    Some(row.source_start)
+    Some(row.source_start())
 }
 
 /// Quick "add row" from a rendered table row.
@@ -4782,11 +4791,11 @@ fn delete_table_row_at_offset(ui: &AppWindow, shared: &Shared, offset: usize) ->
         if layout.rows.is_empty() {
             return false;
         }
-        let row = &layout.rows[layout.row_for_offset(offset)];
+        let row = layout.row(layout.row_for_offset(offset));
         if row.table.is_none() {
             return false;
         }
-        row.source_start
+        row.source_start()
     };
     delete_table_row_at_line(ui, shared, line_start)
 }
@@ -4835,7 +4844,7 @@ fn delete_table_column_at_offset(ui: &AppWindow, shared: &Shared, offset: usize)
         if layout.rows.is_empty() {
             return false;
         }
-        let row = &layout.rows[layout.row_for_offset(offset)];
+        let row = layout.row(layout.row_for_offset(offset));
         let Some(info) = row.table.as_ref() else {
             return false;
         };
@@ -4845,7 +4854,7 @@ fn delete_table_column_at_offset(ui: &AppWindow, shared: &Shared, offset: usize)
         let Some((column, _)) = row.table_cell_at_offset(offset) else {
             return false;
         };
-        (row.source_start, column)
+        (row.source_start(), column)
     };
     delete_table_column_at_line(ui, shared, line_start, column)
 }
@@ -4985,11 +4994,11 @@ fn delete_table_cell_selection(ui: &AppWindow, shared: &Shared, selection: &Rang
         if layout.rows.is_empty() {
             return false;
         }
-        let row = &layout.rows[layout.row_for_offset(selection.start)];
+        let row = layout.row(layout.row_for_offset(selection.start));
         if row.table.is_none() {
             return false;
         }
-        (source, row.source_start)
+        (source, row.source_start())
     };
     let Some(grid) = table_grid_for_line(&source, line_start) else {
         return false;
@@ -5026,7 +5035,7 @@ fn table_cell_range_at(layout: &WysiwygLayout, offset: usize) -> Option<Range<us
     }
     let (cell_index, _) = row.table_cell_at_offset(offset)?;
     let content = row.table_cell_content_local(cell_index)?;
-    Some(row.source_start + content.start..row.source_start + content.end)
+    Some(row.source_start() + content.start..row.source_start() + content.end)
 }
 
 /// Source range covering every non-delimiter cell of the table at `offset`.
@@ -5323,7 +5332,8 @@ fn drag_content_x(ui: &AppWindow, shared: &Shared, visual: usize, x: f32) -> f32
         let Some((row, _)) = layout.row_for_visual(visual) else {
             return x;
         };
-        layout.rows[row]
+        layout
+            .row(row)
             .table
             .as_ref()
             .map(|table| table.table_index)
@@ -5514,13 +5524,19 @@ fn footnote_definition_target_at(layout: &WysiwygLayout, offset: usize) -> Optio
 /// `footnote_body`. Blank separators are skipped while scanning up so a
 /// multi-paragraph definition still resolves.
 fn footnote_definition_label(layout: &WysiwygLayout, row: usize) -> Option<&str> {
-    let info = layout.rows.get(row)?;
+    if row >= layout.rows.len() {
+        return None;
+    }
+    let info = &layout.row(row);
     if info.footnote.is_none() && !info.footnote_body {
         return None;
     }
     let mut index = row;
     loop {
-        let info = layout.rows.get(index)?;
+        if index >= layout.rows.len() {
+            return None;
+        }
+        let info = &layout.rows[index];
         if let Some(footnote) = info.footnote.as_ref() {
             return Some(&footnote.label);
         }
@@ -5607,14 +5623,16 @@ fn context_target_for_layout(
     let row_index = layout.row_for_offset(offset);
     let row = layout.rows.get(row_index)?;
     let link = layout.link_at(offset).cloned();
-    let local = offset.saturating_sub(row.source_start).min(row.text.len());
+    let local = offset
+        .saturating_sub(row.source_start())
+        .min(row.text.len());
     let inline_image = row.spans.iter().find_map(|span| {
         let image = span.image.as_ref()?;
         (span.range.start <= local && local < span.range.end).then(|| image.as_ref().clone())
     });
     let (visual_row, line) = layout.row_for_visual(visual).unwrap_or((row_index, 0));
     let task = (visual_row == row_index && line == 0)
-        .then(|| task_state_for_row(row))
+        .then(|| task_state_for_row(&row))
         .flatten();
     let table = row.table.as_ref().and_then(|info| {
         if info.kind() == markdown::TableRowKind::Delimiter {
@@ -5739,7 +5757,7 @@ fn row_offset_at(shared: &Shared, visual: usize, x: f32) -> Option<(usize, bool)
         return Some((layout.snap_table_caret(end), layout.is_read_only()));
     }
     let (row, line) = layout.row_for_visual(visual)?;
-    let info = &layout.rows[row];
+    let info = layout.row(row);
     if let Some(table) = info.table.as_ref() {
         if table.kind() == markdown::TableRowKind::Delimiter {
             return None;
@@ -5750,7 +5768,7 @@ fn row_offset_at(shared: &Shared, visual: usize, x: f32) -> Option<(usize, bool)
             layout.caret_position(tabs.cursor()).and_then(|position| {
                 (position.row == row)
                     .then(|| {
-                        info.table_cell_at_offset(info.source_start + position.local)
+                        info.table_cell_at_offset(info.source_start() + position.local)
                             .map(|(cell, _)| cell)
                     })
                     .flatten()
@@ -5773,7 +5791,7 @@ fn row_offset_at(shared: &Shared, visual: usize, x: f32) -> Option<(usize, bool)
     let position = layout.caret_position(cursor)?;
     let selection = tabs.selection();
     let visible =
-        visible_markers_for_row(layout, info, row, position.row, position.local, &selection);
+        visible_markers_for_row(layout, &info, row, position.row, position.local, &selection);
     Some((
         layout.offset_for_line_visible_x(row, line, x, &visible),
         info.readonly,
@@ -5793,10 +5811,15 @@ fn word_range_at(shared: &Shared, offset: usize) -> (usize, usize) {
 }
 
 fn word_range_for_layout(layout: &WysiwygLayout, offset: usize) -> (usize, usize) {
-    let row = &layout.rows[layout.row_for_offset(offset)];
-    let local = offset.saturating_sub(row.source_start).min(row.text.len());
-    let range = wysiwyg::word_range_excluding_markers(row, local);
-    (row.source_start + range.start, row.source_start + range.end)
+    let row = layout.row(layout.row_for_offset(offset));
+    let local = offset
+        .saturating_sub(row.source_start())
+        .min(row.text.len());
+    let range = wysiwyg::word_range_excluding_markers(&row, local);
+    (
+        row.source_start() + range.start,
+        row.source_start() + range.end,
+    )
 }
 
 /// Word range inside a table cell, relative to the document.
@@ -5810,18 +5833,20 @@ fn table_word_range(shared: &Shared, offset: usize) -> Option<(usize, usize)> {
 }
 
 fn table_word_range_for_layout(layout: &WysiwygLayout, offset: usize) -> Option<(usize, usize)> {
-    let row = &layout.rows[layout.row_for_offset(offset)];
+    let row = layout.row(layout.row_for_offset(offset));
     let info = row.table.as_ref()?;
     if info.kind() == markdown::TableRowKind::Delimiter {
         return None;
     }
     let (cell_index, _) = row.table_cell_at_offset(offset)?;
     let content = row.table_cell_content_local(cell_index)?;
-    let local = offset.saturating_sub(row.source_start).min(row.text.len());
-    let range = wysiwyg::word_range_excluding_markers(row, local);
+    let local = offset
+        .saturating_sub(row.source_start())
+        .min(row.text.len());
+    let range = wysiwyg::word_range_excluding_markers(&row, local);
     let start = range.start.clamp(content.start, content.end);
     let end = range.end.clamp(content.start, content.end);
-    Some((row.source_start + start, row.source_start + end))
+    Some((row.source_start() + start, row.source_start() + end))
 }
 
 /// Toolbar/shortcut inline formatting.
@@ -6118,10 +6143,10 @@ struct TableCellInput {
 /// typed at the end of the cell. Existing padding stays out of it, so typing
 /// after a trailing space turns that space into normal content instead of
 /// adding the table's original padding spaces to the cell text.
-fn table_cell_input(row: &LayoutRow, cursor: usize) -> Option<TableCellInput> {
+fn table_cell_input(row: wysiwyg::RowView<'_>, cursor: usize) -> Option<TableCellInput> {
     let (cell, _) = row.table_cell_at_offset_for_caret(cursor)?;
     let range = row.table_cell_input_local(cell, cursor)?;
-    let start = row.source_start + range.start;
+    let start = row.source_start() + range.start;
     let cursor = cursor.saturating_sub(start).min(range.len());
     Some(TableCellInput {
         cell,
@@ -6138,7 +6163,10 @@ fn table_cell_input(row: &LayoutRow, cursor: usize) -> Option<TableCellInput> {
 /// typed instead of snapping back to the trimmed content. The returned spans
 /// and start use the same font, weight and padding as the cell's `Text`
 /// elements, so Slint measures the same glyph run the row paints.
-fn table_cell_caret_measure(row: &LayoutRow, cursor: usize) -> Option<TableCellCaretMeasure> {
+fn table_cell_caret_measure(
+    row: wysiwyg::RowView<'_>,
+    cursor: usize,
+) -> Option<TableCellCaretMeasure> {
     let info = row.table.as_ref()?;
     if info.kind() == markdown::TableRowKind::Delimiter {
         return None;
@@ -6161,14 +6189,14 @@ fn table_cell_caret_measure(row: &LayoutRow, cursor: usize) -> Option<TableCellC
     } else {
         snapped_cursor
     };
-    let marker_ranges = all_marker_ranges(row);
+    let marker_ranges = all_marker_ranges(&row);
     let prefix_end = content
         .start
         .saturating_add(caret_local)
         .min(row.text.len());
     Some(TableCellCaretMeasure {
-        prefix_spans: ui_spans_for_range(row, content.start..prefix_end, &marker_ranges),
-        cell_spans: ui_spans_for_range(row, content, &marker_ranges),
+        prefix_spans: ui_spans_for_range(&row, content.start..prefix_end, &marker_ranges),
+        cell_spans: ui_spans_for_range(&row, content, &marker_ranges),
         prefix_start: row.table_cell_x(input.cell)? + wysiwyg::TABLE_CELL_PADDING_X,
         cell_width: info.widths.get(input.cell).copied().unwrap_or(0.0),
         alignment: table_alignment_index(cell.alignment),
@@ -6240,8 +6268,8 @@ fn table_boundary_backspace(
     cursor: usize,
 ) -> TableBoundaryBackspace {
     let index = layout.row_for_offset(cursor);
-    let row = &layout.rows[index];
-    if row.table.is_some() || cursor != row.source_start {
+    let row = layout.row(index);
+    if row.table.is_some() || cursor != row.source_start() {
         return TableBoundaryBackspace::Normal;
     }
     let Some(previous) = index
@@ -6306,8 +6334,9 @@ pub(crate) fn selection_in_table(shared: &Shared) -> bool {
     }
     let first = layout.row_for_offset(selection.start);
     let last = layout.row_for_offset(selection.end.saturating_sub(1));
-    layout.rows[first..=last]
-        .iter()
+    layout
+        .rows
+        .iter_range(first..last + 1)
         .any(|row| row.table.is_some())
 }
 
@@ -6319,7 +6348,9 @@ fn move_table_cell(ui: &AppWindow, shared: &Shared, forward: bool) -> bool {
     let next = {
         let state = shared.wysiwyg.borrow();
         state.layout.as_ref().and_then(|layout| {
-            layout.rows[layout.row_for_offset(cursor)].table_next_cell(cursor, forward)
+            layout
+                .row(layout.row_for_offset(cursor))
+                .table_next_cell(cursor, forward)
         })
     };
     if let Some(next) = next {
@@ -6530,12 +6561,13 @@ fn layout_touches_code_block(layout: &WysiwygLayout, selection: &Range<usize>) -
     if selection.is_empty() {
         return layout
             .caret_position(selection.start)
-            .is_some_and(|position| layout.rows[position.row].kind == RowKind::CodeBlock);
+            .is_some_and(|position| layout.row(position.row).kind == RowKind::CodeBlock);
     }
     let first = layout.row_for_offset(selection.start);
     let last = layout.row_for_offset(selection.end.saturating_sub(1));
-    layout.rows[first..=last]
-        .iter()
+    layout
+        .rows
+        .iter_range(first..last + 1)
         .any(|row| row.kind == RowKind::CodeBlock)
 }
 
@@ -6924,7 +6956,7 @@ fn local_edit_visual_context(shared: &Shared) -> (Vec<usize>, Option<usize>) {
             .unwrap_or_default();
         let caret_row = layout
             .caret_position(caret)
-            .map(|position| layout.rows[position.row].visual_start + position.line);
+            .map(|position| layout.row(position.row).visual_start() + position.line);
         (selection_rows, caret_row)
     })
 }
@@ -7078,7 +7110,7 @@ fn try_apply_local_edit(
     let table_scroll = edit.table_rows.as_ref().and_then(|rows| {
         let row = layout.rows.get(rows.start)?;
         let info = row.table.as_ref()?;
-        Some((info.table_index, layout.table_scroll_limit(row)))
+        Some((info.table_index, layout.table_scroll_limit(&row)))
     });
     let edit_row = edit.row;
     let old_visual_count = edit.old_visual_count;
@@ -7625,7 +7657,7 @@ fn quote_bars_for_row(row: &LayoutRow, visible_markers: &[Range<usize>]) -> Vec<
 ///
 /// `row` offsets are document-wide; the returned range is local to `row.text`.
 fn ime_range_on_line(
-    row: &LayoutRow,
+    row: wysiwyg::RowView<'_>,
     visual: &wysiwyg::VisualLine,
     ime: Option<&Range<usize>>,
 ) -> Option<Range<usize>> {
@@ -7635,13 +7667,13 @@ fn ime_range_on_line(
     }
     let start = ime
         .start
-        .max(row.source_start)
-        .saturating_sub(row.source_start)
+        .max(row.source_start())
+        .saturating_sub(row.source_start())
         .clamp(visual.start, visual.end);
     let end = ime
         .end
-        .min(row.source_end)
-        .saturating_sub(row.source_start)
+        .min(row.source_end())
+        .saturating_sub(row.source_start())
         .clamp(visual.start, visual.end);
     (start < end).then_some(start..end)
 }
@@ -7732,20 +7764,20 @@ fn build_row_with_preedit(
     preedit: Option<&Range<usize>>,
     images: &mut ImageCache,
 ) -> RichRow {
-    let row = &layout.rows[index];
+    let row = layout.row(index);
     let read_only = layout.is_read_only();
     let footnote_body = row.footnote_body;
     // Adjacent definitions share the body flag; a row that carries its own
     // `footnote` metadata starts a new card even when the previous row is also
     // part of a definition.
     let footnote_first = footnote_body
-        && (index == 0 || !layout.rows[index - 1].footnote_body || row.footnote.is_some());
+        && (index == 0 || !layout.row(index - 1).footnote_body || row.footnote.is_some());
     let footnote_last = footnote_body
         && (index + 1 == layout.rows.len()
-            || !layout.rows[index + 1].footnote_body
-            || layout.rows[index + 1].footnote.is_some());
+            || !layout.row(index + 1).footnote_body
+            || layout.row(index + 1).footnote.is_some());
     let visible_markers =
-        visible_markers_for_row(layout, row, index, caret_row, caret_local, selection);
+        visible_markers_for_row(layout, &row, index, caret_row, caret_local, selection);
     let visual = row.visual_line(line_index);
     // The active heading/list/quote prefix starts on the plain-text column on
     // visual line 0; wrapped continuation lines start after it, and inactive
@@ -7763,15 +7795,15 @@ fn build_row_with_preedit(
     // the preedit box takes its place on the caret row and the remaining rows
     // show only the unselected parts.
     let spans = if let Some(ime) = ime_on_line.as_ref() {
-        let mut spans = ui_spans_for_range(row, visual.start..ime.start, &visible_markers);
+        let mut spans = ui_spans_for_range(&row, visual.start..ime.start, &visible_markers);
         spans.extend(ui_spans_for_range(
-            row,
+            &row,
             ime.end..visual.end,
             &visible_markers,
         ));
         spans
     } else {
-        ui_spans_for_range(row, visual.start..visual.end, &visible_markers)
+        ui_spans_for_range(&row, visual.start..visual.end, &visible_markers)
     };
     let caret_local = caret_local.min(row.text.len());
     let caret_on_line = index == caret_row && line_index == row.line_for_local(caret_local);
@@ -7780,8 +7812,8 @@ fn build_row_with_preedit(
             .as_ref()
             .map_or(caret_local, |ime| ime.end.max(caret_local));
         (
-            ui_spans_for_range(row, visual.start..caret_local, &visible_markers),
-            ui_spans_for_range(row, suffix_start..visual.end, &visible_markers),
+            ui_spans_for_range(&row, visual.start..caret_local, &visible_markers),
+            ui_spans_for_range(&row, suffix_start..visual.end, &visible_markers),
         )
     } else {
         (Vec::new(), Vec::new())
@@ -7790,7 +7822,7 @@ fn build_row_with_preedit(
         .selection_segments_for_row_visible(index, selection, &visible_markers)
         .into_iter()
         .find(|segment| segment.line == line_index);
-    let quote_bars = quote_bars_for_row(row, &visible_markers);
+    let quote_bars = quote_bars_for_row(&row, &visible_markers);
     let first_line = line_index == 0;
     let metadata = layout
         .metadata()
@@ -7840,13 +7872,13 @@ fn build_row_with_preedit(
     let show_image = image_handle.is_some();
     let show_image_placeholder = image_info.is_some() && !image_active && !show_image;
     let inline_images = inline_images_for_line(
-        row,
+        &row,
         line_index,
         &(visual.start..visual.end),
         &visible_markers,
         images,
     );
-    let task = task_state_for_row(row);
+    let task = task_state_for_row(&row);
     // A revealed footnote prefix is source too: hide the decorative number
     // chip so the caret row reads `[^label]: body`, not `1 [^label]: body`.
     let footnote_prefix_visible = row.footnote.as_ref().is_some_and(|info| {
@@ -7857,7 +7889,7 @@ fn build_row_with_preedit(
     let raw_prefix_visible = footnote_prefix_visible
         || (first_line
             && matches!(row.kind, RowKind::List | RowKind::ListItem)
-            && leading_block_marker_visible(row, &visible_markers));
+            && leading_block_marker_visible(&row, &visible_markers));
     let bullet = if first_line && !raw_prefix_visible {
         if let Some(footnote) = row.footnote.as_ref() {
             // Inactive definition rows use the number as the margin cue; the
@@ -7891,17 +7923,17 @@ fn build_row_with_preedit(
     // The checkbox sits where the list bullet would be. Exposing one value for
     // painting and pointer hit-testing keeps the two from drifting apart.
     let task_x = (row.content_x - row.list_indent() + 2.0).max(2.0);
-    let table_scroll_limit = table.map_or(0.0, |_| layout.table_scroll_limit(row));
-    let table_visible_width = table.map_or(0.0, |_| layout.table_visible_width(row));
+    let table_scroll_limit = table.map_or(0.0, |_| layout.table_scroll_limit(&row));
+    let table_visible_width = table.map_or(0.0, |_| layout.table_visible_width(&row));
     let strike_segments = if table.is_some() || image_info.is_some() || metadata_fence {
         Vec::new()
     } else {
-        strike_segments_for_line(row, line_index, &visible_markers, ime_on_line.as_ref())
+        strike_segments_for_line(&row, line_index, &visible_markers, ime_on_line.as_ref())
     };
     let link_segments = if table.is_some() || image_info.is_some() || metadata_fence {
         Vec::new()
     } else {
-        link_segments_for_line(row, line_index, &visible_markers, ime_on_line.as_ref())
+        link_segments_for_line(&row, line_index, &visible_markers, ime_on_line.as_ref())
     };
     let table_cells = table_cells_for_row(
         row,
@@ -7945,14 +7977,14 @@ fn build_row_with_preedit(
         prefix_spans: ModelRc::new(VecModel::from(prefix_spans)),
         suffix_spans: ModelRc::new(VecModel::from(suffix_spans)),
         strike_segments: ModelRc::new(VecModel::from(strike_segments)),
-        strike_offset: strike_offset_for_row(row),
+        strike_offset: strike_offset_for_row(&row),
         link_segments: ModelRc::new(VecModel::from(link_segments)),
-        link_offset: link_offset_for_row(row),
+        link_offset: link_offset_for_row(&row),
         kind: row.kind.label().into(),
         level: row.level as i32,
         font_size: row.font_size,
         height: if row.hidden { 0.0 } else { row.line_height },
-        text_top: text_top_for_row(row),
+        text_top: text_top_for_row(&row),
         indent: row.content_x,
         prefix_start,
         bullet_offset: if row.footnote.is_some() {
@@ -7990,7 +8022,7 @@ fn build_row_with_preedit(
         preedit_visible: preedit_on_line.is_some()
             && table.is_none()
             && (image_info.is_none() || image_active),
-        source_start: row.source_start as i32,
+        source_start: row.source_start() as i32,
         table: table.is_some(),
         table_header: table.is_some_and(|info| info.kind() == markdown::TableRowKind::Header),
         table_delimiter: table.is_some_and(|info| info.kind() == markdown::TableRowKind::Delimiter),
@@ -8066,7 +8098,7 @@ fn table_alignment_index(alignment: markdown::TableAlignment) -> i32 {
 }
 
 fn table_cells_for_row(
-    row: &LayoutRow,
+    row: wysiwyg::RowView<'_>,
     index: usize,
     selection: &Range<usize>,
     caret_row: usize,
@@ -8080,10 +8112,10 @@ fn table_cells_for_row(
     if info.kind() == markdown::TableRowKind::Delimiter {
         return Vec::new();
     }
-    let marker_ranges = all_marker_ranges(row);
+    let marker_ranges = all_marker_ranges(&row);
     let table_selection = info.grid.cell_selection(selection);
     let active_cell = if index == caret_row {
-        row.table_cell_at_offset(row.source_start + caret_local)
+        row.table_cell_at_offset(row.source_start() + caret_local)
             .map(|(cell, _)| cell)
     } else {
         None
@@ -8111,15 +8143,15 @@ fn table_cells_for_row(
             let spans = if active {
                 if let Some(ime) = ime_local.as_ref() {
                     let mut spans =
-                        ui_spans_for_range(row, content_local.start..ime.start, &marker_ranges);
+                        ui_spans_for_range(&row, content_local.start..ime.start, &marker_ranges);
                     spans.extend(ui_spans_for_range(
-                        row,
+                        &row,
                         ime.end..content_local.end,
                         &marker_ranges,
                     ));
                     spans
                 } else {
-                    ui_spans_for_range(row, content_local.clone(), &marker_ranges)
+                    ui_spans_for_range(&row, content_local.clone(), &marker_ranges)
                 }
             } else {
                 rich_spans_from_runs(&cell.runs)
@@ -8130,7 +8162,7 @@ fn table_cells_for_row(
                 let padded_end = cell
                     .range
                     .end
-                    .saturating_sub(row.source_start)
+                    .saturating_sub(row.source_start())
                     .min(row.text.len());
                 let local_caret = caret_local
                     .min(row.text.len())
@@ -8139,9 +8171,9 @@ fn table_cells_for_row(
                     .as_ref()
                     .map_or(local_caret, |ime| ime.end.max(local_caret));
                 (
-                    ui_spans_for_range(row, content_local.start..local_caret, &marker_ranges),
+                    ui_spans_for_range(&row, content_local.start..local_caret, &marker_ranges),
                     if suffix_start < content_local.end {
-                        ui_spans_for_range(row, suffix_start..content_local.end, &marker_ranges)
+                        ui_spans_for_range(&row, suffix_start..content_local.end, &marker_ranges)
                     } else {
                         Vec::new()
                     },
@@ -8150,7 +8182,7 @@ fn table_cells_for_row(
                 (Vec::new(), Vec::new())
             };
             let width = info.widths.get(column).copied().unwrap_or(0.0);
-            let link_segments = link_segments_for_table_cell(row, cell.alignment, width, &spans);
+            let link_segments = link_segments_for_table_cell(&row, cell.alignment, width, &spans);
             // A selection that starts before or ends after this cell spans more
             // than one cell, so the whole cell is covered even when
             // `cell_selection` returns None because the endpoints leave the
@@ -8303,8 +8335,8 @@ fn setext_underline_is_active(
     }
     caret_row == owner_index
         || (!selection.is_empty()
-            && selection.start < owner.source_end
-            && selection.end > owner.source_start)
+            && selection.start < owner.source_end()
+            && selection.end > owner.source_start())
 }
 
 fn all_marker_ranges(row: &LayoutRow) -> Vec<Range<usize>> {
@@ -8607,8 +8639,8 @@ mod tests {
         let source = "| a | b |\n| - | - |\n|  | two |\n";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
         let two = source.find("two").unwrap();
-        let row = &layout.rows[layout.row_for_offset(two)];
-        let empty = row.source_start + row.table_cell_content_local(0).unwrap().start;
+        let row = layout.row(layout.row_for_offset(two));
+        let empty = row.source_start() + row.table_cell_content_local(0).unwrap().start;
         let table = table_range_at(&layout, empty).expect("table range");
         assert_eq!(
             select_all_range_at(&layout, empty, &(empty..empty), source.len()),
@@ -8649,7 +8681,7 @@ mod tests {
         // The middle cell is blank: its content range collapses onto the
         // closing pipe, so every delete direction would cross table chrome.
         let blank = {
-            let row = &layout.rows[layout.row_for_offset(one)];
+            let row = layout.row(layout.row_for_offset(one));
             let info = row.table.as_ref().expect("table row");
             info.grid.rows[info.row].cells[1].content.start
         };
@@ -8917,10 +8949,11 @@ body
             "the panel title replaces the raw opening fence"
         );
         assert_eq!(
-            header.height, layout.rows[0].line_height,
+            header.height,
+            layout.row(0).line_height,
             "the header keeps its taller panel height"
         );
-        assert!(header.height > layout.rows[1].line_height);
+        assert!(header.height > layout.row(1).line_height);
 
         for index in 1..9 {
             let hidden =
@@ -9346,7 +9379,7 @@ second
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
         let offset = source.find("literal").unwrap();
         let index = layout.row_for_offset(offset);
-        let local = offset - layout.rows[index].source_start;
+        let local = offset - layout.row(index).source_start();
         let row = build_row(
             &layout,
             index,
@@ -9440,7 +9473,7 @@ second
         assert_eq!(cells[1].alignment, 1);
         assert_eq!(
             header.table_width,
-            layout.rows[0].table.as_ref().unwrap().total_width
+            layout.row(0).table.as_ref().unwrap().total_width
         );
 
         let body = build_row(
@@ -9490,9 +9523,9 @@ second
 | 1 | 2 |
 ";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let a = source.find('a').unwrap();
-        let caret_local = a + 1 - row.source_start;
+        let caret_local = a + 1 - row.source_start();
         let rich = build_row(
             &layout,
             0,
@@ -9636,7 +9669,7 @@ second
         let one = source.find('1').unwrap();
         let four = source.find('4').unwrap();
         let selection = one..four + 1;
-        let caret_local = one - layout.rows[2].source_start;
+        let caret_local = one - layout.row(2).source_start();
 
         let row2 = build_row(
             &layout,
@@ -9709,7 +9742,7 @@ second
             0,
             &(b..b + 1),
             2,
-            b + 1 - layout.rows[2].source_start,
+            b + 1 - layout.row(2).source_start(),
             None,
             &mut ImageCache::default(),
         );
@@ -9740,7 +9773,7 @@ second
             0,
             &selection,
             after_row,
-            after - layout.rows[after_row].source_start,
+            after - layout.row(after_row).source_start(),
             None,
             &mut ImageCache::default(),
         );
@@ -9752,11 +9785,11 @@ second
             0,
             &selection,
             table_row,
-            four - layout.rows[table_row].source_start,
+            four - layout.row(table_row).source_start(),
             None,
             &mut ImageCache::default(),
         );
-        let unit = layout.rows[table_row].char_width();
+        let unit = layout.row(table_row).char_width();
         let pad = wysiwyg::TABLE_CELL_PADDING_X;
         let forward_cells: Vec<_> = forward.table_cells.iter().collect();
         let backward_cells: Vec<_> = backward.table_cells.iter().collect();
@@ -9781,14 +9814,14 @@ second
             0,
             &(a..a + 1),
             0,
-            a + 1 - layout.rows[0].source_start,
+            a + 1 - layout.row(0).source_start(),
             None,
             &mut ImageCache::default(),
         );
         let cells: Vec<_> = row.table_cells.iter().collect();
         assert!(!cells[0].active);
         assert!(cells[0].sel_visible);
-        let unit = layout.rows[0].char_width();
+        let unit = layout.row(0).char_width();
         let pad = wysiwyg::TABLE_CELL_PADDING_X;
         assert!(
             (cells[0].sel_x1 - pad).abs() < 0.01,
@@ -9806,7 +9839,7 @@ second
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
         let selection = 0..source.len();
         let caret_row = layout.row_for_offset(source.len());
-        let caret_local = source.len() - layout.rows[caret_row].source_start;
+        let caret_local = source.len() - layout.row(caret_row).source_start();
 
         let mut saw_table_row = false;
         for index in 0..layout.rows.len() {
@@ -9847,7 +9880,7 @@ second
             0,
             &selection,
             4,
-            two + 1 - layout.rows[4].source_start,
+            two + 1 - layout.row(4).source_start(),
             None,
             &mut ImageCache::default(),
         );
@@ -9868,7 +9901,7 @@ second
 | 1 | 2 |
 ";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let a = source.find('a').unwrap();
         let caret = a + 2;
         let input = table_cell_input(row, caret).expect("cell input");
@@ -9895,7 +9928,7 @@ second
             0,
             &(0..0),
             0,
-            caret - row.source_start,
+            caret - row.source_start(),
             None,
             &mut ImageCache::default(),
         );
@@ -9930,7 +9963,7 @@ second
 | **a** b | c |
 ";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
-        let row = &layout.rows[2];
+        let row = layout.row(2);
         let b = source.find("**a** b").unwrap() + "**a** ".len();
         let measure = table_cell_caret_measure(row, b + 1).expect("caret measure");
         let prefix: String = measure
@@ -9980,7 +10013,7 @@ second
 | - | - |
 ";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let a = source.find('a').unwrap();
         let measure = table_cell_caret_measure(row, a + 2).expect("caret measure");
         let prefix: String = measure
@@ -10159,14 +10192,14 @@ second
     fn strike_segments_cover_only_the_styled_run() {
         let source = "~~done~~ and plain";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
-        let row = &layout.rows[0];
-        let segments = strike_segments_for_line(row, 0, &[], None);
+        let row = layout.row(0);
+        let segments = strike_segments_for_line(&row, 0, &[], None);
         assert_eq!(segments.len(), 1);
         assert!(segments[0].x2 > segments[0].x1);
         assert!(segments[0].x1 >= row.content_x);
 
-        let visible = wysiwyg::visible_markers_for_caret(row, 0);
-        let active_segments = strike_segments_for_line(row, 0, &visible, None);
+        let visible = wysiwyg::visible_markers_for_caret(&row, 0);
+        let active_segments = strike_segments_for_line(&row, 0, &visible, None);
         assert_eq!(active_segments.len(), 1);
         assert!(active_segments[0].x2 > active_segments[0].x1);
     }
@@ -10175,8 +10208,8 @@ second
     fn footnote_citations_render_as_superscript_chips_away_from_the_caret() {
         let source = "text[^a] and [^b]\n\n[^a]: note\n\n[^b]: other\n";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
-        let row = &layout.rows[0];
-        let spans = ui_spans_for_range(row, 0..row.text.len(), &[]);
+        let row = layout.row(0);
+        let spans = ui_spans_for_range(&row, 0..row.text.len(), &[]);
         let chips: Vec<_> = spans.iter().filter(|span| span.chip).collect();
         assert_eq!(chips.len(), 2);
         assert_eq!(chips[0].text.as_str(), "1");
@@ -10193,8 +10226,8 @@ second
 
         // Only the citation under the caret reveals its source; the other
         // stays a superscript chip.
-        let visible = wysiwyg::visible_markers_for_caret(row, footnote.range.start);
-        let spans = ui_spans_for_range(row, 0..row.text.len(), &visible);
+        let visible = wysiwyg::visible_markers_for_caret(&row, footnote.range.start);
+        let spans = ui_spans_for_range(&row, 0..row.text.len(), &visible);
         assert!(
             spans
                 .iter()
@@ -10222,8 +10255,8 @@ second
             .iter()
             .find(|row| row.footnote.is_some())
             .expect("definition row");
-        let visible = wysiwyg::visible_markers_for_caret(definition, 0);
-        let spans = ui_spans_for_range(definition, 0..definition.text.len(), &visible);
+        let visible = wysiwyg::visible_markers_for_caret(&definition, 0);
+        let spans = ui_spans_for_range(&definition, 0..definition.text.len(), &visible);
         let prefix = spans
             .iter()
             .find(|span| span.text.as_str().contains("[^a]:"))
@@ -10232,7 +10265,7 @@ second
         assert!(!prefix.chip);
 
         // A citation revealed by the caret uses the same footnote color.
-        let body = &layout.rows[0];
+        let body = &layout.row(0);
         let citation = body
             .spans
             .iter()
@@ -10321,10 +10354,10 @@ second
     fn strike_offset_follows_the_measured_vertical_metrics() {
         let source = "~~done~~";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         // Default metrics: 0.93 em ascent and 0.70 em cap height center the
         // line 0.58 em below the text-flow top.
-        let default_offset = strike_offset_for_row(row);
+        let default_offset = strike_offset_for_row(&row);
         assert!((default_offset - row.font_size * 0.58).abs() < 0.01);
 
         // A fallback font with a taller ascent must move the line down with its
@@ -10335,8 +10368,8 @@ second
             ..FontMetrics::default()
         };
         let tall = WysiwygLayout::build_with_font(source, &markdown::parse(source), 1.0, metrics);
-        let tall_offset = strike_offset_for_row(&tall.rows[0]);
-        assert!((tall_offset - tall.rows[0].font_size * 0.64).abs() < 0.01);
+        let tall_offset = strike_offset_for_row(&tall.row(0));
+        assert!((tall_offset - tall.row(0).font_size * 0.64).abs() < 0.01);
         assert!(tall_offset > default_offset + 0.8);
 
         // Faces without a cap height use the x-height, and a missing x-height
@@ -10352,7 +10385,7 @@ second
                 ..FontMetrics::default()
             },
         );
-        assert!((strike_offset_for_row(&x_only.rows[0]) - 14.0 * 0.65).abs() < 0.01);
+        assert!((strike_offset_for_row(&x_only.row(0)) - 14.0 * 0.65).abs() < 0.01);
 
         let no_vertical = WysiwygLayout::build_with_font(
             source,
@@ -10365,21 +10398,21 @@ second
                 ..FontMetrics::default()
             },
         );
-        assert!((strike_offset_for_row(&no_vertical.rows[0]) - 14.0 * 0.60).abs() < 0.01);
+        assert!((strike_offset_for_row(&no_vertical.row(0)) - 14.0 * 0.60).abs() < 0.01);
     }
 
     #[test]
     fn link_segments_cover_only_openable_link_text() {
         let source = "before [link](https://example.com) after [bad](javascript:alert(1)) and local [a](notes/a.md)";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
-        let row = &layout.rows[0];
-        let segments = link_segments_for_line(row, 0, &[], None);
+        let row = layout.row(0);
+        let segments = link_segments_for_line(&row, 0, &[], None);
         assert_eq!(segments.len(), 2, "external and local links only");
         assert!(segments.iter().all(|segment| segment.x2 > segment.x1));
         assert!(segments.iter().all(|segment| segment.x1 >= row.content_x));
 
-        let visible = wysiwyg::visible_markers_for_caret(row, source.find("link").unwrap());
-        let active = link_segments_for_line(row, 0, &visible, None);
+        let visible = wysiwyg::visible_markers_for_caret(&row, source.find("link").unwrap());
+        let active = link_segments_for_line(&row, 0, &visible, None);
         assert_eq!(active.len(), 2);
         assert!(
             active.iter().all(|segment| segment.x2 > segment.x1),
@@ -10397,11 +10430,11 @@ second
             FontMetrics::default(),
             Some(120.0),
         );
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         assert!(row.line_count() > 1);
         let mut segments = Vec::new();
         for line in 0..row.line_count() {
-            segments.extend(link_segments_for_line(row, line, &[], None));
+            segments.extend(link_segments_for_line(&row, line, &[], None));
         }
         assert!(
             segments.len() >= row.line_count(),
@@ -10414,8 +10447,8 @@ second
     fn link_offset_sits_below_the_baseline_inside_the_row() {
         let source = "[link](https://example.com)";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
-        let row = &layout.rows[0];
-        let y = text_top_for_row(row) + link_offset_for_row(row);
+        let row = layout.row(0);
+        let y = text_top_for_row(&row) + link_offset_for_row(&row);
         assert!(y > row.font_size * row.metrics().ascent);
         assert!(y + 1.0 <= row.line_height + 0.01);
     }
@@ -10444,8 +10477,8 @@ second
                 .all(|segment| segment.x2 > segment.x1)
         );
         assert_eq!(cells[1].link_segments.iter().count(), 0);
-        let y = text_top_for_row(&layout.rows[0]) + link_offset_for_row(&layout.rows[0]);
-        assert!(y + 1.0 <= layout.rows[0].line_height + 0.01);
+        let y = text_top_for_row(&layout.row(0)) + link_offset_for_row(&layout.row(0));
+        assert!(y + 1.0 <= layout.row(0).line_height + 0.01);
     }
 
     #[test]
@@ -10453,23 +10486,23 @@ second
         let source = "> plain\n> > nested\n> > > deep\n";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
         let bars = |index: usize, caret: usize| {
-            let row = &layout.rows[index];
-            let visible = wysiwyg::visible_markers_for_caret(row, caret);
-            quote_bars_for_row(row, &visible)
+            let row = layout.row(index);
+            let visible = wysiwyg::visible_markers_for_caret(&row, caret);
+            quote_bars_for_row(&row, &visible)
         };
 
         // Inactive rows keep the decorative bars.
-        let inactive = |index: usize| quote_bars_for_row(&layout.rows[index], &[]);
+        let inactive = |index: usize| quote_bars_for_row(&layout.row(index), &[]);
         assert_eq!(inactive(0).len(), 1);
         assert_eq!(inactive(1).len(), 2);
         assert_eq!(inactive(2).len(), 3);
 
         // The caret row always shows its literal `>` chain, so the bar is
         // hidden even when the caret sits in the quote content.
-        let content = layout.rows[1].text.find('n').unwrap();
-        assert!(bars(0, layout.rows[0].text.len()).is_empty());
+        let content = layout.row(1).text.find('n').unwrap();
+        assert!(bars(0, layout.row(0).text.len()).is_empty());
         assert!(bars(1, content).is_empty());
-        assert!(bars(2, layout.rows[2].text.find('d').unwrap()).is_empty());
+        assert!(bars(2, layout.row(2).text.find('d').unwrap()).is_empty());
         assert!(bars(1, 0).is_empty(), "revealed `>` must replace the bar");
     }
 
@@ -10478,8 +10511,8 @@ second
         let source = "one\ntwo three\nfour";
         let doc = markdown::parse(source);
         let layout = Rc::new(WysiwygLayout::build(source, &doc));
-        let row_start = layout.rows[1].source_start;
-        let row_end = layout.rows[1].source_end;
+        let row_start = layout.row(1).source_start();
+        let row_end = layout.row(1).source_end();
         let caret_local = row_end - row_start;
         let data = Rc::new(RefCell::new(RowModelData::default()));
         let model = WysiwygRowsModel::new(data);
@@ -10504,7 +10537,7 @@ second
             FontMetrics::default(),
             Some(120.0),
         ));
-        let line_count = layout.rows[0].line_count();
+        let line_count = layout.row(0).line_count();
         assert!(line_count > 1);
         let data = Rc::new(RefCell::new(RowModelData::default()));
         let model = WysiwygRowsModel::new(data);
@@ -10513,8 +10546,8 @@ second
 
         let first = model.row_data(0).expect("first visual line");
         let second = model.row_data(1).expect("second visual line");
-        assert_eq!(first.height, layout.rows[0].line_height);
-        assert_eq!(second.height, layout.rows[0].line_height);
+        assert_eq!(first.height, layout.row(0).line_height);
+        assert_eq!(second.height, layout.row(0).line_height);
         // The caret is on this list row, so the literal prefix is inline and
         // the decorative bullet is hidden; the continuation never has a
         // prefix/bullet.
@@ -10527,8 +10560,8 @@ second
         assert!(!second.spans.iter().next().is_none());
         // Continuation rows start after the revealed prefix so their text
         // lines up with the first visual line's text, not under the marker.
-        let row = &layout.rows[0];
-        let visible = wysiwyg::visible_markers_for_caret(row, 5);
+        let row = layout.row(0);
+        let visible = wysiwyg::visible_markers_for_caret(&row, 5);
         let text_start = row
             .spans
             .iter()
@@ -10543,7 +10576,7 @@ second
 
         // The caret line owns the IME prefix/suffix split; other visual lines
         // of the same source row do not.
-        let caret_local = layout.rows[0].visual_line(1).start + 2;
+        let caret_local = layout.row(0).visual_line(1).start + 2;
         model.update(0..0, (0, caret_local), &[]);
         let first = model.row_data(0).expect("first visual line");
         let second = model.row_data(1).expect("second visual line");
@@ -10569,7 +10602,7 @@ plain
             FontMetrics::default(),
             Some(120.0),
         ));
-        let list = &layout.rows[0];
+        let list = &layout.row(0);
         assert!(list.line_count() > 1);
         let content_x = list.content_x;
         let line1_start = list.visual_line(1).start;
@@ -10650,8 +10683,8 @@ plain
 
         // The active heading keeps its marker inline at the row's content_x.
         let heading = model.row_data(0).expect("heading row");
-        assert_eq!(heading.indent, layout.rows[0].content_x);
-        assert_eq!(heading.prefix_start, layout.rows[0].content_x);
+        assert_eq!(heading.indent, layout.row(0).content_x);
+        assert_eq!(heading.prefix_start, layout.row(0).content_x);
         assert!(
             heading
                 .spans
@@ -10661,7 +10694,7 @@ plain
         );
 
         let list_index = 2;
-        let list = &layout.rows[list_index];
+        let list = &layout.row(list_index);
 
         // Any caret position on the list row reveals the literal prefix; the
         // bullet is hidden and the prefix is part of the inline span flow.
@@ -10933,10 +10966,11 @@ plain
         let old_count = edit.old_visual_count;
         let new_count = edit.new_visual_count;
         assert_eq!(
-            inserted.0, layout.rows[1].visual_start,
+            inserted.0,
+            layout.row(1).visual_start(),
             "the second half starts after the first half's wrapped lines"
         );
-        assert_eq!(inserted.1, layout.rows[1].line_count());
+        assert_eq!(inserted.1, layout.row(1).line_count());
         model.update_layout(layout.clone());
         model.notify_local_edit(edit, &[], None, at + 1..at + 1, (1, 0));
 
@@ -11098,7 +11132,7 @@ plain
         let within = 6.0;
 
         let anchor = scroll_anchor_for_visual(&layout, visual, within).expect("anchor");
-        assert_eq!(anchor.source, layout.rows[image + 2].source_start);
+        assert_eq!(anchor.source, layout.row(image + 2).source_start());
         assert!((anchor.within - within).abs() < 0.01);
 
         // The reported row wins over the real cumulative top, which is much
@@ -11127,7 +11161,7 @@ plain
         // resolves a different visual line, which is the scroll jump a rebuild
         // would show if the anchor mixed the two spaces (task toggles).
         let (row, line) = layout.visual_at_content_y(top).expect("real line");
-        let real_visual = layout.rows[row].visual_start + line;
+        let real_visual = layout.row(row).visual_start() + line;
         assert_ne!(
             real_visual, visual,
             "content-y must not be mapped through the real row tops"
@@ -11148,7 +11182,7 @@ plain
         let plain_height = plain.total_height / plain.visual_line_count() as f32;
         let top = rich_height * visual as f32 + within;
 
-        assert_eq!(anchor.source, rich.rows[row].source_start);
+        assert_eq!(anchor.source, rich.row(row).source_start());
         let restored = scroll_target_for_anchor(&plain, anchor, plain_height).expect("target");
         assert!(
             (restored - (plain_height * plain.visual_for_row(row) as f32 + within)).abs() < 0.01
@@ -11172,9 +11206,9 @@ plain
         let within = 5.0;
         let visual = old.visual_for_row(target_row);
         let anchor = scroll_anchor_for_visual(&old, visual, within).expect("anchor");
-        assert_eq!(anchor.source, old.rows[target_row].source_start);
+        assert_eq!(anchor.source, old.row(target_row).source_start());
 
-        let edit = old.rows[image].source_start..old.rows[image].source_end + 1;
+        let edit = old.row(image).source_start()..old.row(image).source_end() + 1;
         let shifted = map_anchor_through_edit(anchor, &edit, 0);
         let new_source = source.replacen(&source[edit.clone()], "", 1);
         let new_layout = WysiwygLayout::build(&new_source, &markdown::parse(&new_source));
@@ -11194,7 +11228,7 @@ plain
             .visual_at_content_y(old.visual_top(target_row, 0))
             .expect("stale pixel");
         assert_ne!(
-            new_layout.rows[row].source_start + new_layout.rows[row].visual_line(line).start,
+            new_layout.row(row).source_start() + new_layout.row(row).visual_line(line).start,
             shifted.source,
             "keeping the old pixel would land on a later source line"
         );
@@ -11295,7 +11329,7 @@ plain
         write_png(&directory.path().join("tiny.png"), PNG_1X1);
         let source = "before ![alt](tiny.png) after\n";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
-        let row = &layout.rows[0];
+        let row = layout.row(0);
         let image_span = row
             .spans
             .iter()
@@ -11404,7 +11438,8 @@ plain
         write_png(&directory.path().join("pic.png"), PNG_1X1);
         let source = "before ![pic](pic.png) after\n";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
-        let info = layout.rows[0]
+        let info = layout
+            .row(0)
             .spans
             .iter()
             .find_map(|span| span.image.as_ref().cloned())
@@ -11493,7 +11528,7 @@ plain
         write_png(&image, PNG_4X2);
         let source = "# title\n\n![alt](a.png)\n";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
-        let info = layout.rows[2].image.as_ref().expect("image info").clone();
+        let info = layout.row(2).image.as_ref().expect("image info").clone();
         let mut cache = ImageCache::default();
         cache.set_document_path(Some(&document));
         let first = build_row(&layout, 2, 0, &(0..0), 0, 0, None, &mut cache);
@@ -11523,7 +11558,7 @@ plain
         write_png(&image, PNG_1X1);
         let source = "![one](a.png)\n\n![two](./a.png)\n";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
-        let info = layout.rows[0].image.as_ref().expect("image info").clone();
+        let info = layout.row(0).image.as_ref().expect("image info").clone();
         let mut cache = ImageCache::default();
         cache.set_document_path(Some(&document));
         let first = build_row(&layout, 0, 0, &(0..0), 1, 0, None, &mut cache);
@@ -11552,7 +11587,7 @@ plain
         write_png(&image, PNG_1X1);
         let source = "# title\n\n![pic](a.png)\n\nplain\n";
         let layout = Rc::new(WysiwygLayout::build(source, &markdown::parse(source)));
-        let info = layout.rows[2].image.as_ref().expect("image info").clone();
+        let info = layout.row(2).image.as_ref().expect("image info").clone();
         let data = Rc::new(RefCell::new(RowModelData::default()));
         let model = WysiwygRowsModel::new(data);
         model.set_document_path(Some(&document));
@@ -11628,7 +11663,7 @@ plain
         let source = "# title\n\n![pic](a.png)\n";
         let mut layout = WysiwygLayout::build(source, &markdown::parse(source));
         layout.set_read_only(true);
-        let info = layout.rows[2].image.as_ref().expect("image info").clone();
+        let info = layout.row(2).image.as_ref().expect("image info").clone();
         let layout = Rc::new(layout);
         let data = Rc::new(RefCell::new(RowModelData::default()));
         let model = WysiwygRowsModel::new(data);
@@ -11671,7 +11706,7 @@ plain
             None,
         );
         let layout = Rc::new(WysiwygLayout::build(source, &markdown::parse(source)));
-        let info = layout.rows[2].image.as_ref().expect("image info").clone();
+        let info = layout.row(2).image.as_ref().expect("image info").clone();
         shared
             .wysiwyg
             .borrow()
@@ -11903,7 +11938,7 @@ plain
         let layout = Rc::new(WysiwygLayout::build(source, &markdown::parse(source)));
         let data = Rc::new(RefCell::new(RowModelData::default()));
         let model = WysiwygRowsModel::new(data);
-        let row_start = layout.rows[1].source_start;
+        let row_start = layout.row(1).source_start();
         let hello = source.find("hello").unwrap();
         // The composition collapses the caret to the selection start.
         model.reset(layout.clone(), 0..0, (1, hello - row_start));
@@ -11946,7 +11981,7 @@ plain
         layout
             .apply_local_edit(0..0, text)
             .expect("plain preedit insertion");
-        assert_eq!(layout.rows[0].text, format!("{text}hello world"));
+        assert_eq!(layout.row(0).text, format!("{text}hello world"));
         let mut cache = ImageCache::default();
         let row = build_row_with_preedit(
             &layout,
@@ -11978,7 +12013,7 @@ plain
                 Some(width),
             );
             layout.set_active_caret(0, at);
-            let row = &layout.rows[0];
+            let row = layout.row(0);
             let before: Vec<_> = (0..row.line_count())
                 .map(|line| {
                     let v = row.visual_line(line);
@@ -11994,7 +12029,7 @@ plain
                     "",
                 )
                 .unwrap();
-            let row = &layout.rows[0];
+            let row = layout.row(0);
             let after: Vec<_> = (0..row.line_count())
                 .map(|line| {
                     let v = row.visual_line(line);
@@ -12038,14 +12073,14 @@ next
             .apply_local_edit(at..at, text)
             .expect("preedit insertion");
         assert!(edit.new_visual_count > edit.old_visual_count);
-        assert!(layout.rows[0].text.starts_with("one longpinyin"));
+        assert!(layout.row(0).text.starts_with("one longpinyin"));
         let reverse = layout
             .apply_local_edit(at..at + text.len(), "")
             .expect("preedit removal");
         assert_eq!(reverse.new_visual_count, edit.old_visual_count);
         assert_eq!(layout.visual_line_count(), original_lines);
         assert!((layout.total_height - original_height).abs() < 0.01);
-        assert_eq!(layout.rows[0].text, "one two three four five six seven");
+        assert_eq!(layout.row(0).text, "one two three four five six seven");
     }
 
     #[test]
@@ -12060,17 +12095,17 @@ next
         layout
             .apply_local_edit(selection.clone(), preedit)
             .expect("selection preview replacement");
-        assert_eq!(layout.rows[0].text, "say nihao world");
+        assert_eq!(layout.row(0).text, "say nihao world");
         assert_eq!(
-            layout.rows[1].source_start,
+            layout.row(1).source_start(),
             source.find("next").unwrap() - "hello".len() + preedit.len()
         );
 
         layout
             .apply_local_edit(hello..hello + preedit.len(), "hello")
             .expect("selection preview reversal");
-        assert_eq!(layout.rows[0].text, "say hello world");
-        assert_eq!(layout.rows[1].source_start, source.find("next").unwrap());
+        assert_eq!(layout.row(0).text, "say hello world");
+        assert_eq!(layout.row(1).source_start(), source.find("next").unwrap());
     }
 
     #[test]
@@ -12090,7 +12125,7 @@ next
     fn ime_composition_hides_the_selected_cell_text() {
         let source = "| a | b |\n| - | - |\n| say hello world | x |\n";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
-        let row_start = layout.rows[2].source_start;
+        let row_start = layout.row(2).source_start();
         let hello = source.find("hello").unwrap();
         let rich = build_row(
             &layout,
@@ -12276,14 +12311,14 @@ next
         // shares the caret's top edge.
         let source = "text";
         let plain = WysiwygLayout::build_source(source, 1.0, FontMetrics::default(), None);
-        let row = &plain.rows[0];
+        let row = &plain.row(0);
         let caret = caret_height_for_row(row);
         assert!((caret - row.font_size * 1.2).abs() < 1e-4);
         assert!(caret < row.line_height);
         assert!((text_top_for_row(row) * 2.0 + caret - row.line_height).abs() < 1e-4);
 
         let rich = WysiwygLayout::build(source, &markdown::parse(source));
-        let rich_row = &rich.rows[0];
+        let rich_row = &rich.row(0);
         let rich_caret = caret_height_for_row(rich_row);
         assert!((rich_caret - rich_row.font_size * 1.2).abs() < 1e-4);
         assert!(
@@ -12299,7 +12334,7 @@ next
             ..FontMetrics::default()
         };
         let tall_source = WysiwygLayout::build_source(source, 1.0, metrics, None);
-        let tall_row = &tall_source.rows[0];
+        let tall_row = &tall_source.row(0);
         let tall_caret = caret_height_for_row(tall_row);
         assert!((tall_caret - tall_row.font_size * 1.448).abs() < 1e-4);
         assert!((tall_row.line_height - tall_caret).abs() < 1e-4);
@@ -12307,7 +12342,7 @@ next
 
         let tall_rich =
             WysiwygLayout::build_with_font(source, &markdown::parse(source), 1.0, metrics);
-        let tall_rich_row = &tall_rich.rows[0];
+        let tall_rich_row = &tall_rich.row(0);
         let tall_rich_caret = caret_height_for_row(tall_rich_row);
         assert!((tall_rich_caret - tall_rich_row.font_size * 1.448).abs() < 1e-4);
         assert!(tall_rich_caret < tall_rich_row.line_height);
