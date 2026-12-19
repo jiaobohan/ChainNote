@@ -4,6 +4,12 @@ All notable changes to ChainNote are recorded here. `1.0.3` is the first publish
 
 ## [Unreleased]
 
+### 修复输入法在 Markdown 元素附近遮挡后续文本（2026-12-19）
+
+#### Fixed
+
+- 修复 Wysiwyg 中插入光标位于 `[`、`]`、链接目标、脚注引用、图片源码或其他行内 Markdown 标记内外等位置时，输入中文拼音回退到覆盖层并遮住后续文本的问题：临时预编辑现在在这些位置插入普通文本范围或扩展对应的行内标记范围，组合文本与候选词替换继续按行内布局排版并推右后续文本，提交/取消后恢复原布局；真实编辑仍走完整 Markdown 重解析。新增 `core::wysiwyg` 的 `preedit_near_inline_markers_stays_inline_and_reverses`、`preedit_updates_inside_a_link_marker_stay_inline` 与 `preedit_keeps_inline_layout_after_revealed_inline_markers` 回归测试。
+
 ### 图片语法本地路径补全（2026-12-19）
 
 #### Fixed

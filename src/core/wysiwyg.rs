@@ -3541,7 +3541,8 @@ impl WysiwygLayout {
         {
             return None;
         }
-        if empty_marker_spans.is_none()
+        if !preedit
+            && empty_marker_spans.is_none()
             && !row.plain
             && !blank_first
             && inline_edit_needs_reparse(row, &local, replacement, &new_text)
@@ -3555,7 +3556,7 @@ impl WysiwygLayout {
         {
             return None;
         }
-        if !row.plain && replaced && !whole_plain && definition_marker_edit.is_none() {
+        if !preedit && !row.plain && replaced && !whole_plain && definition_marker_edit.is_none() {
             // A replacement inside one styled run keeps that run's style;
             // replacing across runs or markers needs the full parser.
             let inside_one = row.spans.iter().any(|span| {
@@ -3584,9 +3585,19 @@ impl WysiwygLayout {
         {
             plain_spans(&new_text)
         } else if replacement.is_empty() {
-            plan_delete_spans(&row.spans, local.clone())?
+            if preedit {
+                plan_preedit_delete_spans(&row.spans, local.clone())?
+            } else {
+                plan_delete_spans(&row.spans, local.clone())?
+            }
         } else if replaced {
-            plan_replace_spans(&row.spans, local.clone(), replacement.len())?
+            if preedit {
+                plan_preedit_replace_spans(&row.spans, local.clone(), replacement.len())?
+            } else {
+                plan_replace_spans(&row.spans, local.clone(), replacement.len())?
+            }
+        } else if preedit {
+            plan_preedit_insert_spans(row, local.start, replacement.len())?
         } else {
             plan_insert_spans(&row.spans, local.start, replacement.len())?
         };
@@ -9183,6 +9194,146 @@ fn plan_insert_spans(spans: &[StyleSpan], at: usize, len: usize) -> Option<Box<[
     spans.sort_by_key(|span| span.range.start);
     merge_spans(&mut spans);
     Some(spans.into_boxed_slice())
+}
+
+/// Temporary preview insertion next to inline Markdown markers.
+///
+/// Real edits adjacent to or inside syntax markers must return `None` so the
+/// parser can re-pair delimiters. An IME composition is temporary and is
+/// reversed before commit, so it only needs a valid, reversible span layout:
+/// inserting a plain run directly before a marker or extending the marker
+/// over the composition keeps the following text shifted instead of falling
+/// back to the overlay that covers it. A parsed block-prefix change still
+/// falls back, and inserting before a block-prefix marker is rejected so the
+/// active row's prefix layout stays intact.
+fn plan_preedit_insert_spans(row: &Row, at: usize, len: usize) -> Option<Box<[StyleSpan]>> {
+    if len == 0 {
+        return None;
+    }
+    if let Some(spans) = plan_insert_spans(&row.spans, at, len) {
+        return Some(spans);
+    }
+    let block_prefix = block_prefix_span_index(row);
+    let mut next: Vec<StyleSpan> = Vec::with_capacity(row.spans.len() + 1);
+    let mut inserted = false;
+    for (index, span) in row.spans.iter().enumerate() {
+        if !inserted && span.marker && span.range.start < at && at < span.range.end {
+            let mut extended = span.clone();
+            extended.range.end += len;
+            next.push(extended);
+            inserted = true;
+            continue;
+        }
+        if !inserted && span.marker && span.range.start == at {
+            if Some(index) == block_prefix {
+                return None;
+            }
+            next.push(preedit_plain_span(at..at + len));
+            let mut shifted = span.clone();
+            shifted.range.start += len;
+            shifted.range.end += len;
+            next.push(shifted);
+            inserted = true;
+            continue;
+        }
+        if inserted {
+            let mut shifted = span.clone();
+            shifted.range.start += len;
+            shifted.range.end += len;
+            next.push(shifted);
+        } else {
+            next.push(span.clone());
+        }
+    }
+    if !inserted {
+        return None;
+    }
+    Some(next.into_boxed_slice())
+}
+
+/// Temporary preview replacement inside one Markdown marker.
+///
+/// Candidate changes replace the composition text in place; when that text was
+/// folded into an adjacent marker span, keeping it there avoids dropping the
+/// inline preview mid-composition.
+fn plan_preedit_replace_spans(
+    spans: &[StyleSpan],
+    range: Range<usize>,
+    len: usize,
+) -> Option<Box<[StyleSpan]>> {
+    if let Some(spans) = plan_replace_spans(spans, range.clone(), len) {
+        return Some(spans);
+    }
+    if range.is_empty() || len == 0 {
+        return None;
+    }
+    let index = spans.iter().position(|span| {
+        span.marker && span.range.start < range.start && range.end < span.range.end
+    })?;
+    let removed = range.end - range.start;
+    let delta = len as isize - removed as isize;
+    let mut next = spans.to_vec();
+    next[index].range.end = (next[index].range.end as isize + delta) as usize;
+    for span in &mut next[index + 1..] {
+        span.range.start = span.range.start.saturating_add_signed(delta);
+        span.range.end = span.range.end.saturating_add_signed(delta);
+    }
+    Some(next.into_boxed_slice())
+}
+
+fn preedit_plain_span(range: Range<usize>) -> StyleSpan {
+    StyleSpan {
+        range,
+        bold: false,
+        italic: false,
+        strikethrough: false,
+        code: false,
+        link: false,
+        footnote: false,
+        footnote_number: None,
+        url: None,
+        marker: false,
+        image: None,
+    }
+}
+
+/// Reverse a temporary preview insertion, including a standalone run before a
+/// marker or composition text folded into a marker span.
+fn plan_preedit_delete_spans(spans: &[StyleSpan], range: Range<usize>) -> Option<Box<[StyleSpan]>> {
+    if let Some(spans) = plan_delete_spans(spans, range.clone()) {
+        return Some(spans);
+    }
+    if range.is_empty() {
+        return None;
+    }
+    let removed = range.end - range.start;
+    if let Some(index) = spans.iter().position(|span| {
+        span.marker && span.range.start < range.start && range.end < span.range.end
+    }) {
+        let mut next = spans.to_vec();
+        next[index].range.end -= removed;
+        for span in &mut next[index + 1..] {
+            span.range.start -= removed;
+            span.range.end -= removed;
+        }
+        return Some(next.into_boxed_slice());
+    }
+    if spans
+        .iter()
+        .any(|span| span.marker && span.range.start < range.end && range.start < span.range.end)
+    {
+        return None;
+    }
+    let index = spans
+        .iter()
+        .position(|span| !span.marker && span.range == range)?;
+    let mut next = spans.to_vec();
+    next.remove(index);
+    for span in &mut next[index..] {
+        span.range.start -= removed;
+        span.range.end -= removed;
+    }
+    Some(next.into_boxed_slice())
 }
 
 /// Update spans for a plain-text deletion inside one non-marker span.
@@ -16066,6 +16217,153 @@ plain";
                 marker_end,
                 Some(layout.rows[0].text.len()),
                 "closing marker must stay after the run: {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn preedit_near_inline_markers_stays_inline_and_reverses() {
+        // A collapsed composition near `[`, `]`, `*`, backticks or link
+        // destinations must stay in the temporary layout so the following
+        // text moves instead of being covered by the overlay fallback.
+        let cases: &[(&str, usize)] = &[
+            ("[abc](url) after", 0),
+            ("[abc](url) after", 5),
+            ("[abc](url) after", 6),
+            ("[abc](url) after", 10),
+            ("before [abc](url) after", 7),
+            ("before [abc](url) after", 12),
+            ("before [abc](url) after", 17),
+            ("**bold** after", 0),
+            ("**bold** after", 1),
+            ("**bold** after", 7),
+            ("**bold** after", 8),
+            ("**bold**", 0),
+            ("**bold**", 8),
+            ("before **bold** after", 7),
+            ("before **bold** after", 14),
+            ("before **bold** after", 15),
+            ("`code` after", 0),
+            ("`code` after", 6),
+            ("[ref]: destination", 0),
+            ("[ref]: destination", 5),
+            ("见 [链接](https://example.com) 后续文字", 4),
+            ("见 [链接](https://example.com) 后续文字", 12),
+            ("见 [链接](https://example.com) 后续文字", 33),
+            ("a[^note] b **bold**", 2),
+            ("a[^note] b **bold**", 7),
+            ("前![alt](pic.png)后 after", 4),
+            ("前![alt](pic.png)后 after", 17),
+        ];
+        for &(source, local) in cases {
+            let original = layout(source);
+            let row_index = 0;
+            let row = &original.rows[row_index];
+            let at = row.source_start + local;
+            let mut expected: String = row.text[..local].to_owned();
+            expected.push('n');
+            expected.push_str(&row.text[local..]);
+
+            // Real edits still reparse; only the temporary preview takes this path.
+            let mut real = layout(source);
+            assert!(
+                real.apply_local_edit(at..at, "n").is_none(),
+                "real edit must reparse near a marker: {source:?} @ {local}"
+            );
+
+            let mut preview = layout(source);
+            assert!(
+                preview.apply_local_preedit(at..at, "n").is_some(),
+                "preedit must stay inline: {source:?} @ {local}"
+            );
+            assert_eq!(
+                preview.rows[row_index].text, expected,
+                "{source:?} @ {local}"
+            );
+            assert!(
+                spans_cover_text(&preview.rows[row_index].spans, expected.len()),
+                "preview spans must cover the row: {source:?} @ {local}"
+            );
+
+            assert!(
+                preview.apply_local_preedit(at..at + 1, "").is_some(),
+                "preedit reversal must stay local: {source:?} @ {local}"
+            );
+            assert_eq!(
+                preview.rows[row_index].text, row.text,
+                "{source:?} @ {local}"
+            );
+            assert!(
+                spans_cover_text(&preview.rows[row_index].spans, row.text.len()),
+                "reversed spans must cover the row: {source:?} @ {local}"
+            );
+            assert_eq!(
+                preview.rows[row_index].spans, row.spans,
+                "reversal must restore the original spans: {source:?} @ {local}"
+            );
+        }
+    }
+
+    #[test]
+    fn preedit_updates_inside_a_link_marker_stay_inline() {
+        let source = "[abc](url) after";
+        let original = layout(source);
+        let mut preview = layout(source);
+        let at = source.find("(").expect("link destination");
+
+        assert!(preview.apply_local_preedit(at..at, "ni").is_some());
+        assert_eq!(preview.rows[0].text, "[abc]ni(url) after");
+        let marker = preview.rows[0]
+            .spans
+            .iter()
+            .find(|span| span.marker && span.range.start <= at && at + 2 <= span.range.end)
+            .expect("composition stays inside the extended marker span");
+        assert_eq!(&preview.rows[0].text[marker.range.clone()], "]ni(url)");
+
+        // Appending and replacing the candidate keep the composition folded into
+        // the same marker span instead of falling back mid-composition.
+        assert!(preview.apply_local_preedit(at + 2..at + 2, "h").is_some());
+        assert_eq!(preview.rows[0].text, "[abc]nih(url) after");
+        assert!(preview.apply_local_preedit(at..at + 3, "你好").is_some());
+        assert_eq!(preview.rows[0].text, "[abc]你好(url) after");
+        assert!(spans_cover_text(
+            &preview.rows[0].spans,
+            preview.rows[0].text.len()
+        ));
+
+        let replaced_len = "你好".len();
+        assert!(
+            preview
+                .apply_local_preedit(at..at + replaced_len, "")
+                .is_some()
+        );
+        assert_eq!(preview.rows[0].text, source);
+        assert_eq!(preview.rows[0].spans, original.rows[0].spans);
+    }
+
+    #[test]
+    fn preedit_keeps_inline_layout_after_revealed_inline_markers() {
+        for (source, local) in [
+            ("# **bold** after", 2),
+            ("- **bold** after", 2),
+            ("> **bold** after", 2),
+            ("> **bold** after", 1),
+        ] {
+            let original = layout(source);
+            let at = original.rows[0].source_start + local;
+            let mut expected = original.rows[0].text.clone();
+            expected.insert(local, 'n');
+            let mut preview = layout(source);
+            assert!(
+                preview.apply_local_preedit(at..at, "n").is_some(),
+                "preedit must stay inline after a block prefix: {source:?} @ {local}"
+            );
+            assert_eq!(preview.rows[0].text, expected, "{source:?} @ {local}");
+            assert!(preview.apply_local_preedit(at..at + 1, "").is_some());
+            assert_eq!(preview.rows[0].text, source, "{source:?} @ {local}");
+            assert!(
+                spans_cover_text(&preview.rows[0].spans, source.len()),
+                "reversed spans must cover the row: {source:?} @ {local}"
             );
         }
     }
