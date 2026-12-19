@@ -4,7 +4,8 @@
 //! `packaging/docs.txt`; the manifest is the single source shared with both
 //! packagers. Every relative link in a shipped document must resolve inside
 //! that set, so links keep working offline. Developer docs stay in the
-//! repository and are linked from README through their repository URL.
+//! repository and are referenced by repository path; shipped README links
+//! only to files in the manifest.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};

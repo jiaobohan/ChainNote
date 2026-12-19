@@ -6,6 +6,8 @@
 | 日期 | 2026-12-19 |
 | 关联 | [P8 块级增量重解析](../milestones/P8-incremental-wysiwyg.md)、[ADR-0024](ADR-0024-incremental-block-reparse.md)、[增量方案](../design/wysiwyg-incremental.md) |
 
+> **后续更新（2026-12-19）**：本决策拆出的 P14 已由 [ADR-0026](ADR-0026-chunked-row-storage.md) 完成分块行存储、块相对坐标与 Fenwick 前缀索引；10 MB 普通段落回车 p95 约 0.1 ms（目标 <3 ms 达成）。本文保留 P8.2–P8.4 决策时的记录。
+
 ## 背景
 
 P8.1（ADR-0024）只覆盖叶子块的窗口级重解析：列表、引用、代码块与表格结构编辑仍回退整篇重建，`apply_structural_edit` 的表格命令绕过了局部路径；outline/字数 meta 仍在防抖后整篇 `parse + analyze`；单个内容收缩编辑会为了重算 `content_width` 遍历所有行；普通单行插入还会因 `Vec<Row>` 无余量而触发重分配。设计文档 P8 的 P2/P3/P4 目标尚未达成。

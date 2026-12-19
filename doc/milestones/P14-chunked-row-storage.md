@@ -46,4 +46,4 @@ cargo test --release --test m9_performance -- --ignored --nocapture --test-threa
 
 ## 5. 性能与内存记录
 
-当前基线与口径见 `doc/verification.md` 7.2。P14 完成后同机（Windows 11 amd64，release）记录：10 MB 普通段落回车 p95 约 0.10 ms（优化前约 9.9 ms，目标 <3 ms）；10 MB 单行增量布局 p95 约 0.03 ms（优化前约 3.0 ms）；10 MB 单块撤销 p95 约 0.27 ms（优化前约 1.4 ms）；`Row` 216 B（优化前 240 B）；10 MB 打开工作集峰值约 267.9 MB（优化前同机约 280.4 MB），整文打开约 0.63 s（优化前同机约 0.59 s，布局构建阶段约 373 ms 对 337 ms，拆分块分配与索引更新带来约 11% 构建代价）。
+当前基线与口径见 `doc/verification.md` 7.2。P14 完成后同机（Windows 11 amd64，release）记录：10 MB 普通段落回车 p95 约 0.10 ms（优化前约 9.5 ms，目标 <3 ms）；10 MB 单行增量布局 p95 约 0.03 ms（优化前约 3.0 ms）；10 MB 单块撤销 p95 约 0.27 ms（优化前约 1.4 ms）；`Row` 216 B（优化前 240 B）；10 MB 打开工作集峰值约 267.9 MB（优化前同机约 280.4 MB），整文打开约 0.63 s（优化前同机约 0.59 s，布局构建阶段约 373 ms 对 337 ms，拆分块分配与索引更新带来约 11% 构建代价）。

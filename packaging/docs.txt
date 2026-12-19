@@ -6,8 +6,8 @@
 #
 # User-facing documents only: developer docs (AGENTS.md, doc/README.md,
 # doc/roadmap.md, doc/verification.md, doc/development.md, doc/decisions/,
-# doc/milestones/, doc/history/) stay in the repository and are
-# linked from README through their repository URL.
+# doc/milestones/, doc/history/) stay in the repository and are referenced
+# by repository path; shipped README links only to files in this manifest.
 CHANGELOG.md
 LICENSE
 README.en.md

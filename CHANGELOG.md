@@ -27,7 +27,7 @@ All notable changes to ChainNote are recorded here. `1.0.3` is the first publish
 
 #### 后续
 
-- P8.0 的块相对坐标、前缀索引与分块行存储从 P8 拆分为后续候选 P14（未排期）；普通单行插入/删除已达标，普通段落回车在 10 MB 文档下仍高于原目标（见 `doc/roadmap.md` P14 与 `doc/verification.md` 7.2）。
+- P8.0 的块相对坐标、前缀索引与分块行存储从 P8 拆分为 P14，已由 P14（2026-12-19）交付，10 MB 普通段落回车 p95 降至约 0.1 ms（目标 <3 ms 达成，见 `doc/roadmap.md` P14 与 `doc/verification.md` 7.2）。
 
 ### 修复输入法在 Markdown 元素附近遮挡后续文本（2026-12-19）
 
@@ -77,13 +77,13 @@ All notable changes to ChainNote are recorded here. `1.0.3` is the first publish
 
 ## [1.0.3] — 2026-12-18
 
-首个实际发布产物的版本：`v1.0.2` tag 的 tag CI 在 Windows 门禁失败，未发布任何包或 GitHub Release，因此保留已推送的 `v1.0.0`、`v1.0.1`、`v1.0.2` tag 不动，改以 `1.0.3`（PATCH）发布；v1.0 功能范围见 `[1.0.0]`、`[1.0.1]`、`[1.0.2]` 与 `[0.1.0]` 小节。
+首个实际发布产物的版本：`v1.0.2` tag 的 tag CI 在 Windows 门禁失败，未发布任何包或 GitHub Release，因此保留已推送的 `v1.0.0`、`v1.0.1`、`v1.0.2` tag 不动，改以 `1.0.3`（PATCH）发布，`v1.0.3` tag 的 tag CI 成功并首次产出双平台便携包与 GitHub Release；v1.0 功能范围见 `[1.0.0]`、`[1.0.1]`、`[1.0.2]` 与 `[0.1.0]` 小节。
 
 ### 版本号更新与 1.0.3 发布准备（2026-12-18）
 
 #### Changed
 
-- 版本号由 `1.0.2` 升至 `1.0.3`（`Cargo.toml`、`Cargo.lock`、exe `VERSIONINFO` 与便携包名一致）；`CHANGELOG.md` 新增 `## [1.0.3] — 2026-12-18`，并同步 `doc/release.md` 第 4、7 节、`doc/roadmap.md` 与 M9 发布状态；已推送的 `v1.0.0`、`v1.0.1`、`v1.0.2` tag 保持不变；`1.0.3` release commit 与 `v1.0.3` tag 已创建，待推送。
+- 版本号由 `1.0.2` 升至 `1.0.3`（`Cargo.toml`、`Cargo.lock`、exe `VERSIONINFO` 与便携包名一致）；`CHANGELOG.md` 新增 `## [1.0.3] — 2026-12-18`，并同步 `doc/release.md` 第 4、7 节、`doc/roadmap.md` 与 M9 发布状态；已推送的 `v1.0.0`、`v1.0.1`、`v1.0.2` tag 保持不变；`1.0.3` release commit 与 `v1.0.3` tag 已创建并推送，`v1.0.3` tag CI 成功并发布产物。
 
 ### 修复文件夹操作在 Windows 短路径下的路径处理（2026-12-18）
 
@@ -93,13 +93,13 @@ All notable changes to ChainNote are recorded here. `1.0.3` is the first publish
 
 ## [1.0.2] — 2026-12-18
 
-首个实际发布产物的版本：`v1.0.1` tag 的 tag CI 在 Windows 门禁失败，未发布任何包或 GitHub Release，因此保留已推送的 `v1.0.1` tag 不动，改以 `1.0.2`（PATCH）发布；v1.0 功能范围见 `[1.0.0]`、`[1.0.1]` 与 `[0.1.0]` 小节。
+原计划作为首个实际发布产物的版本，但未产出产物：`v1.0.1` tag 的 tag CI 在 Windows 门禁失败，未发布任何包或 GitHub Release，因此保留已推送的 `v1.0.1` tag 不动，改以 `1.0.2`（PATCH）发布；`v1.0.2` tag 的 tag CI 同样在 Windows 门禁失败，实际首个发布产物的版本为 `1.0.3`（见 `[1.0.3]`）。v1.0 功能范围见 `[1.0.0]`、`[1.0.1]` 与 `[0.1.0]` 小节。
 
 ### 版本号更新与 1.0.2 发布准备（2026-12-18）
 
 #### Changed
 
-- 版本号由 `1.0.1` 升至 `1.0.2`（`Cargo.toml`、`Cargo.lock`、exe `VERSIONINFO` 与便携包名一致）；`CHANGELOG.md` 新增 `## [1.0.2] — 2026-12-18`，并同步 `doc/release.md` 第 4、7 节、`doc/roadmap.md` 与 M9 发布状态；已推送的 `v1.0.0`、`v1.0.1` tag 保持不变；`1.0.2` release commit 与 `v1.0.2` tag 已创建，待推送。
+- 版本号由 `1.0.1` 升至 `1.0.2`（`Cargo.toml`、`Cargo.lock`、exe `VERSIONINFO` 与便携包名一致）；`CHANGELOG.md` 新增 `## [1.0.2] — 2026-12-18`，并同步 `doc/release.md` 第 4、7 节、`doc/roadmap.md` 与 M9 发布状态；已推送的 `v1.0.0`、`v1.0.1` tag 保持不变；`1.0.2` release commit 与 `v1.0.2` tag 已创建并推送。
 
 ### 修复文件夹活动刷新的 Windows 短路径处理（2026-12-18）
 
@@ -109,13 +109,13 @@ All notable changes to ChainNote are recorded here. `1.0.3` is the first publish
 
 ## [1.0.1] — 2026-12-18
 
-首个实际发布产物的版本：`v1.0.0` tag 的首次 tag CI 在双平台门禁失败，未发布任何包或 GitHub Release，因此保留已推送的 `v1.0.0` tag 不动，改以 `1.0.1`（PATCH）发布；v1.0 功能范围见 `[1.0.0]` 与 `[0.1.0]` 小节。
+原计划作为首个实际发布产物的版本，但未产出产物：`v1.0.0` tag 的首次 tag CI 在双平台门禁失败，未发布任何包或 GitHub Release，因此保留已推送的 `v1.0.0` tag 不动，改以 `1.0.1`（PATCH）发布；`v1.0.1` tag 的 tag CI 同样在 Windows 门禁失败，实际首个发布产物的版本为 `1.0.3`（见 `[1.0.3]`）。v1.0 功能范围见 `[1.0.0]` 与 `[0.1.0]` 小节。
 
 ### 版本号更新与 1.0.1 发布准备（2026-12-18）
 
 #### Changed
 
-- 版本号由 `1.0.0` 升至 `1.0.1`（`Cargo.toml`、`Cargo.lock`、exe `VERSIONINFO` 与便携包名一致）；`CHANGELOG.md` 的 `[Unreleased]` 合并为 `## [1.0.1] — 2026-12-18`，并同步 `doc/release.md` 第 4、7 节、`doc/roadmap.md` 与 M9 发布状态；已推送的 `v1.0.0` tag 保持不变；`1.0.1` release commit 与 `v1.0.1` tag 已创建，待推送。
+- 版本号由 `1.0.0` 升至 `1.0.1`（`Cargo.toml`、`Cargo.lock`、exe `VERSIONINFO` 与便携包名一致）；`CHANGELOG.md` 的 `[Unreleased]` 合并为 `## [1.0.1] — 2026-12-18`，并同步 `doc/release.md` 第 4、7 节、`doc/roadmap.md` 与 M9 发布状态；已推送的 `v1.0.0` tag 保持不变；`1.0.1` release commit 与 `v1.0.1` tag 已创建并推送。
 
 ### 点击正文末尾下方空白定位到文末（2026-12-18）
 

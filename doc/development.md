@@ -114,4 +114,4 @@ doc/                      路标、验证规范、ADR 与用户文档
 - [已交付路标索引](history/delivered.md)
 - [使用指南](user-guide.md)
 - [已知限制](known-limitations.md)
-- [WYSIWYG 增量方案（候选）](design/wysiwyg-incremental.md)
+- [WYSIWYG 增量方案（P8/P14 已完成）](design/wysiwyg-incremental.md)

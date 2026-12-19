@@ -38,7 +38,7 @@
 
 ### 2.2 关键约束
 
-- WYSIWYG 是主要目标，Source 为每页可切换模式；v1.0 是唯一发布切片。
+- WYSIWYG 是主要目标，Source 为每页可切换模式；v1.0 是首个发布切片。
 - 只支持 UTF-8，不提供编码选择器。
 - 正式支持 Windows 11 amd64 与 Debian 13 amd64；功能文档的验收项只引用自动化测试、质量门禁与性能命令（ADR-0017）。
 - 禁止 WebView；WYSIWYG 使用自定义富文本编辑器。
@@ -47,7 +47,7 @@
 
 ## 3. 范围
 
-v1.0 是唯一发布版本，M0–M10.9 的能力全部并入。功能与操作细节见 [`user-guide.md`](user-guide.md)，完整行为边界与非目标见 [`known-limitations.md`](known-limitations.md)，逐版本条目见 [`CHANGELOG.md`](../CHANGELOG.md)；以下只列产品范围摘要。
+v1.0 是首个发布版本，M0–M10.9 的能力全部并入。功能与操作细节见 [`user-guide.md`](user-guide.md)，完整行为边界与非目标见 [`known-limitations.md`](known-limitations.md)，逐版本条目见 [`CHANGELOG.md`](../CHANGELOG.md)；以下只列产品范围摘要。
 
 ### 3.1 文档与编辑
 
@@ -78,7 +78,7 @@ v1.0 是唯一发布版本，M0–M10.9 的能力全部并入。功能与操作�
 | --- | --- | --- | --- |
 | Windows | 11 x86_64（amd64） | 正式支持 | 便携 ZIP；由 tag CI 从 release commit 构建并发布 |
 | Debian Linux | 13 (trixie) x86_64（amd64）；KDE Plasma 6 / Wayland / fcitx5 | 正式支持 | 便携 tar.gz；由 tag CI 在 `debian:13` 容器构建并发布（glibc 2.35+） |
-| 其他平台 | macOS 所有版本、Windows 10、Ubuntu/其他 Linux 发行版、Debian 12、glibc < 2.35、非 x86_64 | 不支持 | 不产出发布包，不作为 v1.0 发布阻塞项 |
+| 其他平台 | macOS 所有版本、Windows 10、Ubuntu/其他 Linux 发行版、Debian 12、glibc < 2.35、非 x86_64 | 不支持 | 不产出发布包，不作为发布阻塞项 |
 
 说明：历史记录中的其他平台目标已被本表取代，不代表当前支持承诺。
 
@@ -97,7 +97,7 @@ v1.0 是唯一发布版本，M0–M10.9 的能力全部并入。功能与操作�
 - 路径一律使用 `PathBuf`；Windows 大小写不敏感与 Linux 非 UTF-8 路径都要有明确策略；
 - 文件对话框使用 `rfd`，外链使用跨平台 opener，字体使用系统字体并验证 CJK/emoji 回退；
 - 内部换行统一 LF，保留原文件风格；新文件默认 LF；
-- v1.0 只产出两个平台的便携包并附 SHA-256；验收项只引用自动化测试、质量门禁或性能命令。
+- 发布只产出两个平台的便携包并附 SHA-256；验收项只引用自动化测试、质量门禁或性能命令。
 
 ## 4. 架构约束
 
@@ -105,7 +105,7 @@ v1.0 是唯一发布版本，M0–M10.9 的能力全部并入。功能与操作�
 
 ## 5. 路标索引
 
-完整路标列表、状态、依赖、发布切片与执行顺序见 [roadmap.md](roadmap.md)；已交付路标见 [history/delivered.md](history/delivered.md)，架构决策见 [decisions/README.md](decisions/README.md)；功能与里程碑文档见 `milestones/`（含已完成的 W5、M9、P11–P13 与 P8）。
+完整路标列表、状态、依赖、发布切片与执行顺序见 [roadmap.md](roadmap.md)；已交付路标见 [history/delivered.md](history/delivered.md)，架构决策见 [decisions/README.md](decisions/README.md)；功能与里程碑文档见 `milestones/`（含已完成的 W5、M9、P7（刷新与行内图片）、P8、P11–P13 与 P14）。
 
 ## 6. 路标依赖关系
 

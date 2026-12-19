@@ -6,6 +6,8 @@
 | 日期 | 2026-12-19 |
 | 关联 | [P8 块级增量重解析](../milestones/P8-incremental-wysiwyg.md)、[增量方案](../design/wysiwyg-incremental.md)、W1、W2、W3、S1 |
 
+> **后续更新（2026-12-19）**：P8.2–P8.4 由 [ADR-0025](ADR-0025-incremental-containers-analysis.md) 交付容器/表格增量、块级分析缓存与单块撤销；从 P8 拆出的 P14 已由 [ADR-0026](ADR-0026-chunked-row-storage.md) 完成分块行存储与块相对坐标。本文保留 P8.1 决策时的事实与限制。
+
 ## 背景
 
 WYSIWYG 已有单行局部快路径，普通输入、表格单元格与纯段落回车不会整篇重建；但输入 Markdown 标记、修改行内分隔符、删除标记、在带样式的段落内换行等结构性编辑会返回 `None`，UI 随即调用 `markdown::parse` 与 `WysiwygLayout::build_owned_with_font_wrap` 重建整篇布局并重置行模型，10 MB 文档约 0.6 s。设计文档提出的完整目标（块相对坐标、Fenwick 索引、分块行存储、容器/表格增量、元数据增量）是一次大型数据结构重构，涉及 16k 行核心布局与 12k 行 UI 桥接中的大量绝对偏移访问。

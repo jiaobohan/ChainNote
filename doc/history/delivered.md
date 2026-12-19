@@ -1,6 +1,6 @@
 # 已交付路标索引
 
-> 2026-12-07 起，已完成路标不再单独维护文档；状态以 [roadmap](../roadmap.md) 为准，设计、验证标准与逐次过程可从 Git 历史与 `CHANGELOG.md` 取回。
+> 2026-12-07 前完成的早期路标合并于此；之后完成的里程碑保留各自文档（见 `doc/milestones/` 与 [roadmap](../roadmap.md)）。状态以 [roadmap](../roadmap.md) 为准，设计、验证标准与逐次过程可从 Git 历史与 `CHANGELOG.md` 取回。
 
 ## M0
 
