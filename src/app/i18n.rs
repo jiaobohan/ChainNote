@@ -458,6 +458,9 @@ fn zh_cn(source: &'static str) -> &'static str {
             "文档尚未保存，请先保存再打开相对链接"
         }
         "The file changed on disk" => "文件已在磁盘上修改",
+        "The file changed while switching the display encoding; try again." => {
+            "切换显示编码期间文件发生变化，请重试。"
+        }
         "The file changed on disk; save cancelled: {path}" => {
             "磁盘文件已被外部修改，保存已取消：{path}"
         }

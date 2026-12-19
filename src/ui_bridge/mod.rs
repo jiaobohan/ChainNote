@@ -18,8 +18,7 @@ use slint::{
 };
 
 use chainnote::app::editor_controller::{
-    ActionDecision, EditorController, ExternalChange, PendingAction, UnsavedChoice,
-    UnsavedResolution, ViewMode,
+    ActionDecision, ExternalChange, PendingAction, UnsavedChoice, UnsavedResolution, ViewMode,
 };
 use chainnote::app::file_ops;
 use chainnote::app::file_service::{self, DiskVersion, FileError, SaveError};
@@ -45,6 +44,7 @@ use chainnote::app::tab_manager::{
 use chainnote::core::analysis::{
     self, AnalysisCache, DocumentAnalysis, HeadingAnchor, OutlineItem,
 };
+use chainnote::core::encoding::SourceEncoding;
 use chainnote::core::wysiwyg::{BlockStyle, FontMetrics, InlineStyle};
 
 #[cfg(target_os = "linux")]
@@ -316,6 +316,9 @@ pub(crate) struct Shared {
     tab_entries_key: Rc<RefCell<Vec<TabEntryKey>>>,
     /// Display strings for recently opened workspace folders, newest first.
     recent_model: Rc<VecModel<SharedString>>,
+    /// Static labels of the manual display encodings, index 0 is the
+    /// "use detected encoding" item in the UI.
+    encoding_model: Rc<VecModel<SharedString>>,
     recovery_model: Rc<VecModel<RecoveryEntry>>,
     recovery_entries: Rc<RefCell<Vec<recovery::StoredSnapshot>>>,
     recovery_generation: Rc<Cell<u64>>,
@@ -482,6 +485,7 @@ impl Shared {
             tab_menu_target: Rc::new(RefCell::new(None)),
             tab_entries_key: Rc::new(RefCell::new(Vec::new())),
             recent_model: Rc::new(VecModel::<SharedString>::default()),
+            encoding_model: Rc::new(VecModel::<SharedString>::default()),
             recovery_model: Rc::new(VecModel::<RecoveryEntry>::default()),
             recovery_entries: Rc::new(RefCell::new(Vec::new())),
             recovery_generation: Rc::new(Cell::new(0)),
@@ -731,6 +735,12 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     ui.set_tab_items(ModelRc::new(shared.tab_model.clone()));
     ui.set_pinned_tab_items(ModelRc::new(shared.pinned_tab_model.clone()));
     ui.set_recent_folders(ModelRc::new(shared.recent_model.clone()));
+    let encoding_labels: Vec<SharedString> = SourceEncoding::display_encodings()
+        .iter()
+        .map(|encoding| SharedString::from(encoding.label()))
+        .collect();
+    shared.encoding_model.set_vec(encoding_labels);
+    ui.set_encoding_options(ModelRc::new(shared.encoding_model.clone()));
     ui.set_recovery_items(ModelRc::new(shared.recovery_model.clone()));
 
     let ime_timer = Rc::new(Timer::default());
@@ -1279,6 +1289,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move |index| {
             if let Some(ui) = weak.upgrade() {
                 select_tab(&ui, &shared, index);
+            }
+        }
+    });
+
+    ui.on_encoding_selected({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |option| {
+            if let Some(ui) = weak.upgrade() {
+                apply_encoding_choice(&ui, &shared, option);
             }
         }
     });
@@ -3414,6 +3434,11 @@ fn select_tab(ui: &AppWindow, shared: &Shared, index: i32) {
         // Clicking the active tab is also an explicit refresh: keep the
         // current viewport, then let a clean reload rebuild the rows.
         capture_view(ui, shared);
+        let _ = shared
+            .tabs
+            .borrow_mut()
+            .active_mut()
+            .reset_display_encoding();
         let conflict = prepare_active_disk(shared);
         reset_search_ui(ui, shared);
         load_active_tab_keep_layout(ui, shared);
@@ -3459,6 +3484,7 @@ fn switch_tab(ui: &AppWindow, shared: &Shared, backwards: bool) {
 }
 
 fn load_active_tab(ui: &AppWindow, shared: &Shared) {
+    ui.set_encoding_menu_visible(false);
     wysiwyg::hide_inline_link_completion(ui, shared);
     // A notice about a previous open failure belongs to the shell, not to the
     // newly active document. Any document load (switch, close, new, reload)
@@ -5259,7 +5285,7 @@ pub(crate) fn refresh_ui_status(ui: &AppWindow, shared: &Shared) {
     } else {
         refresh_status(
             ui,
-            &shared.tabs.borrow(),
+            shared,
             if controller_error {
                 None
             } else {
@@ -5268,6 +5294,40 @@ pub(crate) fn refresh_ui_status(ui: &AppWindow, shared: &Shared) {
         );
     }
     refresh_tabs(ui, shared);
+}
+
+/// Apply one manual display-encoding menu selection (0 = detected encoding).
+fn apply_encoding_choice(ui: &AppWindow, shared: &Shared, option: i32) {
+    ui.set_encoding_menu_visible(false);
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    capture_view(ui, shared);
+    let serial_before = shared.tabs.borrow().active().document_serial();
+    let result = {
+        let mut tabs = shared.tabs.borrow_mut();
+        let controller = tabs.active_mut();
+        if option <= 0 {
+            controller.reset_display_encoding()
+        } else {
+            match SourceEncoding::display_encodings()
+                .get(usize::try_from(option - 1).unwrap_or(usize::MAX))
+                .copied()
+            {
+                Some(encoding) => controller.select_display_encoding(encoding),
+                None => return,
+            }
+        }
+    };
+    let serial_after = shared.tabs.borrow().active().document_serial();
+    if serial_after != serial_before {
+        shared.preview_cache.borrow_mut().clear();
+        load_active_tab_keep_layout(ui, shared);
+    } else {
+        refresh_ui_status(ui, shared);
+    }
+    let _ = result;
+    ui.invoke_focus_editor();
 }
 
 /// Status bar and window title for a standalone image tab.
@@ -5343,6 +5403,11 @@ fn finish_image_status(
     ui.set_status_selection("".into());
     ui.set_status_chars(chars.into());
     ui.set_status_encoding(encoding.into());
+    ui.set_encoding_switchable(false);
+    ui.set_encoding_manual(false);
+    ui.set_encoding_detected("".into());
+    ui.set_encoding_current(0);
+    ui.set_encoding_menu_visible(false);
     ui.set_status_line_ending("—".into());
     ui.set_can_undo(false);
     ui.set_can_redo(false);
@@ -5731,6 +5796,11 @@ fn open_node_path_at(
     if already_active {
         let id = shared.tabs.borrow().active_id();
         capture_view(ui, shared);
+        let _ = shared
+            .tabs
+            .borrow_mut()
+            .active_mut()
+            .reset_display_encoding();
         if force_source {
             shared
                 .tabs
@@ -7866,11 +7936,9 @@ fn repeat_recovery(weak: slint::Weak<AppWindow>, shared: Shared, generation: u64
     });
 }
 
-pub(crate) fn refresh_status(
-    ui: &AppWindow,
-    controller: &EditorController,
-    transient_error: Option<&str>,
-) {
+pub(crate) fn refresh_status(ui: &AppWindow, shared: &Shared, transient_error: Option<&str>) {
+    let tabs = shared.tabs.borrow();
+    let controller = tabs.active();
     if controller.selection().is_empty() {
         ui.set_context_menu_visible(false);
     }
@@ -7898,6 +7966,24 @@ pub(crate) fn refresh_status(
         i18n::trf("{count} chars", &[("count", status.char_count.to_string())]).into(),
     );
     ui.set_status_encoding(status.encoding.into());
+    let encoding_switchable = controller.is_encoding_switchable();
+    ui.set_encoding_switchable(encoding_switchable);
+    ui.set_encoding_manual(controller.is_display_encoding_manual());
+    ui.set_encoding_detected(controller.document().source_encoding().label().into());
+    if encoding_switchable {
+        let current = if controller.is_display_encoding_manual() {
+            SourceEncoding::display_encodings()
+                .iter()
+                .position(|encoding| *encoding == controller.display_encoding())
+                .map_or(0, |index| index as i32 + 1)
+        } else {
+            0
+        };
+        ui.set_encoding_current(current);
+    } else {
+        ui.set_encoding_current(0);
+        ui.set_encoding_menu_visible(false);
+    }
     ui.set_status_line_ending(status.line_ending.into());
     ui.set_can_undo(controller.can_undo());
     ui.set_can_redo(controller.can_redo());

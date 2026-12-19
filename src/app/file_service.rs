@@ -31,7 +31,8 @@ use crate::app::image_service::ImageError;
 use crate::app::platform::fs as platform_fs;
 use crate::core::document::{Document, LineEnding};
 use crate::core::encoding::{
-    DecodeError, SourceEncoding, decode_for_display, detect_and_decode, detect_bomless_utf16,
+    DecodeError, SourceEncoding, decode_for_display, decode_for_manual_display, detect_and_decode,
+    detect_bomless_utf16,
 };
 
 pub use crate::core::document::{FileContent, SaveContent};
@@ -417,7 +418,58 @@ fn read_document(path: &Path) -> Result<FileContent, FileError> {
         return Err(FileError::IsDirectory(path.to_path_buf()));
     }
     let bytes = fs::read(path).map_err(|error| FileError::from_io(path, error))?;
+    decode_display_bytes(path, &bytes)
+}
 
+/// Read a display-only non-UTF-8 document using an explicit legacy encoding.
+///
+/// The returned content uses `encoding` as its display encoding even when it
+/// differs from the automatically detected source encoding. BOM stripping is
+/// tied to the selected encoding; source bytes are never modified.
+pub fn read_display_with_encoding_with_stamp(
+    path: &Path,
+    encoding: SourceEncoding,
+) -> Result<(FileContent, FileStamp), FileError> {
+    if !encoding.is_read_only() {
+        return Err(FileError::UnsupportedEncoding {
+            path: path.to_path_buf(),
+            encoding: encoding.label().to_owned(),
+        });
+    }
+    let metadata = fs::metadata(path).map_err(|error| FileError::from_io(path, error))?;
+    if metadata.is_dir() {
+        return Err(FileError::IsDirectory(path.to_path_buf()));
+    }
+    let stamp = FileStamp::from_metadata(&metadata);
+    let bytes = fs::read(path).map_err(|error| FileError::from_io(path, error))?;
+    let (body, has_bom) = match encoding {
+        SourceEncoding::Utf16Le if bytes.starts_with(UTF16LE_BOM) => {
+            (&bytes[UTF16LE_BOM.len()..], true)
+        }
+        SourceEncoding::Utf16Be if bytes.starts_with(UTF16BE_BOM) => {
+            (&bytes[UTF16BE_BOM.len()..], true)
+        }
+        _ => (&bytes[..], false),
+    };
+    // Manual selection always displays a decoded result; malformed sequences
+    // are replaced with U+FFFD and counted for the warning instead of being
+    // rejected by the automatic-detection reliability thresholds.
+    let decoded = decode_for_manual_display(body, encoding);
+    let (text, line_ending, mixed_line_endings) = normalize_newlines(&decoded.text);
+    Ok((
+        FileContent {
+            text,
+            line_ending,
+            has_bom,
+            mixed_line_endings,
+            encoding: decoded.encoding,
+            decode_errors: decoded.invalid_sequences,
+        },
+        stamp,
+    ))
+}
+
+fn decode_display_bytes(path: &Path, bytes: &[u8]) -> Result<FileContent, FileError> {
     if bytes.starts_with(UTF32LE_BOM) || bytes.starts_with(UTF32BE_BOM) {
         return Err(FileError::UnsupportedEncoding {
             path: path.to_path_buf(),
@@ -460,11 +512,11 @@ fn read_document(path: &Path) -> Result<FileContent, FileError> {
 
     // BOM-less UTF-16 ASCII text is valid UTF-8 with embedded NULs, so the
     // structural NUL pattern must be checked before accepting UTF-8.
-    if let Some(encoding) = detect_bomless_utf16(&bytes) {
-        return decode_document_with(path, &bytes, encoding, false);
+    if let Some(encoding) = detect_bomless_utf16(bytes) {
+        return decode_document_with(path, bytes, encoding, false);
     }
 
-    if let Ok(text) = std::str::from_utf8(&bytes) {
+    if let Ok(text) = std::str::from_utf8(bytes) {
         let (text, line_ending, mixed_line_endings) = normalize_newlines(text);
         return Ok(FileContent {
             text,
@@ -476,7 +528,7 @@ fn read_document(path: &Path) -> Result<FileContent, FileError> {
         });
     }
 
-    match detect_and_decode(&bytes) {
+    match detect_and_decode(bytes) {
         Ok(decoded) => {
             let (text, line_ending, mixed_line_endings) = normalize_newlines(&decoded.text);
             Ok(FileContent {

@@ -39,7 +39,7 @@
 ### 2.2 关键约束
 
 - WYSIWYG 是主要目标，Source 为每页可切换模式；v1.0 是首个发布切片。
-- UTF-8 文件正常编辑；可识别的非 UTF-8 文本固定以 Source 只读显示，不提供编码选择器或转存。
+- UTF-8 文件正常编辑；可识别的非 UTF-8 文本固定以 Source 只读显示，可在状态栏手动切换显示编码（仅显示，不改写源字节或转存，切换标签/重开/重载恢复自动识别编码）。
 - 正式支持 Windows 11 amd64 与 Debian 13 amd64；功能文档的验收项只引用自动化测试、质量门禁与性能命令（ADR-0017）。
 - 禁止 WebView；WYSIWYG 使用自定义富文本编辑器。
 - 不实现协同编辑、插件系统、云同步。
@@ -51,7 +51,7 @@ v1.0 是首个发布版本，M0–M10.9 的能力全部并入。功能与操作�
 
 ### 3.1 文档与编辑
 
-- 打开/新建/保存/另存为 Markdown；UTF-8 正常编辑，非 UTF-8 文本解码后只读 Source 显示且禁止保存；LF/CRLF/BOM 策略、原子保存与未保存保护；
+- 打开/新建/保存/另存为 Markdown；UTF-8 正常编辑，非 UTF-8 文本解码后只读 Source 显示且禁止保存，可手动切换显示编码；LF/CRLF/BOM 策略、原子保存与未保存保护；
 - 撤销/重做、查找/替换、状态栏与错误提示；
 - 多标签、最近文件/文件夹、会话恢复与崩溃草稿恢复；Source 与 Wysiwyg 共用虚拟化行模型。
 
@@ -105,7 +105,7 @@ v1.0 是首个发布版本，M0–M10.9 的能力全部并入。功能与操作�
 
 ## 5. 路标索引
 
-完整路标列表、状态、依赖、发布切片与执行顺序见 [roadmap.md](roadmap.md)；已交付路标见 [history/delivered.md](history/delivered.md)，架构决策见 [decisions/README.md](decisions/README.md)；功能与里程碑文档见 `milestones/`（含已完成的 W5、M9、P7（刷新与行内图片）、P8、P11–P13 与 P14）。
+完整路标列表、状态、依赖、发布切片与执行顺序见 [roadmap.md](roadmap.md)；已交付路标见 [history/delivered.md](history/delivered.md)，架构决策见 [decisions/README.md](decisions/README.md)；功能与里程碑文档见 `milestones/`（含已完成的 W5、M9、P7（刷新与行内图片）、P8、P11–P13、P14、P15 与 P16）。
 
 ## 6. 路标依赖关系
 

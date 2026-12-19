@@ -5,7 +5,7 @@
 | 状态 | 已完成（2026-12-19；状态与验证记录以 `doc/roadmap.md` 为准） |
 | 目标版本 | 后续版本（v1.0 之后；不改变 v1.0 范围与发布门禁） |
 | 依赖 | M1、M3、M4、M8、M10.8、P11 |
-| 关联决策 | [ADR-0027](../decisions/ADR-0027-non-utf8-readonly-display.md) |
+| 关联决策 | [ADR-0027](../decisions/ADR-0027-non-utf8-readonly-display.md)；手动显示编码切换见 [P16](P16-encoding-switch.md) 与 [ADR-0028](../decisions/ADR-0028-manual-display-encoding.md) |
 
 ## 1. 目标
 

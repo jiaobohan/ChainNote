@@ -6,7 +6,7 @@
 // controller and file dialogs.
 
 import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
-import { AppButton, AppHScrollBar, AppIcon, AppScrollBar, HoverAction, IconButton, Icons, MenuHost, MenuItem, SelectButton, SettingRow, ToggleSwitch, TooltipAnchor, TooltipOverlay, TooltipPlacement } from "controls.slint";
+import { AppButton, AppHScrollBar, AppIcon, AppScrollBar, HoverAction, IconButton, Icons, MenuHost, MenuItem, SelectButton, SettingRow, ToggleSwitch, TooltipAnchor, TooltipHost, TooltipOverlay, TooltipPlacement, TooltipSource } from "controls.slint";
 import { Theme } from "theme.slint";
 
 export { Theme } from "theme.slint";
@@ -519,6 +519,26 @@ export component AppWindow inherits Window {
     in-out property <string> status-chars: @tr("0 chars");
     in-out property <string> status-words: @tr("0 words · about 0 min");
     in-out property <string> status-encoding: "UTF-8";
+    // Manual display-encoding selector for non-UTF-8 read-only tabs. The
+    // bridge fills the options and current index; the menu itself is UI state.
+    in-out property <string> encoding-detected: "UTF-8";
+    in-out property <bool> encoding-switchable: false;
+    in-out property <bool> encoding-manual: false;
+    in-out property <bool> encoding-menu-visible: false;
+    in-out property <[string]> encoding-options;
+    in-out property <int> encoding-current: 0;
+    in-out property <int> encoding-menu-selection: 0;
+    private property <length> encoding-scroll-height:
+        min(
+            320px,
+            max(0px, root.encoding-options.length * (Theme.metrics.control-height + 2px))
+        );
+    private property <length> encoding-menu-height:
+        2 * Theme.space.sm
+            + (Theme.metrics.control-height + 2px)
+            + Theme.border.width
+            + 2 * 2px
+            + root.encoding-scroll-height;
     in-out property <string> status-line-ending: "LF";
     in-out property <string> status-dirty: @tr("Saved");
     in-out property <string> error-message;
@@ -1068,6 +1088,7 @@ export component AppWindow inherits Window {
     callback tabs-wheel-scrolled(length);
     callback recent-folder-selected(int);
     callback recent-folders-clear-requested();
+    callback encoding-selected(int);
     callback recovery-restore(int);
     callback recovery-discard(int);
     callback settings-open-requested();
@@ -3596,11 +3617,91 @@ export component AppWindow inherits Window {
                     font-size: Theme.font.status-size;
                     vertical-alignment: center;
                 }
-                Text {
+                if !root.encoding-switchable : Text {
                     text: root.status-encoding;
                     color: Theme.color.text-subtle;
                     font-size: Theme.font.status-size;
                     vertical-alignment: center;
+                }
+                if root.encoding-switchable : Rectangle {
+                    height: Theme.metrics.status-height;
+                    width: encoding-status-row.preferred-width;
+                    border-radius: Theme.radius.sm;
+                    background: encoding-status-touch.has-hover || root.encoding-menu-visible
+                        ? Theme.color.surface-muted
+                        : transparent;
+                    accessible-role: button;
+                    accessible-label: root.encoding-manual
+                        ? @tr("Manual display encoding")
+                        : @tr("Display encoding");
+
+                    encoding-status-focus := FocusScope {
+                        x: 0;
+                        y: 0;
+                        width: 0;
+                        height: 0;
+                        focus-on-tab-navigation: true;
+                        key-pressed(event) => {
+                            if (event.text == Key.Space || event.text == Key.Return) {
+                                root.encoding-menu-visible = !root.encoding-menu-visible;
+                                accept
+                            } else if (event.text == Key.Escape && root.encoding-menu-visible) {
+                                root.encoding-menu-visible = false;
+                                accept
+                            } else {
+                                reject
+                            }
+                        }
+                    }
+
+                    encoding-status-row := HorizontalLayout {
+                        padding-left: Theme.space.xs;
+                        padding-right: Theme.space.xs;
+                        spacing: Theme.space.xs;
+                        cross-axis-alignment: center;
+
+                        Text {
+                            text: root.status-encoding;
+                            color: Theme.color.text-subtle;
+                            font-size: Theme.font.status-size;
+                            vertical-alignment: center;
+                            wrap: TextWrap.no-wrap;
+                        }
+                        if root.encoding-manual : Text {
+                            text: @tr("Manual");
+                            color: Theme.color.accent;
+                            font-size: Theme.font.status-size;
+                            vertical-alignment: center;
+                            wrap: TextWrap.no-wrap;
+                        }
+                        AppIcon {
+                            icon-size: 12px;
+                            commands: Icons.chevron-down;
+                            color: Theme.color.text-subtle;
+                        }
+                    }
+
+                    encoding-status-touch := TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                        mouse-cursor: MouseCursor.default;
+                        clicked => {
+                            TooltipHost.dismiss();
+                            encoding-status-focus.focus();
+                            root.encoding-menu-selection = root.encoding-current;
+                            root.encoding-menu-visible = !root.encoding-menu-visible;
+                        }
+                    }
+
+                    TooltipSource {
+                        width: 100%;
+                        height: 100%;
+                        text: root.encoding-manual
+                            ? @tr("Manual display encoding; click to restore or change (the file is not modified)")
+                            : @tr("Change display encoding (the file is not modified)");
+                        hovered: encoding-status-touch.has-hover;
+                        placement: TooltipPlacement.above;
+                    }
                 }
                 Text {
                     text: root.status-line-ending;
@@ -4586,6 +4687,16 @@ export component AppWindow inherits Window {
                     clicked => {
                         root.more-visible = false;
                         root.save-as-requested();
+                    }
+                }
+                if root.encoding-switchable : MenuItem {
+                    icon: Icons.file;
+                    text: @tr("Display encoding…");
+                    shortcut: root.status-encoding;
+                    clicked => {
+                        root.more-visible = false;
+                        root.encoding-menu-selection = root.encoding-current;
+                        root.encoding-menu-visible = true;
                     }
                 }
                 MenuItem {
@@ -7299,6 +7410,118 @@ export component AppWindow inherits Window {
         }
     }
 
+    // Manual display-encoding menu for non-UTF-8 read-only tabs. A
+    // window-level overlay keeps the status bar from clipping the list.
+    if root.encoding-menu-visible && root.encoding-switchable : Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        background: transparent;
+        z: 160;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            mouse-cursor: MouseCursor.default;
+            clicked => {
+                root.encoding-menu-visible = false;
+                root.focus-editor();
+            }
+        }
+
+        encoding-menu := Rectangle {
+            x: max(Theme.space.md, root.width - self.width - Theme.space.ms);
+            y: max(
+                Theme.space.md,
+                root.height - Theme.metrics.status-height - self.height - Theme.space.xs
+            );
+            width: 240px;
+            height: root.encoding-menu-height;
+            background: Theme.color.surface-raised;
+            border-radius: Theme.radius.md;
+            border-width: Theme.border.width;
+            border-color: Theme.color.border;
+            drop-shadow-color: Theme.color.overlay;
+            drop-shadow-blur: 20px;
+            drop-shadow-offset-y: 6px;
+
+            encoding-menu-content := VerticalLayout {
+                padding: Theme.space.sm;
+                spacing: 2px;
+
+                MenuItem {
+                    text: @tr("Use detected encoding");
+                    shortcut: root.encoding-detected;
+                    icon: root.encoding-menu-selection == 0 ? Icons.check : "";
+                    clicked => {
+                        root.encoding-menu-visible = false;
+                        root.encoding-selected(0);
+                    }
+                }
+
+                Rectangle {
+                    height: Theme.border.width;
+                    background: Theme.color.border;
+                }
+
+                ScrollView {
+                    height: root.encoding-scroll-height;
+                    vertical-stretch: 0;
+
+                    VerticalLayout {
+                        for option[index] in root.encoding-options : MenuItem {
+                            text: option;
+                            icon: root.encoding-menu-selection == index + 1 ? Icons.check : "";
+                            clicked => {
+                                root.encoding-menu-visible = false;
+                                root.encoding-selected(index + 1);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Keyboard handling for the open encoding menu. Focus lives at window
+    // level so it remains reachable while the menu overlay is visible.
+    encoding-menu-focus := FocusScope {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        enabled: root.encoding-menu-visible;
+
+        key-pressed(event) => {
+            let total = root.encoding-options.length + 1;
+            if (event.text == Key.UpArrow) {
+                root.encoding-menu-selection = root.encoding-menu-selection == 0
+                    ? total - 1
+                    : root.encoding-menu-selection - 1;
+                accept
+            } else if (event.text == Key.DownArrow) {
+                root.encoding-menu-selection = root.encoding-menu-selection == total - 1
+                    ? 0
+                    : root.encoding-menu-selection + 1;
+                accept
+            } else if (event.text == Key.Return || event.text == Key.Space) {
+                root.encoding-menu-visible = false;
+                root.encoding-selected(root.encoding-menu-selection);
+                accept
+            } else if (event.text == Key.Escape) {
+                root.encoding-menu-visible = false;
+                root.focus-editor();
+                accept
+            } else if (event.text == Key.Tab) {
+                root.encoding-menu-visible = false;
+                reject
+            } else {
+                reject
+            }
+        }
+    }
+
     // One window-level tooltip surface. It stays above dialogs so buttons in
     // the settings/unsaved/link dialogs still get tooltips, and it is clamped
     // inside the window so long or edge-adjacent tooltips stay complete.
@@ -7375,6 +7598,13 @@ export component AppWindow inherits Window {
             language-menu-focus.focus();
         } else if (root.settings-visible) {
             language-select.focus-button();
+        }
+    }
+
+    changed encoding-menu-visible => {
+        if (root.encoding-menu-visible && root.encoding-switchable) {
+            root.encoding-menu-selection = root.encoding-current;
+            encoding-menu-focus.focus();
         }
     }
 

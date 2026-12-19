@@ -237,7 +237,12 @@ pub struct Document {
     line_ending: LineEnding,
     has_bom: bool,
     mixed_line_endings: bool,
+    /// Encoding detected from the source bytes. The strict UTF-8 path keeps
+    /// this equal to `display_encoding`.
     source_encoding: SourceEncoding,
+    /// Encoding currently used to decode the display text. A manual display
+    /// override can differ from `source_encoding` for non-UTF-8 documents.
+    display_encoding: SourceEncoding,
     decode_errors: usize,
     line_index: LineIndex,
     char_count: usize,
@@ -268,6 +273,7 @@ impl Document {
             has_bom: false,
             mixed_line_endings: false,
             source_encoding: SourceEncoding::Utf8,
+            display_encoding: SourceEncoding::Utf8,
             decode_errors: 0,
             line_index,
             char_count,
@@ -293,6 +299,7 @@ impl Document {
             has_bom: false,
             mixed_line_endings: false,
             source_encoding: SourceEncoding::Utf8,
+            display_encoding: SourceEncoding::Utf8,
             decode_errors: 0,
             line_index,
             char_count: 0,
@@ -301,6 +308,17 @@ impl Document {
 
     /// Create a clean document from a successfully read file.
     pub fn from_file(path: PathBuf, content: FileContent) -> Self {
+        let source_encoding = content.encoding;
+        Self::from_file_with_source_encoding(path, source_encoding, content)
+    }
+
+    /// Create a clean document from a display decode whose detected source
+    /// encoding may differ from the active display encoding (manual switch).
+    pub fn from_file_with_source_encoding(
+        path: PathBuf,
+        source_encoding: SourceEncoding,
+        content: FileContent,
+    ) -> Self {
         let line_index = LineIndex::new(&content.text);
         let char_count = content.text.chars().count();
         Self {
@@ -311,7 +329,8 @@ impl Document {
             line_ending: content.line_ending,
             has_bom: content.has_bom,
             mixed_line_endings: content.mixed_line_endings,
-            source_encoding: content.encoding,
+            source_encoding,
+            display_encoding: content.encoding,
             decode_errors: content.decode_errors,
             line_index,
             char_count,
@@ -341,6 +360,7 @@ impl Document {
             has_bom,
             mixed_line_endings,
             source_encoding: SourceEncoding::Utf8,
+            display_encoding: SourceEncoding::Utf8,
             decode_errors: 0,
             line_index,
             char_count,
@@ -378,6 +398,17 @@ impl Document {
     /// Source encoding detected when the document was loaded from disk.
     pub fn source_encoding(&self) -> SourceEncoding {
         self.source_encoding
+    }
+
+    /// Encoding currently used to decode the display text.
+    pub fn display_encoding(&self) -> SourceEncoding {
+        self.display_encoding
+    }
+
+    /// Whether the active display encoding was manually chosen and differs
+    /// from the detected source encoding.
+    pub fn is_display_encoding_manual(&self) -> bool {
+        self.display_encoding != self.source_encoding
     }
 
     /// True when non-UTF-8 source bytes make the document display-only.
@@ -568,6 +599,28 @@ mod tests {
         assert!(!document.mixed_line_endings());
         assert!(!document.is_dirty());
         assert_eq!(document.save_content().text, "first\nsecond\n");
+    }
+
+    #[test]
+    fn manual_display_encoding_keeps_detected_source_encoding() {
+        let content = FileContent {
+            text: "decoded\n".to_owned(),
+            line_ending: LineEnding::Lf,
+            has_bom: false,
+            mixed_line_endings: false,
+            encoding: SourceEncoding::Windows1252,
+            decode_errors: 0,
+        };
+        let document = Document::from_file_with_source_encoding(
+            PathBuf::from("legacy.md"),
+            SourceEncoding::Gbk,
+            content,
+        );
+        assert_eq!(document.source_encoding(), SourceEncoding::Gbk);
+        assert_eq!(document.display_encoding(), SourceEncoding::Windows1252);
+        assert!(document.is_display_encoding_manual());
+        assert!(document.is_encoding_read_only());
+        assert!(!document.is_dirty());
     }
 
     #[test]

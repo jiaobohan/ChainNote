@@ -17,8 +17,9 @@ use crate::app::node_title;
 use crate::app::platform::paths;
 use crate::app::reference_sync;
 use crate::core::analysis::{self as doc_analysis, DocumentAnalysis};
-use crate::core::document::{Document, LineCol};
+use crate::core::document::{Document, FileContent, LineCol};
 use crate::core::editor_window::EditorWindow;
+use crate::core::encoding::SourceEncoding;
 use crate::core::history::{Edit, EditHistory, EditKind, HistorySelection};
 use crate::core::markdown;
 use crate::core::search::{self, SearchQuery, SearchSession, SearchStatus};
@@ -337,16 +338,26 @@ impl EditorController {
             return Ok(ReloadOutcome::Unchanged);
         };
         let (content, stamp) = file_service::read_with_stamp(&path)?;
+        Ok(self.apply_auto_content(path, content, stamp))
+    }
+
+    fn apply_auto_content(
+        &mut self,
+        path: PathBuf,
+        content: FileContent,
+        stamp: file_service::FileStamp,
+    ) -> ReloadOutcome {
         let same_text = content.text == self.document.text();
         let same_metadata = content.line_ending == self.document.line_ending()
             && content.has_bom == self.document.has_bom()
             && content.mixed_line_endings == self.document.mixed_line_endings()
             && content.encoding == self.document.source_encoding()
+            && !self.document.is_display_encoding_manual()
             && content.decode_errors == self.document.decode_errors();
         self.disk_base = file_service::DiskVersion::Present(stamp);
         self.disk_seen = self.disk_base;
         if same_text && same_metadata {
-            return Ok(ReloadOutcome::Unchanged);
+            return ReloadOutcome::Unchanged;
         }
 
         let was_encoding_locked = self.is_encoding_read_only();
@@ -377,7 +388,111 @@ impl EditorController {
             .line_col(self.document.text(), self.cursor)
             .map_or(1, |position| position.line);
         self.window = EditorWindow::around_line(&self.document, line, self.window_lines);
-        Ok(ReloadOutcome::Reloaded)
+        ReloadOutcome::Reloaded
+    }
+
+    /// Restore the automatically detected source encoding for the currently
+    /// displayed document. No-op unless a manual display override is active.
+    pub fn reset_display_encoding(&mut self) -> Result<bool, FileError> {
+        if self.image.is_some() || !self.document.is_display_encoding_manual() {
+            return Ok(false);
+        }
+        let Some(path) = self.document.path().map(Path::to_path_buf) else {
+            return Ok(false);
+        };
+        match file_service::read_with_stamp(&path) {
+            Ok((content, stamp)) => {
+                self.apply_auto_content(path, content, stamp);
+                Ok(true)
+            }
+            Err(error) => {
+                self.error = Some(file_error_message(&error));
+                Err(error)
+            }
+        }
+    }
+
+    /// Decode the current non-UTF-8 document with an explicitly selected
+    /// display encoding. Source bytes, read-only state and dirty state never
+    /// change; failure keeps the previous display intact.
+    pub fn select_display_encoding(&mut self, encoding: SourceEncoding) -> Result<bool, FileError> {
+        if self.image.is_some() || !self.is_encoding_read_only() || !encoding.is_read_only() {
+            return Ok(false);
+        }
+        if self.document.display_encoding() == encoding {
+            return Ok(false);
+        }
+        let Some(path) = self.document.path().map(Path::to_path_buf) else {
+            return Ok(false);
+        };
+        // Synchronize external changes first so the displayed bytes and the
+        // detected encoding used for later reset both describe one snapshot.
+        for _ in 0..2 {
+            if self.check_external_change().is_some() {
+                if let Err(error) = self.reload_from_disk() {
+                    self.error = Some(file_error_message(&error));
+                    return Err(error);
+                }
+                if !self.is_encoding_read_only() {
+                    return Ok(false);
+                }
+                if self.document.display_encoding() == encoding {
+                    return Ok(false);
+                }
+            }
+            let (content, stamp) =
+                match file_service::read_display_with_encoding_with_stamp(&path, encoding) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        self.error = Some(file_error_message(&error));
+                        return Err(error);
+                    }
+                };
+            if file_service::DiskVersion::Present(stamp) == self.disk_base {
+                let source_encoding = self.document.source_encoding();
+                self.apply_display_content(path, source_encoding, content, stamp);
+                return Ok(true);
+            }
+        }
+        self.error = Some(
+            i18n::tr("The file changed while switching the display encoding; try again.")
+                .to_owned(),
+        );
+        Ok(false)
+    }
+
+    fn apply_display_content(
+        &mut self,
+        path: PathBuf,
+        source_encoding: SourceEncoding,
+        content: FileContent,
+        stamp: file_service::FileStamp,
+    ) {
+        let cursor = self.cursor;
+        let anchor = self.anchor;
+        self.document = Document::from_file_with_source_encoding(path, source_encoding, content);
+        self.disk_base = file_service::DiskVersion::Present(stamp);
+        self.disk_seen = self.disk_base;
+        if self.is_encoding_read_only() {
+            self.view_mode = ViewMode::Source;
+            self.view_mode_manual = false;
+        }
+        self.document_serial = self.document_serial.saturating_add(1);
+        self.history.reset(&self.document);
+        self.search.clear();
+        self.pending_link = None;
+        self.pending = None;
+        self.error = decode_warning(self.document.decode_errors());
+        self.wysiwyg_readonly_cache = None;
+        self.cursor = cursor;
+        self.anchor = anchor;
+        self.clamp_cursors_to_document();
+        let line = self
+            .document
+            .line_index()
+            .line_col(self.document.text(), self.cursor)
+            .map_or(1, |position| position.line);
+        self.window = EditorWindow::around_line(&self.document, line, self.window_lines);
     }
 
     pub fn can_undo(&self) -> bool {
@@ -470,7 +585,7 @@ impl EditorController {
             column: position.column,
             selection_chars: self.selection_char_count(),
             char_count: self.char_count(),
-            encoding: self.document.source_encoding().label(),
+            encoding: self.document.display_encoding().label(),
             line_ending,
             dirty: self.is_dirty(),
         }
@@ -568,6 +683,21 @@ impl EditorController {
     /// True when non-UTF-8 source bytes lock the document to read-only display.
     pub fn is_encoding_read_only(&self) -> bool {
         self.document.is_encoding_read_only()
+    }
+
+    /// Active display encoding (detected unless manually overridden).
+    pub fn display_encoding(&self) -> SourceEncoding {
+        self.document.display_encoding()
+    }
+
+    /// Whether the active display encoding differs from the detected source.
+    pub fn is_display_encoding_manual(&self) -> bool {
+        self.document.is_display_encoding_manual()
+    }
+
+    /// Whether this tab exposes the manual display-encoding selector.
+    pub fn is_encoding_switchable(&self) -> bool {
+        self.image.is_none() && self.is_encoding_read_only() && self.document.path().is_some()
     }
 
     /// Enable or disable user read-only preview mode. Returns `true` when it

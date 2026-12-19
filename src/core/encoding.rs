@@ -102,6 +102,40 @@ impl SourceEncoding {
         !matches!(self, Self::Utf8)
     }
 
+    /// Legacy encodings selectable for manual display-only decoding.
+    ///
+    /// UTF-8 stays on the editable strict path and is intentionally absent.
+    pub const fn display_encodings() -> &'static [SourceEncoding] {
+        &[
+            Self::Utf16Le,
+            Self::Utf16Be,
+            Self::Gbk,
+            Self::Big5,
+            Self::ShiftJis,
+            Self::EucJp,
+            Self::EucKr,
+            Self::Ibm866,
+            Self::Windows874,
+            Self::Windows1250,
+            Self::Windows1251,
+            Self::Windows1252,
+            Self::Windows1253,
+            Self::Windows1254,
+            Self::Windows1255,
+            Self::Windows1256,
+            Self::Windows1257,
+            Self::Windows1258,
+            Self::Iso8859_2,
+            Self::Iso8859_4,
+            Self::Iso8859_5,
+            Self::Iso8859_6,
+            Self::Iso8859_7,
+            Self::Iso8859_8,
+            Self::Iso8859_13,
+            Self::Koi8U,
+        ]
+    }
+
     fn from_encoding(encoding: &'static Encoding) -> Option<Self> {
         let matched = if encoding == UTF_16LE {
             Self::Utf16Le
@@ -215,6 +249,22 @@ pub enum DecodeError {
         encoding: SourceEncoding,
         invalid_sequences: usize,
     },
+}
+
+/// Decode `bytes` with an explicitly selected legacy encoding for display.
+///
+/// Manual selection is an explicit user choice: malformed sequences are
+/// replaced with U+FFFD and reported through `invalid_sequences`, but there is
+/// no binary screen or error threshold that would block the display. The
+/// automatic detection path continues to use [`decode_for_display`] and its
+/// strict reliability checks.
+pub fn decode_for_manual_display(bytes: &[u8], encoding: SourceEncoding) -> DecodedText {
+    let (text, invalid_sequences, _) = decode_counting(bytes, encoding);
+    DecodedText {
+        text,
+        encoding,
+        invalid_sequences,
+    }
 }
 
 /// Detect a supported legacy encoding and decode `bytes` for read-only display.
@@ -427,6 +477,42 @@ mod tests {
         ] {
             assert!(encoding.is_read_only());
         }
+    }
+
+    #[test]
+    fn manual_display_encodings_cover_every_legacy_variant_once() {
+        let encodings = SourceEncoding::display_encodings();
+        assert_eq!(encodings.len(), 26);
+        assert!(encodings.iter().all(|encoding| encoding.is_read_only()));
+        assert!(!encodings.contains(&SourceEncoding::Utf8));
+        for (index, encoding) in encodings.iter().enumerate() {
+            assert_eq!(
+                encodings.iter().position(|other| other == encoding),
+                Some(index),
+                "duplicate display encoding {encoding:?}"
+            );
+            assert!(!encoding.label().is_empty());
+        }
+    }
+
+    #[test]
+    fn manual_display_decode_is_lossy_and_skips_binary_screen() {
+        let malformed = [0xFF, 0xFE, 0xFF, 0xFE];
+        let err = decode_for_display(&malformed, SourceEncoding::Gbk).unwrap_err();
+        assert!(matches!(err, DecodeError::TooManyErrors { .. }));
+        let manual = decode_for_manual_display(&malformed, SourceEncoding::Gbk);
+        assert!(manual.invalid_sequences > 1);
+        assert!(manual.text.contains('\u{FFFD}'));
+
+        let controls = [0x00, 0x01, 0x02];
+        assert_eq!(
+            decode_for_display(&controls, SourceEncoding::Windows1252).unwrap_err(),
+            DecodeError::Binary
+        );
+        let manual = decode_for_manual_display(&controls, SourceEncoding::Windows1252);
+        assert_eq!(manual.invalid_sequences, 0);
+        assert_eq!(manual.text.chars().collect::<Vec<_>>().len(), 3);
+        assert!(manual.text.chars().any(char::is_control));
     }
 
     #[test]

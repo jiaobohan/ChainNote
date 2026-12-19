@@ -423,7 +423,12 @@ impl TabManager {
             return false;
         }
         self.active = index;
+        self.reset_display_encoding_of_active();
         true
+    }
+
+    fn reset_display_encoding_of_active(&mut self) {
+        let _ = self.tabs[self.active].controller.reset_display_encoding();
     }
 
     pub fn activate_id(&mut self, id: TabId) -> bool {
@@ -463,6 +468,7 @@ impl TabManager {
             return false;
         }
         self.active = (self.active + 1) % self.tabs.len();
+        self.reset_display_encoding_of_active();
         true
     }
 
@@ -471,6 +477,7 @@ impl TabManager {
             return false;
         }
         self.active = (self.active + self.tabs.len() - 1) % self.tabs.len();
+        self.reset_display_encoding_of_active();
         true
     }
 
@@ -507,6 +514,7 @@ impl TabManager {
     ) -> Result<TabId, FileError> {
         if let Some(index) = self.find_tab_by_path(path) {
             self.active = index;
+            self.reset_display_encoding_of_active();
             return Ok(self.tabs[index].id);
         }
         let mut controller = EditorController::new();
@@ -962,6 +970,7 @@ impl TabManager {
         }
         match scope {
             CloseScope::Tab(id) => {
+                let old_active = self.active_id();
                 if let Some(index) = self.tab_index(id) {
                     self.tabs.remove(index);
                     if self.tabs.is_empty() {
@@ -975,6 +984,9 @@ impl TabManager {
                     } else if index < self.active {
                         self.active -= 1;
                     }
+                }
+                if self.active_id() != old_active {
+                    self.reset_display_encoding_of_active();
                 }
                 CloseStep::Done(CloseScope::Tab(id))
             }
@@ -1003,6 +1015,9 @@ impl TabManager {
             self.active = index;
         } else {
             self.active = old_active.min(self.tabs.len() - 1);
+        }
+        if self.active_id() != active_id {
+            self.reset_display_encoding_of_active();
         }
     }
 
@@ -1105,6 +1120,7 @@ impl TabManager {
                     .then_some(index)
             })
             .collect();
+        let old_active = self.active_id();
         let mut removed = Vec::with_capacity(indexes.len());
         for index in indexes.into_iter().rev() {
             let tab = self.tabs.remove(index);
@@ -1117,6 +1133,9 @@ impl TabManager {
             } else if self.active >= self.tabs.len() {
                 self.active = self.tabs.len() - 1;
             }
+        }
+        if self.active_id() != old_active {
+            self.reset_display_encoding_of_active();
         }
         removed.reverse();
         Ok(removed)

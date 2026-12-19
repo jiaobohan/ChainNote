@@ -891,3 +891,35 @@ msgstr "刷新图片"
 #: ui/app-window.slint
 msgid "This file is not UTF-8 and is read-only"
 msgstr "该文件不是 UTF-8，处于只读状态"
+
+#: ui/app-window.slint
+msgid "Display encoding…"
+msgstr "显示编码…"
+
+#: ui/app-window.slint
+msgid "Display encoding"
+msgstr "显示编码"
+
+#: ui/app-window.slint
+msgid "Manual display encoding"
+msgstr "手动显示编码"
+
+#: ui/app-window.slint
+msgid "Manual"
+msgstr "手动"
+
+#: ui/app-window.slint
+msgid "Use detected encoding"
+msgstr "使用自动识别编码"
+
+#: ui/app-window.slint
+msgid "Change display encoding (the file is not modified)"
+msgstr "更改显示编码（不会修改文件）"
+
+#: ui/app-window.slint
+msgid "Manual display encoding; click to restore or change (the file is not modified)"
+msgstr "手动显示编码；点击可恢复或更改（不会修改文件）"
+
+#: src/app/editor_controller.rs
+msgid "The file changed while switching the display encoding; try again."
+msgstr "切换显示编码期间文件发生变化，请重试。"

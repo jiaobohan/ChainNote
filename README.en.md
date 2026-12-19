@@ -18,7 +18,7 @@ ChainNote is a local-first Markdown desktop editor that edits UTF-8 Markdown fil
 
 - Local-first, native rendering: edit Markdown directly with Wysiwyg/Source switching per tab; raw HTML stays editable plain text and is never rendered, executed, or used to load remote resources.
 - Large documents stay usable: both modes load only content near the viewport, long documents are never truncated, and find, copy, undo, and redo act on the whole document.
-- Legacy-encoding read-only view: UTF-16, GBK/GB18030, Big5, Shift_JIS, and other legacy text encodings are detected and shown read-only in Source without changing the original file bytes.
+- Legacy-encoding read-only view: UTF-16, GBK/GB18030, Big5, Shift_JIS, and other legacy text encodings are detected and shown read-only in Source, with a manual display-encoding switch that never changes the original file bytes.
 - Node mode: files and folders are expandable nodes and folders can be notes themselves; adding the first child to a file arranges it into a folder node, and the child panel lists direct children with opening summaries.
 
 See the [user guide](doc/user-guide.md) for features and operations, and [known limitations](doc/known-limitations.md) for behavior boundaries.
