@@ -366,10 +366,21 @@ pub struct StyleSpan {
     pub url: Option<Arc<LinkTarget>>,
     /// Syntax marker (`#`, `**`, list prefix, quote prefix, ...).
     pub marker: bool,
+    /// Inline local-image metadata (`![alt](destination)`).
+    ///
+    /// Image syntax is a hidden marker on inactive rows and becomes a bounded
+    /// inline image box; the caret reveals the source for editing. The model
+    /// never resolves or loads the destination.
+    pub image: Option<Arc<ImageInfo>>,
 }
 
 impl StyleSpan {
     fn same_style(&self, other: &Self) -> bool {
+        if self.image.is_some() || other.image.is_some() {
+            // Adjacent image spans must stay separate so each keeps its own
+            // source range and metadata.
+            return false;
+        }
         self.bold == other.bold
             && self.italic == other.italic
             && self.strikethrough == other.strikethrough
@@ -512,6 +523,15 @@ impl TableRowInfo {
 /// natural size. The value is in logical pixels and is not scaled with the
 /// editor font.
 pub const IMAGE_ROW_HEIGHT: f32 = 180.0;
+
+/// Width of one inline image box in em units.
+///
+/// Inline images share one bounded slot so layout never depends on the
+/// intrinsic pixel size (and therefore never performs file I/O in `core`). The
+/// Slint renderer keeps the aspect ratio inside the slot with `ImageFit.contain`.
+pub const INLINE_IMAGE_WIDTH_EM: f32 = 1.5;
+/// Height of one inline image box in em units.
+pub const INLINE_IMAGE_HEIGHT_EM: f32 = 1.25;
 
 /// Wrap ranges derived from one inline link source.
 ///
@@ -1361,7 +1381,7 @@ impl Row {
         ) && self
             .spans
             .first()
-            .is_some_and(|span| span.marker && span.range.start == 0)
+            .is_some_and(|span| span.marker && span.image.is_none() && span.range.start == 0)
     }
 
     /// Whether the inline block prefix contains a GFM task marker.
@@ -1369,7 +1389,7 @@ impl Row {
         let Some(prefix) = self.spans.first() else {
             return false;
         };
-        if !prefix.marker || prefix.range.start != 0 {
+        if !prefix.marker || prefix.image.is_some() || prefix.range.start != 0 {
             return false;
         }
         self.text.get(prefix.range.clone()).is_some_and(|text| {
@@ -1423,6 +1443,54 @@ impl Row {
     /// Visual width of the row's source text in pixels.
     pub fn text_width(&self) -> f32 {
         (self.raw_columns * self.char_width).ceil()
+    }
+
+    /// Width in pixels of one bounded inline image box on this row.
+    pub fn inline_image_width(&self) -> f32 {
+        (self.font_size * INLINE_IMAGE_WIDTH_EM).ceil().max(1.0)
+    }
+
+    /// Height in pixels of one bounded inline image box on this row.
+    pub fn inline_image_height(&self) -> f32 {
+        (self.font_size * INLINE_IMAGE_HEIGHT_EM)
+            .min((self.line_height - 2.0).max(1.0))
+            .max(1.0)
+    }
+
+    /// Width of one inline image box in layout character columns.
+    fn inline_image_columns(&self) -> f32 {
+        if self.char_width > f32::EPSILON {
+            self.inline_image_width() / self.char_width
+        } else {
+            0.0
+        }
+    }
+
+    /// Display width of a hidden inline image span, or `None` when the span is
+    /// not a hidden image for this visibility state.
+    fn hidden_inline_image_width(
+        &self,
+        span: &StyleSpan,
+        visible_markers: &[Range<usize>],
+    ) -> Option<f32> {
+        span.image.as_ref()?;
+        if !span.marker {
+            return None;
+        }
+        let visible = visible_markers
+            .iter()
+            .any(|range| range.start <= span.range.start && range.end >= span.range.end);
+        (!visible).then(|| self.inline_image_width())
+    }
+
+    /// Columns occupied by a hidden inline image span.
+    fn hidden_inline_image_columns(
+        &self,
+        span: &StyleSpan,
+        visible_markers: &[Range<usize>],
+    ) -> Option<f32> {
+        self.hidden_inline_image_width(span, visible_markers)
+            .map(|_| self.inline_image_columns())
     }
 
     /// Byte ranges of complete inline link sources (`[text](url)`).
@@ -1500,7 +1568,10 @@ impl Row {
                 {
                     continue;
                 }
-                if let Some(columns) = self.footnote_chip_columns(span) {
+                if let Some(columns) = self.hidden_inline_image_columns(span, visible_markers) {
+                    mask.chips.push((span.range.clone(), columns));
+                    mask.atomic.push(span.range.clone());
+                } else if let Some(columns) = self.footnote_chip_columns(span) {
                     mask.chips.push((span.range.clone(), columns));
                     mask.atomic.push(span.range.clone());
                 } else {
@@ -1765,6 +1836,15 @@ impl Row {
             if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
                 // A citation is an atomic superscript: it occupies its chip
                 // width, and offsets inside snap to its source start.
+                if let Some(width) = self.hidden_inline_image_width(span, visible_markers) {
+                    if start >= local {
+                        break;
+                    }
+                    if local >= span.range.end {
+                        x += width;
+                    }
+                    continue;
+                }
                 if let Some(chip) = self.footnote_chip_width(span) {
                     if start >= local {
                         break;
@@ -1810,6 +1890,13 @@ impl Row {
                 continue;
             }
             if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
+                if let Some(width) = self.hidden_inline_image_width(span, visible_markers) {
+                    if target_x < x + width {
+                        return span.range.start;
+                    }
+                    x += width;
+                    continue;
+                }
                 if let Some(chip) = self.footnote_chip_width(span) {
                     if target_x < x + chip {
                         return span.range.start;
@@ -1838,6 +1925,15 @@ impl Row {
         let mut x = self.visible_text_start(visible_markers, 0);
         for span in &self.spans {
             if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
+                if let Some(width) = self.hidden_inline_image_width(span, visible_markers) {
+                    if span.range.start >= local {
+                        break;
+                    }
+                    if local >= span.range.end {
+                        x += width;
+                    }
+                    continue;
+                }
                 if let Some(chip) = self.footnote_chip_width(span) {
                     if span.range.start >= local {
                         break;
@@ -1892,6 +1988,17 @@ impl Row {
             if let Some(span) = self
                 .spans
                 .iter()
+                .find(|span| span.image.is_some() && span.marker && span.range.start == offset)
+            {
+                if local >= span.range.end {
+                    columns += self.inline_image_columns();
+                }
+                skip_until = span.range.end;
+                continue;
+            }
+            if let Some(span) = self
+                .spans
+                .iter()
                 .find(|span| span.footnote && span.range.start <= offset && offset < span.range.end)
             {
                 if offset == span.range.start {
@@ -1931,6 +2038,19 @@ impl Row {
         let mut skip_until = 0;
         for (offset, grapheme) in self.text.grapheme_indices(true) {
             if offset < skip_until {
+                continue;
+            }
+            if let Some(span) = self
+                .spans
+                .iter()
+                .find(|span| span.image.is_some() && span.marker && span.range.start == offset)
+            {
+                let image_width = self.inline_image_width();
+                if target_px < width + image_width {
+                    return span.range.start;
+                }
+                width += image_width;
+                skip_until = span.range.end;
                 continue;
             }
             if let Some(span) = self
@@ -1979,6 +2099,13 @@ impl Row {
         let mut x = self.visible_text_start(visible_markers, 0);
         for span in &self.spans {
             if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
+                if let Some(width) = self.hidden_inline_image_width(span, visible_markers) {
+                    if target_x < x + width {
+                        return span.range.start;
+                    }
+                    x += width;
+                    continue;
+                }
                 if let Some(chip) = self.footnote_chip_width(span) {
                     if target_x < x + chip {
                         return span.range.start;
@@ -2295,6 +2422,8 @@ impl WysiwygLayout {
                     footnote_number: None,
                     url: None,
                     marker: false,
+
+                    image: None,
                 }]
                 .into_boxed_slice()
             };
@@ -5200,6 +5329,12 @@ pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usi
     // first). Scanning across a contiguous marker group also keeps consecutive
     // groups (leading indentation plus `*`/`**`) in sync.
     for (index, span) in row.spans.iter().enumerate() {
+        if span.image.is_some() {
+            if span.range.start <= caret_local && caret_local < span.range.end {
+                visible.push(span.range.clone());
+            }
+            continue;
+        }
         if span.range.start > caret_local || caret_local > span.range.end {
             continue;
         }
@@ -5286,7 +5421,7 @@ fn block_prefix_span_index(row: &Row) -> Option<usize> {
     ) {
         row.spans
             .iter()
-            .position(|span| span.marker && span.range.start == 0)
+            .position(|span| span.marker && span.image.is_none() && span.range.start == 0)
     } else {
         None
     }
@@ -5495,13 +5630,14 @@ fn add_style_marker_pair(
 
     let mut before = text_index;
     while before > 0 && row.spans[before - 1].marker {
-        if Some(before - 1) == block_prefix {
+        if Some(before - 1) == block_prefix || row.spans[before - 1].image.is_some() {
             break;
         }
         before -= 1;
         visible.push(row.spans[before].range.clone());
         if before > 0
             && row.spans[before - 1].marker
+            && row.spans[before - 1].image.is_none()
             && row.spans[before - 1].range.end == row.spans[before].range.start
         {
             continue;
@@ -5511,9 +5647,13 @@ fn add_style_marker_pair(
 
     let mut after = text_index + 1;
     while after < row.spans.len() && row.spans[after].marker {
+        if row.spans[after].image.is_some() {
+            break;
+        }
         visible.push(row.spans[after].range.clone());
         if after + 1 < row.spans.len()
             && row.spans[after + 1].marker
+            && row.spans[after + 1].image.is_none()
             && row.spans[after].range.end == row.spans[after + 1].range.start
         {
             after += 1;
@@ -6135,6 +6275,32 @@ fn block_prefix_end(line: &str) -> usize {
         position += prefix_len;
     }
     position
+}
+
+/// Whether an inline image run sits inside a link label in the source.
+///
+/// `pulldown-cmark` folds a link that contains only an image into an image
+/// block and loses the surrounding link text, so the parser metadata alone
+/// cannot tell `[![alt](img)](url)` from a plain image. Keep nested images as
+/// ordinary source text in this stage instead of rendering a clickable badge.
+fn image_nested_in_link(text: &str, line_start: usize, run: &LayoutInline) -> bool {
+    let Some(start) = run.range.start.checked_sub(line_start) else {
+        return true;
+    };
+    let Some(end) = run.range.end.checked_sub(line_start) else {
+        return true;
+    };
+    let Some(before) = text
+        .get(..start)
+        .and_then(|prefix| prefix.chars().next_back())
+    else {
+        return false;
+    };
+    if before == '[' {
+        return true;
+    }
+    let after = text.get(end..).unwrap_or_default();
+    after.starts_with("](")
 }
 
 /// Whether one source line contains only one image run and whitespace.
@@ -8529,6 +8695,8 @@ fn plain_split_spans(text: &str, mark_leading: bool) -> Box<[StyleSpan]> {
             footnote_number: None,
             url: None,
             marker: true,
+
+            image: None,
         },
         StyleSpan {
             range: indent..text.len(),
@@ -8541,6 +8709,8 @@ fn plain_split_spans(text: &str, mark_leading: bool) -> Box<[StyleSpan]> {
             footnote_number: None,
             url: None,
             marker: false,
+
+            image: None,
         },
     ]
     .into_boxed_slice()
@@ -8618,6 +8788,8 @@ fn empty_marker_pair_insert(
                         footnote_number: None,
                         url: None,
                         marker: false,
+
+                        image: None,
                     };
                     match previous {
                         '*' | '_' => {
@@ -8741,6 +8913,8 @@ fn empty_marker_pair_insert(
         footnote_number: None,
         url: None,
         marker: false,
+
+        image: None,
     };
     match first {
         '*' | '_' => {
@@ -8816,6 +8990,8 @@ fn plain_spans(text: &str) -> Box<[StyleSpan]> {
         footnote_number: None,
         url: None,
         marker: false,
+
+        image: None,
     }]
     .into_boxed_slice()
 }
@@ -8989,6 +9165,8 @@ fn plan_insert_spans(spans: &[StyleSpan], at: usize, len: usize) -> Option<Box<[
                     footnote_number: None,
                     url: None,
                     marker: false,
+
+                    image: None,
                 })
         })?;
 
@@ -9165,6 +9343,8 @@ fn style_line(
             footnote_number: None,
             url: None,
             marker: false,
+
+            image: None,
         }]
         .into_boxed_slice();
     }
@@ -9183,6 +9363,8 @@ fn style_line(
             footnote_number: None,
             url: None,
             marker: false,
+
+            image: None,
         }]
         .into_boxed_slice();
     }
@@ -9199,6 +9381,8 @@ fn style_line(
             footnote_number: None,
             url: None,
             marker,
+
+            image: None,
         }]
         .into_boxed_slice();
     }
@@ -9214,6 +9398,8 @@ fn style_line(
             footnote_number: None,
             url: None,
             marker: true,
+
+            image: None,
         }]
         .into_boxed_slice();
     }
@@ -9228,6 +9414,7 @@ fn style_line(
         && run.range.start <= line_start
         && run.range.end >= line_end
         && !run.code
+        && (run.image.is_none() || kind == RowKind::Image)
     {
         let spans = vec![StyleSpan {
             range: 0..text.len(),
@@ -9240,6 +9427,8 @@ fn style_line(
             footnote_number: run.footnote.as_ref().map(|footnote| footnote.number),
             url: run.link.clone(),
             marker: run.footnote.is_some() && kind != RowKind::Table,
+
+            image: None,
         }];
         return spans.into_boxed_slice();
     }
@@ -9255,21 +9444,52 @@ fn style_line(
             run_index += 1;
         }
         let (next, mut style) = match runs.get(run_index).filter(|run| run.range.start <= offset) {
-            Some(run) => (
-                run.range.end.min(line_end),
-                StyleSpan {
-                    range: 0..0,
-                    bold: run.bold,
-                    italic: run.italic,
-                    strikethrough: run.strikethrough,
-                    code: run.code,
-                    link: run.link_syntax || run.footnote.is_some(),
-                    footnote: run.footnote.is_some(),
-                    footnote_number: run.footnote.as_ref().map(|footnote| footnote.number),
-                    url: run.link.clone(),
-                    marker: run.footnote.is_some() && kind != RowKind::Table,
-                },
-            ),
+            Some(run) => {
+                let inline_image = run.image.clone().filter(|_| {
+                    kind != RowKind::Table
+                        && kind != RowKind::Image
+                        && run.range.start >= line_start
+                        && run.range.end <= line_end
+                        && !run.link_syntax
+                        && run.link.is_none()
+                        && !image_nested_in_link(text, line_start, run)
+                });
+                if let Some(image) = inline_image {
+                    (
+                        run.range.end.min(line_end),
+                        StyleSpan {
+                            range: 0..0,
+                            bold: run.bold,
+                            italic: run.italic,
+                            strikethrough: run.strikethrough,
+                            code: false,
+                            link: false,
+                            footnote: false,
+                            footnote_number: None,
+                            url: None,
+                            marker: true,
+                            image: Some(image),
+                        },
+                    )
+                } else {
+                    (
+                        run.range.end.min(line_end),
+                        StyleSpan {
+                            range: 0..0,
+                            bold: run.bold,
+                            italic: run.italic,
+                            strikethrough: run.strikethrough,
+                            code: run.code,
+                            link: run.link_syntax || run.footnote.is_some(),
+                            footnote: run.footnote.is_some(),
+                            footnote_number: run.footnote.as_ref().map(|footnote| footnote.number),
+                            url: run.link.clone(),
+                            marker: run.footnote.is_some() && kind != RowKind::Table,
+                            image: None,
+                        },
+                    )
+                }
+            }
             None => {
                 let mut next = runs
                     .get(run_index)
@@ -9293,6 +9513,7 @@ fn style_line(
                         footnote_number: None,
                         url: None,
                         marker: true,
+                        image: None,
                     },
                 )
             }
@@ -9351,6 +9572,7 @@ fn reference_definition_spans(
         footnote_number: None,
         url: if marker { None } else { target.clone() },
         marker,
+        image: None,
     };
     let open = definition
         .range
@@ -9439,6 +9661,8 @@ fn empty_footnote_spans(text: &str, prefix: &Range<usize>) -> Box<[StyleSpan]> {
             footnote_number: None,
             url: None,
             marker: false,
+
+            image: None,
         });
     }
     spans.into_boxed_slice()
@@ -9568,6 +9792,8 @@ fn marker_span(range: Range<usize>) -> StyleSpan {
         footnote_number: None,
         url: None,
         marker: true,
+
+        image: None,
     }
 }
 
@@ -15056,6 +15282,123 @@ plain";
     }
 
     #[test]
+    fn inline_images_use_atomic_slots_and_reveal_source_at_the_caret() {
+        let source = "say ![alt](pic.png) now\n";
+        let layout = layout(source);
+        let row = &layout.rows[0];
+        let image = row
+            .spans
+            .iter()
+            .find(|span| span.image.is_some())
+            .expect("inline image span");
+        assert!(image.marker);
+        assert_eq!(&row.text[image.range.clone()], "![alt](pic.png)");
+        assert_eq!(image.image.as_ref().expect("info").destination, "pic.png");
+
+        let width = row.inline_image_width();
+        assert!(width > 0.0);
+        let start_x = row.x_at_local_in_line_visible(image.range.start, 0, &[]);
+        let end_x = row.x_at_local_in_line_visible(image.range.end, 0, &[]);
+        assert!((end_x - start_x - width).abs() < 0.01);
+        assert!((start_x - row.content_x - row.char_width() * 4.0).abs() <= 1.0);
+
+        // Hit-testing inside the bounded slot lands on the syntax start so a
+        // click activates the editable Markdown; the end still maps past it.
+        assert_eq!(
+            row.local_at_x_in_line_visible(start_x + width * 0.25, 0, &[]),
+            image.range.start
+        );
+        let after = row.local_at_x_in_line_visible(end_x + 1.0, 0, &[]);
+        assert!(after >= image.range.end);
+
+        // The caret touching the syntax reveals the raw Markdown and restores
+        // the source width; positions outside keep the bounded image slot.
+        assert!(
+            visible_markers_for_caret(row, image.range.start)
+                .iter()
+                .any(|range| range == &image.range)
+        );
+        assert!(
+            !visible_markers_for_caret(row, image.range.start.saturating_sub(1))
+                .iter()
+                .any(|range| range == &image.range)
+        );
+        let visible = visible_markers_for_caret(row, image.range.start);
+        let source_start = row.x_at_local_in_line_visible(image.range.start, 0, &visible);
+        let source_end = row.x_at_local_in_line_visible(image.range.end, 0, &visible);
+        assert!(source_end - source_start > width);
+    }
+
+    #[test]
+    fn inline_image_at_a_lazy_quote_continuation_start_is_not_a_block_prefix() {
+        let source = "> quote\n![alt](pic.png) text\n";
+        let layout = layout(source);
+        let row = &layout.rows[1];
+        let image = row
+            .spans
+            .iter()
+            .find(|span| span.image.is_some())
+            .expect("inline image span");
+        let caret = row.text.find("text").expect("text");
+        let visible = visible_markers_for_caret(row, caret);
+        assert!(
+            !visible.iter().any(|range| range == &image.range),
+            "a caret in the continuation text must not reveal the leading image"
+        );
+        assert!(!row.has_inline_block_prefix());
+    }
+
+    #[test]
+    fn inline_images_stay_atomic_when_soft_wrapping() {
+        let source = "one two three four ![alt](pic.png) five six";
+        let layout = wrapped(source, width_for_columns(14.0));
+        let row = &layout.rows[0];
+        let image = row
+            .spans
+            .iter()
+            .find(|span| span.image.is_some())
+            .expect("inline image span");
+        assert!(row.line_count() > 1);
+        for line in row.visual_lines.iter() {
+            let intersects = line.start < image.range.end && line.end > image.range.start;
+            assert!(
+                !intersects || (line.start <= image.range.start && line.end >= image.range.end),
+                "visual line {:?} split inline image {:?}",
+                line,
+                image.range
+            );
+        }
+        assert!(
+            row.visual_lines
+                .iter()
+                .any(|line| line.start <= image.range.start && line.end >= image.range.end)
+        );
+    }
+
+    #[test]
+    fn table_and_nested_link_images_stay_source_text() {
+        let table = "| a | b |\n| - | - |\n| ![x](pic.png) | y |\n";
+        let table_layout = layout(table);
+        assert_eq!(table_layout.rows[2].kind, RowKind::Table);
+        assert!(
+            table_layout.rows[2]
+                .spans
+                .iter()
+                .all(|span| span.image.is_none())
+        );
+
+        let nested = "[![alt](pic.png)](https://example.com)\n";
+        let nested_layout = layout(nested);
+        assert!(
+            nested_layout.rows[0]
+                .spans
+                .iter()
+                .all(|span| span.image.is_none()),
+            "images nested in links keep the ordinary link source rendering"
+        );
+    }
+
+    #[test]
     fn readonly_ranges_exclude_table_cell_content() {
         let source = "| a | b |\n| - | - |\n| 1 | 2 |\n\ntext\n\n![x](y.png)\n";
         let layout = layout(source);
@@ -15239,6 +15582,8 @@ plain";
                 footnote_number: None,
                 url: None,
                 marker: false,
+
+                image: None,
             }]
             .into_boxed_slice();
         }
@@ -15256,6 +15601,8 @@ plain";
                 footnote_number: None,
                 url: None,
                 marker,
+
+                image: None,
             }]
             .into_boxed_slice();
         }
@@ -15271,6 +15618,8 @@ plain";
                 footnote_number: None,
                 url: None,
                 marker: true,
+
+                image: None,
             }]
             .into_boxed_slice();
         }
@@ -15298,6 +15647,8 @@ plain";
                     footnote_number: None,
                     url: None,
                     marker: true,
+
+                    image: None,
                 },
                 |run| StyleSpan {
                     range: 0..0,
@@ -15310,6 +15661,8 @@ plain";
                     footnote_number: run.footnote.as_ref().map(|footnote| footnote.number),
                     url: run.link.clone(),
                     marker: run.footnote.is_some() && kind != RowKind::Table,
+
+                    image: None,
                 },
             );
             if style.marker {

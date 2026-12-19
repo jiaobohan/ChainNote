@@ -65,6 +65,25 @@ export struct RichSpan {
     // that would otherwise imply the link can be opened.
     openable: bool,
     marker: bool,
+    // Hidden inline Markdown image replaced by a bounded slot. The slot keeps
+    // the text flow geometry; the image itself paints as an overlay so the
+    // shared HorizontalLayout never has to re-measure image handles.
+    inline-image: bool,
+    slot-width: length,
+}
+
+// One resolved inline image painted inside a text row. Coordinates are row
+// local and come from the core layout so the painted box matches caret,
+// selection and hit-test geometry.
+export struct RichInlineImage {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    image: image,
+    show-image: bool,
+    alt: string,
+    error: string,
 }
 
 export struct RichStrike {
@@ -184,6 +203,8 @@ export struct RichRow {
     image: image,
     show-image: bool,
     show-image-placeholder: bool,
+    // Local inline images whose Markdown syntax is hidden on this visual line.
+    inline-images: [RichInlineImage],
     // True for every image row (loaded or fallback); used to keep the row
     // background identical to the editor and suppress the readonly warning bar.
     image-row: bool,
@@ -1293,6 +1314,7 @@ export component AppWindow inherits Window {
 
         for span in root.measure-prefix-spans : Text {
             text: span.text + root.baseline-sentinel;
+            width: span.inline-image ? span.slot-width : self.preferred-width;
             font-family: Theme.font.editor-family;
             font-size: root.measure-prefix-font-size;
             font-weight: (span.bold || (root.measure-prefix-heading && !span.marker))
@@ -2569,6 +2591,46 @@ export component AppWindow inherits Window {
                             }
                         }
 
+                        // Inline local images on this visual line. The text flow
+                        // reserves matching slots; these overlays paint the
+                        // decoded image or a compact alt/error placeholder.
+                        for inline-image in row.inline-images : Rectangle {
+                            x: inline-image.x;
+                            y: inline-image.y;
+                            width: inline-image.width;
+                            height: inline-image.height;
+                            clip: true;
+
+                            if inline-image.show-image : Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: inline-image.image;
+                                image-fit: ImageFit.contain;
+                            }
+
+                            if !inline-image.show-image : Rectangle {
+                                width: parent.width;
+                                height: parent.height;
+                                background: Theme.color.editor-background;
+                                border-width: Theme.border.width;
+                                border-color: inline-image.error == "" ? Theme.color.border : Theme.color.warning;
+                                border-radius: Theme.radius.xs;
+
+                                Text {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    text: inline-image.alt == "" ? @tr("Image") : inline-image.alt;
+                                    color: Theme.color.text-subtle;
+                                    font-family: Theme.font.editor-family;
+                                    font-size: Theme.font.small-size;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    wrap: TextWrap.no-wrap;
+                                }
+                            }
+                        }
+
                         if row.table && !row.table-delimiter : Rectangle {
                             x: row.indent;
                             y: 0px;
@@ -2868,6 +2930,7 @@ export component AppWindow inherits Window {
 
                             for span in row.spans : Text {
                                 text: span.text + root.baseline-sentinel;
+                                width: span.inline-image ? span.slot-width : self.preferred-width;
                                 font-family: Theme.font.editor-family;
                                 font-size: span.chip ? row.font-size * 0.7 : row.font-size;
                                 font-weight: (!span.chip && (span.bold || (row.kind == "heading" && !span.marker))) ? 700 : 400;
@@ -2895,6 +2958,7 @@ export component AppWindow inherits Window {
 
                             for span in row.spans : Text {
                                 text: span.text + root.baseline-sentinel;
+                                width: span.inline-image ? span.slot-width : self.preferred-width;
                                 font-family: Theme.font.editor-family;
                                 font-size: span.chip ? row.font-size * 0.7 : row.font-size;
                                 font-weight: (!span.chip && (span.bold || (row.kind == "heading" && !span.marker))) ? 700 : 400;

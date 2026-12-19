@@ -32,7 +32,9 @@ use chainnote::core::wysiwyg::{
     WysiwygLayout,
 };
 
-use crate::{AppWindow, LinkHeadingEntry, RichRow, RichSpan, RichStrike, RichTableCell};
+use crate::{
+    AppWindow, LinkHeadingEntry, RichInlineImage, RichRow, RichSpan, RichStrike, RichTableCell,
+};
 
 use super::{Shared, set_clipboard_text};
 
@@ -609,11 +611,16 @@ impl WysiwygRowsModel {
                 return;
             };
             for row in &layout.rows {
-                if row
+                let standalone = row
                     .image
                     .as_ref()
-                    .is_some_and(|image| targets.contains(image.destination.as_str()))
-                {
+                    .is_some_and(|image| targets.contains(image.destination.as_str()));
+                let inline = row.spans.iter().any(|span| {
+                    span.image
+                        .as_ref()
+                        .is_some_and(|image| targets.contains(image.destination.as_str()))
+                });
+                if standalone || inline {
                     rows.extend(row.visual_start..row.visual_start + row.line_count());
                 }
             }
@@ -5571,6 +5578,11 @@ fn context_target_for_layout(
     let row_index = layout.row_for_offset(offset);
     let row = layout.rows.get(row_index)?;
     let link = layout.link_at(offset).cloned();
+    let local = offset.saturating_sub(row.source_start).min(row.text.len());
+    let inline_image = row.spans.iter().find_map(|span| {
+        let image = span.image.as_ref()?;
+        (span.range.start <= local && local < span.range.end).then(|| image.as_ref().clone())
+    });
     let (visual_row, line) = layout.row_for_visual(visual).unwrap_or((row_index, 0));
     let task = (visual_row == row_index && line == 0)
         .then(|| task_state_for_row(row))
@@ -5590,7 +5602,7 @@ fn context_target_for_layout(
         offset,
         visual,
         link,
-        image: row.image.as_deref().cloned(),
+        image: row.image.as_deref().cloned().or(inline_image),
         task,
         table,
     })
@@ -7606,6 +7618,53 @@ fn build_row(
     )
 }
 
+/// Resolve and decode the hidden inline images of one visual line.
+///
+/// The row geometry reserves a bounded slot independent of the decoded image,
+/// so loading never changes wrapping. Cached failures keep the same slot and
+/// show the compact alt/error placeholder.
+fn inline_images_for_line(
+    row: &LayoutRow,
+    line_index: usize,
+    visual: &Range<usize>,
+    visible_markers: &[Range<usize>],
+    images: &mut ImageCache,
+) -> Vec<RichInlineImage> {
+    let width = row.inline_image_width();
+    let height = row.inline_image_height();
+    let y = ((row.line_height - height) * 0.5).max(0.0);
+    let mut result = Vec::new();
+    for span in &row.spans {
+        let Some(info) = span.image.as_ref() else {
+            continue;
+        };
+        if !span.marker {
+            continue;
+        }
+        let visible = visible_markers
+            .iter()
+            .any(|range| range.start <= span.range.start && range.end >= span.range.end);
+        if visible || span.range.start < visual.start || span.range.end > visual.end {
+            continue;
+        }
+        let cached = images.get(info);
+        let show_image = cached.image.is_some();
+        let image = cached.image.unwrap_or_default();
+        let x = row.x_at_local_in_line_visible(span.range.start, line_index, visible_markers);
+        result.push(RichInlineImage {
+            x,
+            y,
+            width,
+            height,
+            image,
+            show_image,
+            alt: info.alt.as_str().into(),
+            error: cached.error.unwrap_or_default().into(),
+        });
+    }
+    result
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_row_with_preedit(
     layout: &WysiwygLayout,
@@ -7725,6 +7784,13 @@ fn build_row_with_preedit(
     };
     let show_image = image_handle.is_some();
     let show_image_placeholder = image_info.is_some() && !image_active && !show_image;
+    let inline_images = inline_images_for_line(
+        row,
+        line_index,
+        &(visual.start..visual.end),
+        &visible_markers,
+        images,
+    );
     let task = task_state_for_row(row);
     // A revealed footnote prefix is source too: hide the decorative number
     // chip so the caret row reads `[^label]: body`, not `1 [^label]: body`.
@@ -7890,6 +7956,7 @@ fn build_row_with_preedit(
         image: image_handle.unwrap_or_default(),
         show_image,
         show_image_placeholder,
+        inline_images: ModelRc::new(VecModel::from(inline_images)),
         image_row: row.kind == RowKind::Image,
         image_source: image_active,
         image_alt: image_alt.into(),
@@ -8119,6 +8186,8 @@ fn rich_spans_from_runs(runs: &[markdown::StyledRun]) -> Vec<RichSpan> {
             chip: false,
             openable: run.link.is_some(),
             marker: false,
+            inline_image: false,
+            slot_width: 0.0,
         })
         .collect()
 }
@@ -8220,6 +8289,25 @@ fn ui_spans_for_range(
         });
         let hidden = span.marker && !visible;
         if hidden {
+            if span.image.is_some() {
+                if span.range.start >= range.start && span.range.end <= range.end {
+                    spans.push(RichSpan {
+                        text: "".into(),
+                        bold: false,
+                        italic: false,
+                        strike: false,
+                        code: false,
+                        link: false,
+                        footnote: false,
+                        chip: false,
+                        openable: false,
+                        marker: false,
+                        inline_image: true,
+                        slot_width: row.inline_image_width(),
+                    });
+                }
+                continue;
+            }
             // Inactive citation rows paint the resolved number as a smaller
             // superscript; the source bytes stay in the document.
             if span.footnote
@@ -8238,6 +8326,8 @@ fn ui_spans_for_range(
                     chip: true,
                     openable: false,
                     marker: false,
+                    inline_image: false,
+                    slot_width: 0.0,
                 });
             }
             continue;
@@ -8270,6 +8360,8 @@ fn ui_spans_for_range(
             chip: false,
             openable: span.url.is_some(),
             marker: span.marker,
+            inline_image: false,
+            slot_width: 0.0,
         });
     }
     spans
@@ -11063,6 +11155,147 @@ plain
             context_target_for_layout(&layout, text_offset, layout.visual_for_offset(text_offset))
                 .expect("text context target");
         assert!(text_target.image.is_none());
+    }
+
+    #[test]
+    fn inline_images_render_in_the_text_flow_and_reveal_source_at_the_caret() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("note.md");
+        std::fs::write(&document, b"").expect("write document");
+        write_png(&directory.path().join("tiny.png"), PNG_1X1);
+        let source = "before ![alt](tiny.png) after\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let row = &layout.rows[0];
+        let image_span = row
+            .spans
+            .iter()
+            .find(|span| span.image.is_some())
+            .expect("inline image span");
+        let image_range = image_span.range.clone();
+        assert_eq!(&row.text[image_range.clone()], "![alt](tiny.png)");
+        let mut cache = ImageCache::default();
+        cache.set_document_path(Some(&document));
+
+        let inactive = build_row(&layout, 0, 0, &(0..0), 0, 0, None, &mut cache);
+        let inlines: Vec<_> = inactive.inline_images.iter().collect();
+        assert_eq!(inlines.len(), 1);
+        let inline = &inlines[0];
+        assert!(inline.show_image);
+        assert!(inline.error.is_empty());
+        assert_eq!(inline.alt.as_str(), "alt");
+        assert!(inline.width > 0.0 && inline.height > 0.0);
+        assert_eq!(inline.width, row.inline_image_width());
+        assert_eq!(inline.height, row.inline_image_height());
+        assert!(inline.x >= row.content_x);
+        let slots: Vec<_> = inactive
+            .spans
+            .iter()
+            .filter(|span| span.inline_image)
+            .collect();
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].text.as_str(), "");
+        assert_eq!(slots[0].slot_width, inline.width);
+        let painted: String = inactive
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(painted, "before  after");
+
+        let active = build_row(
+            &layout,
+            0,
+            0,
+            &(0..0),
+            0,
+            image_range.start,
+            None,
+            &mut cache,
+        );
+        assert!(active.inline_images.iter().next().is_none());
+        let active_text: String = active
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert!(active_text.contains("![alt](tiny.png)"));
+    }
+
+    #[test]
+    fn inline_images_degrade_to_placeholders_for_missing_and_remote_targets() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("note.md");
+        std::fs::write(&document, b"").expect("write document");
+        for destination in ["missing.png", "https://example.com/a.png"] {
+            let source = format!("see ![alt]({destination}) here\n");
+            let layout = WysiwygLayout::build(&source, &markdown::parse(&source));
+            let mut cache = ImageCache::default();
+            cache.set_document_path(Some(&document));
+            let row = build_row(&layout, 0, 0, &(0..0), 0, 0, None, &mut cache);
+            let inlines: Vec<_> = row.inline_images.iter().collect();
+            assert_eq!(inlines.len(), 1, "{destination}");
+            let inline = &inlines[0];
+            assert!(!inline.show_image, "{destination}");
+            assert!(!inline.error.is_empty(), "{destination}");
+            assert_eq!(inline.alt.as_str(), "alt");
+        }
+    }
+
+    #[test]
+    fn context_target_marks_inline_image_spans() {
+        let source = "text ![diagram](missing.png) tail\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let image_offset = source.find("![diagram]").unwrap() + 2;
+        let target = context_target_for_layout(
+            &layout,
+            image_offset,
+            layout.visual_for_offset(image_offset),
+        )
+        .expect("inline image context target");
+        assert_eq!(
+            target
+                .image
+                .as_ref()
+                .map(|image| image.destination.as_str()),
+            Some("missing.png")
+        );
+        let text_offset = source.find("text").unwrap();
+        let text_target =
+            context_target_for_layout(&layout, text_offset, layout.visual_for_offset(text_offset))
+                .expect("text context target");
+        assert!(text_target.image.is_none());
+    }
+
+    #[test]
+    fn inline_image_refresh_notifies_and_reloads_the_affected_row() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("note.md");
+        std::fs::write(&document, b"").expect("write document");
+        write_png(&directory.path().join("pic.png"), PNG_1X1);
+        let source = "before ![pic](pic.png) after\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let info = layout.rows[0]
+            .spans
+            .iter()
+            .find_map(|span| span.image.as_ref().cloned())
+            .expect("inline image info");
+        let model = WysiwygRowsModel::new(Rc::new(RefCell::new(RowModelData::default())));
+        model.set_document_path(Some(&document));
+        model.reset(Rc::new(layout), 0..0, (0, 0));
+        let first = model.row_data(0).expect("inline row");
+        let first_inline: Vec<_> = first.inline_images.iter().collect();
+        assert_eq!(first_inline.len(), 1);
+        assert_eq!(first_inline[0].image.size().width, 1);
+
+        write_png(&directory.path().join("pic.png"), PNG_4X2);
+        let error = model.refresh_image(&info);
+        assert!(error.is_none());
+        assert!(model.changed.get() >= 1);
+        let after = model.row_data(0).expect("refreshed inline row");
+        let after_inline: Vec<_> = after.inline_images.iter().collect();
+        assert_eq!(after_inline.len(), 1);
+        assert_eq!(after_inline[0].image.size().width, 4);
+        assert_eq!(after_inline[0].image.size().height, 2);
     }
 
     #[test]
