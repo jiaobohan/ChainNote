@@ -2,7 +2,7 @@
 
 All notable changes to ChainNote are recorded here. `1.0.3` is the first published release: the `1.0.0` section adds P1 local Markdown links, P2 heading anchors, W5 footnotes/HTML text, P11 image tabs, P12 node reference sync and P13 folder demotion, plus later fixes; the `0.1.0` section records the M0–M10.9 development cycle, including W1–W4 Wysiwyg, S1 source virtualization, P7 local images, P9 non-Markdown defaults and P10 UI localization, and was not tagged or published on its own; the `1.0.1` section lists the fixes merged after the `v1.0.0` tag, the `1.0.2` section lists the Windows short-path handling fix merged after the `v1.0.1` tag, and the `1.0.3` section lists the Windows folder-operation short-path fix merged after the `v1.0.2` tag; the tag CI for `v1.0.0`, `v1.0.1` and `v1.0.2` failed before publishing any artifact. Packaging is limited to the portable Windows 11 amd64 ZIP and Debian 13 amd64 tar.gz; installers, code signing, macOS and other platforms remain out of scope, and M9 acceptance is two-platform only (2026-11-30 platform scope, ADR-0017).
 
-## [Unreleased]
+## [1.2.0] — 2026-12-20
 
 ### 工具栏刷新当前文档（P22，2026-12-20）
 
@@ -65,8 +65,6 @@ All notable changes to ChainNote are recorded here. `1.0.3` is the first publish
 - 将文件夹节点的唯一子节点剪切并粘贴到其他文件夹、工作区根或 Markdown 文件节点子目录后，父文件夹节点只剩隐藏笔记时自动还原为同级 `<folder>.md` 并删除空目录；拖拽移动唯一子节点离开文件夹同样触发还原（ADR-0021，验收见 `doc/milestones/P13-folder-demotion.md`）。
 - 移动后还原复用 P13 的前置条件、引用重写、标签/最近文件同步与回滚；快捷键选择目标同步更新为还原文件，还原失败不回滚移动并显示类型化警告 `Moved, but could not restore the parent note: {error}`（已补 zh_CN 翻译）。
 
-## [1.1.0] — 2026-12-19
-
 ### 非 UTF-8 文本手动切换显示编码（P16，2026-12-19）
 
 #### Added
@@ -92,6 +90,8 @@ All notable changes to ChainNote are recorded here. `1.0.3` is the first publish
 - UTF-8 保持严格读取与可编辑快路径；文档打开/重载新增显示解码路径，文件操作、引用同步、隐藏笔记判断、标题建议、子节点预览与辅助 JSON 仍使用严格 UTF-8，非 UTF-8 文件保持原字节不重写。
 - 非 UTF-8 文档重载时重新识别编码（变为合法 UTF-8 后可恢复编辑）；重命名保留编码只读并跳过引用同步；会话恢复重新识别；命中非 UTF-8 路径的旧恢复草稿转为未命名文档并提示，不覆盖原文件。
 - 新增纯 Rust 依赖 `encoding_rs` 与 `chardetng`（Apache-2.0/MIT，GPL-3.0-only 兼容）。
+
+## [1.1.0] — 2026-12-19
 
 ### 分块行存储与块相对坐标（P14，2026-12-19）
 
