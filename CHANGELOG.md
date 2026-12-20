@@ -4,6 +4,12 @@ All notable changes to ChainNote are recorded here. `1.0.3` is the first publish
 
 ## [Unreleased]
 
+### 点击当前文件保持编辑区视口（2026-12-20）
+
+#### Fixed
+
+- 文件结构点击当前文件、点击当前标签、磁盘重载与编码切换等同一文档重载不再先把 `editor-view.content-y` 重置为 0 再靠 0 ms 定时器恢复，避免滚动条向上跳动和当前标签页抖动；同文档重载改用保持视口的行模型重建并跳过延迟滚动恢复。
+
 ### 写作栏居中默认开启（2026-12-20）
 
 #### Changed

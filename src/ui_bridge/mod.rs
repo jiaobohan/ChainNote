@@ -555,6 +555,8 @@ impl Shared {
 enum ScrollTarget {
     Top,
     Caret,
+    /// Keep the current viewport instead of resetting to the top.
+    KeepViewport,
 }
 
 /// Windows displays one bitmap as the window icon and resamples it for the
@@ -3467,16 +3469,26 @@ fn normalize_scroll(value: f32) -> f32 {
     }
 }
 
-/// Reload the active tab without letting its per-tab layout snapshot change
-/// the window-level sidebar controls. Folder and outline visibility are
-/// toggles owned by the shell; switching, opening or closing a tab must keep
-/// their rail buttons in the same state.
-fn load_active_tab_keep_layout(ui: &AppWindow, shared: &Shared) {
+/// Run a tab load without letting its per-tab layout snapshot change the
+/// window-level sidebar controls. Folder and outline visibility are toggles
+/// owned by the shell; switching, opening, reloading or closing a tab must
+/// keep their rail buttons in the same state.
+fn with_shell_layout(ui: &AppWindow, load: impl FnOnce()) {
     let outline_visible = ui.get_outline_visible();
     let folder_sidebar_visible = ui.get_folder_sidebar_visible();
-    load_active_tab(ui, shared);
+    load();
     ui.set_outline_visible(outline_visible);
     ui.set_folder_sidebar_visible(folder_sidebar_visible);
+}
+
+fn load_active_tab_keep_layout(ui: &AppWindow, shared: &Shared) {
+    with_shell_layout(ui, || load_active_tab(ui, shared));
+}
+
+/// Reload the active tab while keeping the current viewport. Used when the
+/// same document is re-opened or refreshed instead of switching tabs.
+fn reload_active_tab_keep_layout(ui: &AppWindow, shared: &Shared) {
+    with_shell_layout(ui, || reload_active_tab_preserving_viewport(ui, shared));
 }
 
 fn new_tab(ui: &AppWindow, shared: &Shared) {
@@ -3511,7 +3523,7 @@ fn select_tab(ui: &AppWindow, shared: &Shared, index: i32) {
             .reset_display_encoding();
         let conflict = prepare_active_disk(shared);
         reset_search_ui(ui, shared);
-        load_active_tab_keep_layout(ui, shared);
+        reload_active_tab_keep_layout(ui, shared);
         if let Some(change) = conflict {
             show_reload_prompt(ui, shared, change);
         }
@@ -3554,6 +3566,20 @@ fn switch_tab(ui: &AppWindow, shared: &Shared, backwards: bool) {
 }
 
 fn load_active_tab(ui: &AppWindow, shared: &Shared) {
+    load_active_tab_with_viewport(ui, shared, false);
+}
+
+/// Reload the active tab without resetting the editor to the top first.
+///
+/// Clicking the current file row, clicking the active tab or reloading a
+/// changed file on disk must keep the reading position. Resetting
+/// `content-y` to zero and restoring it from a 0 ms timer leaves a frame where
+/// the scrollbar jumps upward and the viewport shakes.
+fn reload_active_tab_preserving_viewport(ui: &AppWindow, shared: &Shared) {
+    load_active_tab_with_viewport(ui, shared, true);
+}
+
+fn load_active_tab_with_viewport(ui: &AppWindow, shared: &Shared, preserve_viewport: bool) {
     ui.set_encoding_menu_visible(false);
     wysiwyg::hide_inline_link_completion(ui, shared);
     // A notice about a previous open failure belongs to the shell, not to the
@@ -3588,14 +3614,23 @@ fn load_active_tab(ui: &AppWindow, shared: &Shared) {
         let document_path = shared.tabs.borrow().path().map(Path::to_path_buf);
         wysiwyg::revalidate_document_images(shared, document_path.as_deref());
     }
-    load_window(ui, shared, ScrollTarget::Top);
+    let pending_anchor = if is_image {
+        None
+    } else {
+        shared.tabs.borrow_mut().take_active_pending_anchor()
+    };
+    let keep_viewport = preserve_viewport && !is_image && pending_anchor.is_none();
+    if keep_viewport {
+        load_window(ui, shared, ScrollTarget::KeepViewport);
+    } else {
+        load_window(ui, shared, ScrollTarget::Top);
+    }
     if is_image {
         load_image_tab(ui, shared);
         refresh_tabs(ui, shared);
         refresh_ui_status(ui, shared);
         return;
     }
-    let pending_anchor = shared.tabs.borrow_mut().take_active_pending_anchor();
     let weak = ui.as_weak();
     if let Some(fragment) = pending_anchor {
         // The pending anchor replaces the saved-scroll restore. Running the
@@ -3612,7 +3647,7 @@ fn load_active_tab(ui: &AppWindow, shared: &Shared) {
             }
             jump_to_anchor(&ui, &shared_for_timer, &fragment);
         });
-    } else {
+    } else if !keep_viewport {
         let scroll = if view.wysiwyg_scroll.abs() > 0.5 {
             view.wysiwyg_scroll
         } else {
@@ -4019,7 +4054,7 @@ fn reload_active_from_disk(ui: &AppWindow, shared: &Shared) {
         Ok(_) => {
             forget_recovery_for(shared, id);
             shared.preview_cache.borrow_mut().clear();
-            load_active_tab_keep_layout(ui, shared);
+            reload_active_tab_keep_layout(ui, shared);
         }
         Err(error) => {
             let message = match error {
@@ -5394,7 +5429,7 @@ fn apply_encoding_choice(ui: &AppWindow, shared: &Shared, option: i32) {
     let serial_after = shared.tabs.borrow().active().document_serial();
     if serial_after != serial_before {
         shared.preview_cache.borrow_mut().clear();
-        load_active_tab_keep_layout(ui, shared);
+        reload_active_tab_keep_layout(ui, shared);
     } else {
         refresh_ui_status(ui, shared);
     }
@@ -5922,7 +5957,7 @@ fn open_node_path_at(
         }
         reset_search_ui(ui, shared);
         reveal_active_file(shared);
-        load_active_tab_keep_layout(ui, shared);
+        reload_active_tab_keep_layout(ui, shared);
         if let Some(change) = conflict {
             show_reload_prompt(ui, shared, change);
         }
@@ -8717,10 +8752,16 @@ fn load_window_with_focus(
     wysiwyg::hide_inline_link_completion(ui, shared);
     let mode = shared.tabs.borrow().view_mode();
     ui.set_source_mode(mode == ViewMode::Source);
-    wysiwyg::rebuild(ui, shared);
     match target {
-        ScrollTarget::Top => ui.invoke_reset_wysiwyg_scroll(),
-        ScrollTarget::Caret => ui.invoke_scroll_to_caret(),
+        ScrollTarget::Top => {
+            wysiwyg::rebuild(ui, shared);
+            ui.invoke_reset_wysiwyg_scroll();
+        }
+        ScrollTarget::Caret => {
+            wysiwyg::rebuild(ui, shared);
+            ui.invoke_scroll_to_caret();
+        }
+        ScrollTarget::KeepViewport => wysiwyg::rebuild_keeping_viewport(ui, shared),
     }
     if focus_editor {
         ui.invoke_focus_editor();
@@ -9736,5 +9777,56 @@ mod folder_clipboard_tests {
         assert!(created.note.is_file());
         assert!(second.is_file());
         assert!(!source.exists());
+    }
+}
+
+#[cfg(test)]
+mod folder_click_scroll_tests {
+    use super::*;
+
+    #[test]
+    fn clicking_active_folder_row_keeps_editor_scroll() {
+        i_slint_backend_testing::init_integration_test_with_mock_time();
+        let directory = tempfile::tempdir().unwrap();
+        let root = paths::storage_path(&paths::absolute_path(directory.path()));
+        let note = root.join("note.md");
+        std::fs::write(&note, "line\n".repeat(200)).unwrap();
+        let mut manager = TabManager::new();
+        manager.open_in_new_tab(&note).unwrap();
+        let mut tree = FolderTree::default();
+        tree.open(&root).unwrap();
+        tree.reveal(&note);
+        let shared = Shared::new(manager, Settings::default(), tree, Some(root));
+        let ui = AppWindow::new().unwrap();
+        ui.window().set_size(LogicalSize::new(1200.0, 800.0));
+        ui.set_wysiwyg_rows(ModelRc::new(shared.wysiwyg.borrow().rows_model.clone()));
+        ui.set_outline_items(ModelRc::new(shared.outline_model.clone()));
+        ui.set_link_headings(ModelRc::new(shared.link_heading_model.clone()));
+        ui.set_inline_link_entries(ModelRc::new(shared.inline_link_model.clone()));
+        ui.set_folder_items(ModelRc::new(shared.folder_model.clone()));
+        ui.set_children_items(ModelRc::new(shared.children_model.clone()));
+        ui.set_tab_items(ModelRc::new(shared.tab_model.clone()));
+        ui.set_pinned_tab_items(ModelRc::new(shared.pinned_tab_model.clone()));
+        ui.set_recent_folders(ModelRc::new(shared.recent_model.clone()));
+        let ime_timer = Rc::new(Timer::default());
+        install_callbacks(&ui, &shared, &ime_timer);
+        refresh_folder(&ui, &shared);
+        load_active_tab(&ui, &shared);
+        ui.show().unwrap();
+        assert!(
+            ui.get_editor_content_height() > ui.get_editor_visible_height(),
+            "the test document must be scrollable"
+        );
+        ui.set_wysiwyg_scroll_y(-500.0);
+        let row = (0..shared.folder_model.row_count())
+            .find(|index| shared.folder_model.row_data(*index).unwrap().active)
+            .expect("active row");
+        activate_folder_row(&ui, &shared, row as i32);
+        assert_eq!(
+            ui.get_wysiwyg_scroll_y(),
+            -500.0,
+            "clicking the active file must keep the editor viewport"
+        );
+        assert_eq!(shared.tabs.borrow().active_view().wysiwyg_scroll, -500.0);
     }
 }

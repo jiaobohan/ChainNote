@@ -1226,8 +1226,9 @@ fn rebuild_preserving_scroll(ui: &AppWindow, shared: &Shared) {
 /// A checkbox toggle deliberately does not move the document caret, so the
 /// deferred caret-visibility pass used for typing must not scroll back to it:
 /// clicking a task far from the caret would otherwise jump the page away from
-/// the row the user just clicked.
-fn rebuild_keeping_viewport(ui: &AppWindow, shared: &Shared) {
+/// the row the user just clicked. Same-tab reloads use the same path so
+/// rebuilding rows never resets `content-y` to the top first.
+pub(crate) fn rebuild_keeping_viewport(ui: &AppWindow, shared: &Shared) {
     rebuild_inner(ui, shared, RebuildScroll::KeepPixel, false);
 }
 

@@ -727,6 +727,7 @@ dependencies = [
  "arboard",
  "chardetng",
  "encoding_rs",
+ "i-slint-backend-testing",
  "image",
  "insta",
  "open",
