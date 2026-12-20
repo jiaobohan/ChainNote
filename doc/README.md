@@ -51,7 +51,7 @@ v1.0 是首个发布版本，M0–M10.9 的能力全部并入。功能与操作�
 
 ### 3.1 文档与编辑
 
-- 打开/新建/保存/另存为 Markdown；UTF-8 正常编辑，非 UTF-8 文本解码后只读 Source 显示且禁止保存，可手动切换显示编码；LF/CRLF/BOM 策略、原子保存与未保存保护；
+- 打开/新建/保存/另存为 Markdown；工具栏刷新当前已保存文本标签内容；UTF-8 正常编辑，非 UTF-8 文本解码后只读 Source 显示且禁止保存，可手动切换显示编码；LF/CRLF/BOM 策略、原子保存与未保存保护；
 - 撤销/重做、查找/替换、状态栏与错误提示；
 - 多标签、最近文件/文件夹、会话恢复与崩溃草稿恢复；Source 与 Wysiwyg 共用虚拟化行模型。
 
@@ -105,7 +105,7 @@ v1.0 是首个发布版本，M0–M10.9 的能力全部并入。功能与操作�
 
 ## 5. 路标索引
 
-完整路标列表、状态、依赖、发布切片与执行顺序见 [roadmap.md](roadmap.md)；已交付路标见 [history/delivered.md](history/delivered.md)，架构决策见 [decisions/README.md](decisions/README.md)；功能与里程碑文档见 `milestones/`（含已完成的 W5、M9、P7（刷新与行内图片）、P8、P11–P13（含 P21）、P14、P15、P16 与 P17–P20）。
+完整路标列表、状态、依赖、发布切片与执行顺序见 [roadmap.md](roadmap.md)；已交付路标见 [history/delivered.md](history/delivered.md)，架构决策见 [decisions/README.md](decisions/README.md)；功能与里程碑文档见 `milestones/`（含已完成的 W5、M9、P7（刷新与行内图片）、P8、P11–P13（含 P21）、P14、P15、P16、P17–P20 与 P22）。
 
 ## 6. 路标依赖关系
 

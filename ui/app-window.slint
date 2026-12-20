@@ -598,6 +598,9 @@ export component AppWindow inherits Window {
     // Non-UTF-8 documents are locked to Source read-only display; the lock
     // button and save/mode controls stay disabled and the encoding is shown.
     in-out property <bool> encoding-read-only: false;
+    // Toolbar refresh reloads the saved text document from disk. Disabled for
+    // untitled documents and standalone image tabs.
+    in-out property <bool> can-refresh-document: false;
     in-out property <int> link-hover-row: -1;
     in-out property <bool> compact-toolbar: false;
     // Obsidian-style chrome. The formatting bar is contextual so the default
@@ -1075,6 +1078,7 @@ export component AppWindow inherits Window {
     callback folder-move-confirm();
     callback folder-move-cancel();
     callback save-requested();
+    callback refresh-document-requested();
     callback save-as-requested();
     callback close-requested();
     callback tab-selected(int);
@@ -1814,6 +1818,12 @@ export component AppWindow inherits Window {
                     tooltip: @tr("Save document (Ctrl+S)");
                     enabled: !root.image-tab && !root.encoding-read-only;
                     clicked => { root.save-requested(); }
+                }
+                IconButton {
+                    icon: Icons.refresh;
+                    tooltip: @tr("Refresh document");
+                    enabled: root.can-refresh-document;
+                    clicked => { root.refresh-document-requested(); }
                 }
 
                 Rectangle {

@@ -1326,6 +1326,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         }
     });
 
+    ui.on_refresh_document_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                refresh_active_document(&ui, &shared);
+            }
+        }
+    });
+
     ui.on_save_as_requested({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -3888,6 +3898,13 @@ fn perform_action(ui: &AppWindow, shared: &Shared, action: PendingAction) {
                 }
             }
         }
+        PendingAction::Reload => {
+            let can_refresh = shared.tabs.borrow().active().can_refresh_document();
+            if can_refresh {
+                reload_active_from_disk(ui, shared);
+            }
+            ui.invoke_focus_editor();
+        }
         PendingAction::Close => {
             let id = shared.tabs.borrow().active_id();
             request_close_tab_id(ui, shared, id);
@@ -3896,6 +3913,18 @@ fn perform_action(ui: &AppWindow, shared: &Shared, action: PendingAction) {
             let _ = request_window_close(ui, shared);
         }
     }
+}
+
+/// Toolbar refresh: reload the active saved text document from disk.
+///
+/// A dirty document goes through the shared unsaved-changes decision first so
+/// refresh can never discard local edits without confirmation.
+pub(crate) fn refresh_active_document(ui: &AppWindow, shared: &Shared) {
+    if !shared.tabs.borrow().active().can_refresh_document() {
+        ui.invoke_focus_editor();
+        return;
+    }
+    request_action(ui, shared, PendingAction::Reload);
 }
 
 /// Check the active document against its path before loading a tab.
@@ -4374,6 +4403,7 @@ fn show_unsaved(ui: &AppWindow, shared: &Shared, action: PendingAction) {
     let label = match action {
         PendingAction::New => i18n::tr("New"),
         PendingAction::Open => i18n::tr("Open"),
+        PendingAction::Reload => i18n::tr("Reload"),
         PendingAction::Close => i18n::tr("Close"),
         PendingAction::Quit => i18n::tr("Quit"),
     };
@@ -5518,6 +5548,7 @@ fn finish_image_status(
     ui.set_status_line_ending("—".into());
     ui.set_can_undo(false);
     ui.set_can_redo(false);
+    ui.set_can_refresh_document(false);
     ui.set_read_only(true);
     ui.set_encoding_read_only(false);
     ui.set_search_count("".into());
@@ -8697,6 +8728,7 @@ pub(crate) fn refresh_status(ui: &AppWindow, shared: &Shared, transient_error: O
     ui.set_status_line_ending(status.line_ending.into());
     ui.set_can_undo(controller.can_undo());
     ui.set_can_redo(controller.can_redo());
+    ui.set_can_refresh_document(controller.can_refresh_document());
     ui.set_read_only(controller.is_read_only());
     ui.set_encoding_read_only(controller.is_encoding_read_only());
     ui.set_search_count(controller.search_status().label().into());

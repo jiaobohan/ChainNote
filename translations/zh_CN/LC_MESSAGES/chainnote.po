@@ -100,6 +100,10 @@ msgid "Save document (Ctrl+S)"
 msgstr "保存文档 (Ctrl+S)"
 
 #: ui/app-window.slint
+msgid "Refresh document"
+msgstr "刷新文档"
+
+#: ui/app-window.slint
 msgid "Hide formatting toolbar"
 msgstr "隐藏格式工具栏"
 

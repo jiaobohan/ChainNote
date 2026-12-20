@@ -1214,6 +1214,21 @@ fn perform_action(ui: &WysiwygSpike, state: &mut State, action: PendingAction) {
                 Err(_) => refresh_status(ui, state),
             }
         }
+        PendingAction::Reload => {
+            let _ = state.controller.reload_from_disk();
+            ui.set_unsaved_visible(false);
+            if state.source_mode {
+                ui.invoke_sync_source(
+                    state.controller.document().text().into(),
+                    state.controller.cursor() as i32,
+                    state.controller.anchor() as i32,
+                );
+                refresh_status(ui, state);
+            } else {
+                rebuild(ui, state);
+                ui.invoke_focus_hidden();
+            }
+        }
         PendingAction::Close | PendingAction::Quit => {
             let _ = ui.hide();
         }

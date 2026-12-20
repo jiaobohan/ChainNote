@@ -4,6 +4,18 @@ All notable changes to ChainNote are recorded here. `1.0.3` is the first publish
 
 ## [Unreleased]
 
+### 工具栏刷新当前文档（P22，2026-12-20）
+
+#### Added
+
+- 工具栏“保存文档”按钮右侧新增刷新按钮（`Icons.refresh`，悬停提示“刷新文档”），点击重新从磁盘加载当前已保存文本标签的内容；未保存 `Untitled` 与只读图片页签禁用，非 UTF-8 只读文本仍可刷新（验收见 `doc/milestones/P22-refresh-document.md`）。
+- 新增 `EditorController::can_refresh_document` 与 `can-refresh-document` 属性驱动启用状态，刷新回调经 `ui_bridge::refresh_active_document` 转发并复用既有磁盘重载与未保存/外部修改保护。
+
+#### Changed
+
+- 干净文档点击刷新直接调用既有 `reload_from_disk`/`reload_active_from_disk` 重载并保持光标/选区、滚动视口、模式与只读，重新识别非 UTF-8 编码并清除手动显示编码；脏文档复用未保存修改对话框（保存 / 放弃修改 / 取消），放弃修改后重载为磁盘内容并清空历史/查找状态，保存成功后继续重载且遇外部修改仍走覆盖保存/另存为/取消流程；文件缺失或读取失败保留缓冲区并显示类型化错误。
+- 刷新不切换标签、不重扫文件树或最近文件、不修改会话/设置，不引入文件监视或后台轮询。
+
 ### 点击当前文件保持编辑区视口（2026-12-20）
 
 #### Fixed

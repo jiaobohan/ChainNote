@@ -100,6 +100,8 @@ pub struct AppliedSourceEdit {
 pub enum PendingAction {
     New,
     Open,
+    /// Reload the saved active document from disk after handling unsaved edits.
+    Reload,
     Close,
     Quit,
 }
@@ -501,6 +503,14 @@ impl EditorController {
 
     pub fn can_redo(&self) -> bool {
         !self.is_read_only() && self.history.can_redo()
+    }
+
+    /// Whether the toolbar refresh action can reload this tab from disk.
+    ///
+    /// Only saved text documents are supported: standalone image tabs are
+    /// read-only viewers and an untitled document has no source path.
+    pub fn can_refresh_document(&self) -> bool {
+        !self.is_image() && self.path().is_some()
     }
 
     pub fn has_bom(&self) -> bool {
