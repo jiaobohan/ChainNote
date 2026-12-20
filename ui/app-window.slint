@@ -5518,6 +5518,7 @@ export component AppWindow inherits Window {
                     if root.folder-menu-on-node : MenuItem {
                         icon: Icons.trash;
                         text: @tr("Delete…");
+                        shortcut: "Delete";
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-delete();

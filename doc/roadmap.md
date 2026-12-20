@@ -86,6 +86,8 @@ M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13（含 P21 移�
 
 - 2026-12-20：**P17–P20 完成（文件结构剪贴板、系统剪贴板互通与快捷键）**（用户请求）。文件结构右键复制/剪切/粘贴支持进程内剪贴板、文件夹递归复制与同名编号、Markdown 文件节点子节点提升/回滚、剪切/复制移动后的标签与树同步；新增 `app::platform::clipboard` 统一读取/写入系统文件列表，支持系统文件管理器复制 → 应用内粘贴与应用内复制 → 系统文件管理器粘贴（均仅复制、忽略系统剪切标记），并通过快照区分内部与系统来源优先级；文件结构 `Ctrl+C/X/V` 复用菜单动作，点击节点/空白处/右键菜单激活，修饰键不清除选择，编辑区交互恢复文本快捷键。决策见 [ADR-0029](decisions/ADR-0029-folder-clipboard.md)，验收见 [P17–P20 文件结构剪贴板、系统剪贴板互通与快捷键](milestones/P17-folder-clipboard.md)。
 
+- 2026-12-20：**文件结构 Delete 快捷键删除选中节点（P20 扩展）**（用户请求）。文件结构快捷键状态激活时，无 Control/Shift/Alt 的 `Delete`（Slint 文本 `\u{7f}`）对选中非根节点调用与右键“Delete…”共享的 `ui_bridge::request_folder_delete`，复用未保存修改拦截、移入系统回收站确认对话框、受影响干净标签关闭与最后子节点还原；工作区根节点消费按键但不修改编辑区，未激活选择时仍由编辑器处理 `Delete`，`Backspace` 与含修饰键 `Delete` 继续退出树选择并交编辑器处理；节点右键“Delete…”显示 `Delete` 提示。决策见 [ADR-0029](decisions/ADR-0029-folder-clipboard.md)，验收见 [P17–P20 文件结构剪贴板、系统剪贴板互通与快捷键](milestones/P17-folder-clipboard.md) P20-AC3。
+
 - 2026-12-20：**P21 完成（移动最后子节点时还原文件节点）**（用户请求）。将文件夹节点唯一子节点剪切并粘贴到其他位置或拖拽移出后，父文件夹未还原的问题已修复：`apply_moved_entry`（目录/根剪切粘贴与拖拽移动）和 `apply_pasted_note_paths`（粘贴到 Markdown 文件节点子目录）在移动成功后对移动源父目录调用 `demote_source_parent_after_move`，复用 `file_ops::demote_folder_after_child_delete` 与 `sync_demoted_folder_after_child_delete` 的目录前提、引用重写、标签/最近文件/树/会话同步和回滚；还原失败保留移动并显示类型化警告，快捷键选择目标同步更新为还原文件节点。决策见 [ADR-0021](decisions/ADR-0021-folder-demotion.md)，验收见 [P13/P21 删除或移出最后子节点时还原文件节点](milestones/P13-folder-demotion.md)。
 
 - 2026-12-19：**P16 完成（非 UTF-8 文本手动切换显示编码）**（用户请求）。P15 的只读与源字节边界保持不变；`core::encoding` 复用遗留编码列表与解码校验，`app::file_service` 增加按明确编码的显示读取，`app::editor_controller` 区分自动识别编码与当前显示编码并实现原子切换、手动编码始终宽松显示（非法字节以 U+FFFD 替代并警告，自动识别仍严格筛查）、读取失败保留原视图、恢复自动识别与重载/重命名边界，`app::tab_manager` 在标签激活时恢复自动识别。状态栏编码项、手动标记与菜单、更多操作入口、键盘操作与翻译文案已接入；手动覆盖仅在当前激活期间有效，不写盘、不进会话/最近文件/设置，切换标签/重新打开/重载/会话恢复恢复自动识别编码。决策见 [ADR-0028](decisions/ADR-0028-manual-display-encoding.md)，验收见 [P16 非 UTF-8 文本手动切换显示编码](milestones/P16-encoding-switch.md)。
@@ -174,7 +176,7 @@ M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13（含 P21 移�
 | P14 | [块相对坐标与分块行存储](milestones/P14-chunked-row-storage.md) | 分块行存储、块相对坐标、Fenwick/前缀索引、`Row` 访问器迁移与内存复核；普通段落回车 10 MB p95 约 0.1 ms（目标 <3 ms 达成） | 已完成（2026-12-19） |
 | P15 | [非 UTF-8 文本只读显示](milestones/P15-non-utf8-readonly.md) | 识别 UTF-16/GBK/Big5/Shift_JIS/EUC-JP/EUC-KR/Windows-125x/ISO-8859 等并固定 Source 只读；保存/另存为/编辑拒绝且原字节不变；少量非法字节替代警告；重载/会话/恢复重识别；正常 UTF-8 路径不回归 | 已完成（2026-12-19） |
 | P16 | [非 UTF-8 文本手动切换显示编码](milestones/P16-encoding-switch.md) | 非 UTF-8 只读页签可手动切换受支持遗留编码与恢复自动识别；不改源字节/只读/模式，手动解码始终显示并告警；读取失败保留原视图；切换标签/重开/重载/会话恢复恢复自动识别；状态栏可键盘操作并覆盖译名 | 已完成（2026-12-19） |
-| P17–P20 | [文件结构剪贴板、系统剪贴板互通与快捷键](milestones/P17-folder-clipboard.md) | 文件夹/文件节点右键复制/剪切/粘贴、Markdown 文件节点子节点提升与回滚、系统文件管理器↔应用双向仅复制文件剪贴板与内部来源快照优先级；文件结构 Ctrl+C/X/V 复用菜单动作并保留编辑器文本快捷键 | 已完成（2026-12-20） |
+| P17–P20 | [文件结构剪贴板、系统剪贴板互通与快捷键](milestones/P17-folder-clipboard.md) | 文件夹/文件节点右键复制/剪切/粘贴、Markdown 文件节点子节点提升与回滚、系统文件管理器↔应用双向仅复制文件剪贴板与内部来源快照优先级；文件结构 Ctrl+C/X/V 复用菜单动作，Delete 复用右键删除确认流程并保留编辑器文本快捷键 | 已完成（2026-12-20；Delete 扩展 2026-12-20） |
 
 规则：
 

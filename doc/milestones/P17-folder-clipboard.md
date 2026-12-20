@@ -2,14 +2,14 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 已完成（P17–P20，2026-12-20；状态与验证记录以 `doc/roadmap.md` 为准） |
+| 状态 | 已完成（P17–P20，2026-12-20；P20 Delete 删除快捷键扩展 2026-12-20；状态与验证记录以 `doc/roadmap.md` 为准） |
 | 目标版本 | 后续版本（v1.0 之后；不改变 v1.0 范围与发布门禁） |
 | 依赖 | M10.5、M10.6、M10.9、ADR-0013、ADR-0029 |
 | 关联决策 | [ADR-0029](../decisions/ADR-0029-folder-clipboard.md) |
 
 ## 1. 目标
 
-为文件结构提供完整的本地文件剪贴板能力：进程内复制/剪切/粘贴、Markdown 文件节点子节点粘贴与节点提升、系统文件管理器复制 → 应用内粘贴（仅复制）、应用内复制 → 系统文件管理器粘贴（仅复制），以及文件结构 `Primary+C/X/V` 快捷键；所有操作复用统一校验、编号、回滚与路径同步规则，不影响文本编辑器和 IME。
+为文件结构提供完整的本地文件剪贴板能力：进程内复制/剪切/粘贴、Markdown 文件节点子节点粘贴与节点提升、系统文件管理器复制 → 应用内粘贴（仅复制）、应用内复制 → 系统文件管理器粘贴（仅复制），以及文件结构 `Primary+C/X/V` 与 `Delete` 快捷键；所有操作复用统一校验、编号、回滚、删除确认与路径同步规则，不影响文本编辑器和 IME。
 
 ## 2. 范围
 
@@ -21,14 +21,14 @@
 - **系统 → 应用（仅复制，P18）**：`app::platform::clipboard::read_file_list` 统一读取系统文件列表（WYSIWYG 图片粘贴共用）；`paste_copies`/`paste_copies_into_note` 支持多文件/文件夹、去重、全部源预校验、同名编号、失败回滚与文件节点一次提升；系统剪切标记忽略，源文件不移动/删除。
 - **内部/系统来源优先级**：应用内 Copy/Cut 记录系统文件列表快照 `os_file_clipboard_snapshot`；系统列表变化或无内部剪贴板时使用系统来源并清除旧内部剪贴板，相同快照保留内部 Cut，系统列表缺失时使用内部剪贴板；菜单在任一来来源有文件时显示粘贴。
 - **应用 → 系统（仅复制，P19）**：`app::platform::clipboard::write_file_list` 通过 `arboard` 发布单个源路径，Windows 资源管理器/Debian 13 文件管理器可粘贴副本；仅 Copy 调用，Cut 不写入系统剪贴板/剪切标记；写入失败保留内部剪贴板并错误提示，写入后回读系统列表更新快照。
-- **快捷键（P20）**：点击文件/文件夹行、展开箭头、根标题、文件结构下方空白处（选择工作区根）或打开节点右键菜单后激活树快捷键状态；`Primary+C/X/V`（无 Shift/Alt）复用菜单动作，根节点仅支持粘贴；修饰键事件忽略，其他按键/编辑区点击/标签切换/大纲/子节点面板/文本编辑退出状态并恢复文本快捷键；菜单项显示 `Ctrl+C/X+V` 提示；选择路径随重命名/移动重绑定，删除/新工作区/关闭菜单清除。
+- **快捷键（P20）**：点击文件/文件夹行、展开箭头、根标题、文件结构下方空白处（选择工作区根）或打开节点右键菜单后激活树快捷键状态；`Primary+C/X/V`（无 Shift/Alt）复用菜单动作，根节点仅支持粘贴；`Delete`（无 Control/Shift/Alt）触发与右键“Delete…”共享的 `request_folder_delete` 确认流程（未保存修改拦截、回收站确认对话框、受影响干净标签关闭与父节点还原），根节点无操作且不修改编辑区；修饰键事件忽略，其他按键/编辑区点击/标签切换/大纲/子节点面板/文本编辑退出状态并恢复文本快捷键；菜单项显示 `Ctrl+C/X/V`/`Delete` 提示；选择路径随重命名/移动重绑定，删除/新工作区/关闭菜单清除。
 - 统一抽取 `apply_moved_entry`、`apply_pasted_note_paths`、`apply_copied_paths` 同步标签、最近文件、树展开/刷新、布局重建、恢复与会话；错误文案、用户指南、已知限制、ADR 与路标同步。
 
 不包含：
 
 - 系统文件管理器剪切到应用内、或应用内 Cut 写入系统剪切标记/移动源文件；
 - 系统剪贴板文件列表的未来版本格式扩展、覆盖确认/冲突对话框、进度条/取消、跨设备剪切复制+删除回退；
-- 应用内多选/批量、拖拽复制、文件操作撤销、F2/Delete 或文件树方向键导航；
+- 应用内多选/批量、拖拽复制、文件操作撤销、F2 或文件树方向键导航；
 - 复制时重写文档内相对引用（仅文件节点提升时重写被提升目标笔记自身引用）；符号链接/特殊条目/UNC/设备/远程路径复制。
 
 ## 3. 验收项
@@ -48,7 +48,8 @@
 | P19-AC1 | 平台写入接口传递路径、错误类型化、空列表返回 `NoFiles` 且不触碰剪贴板 | `cargo test --lib app::platform::clipboard` |
 | P19-AC2 | 应用内 Copy 发布单个源路径并回读快照；Cut 不调用系统写入；写入失败保留内部 Copy；菜单/快捷入口与翻译接线 | `cargo test --bin chainnote ui_bridge::folder_clipboard_tests internal_copy_publishes_system_files_but_cut_does_not`；`cargo test --test p19_app_copy_to_system_clipboard` |
 | P20-AC1 | 快捷键仅接受无 Shift/Alt 的 Primary+C/X/V；修饰键事件不清除选择；选择目标重命名/移动重绑定，删除/路径清除，空白处选择工作区根 | `cargo test --bin chainnote ui_bridge::folder_clipboard_tests` |
-| P20-AC2 | 节点菜单显示 Ctrl+C/X/V 提示，根菜单只显示 Ctrl+V；快捷键处理早于 Linux IME；桥接目标/活跃状态/菜单动作复用接线存在 | `cargo test --test p20_folder_shortcuts` |
+| P20-AC2 | 节点菜单显示 Ctrl+C/X/V/Delete 提示，根菜单只显示 Ctrl+V；快捷键处理早于 Linux IME；桥接目标/活跃状态/菜单动作复用接线存在 | `cargo test --test p20_folder_shortcuts` |
+| P20-AC3 | 无 Control/Shift/Alt 的 Delete（Slint 文本 `\u{7f}`）映射为删除动作，Backspace 与含修饰键 Delete 不触发；选中节点后 Delete 复用右键删除确认入口，根节点无操作且不修改编辑区 | `cargo test --bin chainnote ui_bridge::folder_clipboard_tests`；`cargo test --test p20_folder_shortcuts` |
 | 回归-AC3 | P13 删除/移动还原、P9 模式切换、编码、会话、恢复、图片与文件服务测试不回归；通用质量门禁通过 | `cargo test --test p13_folder_demotion`；`cargo test --test p9_non_markdown_source`；`cargo test --all-targets`；`scripts/check.sh` / `scripts/check.ps1` |
 
 ## 4. 验证命令
@@ -73,5 +74,5 @@ cargo test --all-targets
 - 内部剪贴板只保存路径与复制/剪切意图，不读取/缓存文件内容；复制按磁盘当前字节，源文件被外部重命名/移动/删除后粘贴返回类型化缺失/冲突错误；应用重启不保留内部剪贴板。
 - 系统→应用仅复制，系统剪切标记忽略；系统→应用支持多文件/文件夹、去重、预校验、失败回滚，不提供进度/取消/大小上限/覆盖/UNC/设备/远程路径/符号链接；文件列表读取受桌面环境对 `arboard` 暴露情况约束。
 - 应用→系统仅复制，Cut 不写入系统剪贴板或剪切标记；写入失败内部剪贴板仍可用并显示错误；快照采用系统回读列表，保证 P18 来源优先级；Windows `CF_HDROP` 仅复制语义，Debian 13 Wayland/KDE 需验证桌面剪贴板桥。
-- 文件结构快捷键作用于最近点击/展开/右键节点（空白处选择根，根仅粘贴），无持久树焦点/方向键导航；点击编辑区、输入、切换标签、点击大纲/子节点面板后恢复文本快捷键；不完全支持 F2/Delete/多选/批量/撤销。
+- 文件结构快捷键作用于最近点击/展开/右键节点（空白处选择根，根仅粘贴，Delete 对根无操作），无持久树焦点/方向键导航；点击编辑区、输入、切换标签、点击大纲/子节点面板后恢复文本快捷键；Delete 复用右键删除确认对话框，不跳过确认直接删除；不完全支持 F2/多选/批量/撤销。
 - 完整限制见 `doc/known-limitations.md` 第 5 节。

@@ -294,10 +294,10 @@ pub(crate) struct Shared {
     /// Row highlighted by the folder context menu; independent of `active`.
     folder_context_key: Rc<RefCell<Option<PathBuf>>>,
     folder_menu_target: Rc<RefCell<Option<FolderMenuTarget>>>,
-    /// Last file-tree node selected for keyboard Copy/Cut/Paste shortcuts.
+    /// Last file-tree node selected for keyboard Copy/Cut/Paste/Delete shortcuts.
     folder_keyboard_target: Rc<RefCell<Option<FolderMenuTarget>>>,
-    /// True while tree selection owns Ctrl+C/X/V instead of text editing;
-    /// cleared by editor clicks/typing or other navigation.
+    /// True while tree selection owns Ctrl+C/X/V or Delete instead of text
+    /// editing; cleared by editor clicks/typing or other navigation.
     folder_keyboard_active: Rc<Cell<bool>>,
     /// In-process file-tree clipboard shared by Copy/Cut/Paste menu actions.
     /// Only paths and the cut/copy intent are stored; the source is revalidated
@@ -6152,6 +6152,7 @@ enum FolderShortcutAction {
     Copy,
     Cut,
     Paste,
+    Delete,
 }
 
 fn folder_shortcut_action(
@@ -6160,6 +6161,9 @@ fn folder_shortcut_action(
     shift: bool,
     alt: bool,
 ) -> Option<FolderShortcutAction> {
+    if text == "\u{7f}" && !control && !shift && !alt {
+        return Some(FolderShortcutAction::Delete);
+    }
     if !shortcut::is_primary(control) || shift || alt {
         return None;
     }
@@ -6171,12 +6175,12 @@ fn folder_shortcut_action(
     }
 }
 
-/// Route Ctrl+C/X/V to the selected file-tree node while that selection owns
-/// the keyboard. Any other key clears the tree selection and resumes normal
-/// editor handling, so typing after clicking a tree row is never swallowed.
-/// Slint reports modifier key presses as private control characters before
-/// the actual chord key (for example Control `\u{11}` then `v`). Those events
-/// must not clear the pending file-tree shortcut selection.
+/// Route Ctrl+C/X/V and Delete to the selected file-tree node while that
+/// selection owns the keyboard. Any other key clears the tree selection and
+/// resumes normal editor handling, so typing after clicking a tree row is
+/// never swallowed. Slint reports modifier key presses as private control
+/// characters before the actual chord key (for example Control `\u{11}` then
+/// `v`). Those events must not clear the pending file-tree shortcut selection.
 fn is_modifier_key(text: &str) -> bool {
     matches!(
         text,
@@ -6203,14 +6207,10 @@ fn handle_folder_tree_shortcut(
     if text.is_empty() || is_modifier_key(text) {
         return false;
     }
-    if !shortcut::is_primary(control) || shift || alt {
+    let Some(action) = folder_shortcut_action(text, control, shift, alt) else {
         if shared.folder_keyboard_active.get() {
             clear_folder_keyboard_selection(shared);
         }
-        return false;
-    }
-    let Some(action) = folder_shortcut_action(text, control, shift, alt) else {
-        clear_folder_keyboard_selection(shared);
         return false;
     };
     let Some(target) = shared.folder_keyboard_target.borrow().clone() else {
@@ -6225,6 +6225,9 @@ fn handle_folder_tree_shortcut(
             perform_folder_clipboard(ui, shared, target, file_ops::ClipboardAction::Cut)
         }
         FolderShortcutAction::Paste => perform_folder_paste(ui, shared, target),
+        // Reuse the context-menu delete flow so dirty checks, the trash
+        // confirmation dialog, tab closing and parent demotion stay in one path.
+        FolderShortcutAction::Delete => request_folder_delete(ui, shared, target),
     }
     true
 }
@@ -7158,7 +7161,14 @@ fn folder_context_delete(ui: &AppWindow, shared: &Shared) {
     let Some(target) = take_folder_target(ui, shared) else {
         return;
     };
-    if target.is_root {
+    request_folder_delete(ui, shared, target);
+}
+
+/// Open the shared delete-to-trash confirmation for a file-tree node. Both the
+/// context-menu action and the Delete shortcut call this so dirty checks,
+/// dialog copy and the eventual trash/demotion flow have one implementation.
+fn request_folder_delete(ui: &AppWindow, shared: &Shared, target: FolderMenuTarget) {
+    if shared.tabs.borrow().is_closing() || target.is_root {
         return;
     }
     let dirty = shared.tabs.borrow().dirty_tabs_under(&target.path);
@@ -9574,6 +9584,14 @@ mod folder_clipboard_tests {
         assert_eq!(folder_shortcut_action("c", true, true, false), None);
         assert_eq!(folder_shortcut_action("c", true, false, true), None);
         assert_eq!(folder_shortcut_action("z", true, false, false), None);
+        assert_eq!(
+            folder_shortcut_action("\u{7f}", false, false, false),
+            Some(FolderShortcutAction::Delete)
+        );
+        assert_eq!(folder_shortcut_action("\u{7f}", true, false, false), None);
+        assert_eq!(folder_shortcut_action("\u{7f}", false, true, false), None);
+        assert_eq!(folder_shortcut_action("\u{7f}", false, false, true), None);
+        assert_eq!(folder_shortcut_action("\u{8}", false, false, false), None);
     }
 
     #[test]

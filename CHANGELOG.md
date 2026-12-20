@@ -4,6 +4,17 @@ All notable changes to ChainNote are recorded here. `1.0.3` is the first publish
 
 ## [Unreleased]
 
+### 文件结构 Delete 快捷键删除选中节点（P20 扩展，2026-12-20）
+
+#### Added
+
+- 文件结构快捷键状态激活时，选中文件或文件夹节点后可按 `Delete` 触发与右键“Delete…”相同的移入系统回收站确认流程：继续拦截含未保存修改的标签、显示确认对话框、关闭受影响的干净标签并同步删除后父节点还原；工作区根节点按 `Delete` 无操作且不修改编辑区，未激活树选择时 `Delete` 仍由编辑器处理（ADR-0029，验收见 `doc/milestones/P17-folder-clipboard.md` P20-AC3）。
+- 节点右键“Delete…”菜单项显示 `Delete` 快捷键提示；根菜单不显示。
+
+#### Changed
+
+- 右键删除与 `Delete` 快捷键共享 `ui_bridge::request_folder_delete` 确认入口，未保存拦截、对话框文案与回收站/还原流程保持唯一实现；`Backspace`、含修饰键的 `Delete` 或其他按键仍退出文件树选择并交给编辑器处理。
+
 ### 文件结构剪贴板、系统剪贴板互通与快捷键（P17–P20，2026-12-20）
 
 #### Added

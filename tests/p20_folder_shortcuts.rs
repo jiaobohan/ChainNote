@@ -1,4 +1,4 @@
-//! P20: file-tree Copy/Cut/Paste keyboard shortcuts.
+//! P20: file-tree Copy/Cut/Paste/Delete keyboard shortcuts.
 
 const WINDOW: &str = include_str!("../ui/app-window.slint");
 const BRIDGE: &str = include_str!("../src/ui_bridge/mod.rs");
@@ -19,12 +19,14 @@ fn folder_menu_shows_copy_cut_paste_shortcut_labels() {
         "shortcut: \"Ctrl+C\";",
         "shortcut: \"Ctrl+X\";",
         "shortcut: \"Ctrl+V\";",
+        "shortcut: \"Delete\";",
     ] {
         assert!(node_menu.contains(needle), "node menu misses {needle}");
     }
     assert!(root_menu.contains("shortcut: \"Ctrl+V\";"));
     assert!(!root_menu.contains("shortcut: \"Ctrl+C\";"));
     assert!(!root_menu.contains("shortcut: \"Ctrl+X\";"));
+    assert!(!root_menu.contains("shortcut: \"Delete\";"));
     assert!(WINDOW.contains("callback folder-empty-clicked();"));
     assert!(WINDOW.contains("clicked => { root.folder-empty-clicked(); }"));
 }
@@ -42,6 +44,9 @@ fn file_tree_shortcuts_are_wired_before_ime_and_cleared_by_editor_input() {
         "fn folder_shortcut_action(",
         "fn perform_folder_clipboard(",
         "fn perform_folder_paste(",
+        "FolderShortcutAction::Delete => request_folder_delete(ui, shared, target),",
+        "fn request_folder_delete(",
+        "fn folder_context_delete(",
         "if handle_folder_tree_shortcut(",
         "set_folder_keyboard_target(shared, menu_target.clone());",
         "ui.on_folder_empty_clicked(",
@@ -61,4 +66,33 @@ fn file_tree_shortcuts_are_wired_before_ime_and_cleared_by_editor_input() {
         shortcut_pos < ime_pos,
         "file-tree shortcuts must run before IME composition handling"
     );
+}
+
+#[test]
+fn delete_shortcut_reuses_the_context_delete_flow() {
+    let context_start = BRIDGE
+        .find("fn folder_context_delete(")
+        .expect("context delete function");
+    let request_start = BRIDGE
+        .find("fn request_folder_delete(")
+        .expect("shared delete request function");
+    let confirm_start = BRIDGE
+        .find("fn confirm_folder_delete(")
+        .expect("confirm delete function");
+    assert!(context_start < request_start && request_start < confirm_start);
+    let context_body = &BRIDGE[context_start..request_start];
+    assert!(context_body.contains("request_folder_delete(ui, shared, target);"));
+    let request_body = &BRIDGE[request_start..confirm_start];
+    for needle in [
+        "if shared.tabs.borrow().is_closing() || target.is_root {",
+        "dirty_tabs_under(&target.path)",
+        "pending_folder_delete",
+        "set_folder_delete_visible(true)",
+        "invoke_focus_folder_delete()",
+    ] {
+        assert!(
+            request_body.contains(needle),
+            "shared delete request misses {needle}"
+        );
+    }
 }
