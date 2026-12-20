@@ -128,6 +128,7 @@ fn invalid_values_are_sanitized_with_warnings() {
     assert_eq!(loaded.settings.editor.font_family, DEFAULT_FONT_FAMILY);
     assert_eq!(loaded.settings.editor.font_size, DEFAULT_FONT_SIZE);
     assert!(!loaded.settings.editor.word_wrap);
+    assert!(loaded.settings.editor.center_layout);
     assert_eq!(loaded.settings.recovery.interval_secs, 5);
     assert_eq!(loaded.settings.recent.max, DEFAULT_RECENT_MAX);
     assert!(loaded.warnings.len() >= 5);

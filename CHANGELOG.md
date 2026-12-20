@@ -4,6 +4,12 @@ All notable changes to ChainNote are recorded here. `1.0.3` is the first publish
 
 ## [Unreleased]
 
+### 写作栏居中默认开启（2026-12-20）
+
+#### Changed
+
+- 编辑器默认设置中 `editor.center_layout` 由关闭改为开启：Source 与 Wysiwyg 在自动换行时默认居中显示 860 px 写作栏。新安装、无配置文件及配置中缺失该字段时生效；已保存的 `false` 保持不变。
+
 ### 文件结构 Delete 快捷键删除选中节点（P20 扩展，2026-12-20）
 
 #### Added

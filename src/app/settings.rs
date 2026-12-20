@@ -143,7 +143,7 @@ pub struct EditorSettings {
     pub font_size: f32,
     pub word_wrap: bool,
     /// Center the writing column at a readable width instead of stretching it
-    /// across the pane. Shared by Source and Wysiwyg.
+    /// across the pane. Shared by Source and Wysiwyg. On by default.
     pub center_layout: bool,
     /// Open non-Markdown text files in Source mode by default.
     ///
@@ -158,7 +158,7 @@ impl Default for EditorSettings {
             font_family: DEFAULT_FONT_FAMILY.to_owned(),
             font_size: DEFAULT_FONT_SIZE,
             word_wrap: true,
-            center_layout: false,
+            center_layout: true,
             source_for_non_markdown: true,
         }
     }
@@ -655,7 +655,7 @@ mod tests {
         assert_eq!(settings.editor.font_family, DEFAULT_FONT_FAMILY);
         assert_eq!(settings.editor.font_size, DEFAULT_FONT_SIZE);
         assert!(settings.editor.word_wrap);
-        assert!(!settings.editor.center_layout);
+        assert!(settings.editor.center_layout);
         assert!(settings.editor.source_for_non_markdown);
         assert!(settings.session.restore);
         assert!(settings.recovery.enabled);
