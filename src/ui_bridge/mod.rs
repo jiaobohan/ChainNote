@@ -33,7 +33,10 @@ use chainnote::app::node_title;
 use chainnote::app::platform::linux_ime::{
     self as linux_ime, CursorRect, EventQueue as ImeEventQueue, Fcitx5Ime, ImeEvent,
 };
-use chainnote::app::platform::{file_dialog, fonts, opener, paths, reveal, shortcut, window_icon};
+use chainnote::app::platform::{
+    clipboard as platform_clipboard, file_dialog, fonts, opener, paths, reveal, shortcut,
+    window_icon,
+};
 use chainnote::app::preview;
 use chainnote::app::recovery;
 use chainnote::app::session::{self, WindowBounds};
@@ -291,6 +294,19 @@ pub(crate) struct Shared {
     /// Row highlighted by the folder context menu; independent of `active`.
     folder_context_key: Rc<RefCell<Option<PathBuf>>>,
     folder_menu_target: Rc<RefCell<Option<FolderMenuTarget>>>,
+    /// Last file-tree node selected for keyboard Copy/Cut/Paste shortcuts.
+    folder_keyboard_target: Rc<RefCell<Option<FolderMenuTarget>>>,
+    /// True while tree selection owns Ctrl+C/X/V instead of text editing;
+    /// cleared by editor clicks/typing or other navigation.
+    folder_keyboard_active: Rc<Cell<bool>>,
+    /// In-process file-tree clipboard shared by Copy/Cut/Paste menu actions.
+    /// Only paths and the cut/copy intent are stored; the source is revalidated
+    /// when pasting and nothing is persisted to session or settings.
+    file_clipboard: Rc<RefCell<Option<file_ops::FileClipboard>>>,
+    /// System file-list clipboard observed when the internal clipboard was
+    /// captured. Comparing it later lets a newer system file-manager copy win
+    /// while preserving internal Copy/Cut when the OS clipboard is unchanged.
+    os_file_clipboard_snapshot: Rc<RefCell<Option<Vec<PathBuf>>>>,
     pending_folder_name: Rc<RefCell<Option<PendingFolderName>>>,
     pending_folder_delete: Rc<RefCell<Option<PathBuf>>>,
     pending_folder_move: Rc<RefCell<Option<PendingFolderMove>>>,
@@ -470,6 +486,10 @@ impl Shared {
             folder_active_key: Rc::new(RefCell::new(None)),
             folder_context_key: Rc::new(RefCell::new(None)),
             folder_menu_target: Rc::new(RefCell::new(None)),
+            folder_keyboard_target: Rc::new(RefCell::new(None)),
+            folder_keyboard_active: Rc::new(Cell::new(false)),
+            file_clipboard: Rc::new(RefCell::new(None)),
+            os_file_clipboard_snapshot: Rc::new(RefCell::new(None)),
             pending_folder_name: Rc::new(RefCell::new(None)),
             pending_folder_delete: Rc::new(RefCell::new(None)),
             pending_folder_move: Rc::new(RefCell::new(None)),
@@ -918,6 +938,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         }
     });
 
+    ui.on_folder_empty_clicked({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                select_folder_empty_root(&ui, &shared);
+            }
+        }
+    });
+
     ui.on_folder_locate_requested({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -978,6 +1008,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move |index| {
             if let Some(ui) = weak.upgrade() {
+                clear_folder_keyboard_selection(&shared);
                 open_children_panel_row(&ui, &shared, index);
             }
         }
@@ -1079,6 +1110,36 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 folder_context_copy_path(&ui, &shared, true);
+            }
+        }
+    });
+
+    ui.on_folder_context_copy({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                folder_context_clipboard(&ui, &shared, file_ops::ClipboardAction::Copy);
+            }
+        }
+    });
+
+    ui.on_folder_context_cut({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                folder_context_clipboard(&ui, &shared, file_ops::ClipboardAction::Cut);
+            }
+        }
+    });
+
+    ui.on_folder_context_paste({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                folder_context_paste(&ui, &shared);
             }
         }
     });
@@ -1288,6 +1349,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move |index| {
             if let Some(ui) = weak.upgrade() {
+                clear_folder_keyboard_selection(&shared);
                 select_tab(&ui, &shared, index);
             }
         }
@@ -1889,6 +1951,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move |index| {
             if let Some(ui) = weak.upgrade() {
+                clear_folder_keyboard_selection(&shared);
                 jump_to_outline(&ui, &shared, index);
             }
         }
@@ -2011,6 +2074,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move |row, x, y, shift, control| {
             if let Some(ui) = weak.upgrade() {
+                clear_folder_keyboard_selection(&shared);
                 wysiwyg::handle_row_pointer(&ui, &shared, row, x, y, shift, control);
             }
         }
@@ -2021,6 +2085,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move |y, shift, control| {
             if let Some(ui) = weak.upgrade() {
+                clear_folder_keyboard_selection(&shared);
                 wysiwyg::handle_pane_pointer(&ui, &shared, y, shift, control);
             }
         }
@@ -2031,6 +2096,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move |row| {
             if let Some(ui) = weak.upgrade() {
+                clear_folder_keyboard_selection(&shared);
                 wysiwyg::toggle_task_at_visual(&ui, &shared, row);
             }
         }
@@ -2041,6 +2107,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move |visual| {
             if let Some(ui) = weak.upgrade() {
+                clear_folder_keyboard_selection(&shared);
                 wysiwyg::footnote_definition_clicked(&ui, &shared, visual);
             }
         }
@@ -2375,6 +2442,9 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
                 return false;
             };
             if shared.tabs.borrow().is_closing() {
+                return true;
+            }
+            if handle_folder_tree_shortcut(&ui, &shared, text.as_str(), control, shift, alt) {
                 return true;
             }
             #[cfg(target_os = "linux")]
@@ -5239,6 +5309,7 @@ pub(crate) fn handle_shortcut(
 }
 
 pub(crate) fn after_edit(ui: &AppWindow, shared: &Shared) {
+    clear_folder_keyboard_selection(shared);
     wysiwyg::after_document_change(ui, shared);
     schedule_recovery(ui, shared);
 }
@@ -5255,6 +5326,7 @@ pub(crate) fn after_edit_with_scroll_edit(
     range: std::ops::Range<usize>,
     replacement_len: usize,
 ) {
+    clear_folder_keyboard_selection(shared);
     wysiwyg::after_document_change_edited(ui, shared, range, replacement_len);
     schedule_recovery(ui, shared);
 }
@@ -5620,6 +5692,7 @@ fn open_workspace_folder(ui: &AppWindow, shared: &Shared, path: &Path) {
     }
     shared.folder_menu_target.borrow_mut().take();
     shared.folder_context_key.borrow_mut().take();
+    clear_folder_keyboard_selection(shared);
     ui.set_folder_menu_visible(false);
     if shared.folder.borrow().is_open() {
         refresh_folder_context(shared);
@@ -5696,6 +5769,7 @@ fn activate_folder_row(ui: &AppWindow, shared: &Shared, index: i32) {
     let Ok(index) = usize::try_from(index) else {
         return;
     };
+    select_folder_row_target(shared, index);
     if folder_document_mode(shared) {
         let Some(row) = shared.folder.borrow().row(index) else {
             return;
@@ -5731,6 +5805,7 @@ fn toggle_folder_row(ui: &AppWindow, shared: &Shared, index: i32) {
     let Ok(index) = usize::try_from(index) else {
         return;
     };
+    select_folder_row_target(shared, index);
     let result = shared.folder.borrow_mut().toggle(index);
     match result {
         Ok(Some(FolderActivation::Expanded | FolderActivation::Collapsed)) => {
@@ -5750,7 +5825,35 @@ fn toggle_folder_row(ui: &AppWindow, shared: &Shared, index: i32) {
     }
 }
 
+fn select_folder_root_target(shared: &Shared) -> bool {
+    let Some(root) = shared.folder.borrow().root().map(Path::to_path_buf) else {
+        return false;
+    };
+    set_folder_keyboard_target(
+        shared,
+        FolderMenuTarget {
+            path: root,
+            is_dir: true,
+            is_root: true,
+        },
+    );
+    true
+}
+
+fn select_folder_empty_root(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() || !select_folder_root_target(shared) {
+        return;
+    }
+    if shared.folder_context_key.borrow_mut().take().is_some() {
+        refresh_folder_context(shared);
+    }
+    ui.invoke_focus_editor();
+}
+
 fn open_root_folder_note(ui: &AppWindow, shared: &Shared) {
+    if !select_folder_root_target(shared) {
+        return;
+    }
     let Some(path) = shared.folder.borrow().root_note_path() else {
         return;
     };
@@ -5908,11 +6011,15 @@ fn show_folder_row_menu(ui: &AppWindow, shared: &Shared, index: i32, x: f32, y: 
     // Use the same rule as `create_child_note`: attachments and dot-prefixed
     // notes (reserved folder-note namespace) have no folder target.
     let can_create_child = row.is_dir || file_ops::note_folder_path(&row.path).is_some();
-    *shared.folder_menu_target.borrow_mut() = Some(FolderMenuTarget {
+    let can_paste =
+        has_file_paste_source(shared) && folder_paste_target(&row.path, row.is_dir).is_some();
+    let menu_target = FolderMenuTarget {
         path: row.path.clone(),
         is_dir: row.is_dir,
         is_root: false,
-    });
+    };
+    set_folder_keyboard_target(shared, menu_target.clone());
+    *shared.folder_menu_target.borrow_mut() = Some(menu_target);
     *shared.folder_context_key.borrow_mut() = Some(row.path);
     ui.set_folder_menu_on_file(!row.is_dir);
     ui.set_folder_menu_on_dir(row.is_dir);
@@ -5920,6 +6027,7 @@ fn show_folder_row_menu(ui: &AppWindow, shared: &Shared, index: i32, x: f32, y: 
     ui.set_folder_menu_on_root(false);
     ui.set_folder_menu_has_open_tab(has_open_tab);
     ui.set_folder_menu_can_create_child(can_create_child);
+    ui.set_folder_menu_can_paste(can_paste);
     ui.set_folder_menu_x(x.max(0.0));
     ui.set_folder_menu_y(y.max(0.0));
     ui.set_folder_menu_visible(true);
@@ -5937,11 +6045,14 @@ fn show_folder_empty_menu(ui: &AppWindow, shared: &Shared, x: f32, y: f32) {
     };
     let has_open_tab = folder_note_path(&root)
         .is_some_and(|note| shared.tabs.borrow().find_tab_by_path(&note).is_some());
-    *shared.folder_menu_target.borrow_mut() = Some(FolderMenuTarget {
+    let can_paste = has_file_paste_source(shared);
+    let menu_target = FolderMenuTarget {
         path: root,
         is_dir: true,
         is_root: true,
-    });
+    };
+    set_folder_keyboard_target(shared, menu_target.clone());
+    *shared.folder_menu_target.borrow_mut() = Some(menu_target);
     shared.folder_context_key.borrow_mut().take();
     ui.set_folder_menu_on_file(false);
     ui.set_folder_menu_on_dir(false);
@@ -5949,6 +6060,7 @@ fn show_folder_empty_menu(ui: &AppWindow, shared: &Shared, x: f32, y: f32) {
     ui.set_folder_menu_on_root(true);
     ui.set_folder_menu_has_open_tab(has_open_tab);
     ui.set_folder_menu_can_create_child(true);
+    ui.set_folder_menu_can_paste(can_paste);
     ui.set_folder_menu_x(x.max(0.0));
     ui.set_folder_menu_y(y.max(0.0));
     ui.set_folder_menu_visible(true);
@@ -5962,6 +6074,7 @@ pub(crate) fn dismiss_folder_menu(ui: &AppWindow, shared: &Shared) {
         || shared.folder_menu_target.borrow().is_some()
         || shared.folder_context_key.borrow().is_some();
     shared.folder_menu_target.borrow_mut().take();
+    clear_folder_keyboard_selection(shared);
     ui.set_folder_menu_visible(false);
     if shared.folder_context_key.borrow_mut().take().is_some() {
         refresh_folder_context(shared);
@@ -5981,6 +6094,139 @@ fn take_folder_target(ui: &AppWindow, shared: &Shared) -> Option<FolderMenuTarge
         ui.invoke_focus_editor();
     }
     target
+}
+
+fn set_folder_keyboard_target(shared: &Shared, target: FolderMenuTarget) {
+    *shared.folder_keyboard_target.borrow_mut() = Some(target);
+    shared.folder_keyboard_active.set(true);
+}
+
+fn clear_folder_keyboard_selection(shared: &Shared) {
+    shared.folder_keyboard_active.set(false);
+    shared.folder_keyboard_target.borrow_mut().take();
+}
+
+fn select_folder_row_target(shared: &Shared, index: usize) {
+    let Some(row) = shared.folder.borrow().row(index) else {
+        return;
+    };
+    set_folder_keyboard_target(
+        shared,
+        FolderMenuTarget {
+            path: row.path,
+            is_dir: row.is_dir,
+            is_root: false,
+        },
+    );
+}
+
+fn rebase_folder_keyboard_target(shared: &Shared, old_root: &Path, new_root: &Path) {
+    let rebased = {
+        let target = shared.folder_keyboard_target.borrow();
+        target.as_ref().and_then(|target| {
+            paths::rebase_path(&target.path, old_root, new_root).map(|path| (path, target.is_dir))
+        })
+    };
+    if let Some((path, is_dir)) = rebased {
+        *shared.folder_keyboard_target.borrow_mut() = Some(FolderMenuTarget {
+            path,
+            is_dir,
+            is_root: false,
+        });
+    }
+}
+
+fn clear_folder_keyboard_selection_within(shared: &Shared, root: &Path) {
+    let within = shared
+        .folder_keyboard_target
+        .borrow()
+        .as_ref()
+        .is_some_and(|target| paths::is_within(&target.path, root));
+    if within {
+        clear_folder_keyboard_selection(shared);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FolderShortcutAction {
+    Copy,
+    Cut,
+    Paste,
+}
+
+fn folder_shortcut_action(
+    text: &str,
+    control: bool,
+    shift: bool,
+    alt: bool,
+) -> Option<FolderShortcutAction> {
+    if !shortcut::is_primary(control) || shift || alt {
+        return None;
+    }
+    match text.to_lowercase().as_str() {
+        "c" => Some(FolderShortcutAction::Copy),
+        "x" => Some(FolderShortcutAction::Cut),
+        "v" => Some(FolderShortcutAction::Paste),
+        _ => None,
+    }
+}
+
+/// Route Ctrl+C/X/V to the selected file-tree node while that selection owns
+/// the keyboard. Any other key clears the tree selection and resumes normal
+/// editor handling, so typing after clicking a tree row is never swallowed.
+/// Slint reports modifier key presses as private control characters before
+/// the actual chord key (for example Control `\u{11}` then `v`). Those events
+/// must not clear the pending file-tree shortcut selection.
+fn is_modifier_key(text: &str) -> bool {
+    matches!(
+        text,
+        "\u{10}"
+            | "\u{11}"
+            | "\u{12}"
+            | "\u{13}"
+            | "\u{14}"
+            | "\u{15}"
+            | "\u{16}"
+            | "\u{17}"
+            | "\u{18}"
+    )
+}
+
+fn handle_folder_tree_shortcut(
+    ui: &AppWindow,
+    shared: &Shared,
+    text: &str,
+    control: bool,
+    shift: bool,
+    alt: bool,
+) -> bool {
+    if text.is_empty() || is_modifier_key(text) {
+        return false;
+    }
+    if !shortcut::is_primary(control) || shift || alt {
+        if shared.folder_keyboard_active.get() {
+            clear_folder_keyboard_selection(shared);
+        }
+        return false;
+    }
+    let Some(action) = folder_shortcut_action(text, control, shift, alt) else {
+        clear_folder_keyboard_selection(shared);
+        return false;
+    };
+    let Some(target) = shared.folder_keyboard_target.borrow().clone() else {
+        clear_folder_keyboard_selection(shared);
+        return false;
+    };
+    match action {
+        FolderShortcutAction::Copy => {
+            perform_folder_clipboard(ui, shared, target, file_ops::ClipboardAction::Copy)
+        }
+        FolderShortcutAction::Cut => {
+            perform_folder_clipboard(ui, shared, target, file_ops::ClipboardAction::Cut)
+        }
+        FolderShortcutAction::Paste => perform_folder_paste(ui, shared, target),
+    }
+    true
 }
 
 fn set_folder_error(ui: &AppWindow, shared: &Shared, message: String) {
@@ -6072,6 +6318,352 @@ fn folder_context_copy_path(ui: &AppWindow, shared: &Shared, relative: bool) {
     };
     set_clipboard_text(&text);
     ui.invoke_focus_editor();
+}
+
+fn folder_context_clipboard(ui: &AppWindow, shared: &Shared, action: file_ops::ClipboardAction) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Some(target) = take_folder_target(ui, shared) else {
+        return;
+    };
+    perform_folder_clipboard(ui, shared, target, action);
+}
+
+fn perform_folder_clipboard(
+    ui: &AppWindow,
+    shared: &Shared,
+    target: FolderMenuTarget,
+    action: file_ops::ClipboardAction,
+) {
+    if target.is_root {
+        ui.invoke_focus_editor();
+        return;
+    }
+    match file_ops::clipboard_entry(&target.path, action) {
+        Ok(entry) => {
+            if let Some(error) = capture_internal_file_clipboard(shared, entry) {
+                set_folder_error(ui, shared, error);
+            } else {
+                ui.invoke_focus_editor();
+            }
+        }
+        Err(error) => set_folder_error(ui, shared, error.user_message()),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum FilePasteSource {
+    Internal(file_ops::FileClipboard),
+    System(Vec<PathBuf>),
+}
+
+fn current_system_file_list() -> Option<Vec<PathBuf>> {
+    platform_clipboard::read_file_list()
+        .ok()
+        .filter(|files| !files.is_empty())
+}
+
+fn has_file_paste_source(shared: &Shared) -> bool {
+    shared.file_clipboard.borrow().is_some() || current_system_file_list().is_some()
+}
+
+fn capture_internal_file_clipboard(
+    shared: &Shared,
+    entry: file_ops::FileClipboard,
+) -> Option<String> {
+    capture_internal_file_clipboard_with(
+        shared,
+        entry,
+        platform_clipboard::write_file_list,
+        current_system_file_list,
+    )
+}
+
+/// Capture an in-app Copy/Cut entry. Only Copy publishes a system file list;
+/// Cut remains an in-process operation because system cut semantics require
+/// platform-specific markers and source-file move handling. The system list
+/// is read back after a write so the snapshot matches what paste observes.
+fn capture_internal_file_clipboard_with(
+    shared: &Shared,
+    entry: file_ops::FileClipboard,
+    write_system: impl FnOnce(&[PathBuf]) -> Result<(), platform_clipboard::FileClipboardError>,
+    read_system: impl FnOnce() -> Option<Vec<PathBuf>>,
+) -> Option<String> {
+    let publish = entry.action == file_ops::ClipboardAction::Copy;
+    let source = entry.source.clone();
+    *shared.file_clipboard.borrow_mut() = Some(entry);
+    let write_error = if publish {
+        write_system(std::slice::from_ref(&source))
+            .err()
+            .map(|error| error.user_message())
+    } else {
+        None
+    };
+    *shared.os_file_clipboard_snapshot.borrow_mut() = read_system();
+    write_error
+}
+
+fn clear_internal_file_clipboard(shared: &Shared) {
+    shared.file_clipboard.borrow_mut().take();
+    shared.os_file_clipboard_snapshot.borrow_mut().take();
+}
+
+fn choose_file_paste_source(
+    internal: Option<file_ops::FileClipboard>,
+    snapshot: Option<&[PathBuf]>,
+    system: Option<Vec<PathBuf>>,
+) -> Option<FilePasteSource> {
+    match system {
+        Some(files) if internal.is_some() && snapshot == Some(files.as_slice()) => {
+            internal.map(FilePasteSource::Internal)
+        }
+        Some(files) => Some(FilePasteSource::System(files)),
+        None => internal.map(FilePasteSource::Internal),
+    }
+}
+
+fn resolve_file_paste_source(shared: &Shared) -> Option<FilePasteSource> {
+    let internal = shared.file_clipboard.borrow().clone();
+    let snapshot = shared.os_file_clipboard_snapshot.borrow().clone();
+    let system = current_system_file_list();
+    choose_file_paste_source(internal, snapshot.as_deref(), system)
+}
+
+fn folder_context_paste(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Some(target) = take_folder_target(ui, shared) else {
+        return;
+    };
+    perform_folder_paste(ui, shared, target);
+}
+
+fn perform_folder_paste(ui: &AppWindow, shared: &Shared, target: FolderMenuTarget) {
+    let Some(paste_target) = folder_paste_target(&target.path, target.is_dir) else {
+        ui.invoke_focus_editor();
+        return;
+    };
+    let Some(source) = resolve_file_paste_source(shared) else {
+        ui.invoke_focus_editor();
+        return;
+    };
+    if matches!(&source, FilePasteSource::System(_)) {
+        clear_internal_file_clipboard(shared);
+    }
+    match paste_target {
+        FolderPasteTarget::Directory(target_dir) => match source {
+            FilePasteSource::Internal(clipboard) => {
+                match file_ops::paste_entry(&clipboard, &target_dir) {
+                    Ok(pasted) => apply_pasted_entry(ui, shared, &clipboard, &pasted),
+                    Err(error) => set_folder_error(ui, shared, error.user_message()),
+                }
+            }
+            FilePasteSource::System(sources) => {
+                match file_ops::paste_copies(&sources, &target_dir) {
+                    Ok(paths) => apply_copied_paths(ui, shared, &paths),
+                    Err(error) => set_folder_error(ui, shared, error.user_message()),
+                }
+            }
+        },
+        FolderPasteTarget::NoteFile(target_note) => {
+            if let Some(note) = file_ops::note_folder_path(&target_note)
+                .and_then(|folder| folder_note_path(&folder))
+                && paths::path_key(&note) != paths::path_key(&target_note)
+                && shared.tabs.borrow().find_tab_by_path(&note).is_some()
+            {
+                set_folder_error(
+                    ui,
+                    shared,
+                    i18n::tr(
+                        "The target folder note is already open in a tab; close it before creating a child node.",
+                    )
+                    .to_owned(),
+                );
+                return;
+            }
+            match source {
+                FilePasteSource::Internal(clipboard) => {
+                    match file_ops::paste_into_note(&clipboard, &target_note) {
+                        Ok(pasted) => apply_pasted_note_child(ui, shared, &clipboard, &pasted),
+                        Err(error) => set_folder_error(ui, shared, error.user_message()),
+                    }
+                }
+                FilePasteSource::System(sources) => {
+                    match file_ops::paste_copies_into_note(&sources, &target_note) {
+                        Ok(pasted) => apply_pasted_note_copies(ui, shared, &pasted),
+                        Err(error) => set_folder_error(ui, shared, error.user_message()),
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn clear_file_clipboard_if_matching(shared: &Shared, clipboard: &file_ops::FileClipboard) {
+    let mut current = shared.file_clipboard.borrow_mut();
+    if current.as_ref() == Some(clipboard) {
+        *current = None;
+        shared.os_file_clipboard_snapshot.borrow_mut().take();
+    }
+}
+
+fn apply_copied_paths(ui: &AppWindow, shared: &Shared, paths: &[PathBuf]) {
+    for path in paths {
+        shared.folder.borrow_mut().reveal(path);
+    }
+    refresh_workspace_folder(ui, shared);
+    save_session(ui, shared);
+    ui.invoke_focus_editor();
+}
+
+fn apply_pasted_entry(
+    ui: &AppWindow,
+    shared: &Shared,
+    clipboard: &file_ops::FileClipboard,
+    pasted: &file_ops::PastedEntry,
+) {
+    if pasted.action == file_ops::ClipboardAction::Cut {
+        clear_file_clipboard_if_matching(shared, clipboard);
+        apply_moved_entry(ui, shared, &clipboard.source, &pasted.path, pasted.is_dir);
+    } else {
+        apply_copied_paths(ui, shared, std::slice::from_ref(&pasted.path));
+    }
+}
+
+fn apply_pasted_note_child(
+    ui: &AppWindow,
+    shared: &Shared,
+    clipboard: &file_ops::FileClipboard,
+    pasted: &file_ops::PastedNoteChild,
+) {
+    if pasted.action == file_ops::ClipboardAction::Cut {
+        clear_file_clipboard_if_matching(shared, clipboard);
+    }
+    let moved = (pasted.action == file_ops::ClipboardAction::Cut).then_some((
+        clipboard.source.as_path(),
+        pasted.path.as_path(),
+        pasted.is_dir,
+    ));
+    apply_pasted_note_paths(
+        ui,
+        shared,
+        &pasted.target_note,
+        &pasted.note,
+        std::slice::from_ref(&pasted.path),
+        moved,
+    );
+}
+
+fn apply_pasted_note_copies(ui: &AppWindow, shared: &Shared, pasted: &file_ops::PastedNoteCopies) {
+    apply_pasted_note_paths(
+        ui,
+        shared,
+        &pasted.target_note,
+        &pasted.note,
+        &pasted.paths,
+        None,
+    );
+}
+
+fn apply_pasted_note_paths(
+    ui: &AppWindow,
+    shared: &Shared,
+    target_note: &Path,
+    note: &Path,
+    pasted_paths: &[PathBuf],
+    moved: Option<(&Path, &Path, bool)>,
+) {
+    if let Some(folder) = note.parent() {
+        set_folder_keyboard_target(
+            shared,
+            FolderMenuTarget {
+                path: folder.to_path_buf(),
+                is_dir: true,
+                is_root: false,
+            },
+        );
+    }
+    let old_active = shared.tabs.borrow().path().map(Path::to_path_buf);
+    shared.tabs.borrow_mut().rename_paths(target_note, note);
+    shared
+        .tabs
+        .borrow_mut()
+        .sync_node_move_references(target_note, note);
+    let mut warning = None;
+    let mut demoted = None;
+    if let Some((source, destination, is_dir)) = moved {
+        shared.tabs.borrow_mut().rename_paths(source, destination);
+        if is_dir {
+            shared
+                .folder
+                .borrow_mut()
+                .rebase_expanded(source, destination);
+        }
+        demoted = demote_source_parent_after_move(shared, source, &mut warning);
+    }
+    refresh_workspace_folder(ui, shared);
+    // The folder may have been created or adopted by this promotion, so
+    // expand and reveal pasted children after the tree has rescanned.
+    for path in pasted_paths {
+        shared.folder.borrow_mut().reveal(path);
+    }
+    refresh_folder(ui, shared);
+    refresh_tabs(ui, shared);
+    refresh_recent(shared);
+    refresh_ui_status(ui, shared);
+
+    let promoted_active = old_active
+        .as_deref()
+        .is_some_and(|path| paths::path_key(path) == paths::path_key(target_note));
+    let demoted_active = demoted.as_ref().is_some_and(|demoted| {
+        shared
+            .tabs
+            .borrow()
+            .path()
+            .is_some_and(|path| paths::path_key(path) == paths::path_key(&demoted.restored))
+    });
+    let moved_active = moved.is_some_and(|(source, _, _)| {
+        old_active
+            .as_deref()
+            .is_some_and(|path| paths::is_within(path, source))
+    });
+    if promoted_active || demoted_active {
+        wysiwyg::rebuild_preserving_source_anchor(ui, shared);
+    } else if moved_active && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
+        wysiwyg::rebuild(ui, shared);
+    }
+    schedule_recovery(ui, shared);
+    save_session(ui, shared);
+    if let Some(warning) = warning {
+        set_folder_error(ui, shared, warning);
+    } else {
+        ui.invoke_focus_editor();
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum FolderPasteTarget {
+    Directory(PathBuf),
+    NoteFile(PathBuf),
+}
+
+/// Resolve a Paste menu action for a file-tree context target.
+///
+/// Folder nodes (including the workspace root) paste into themselves. A
+/// promotable Markdown file node pastes as its child (promoting the file to a
+/// folder node); other leaf files fall back to their containing directory.
+fn folder_paste_target(path: &Path, is_dir: bool) -> Option<FolderPasteTarget> {
+    if is_dir {
+        Some(FolderPasteTarget::Directory(path.to_path_buf()))
+    } else if file_ops::note_folder_path(path).is_some() {
+        Some(FolderPasteTarget::NoteFile(path.to_path_buf()))
+    } else {
+        path.parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(|parent| FolderPasteTarget::Directory(parent.to_path_buf()))
+    }
 }
 
 fn folder_context_new(ui: &AppWindow, shared: &Shared, action: FolderNameAction) {
@@ -6404,6 +6996,7 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
             };
             let mode_before = shared.tabs.borrow().view_mode();
             shared.tabs.borrow_mut().rename_paths(&old_path, &new_path);
+            rebase_folder_keyboard_target(shared, &old_path, &new_path);
             // A folder note's filename also changes with the folder name.
             // The first rebase moved `<old>/.<old>.md` to `<new>/.<old>.md`;
             // move the tab/recent entry to the convention-correct note path.
@@ -6527,6 +7120,16 @@ fn confirm_node_child(
         .tabs
         .borrow_mut()
         .sync_node_move_references(&source, &created.note);
+    {
+        let mut target = shared.folder_keyboard_target.borrow_mut();
+        if let Some(target) = target.as_mut()
+            && paths::path_key(&target.path) == paths::path_key(&source)
+        {
+            target.path = created.folder.clone();
+            target.is_dir = true;
+            target.is_root = false;
+        }
+    }
     refresh_workspace_folder(ui, shared);
     // The folder may have been created by this operation, so expand it only
     // after the tree has rescanned and the child row exists.
@@ -6660,6 +7263,7 @@ fn confirm_folder_delete(ui: &AppWindow, shared: &Shared) {
                     })
                 });
             shared.pending_folder_delete.borrow_mut().take();
+            clear_folder_keyboard_selection_within(shared, &path);
             ui.set_folder_delete_visible(false);
             ui.set_folder_delete_error("".into());
             refresh_workspace_folder(ui, shared);
@@ -6718,8 +7322,44 @@ fn sync_demoted_folder_after_child_delete(
         .tabs
         .borrow_mut()
         .sync_node_move_references(&demoted.note, &demoted.restored);
+    {
+        let mut target = shared.folder_keyboard_target.borrow_mut();
+        if let Some(target) = target.as_mut() {
+            let key = paths::path_key(&target.path);
+            if key == paths::path_key(&demoted.folder) || key == paths::path_key(&demoted.note) {
+                target.path = demoted.restored.clone();
+                target.is_dir = false;
+                target.is_root = false;
+            }
+        }
+    }
     shared.folder.borrow_mut().reveal(&demoted.restored);
     Ok(Some(demoted))
+}
+
+/// After a move removes a child from its parent, restore the parent folder
+/// node when only its hidden note remains. Failures keep the move successful
+/// and are returned as a user-facing warning.
+fn demote_source_parent_after_move(
+    shared: &Shared,
+    moved_source: &Path,
+    warning: &mut Option<String>,
+) -> Option<file_ops::DemotedFolder> {
+    let parent = moved_source.parent()?;
+    match sync_demoted_folder_after_child_delete(shared, parent) {
+        Ok(demoted) => demoted,
+        Err(error) => {
+            let message = i18n::trf(
+                "Moved, but could not restore the parent note: {error}",
+                &[("error", error.user_message())],
+            );
+            *warning = Some(match warning.take() {
+                Some(existing) => format!("{existing} {message}"),
+                None => message,
+            });
+            None
+        }
+    }
 }
 
 /// Resolve a Slint drop-slot value into the directory that would receive the
@@ -6857,25 +7497,37 @@ fn confirm_folder_move(ui: &AppWindow, shared: &Shared) {
     shared.pending_folder_move.borrow_mut().take();
     ui.set_folder_move_visible(false);
     ui.set_folder_move_error("".into());
+    apply_moved_entry(ui, shared, &pending.source, &new_path, pending.is_dir);
+}
 
+/// Apply all tab, recent-file, tree-expansion and layout updates after a file
+/// or folder already moved on disk. Drag-and-drop and cut/paste share this
+/// path so both keep open documents and the sidebar in sync identically.
+fn apply_moved_entry(
+    ui: &AppWindow,
+    shared: &Shared,
+    old_path: &Path,
+    new_path: &Path,
+    is_dir: bool,
+) {
     let mode_before = shared.tabs.borrow().view_mode();
-    shared
-        .tabs
-        .borrow_mut()
-        .rename_paths(&pending.source, &new_path);
+    shared.tabs.borrow_mut().rename_paths(old_path, new_path);
+    rebase_folder_keyboard_target(shared, old_path, new_path);
     let active_path = shared.tabs.borrow().path().map(Path::to_path_buf);
     let active_changed = active_path
         .as_deref()
-        .is_some_and(|path| paths::is_within(path, &new_path));
-    if pending.is_dir {
+        .is_some_and(|path| paths::is_within(path, new_path));
+    if is_dir {
         shared
             .folder
             .borrow_mut()
-            .rebase_expanded(&pending.source, &new_path);
+            .rebase_expanded(old_path, new_path);
     }
+    let mut warning = None;
+    let demoted = demote_source_parent_after_move(shared, old_path, &mut warning);
     // Expand the destination before the rebuild. This keeps nested expansion
     // state inside a moved directory when the drop target was collapsed.
-    shared.folder.borrow_mut().reveal(&new_path);
+    shared.folder.borrow_mut().reveal(new_path);
     let refresh = shared.folder.borrow_mut().refresh();
     match refresh {
         Ok(()) => {
@@ -6894,7 +7546,16 @@ fn confirm_folder_move(ui: &AppWindow, shared: &Shared) {
     refresh_tabs(ui, shared);
     refresh_recent(shared);
     refresh_ui_status(ui, shared);
-    if active_changed {
+    let demoted_active = demoted.as_ref().is_some_and(|demoted| {
+        shared
+            .tabs
+            .borrow()
+            .path()
+            .is_some_and(|path| paths::path_key(path) == paths::path_key(&demoted.restored))
+    });
+    if demoted_active {
+        wysiwyg::rebuild_preserving_source_anchor(ui, shared);
+    } else if active_changed {
         let mode_after = shared.tabs.borrow().view_mode();
         if mode_after == ViewMode::Wysiwyg {
             wysiwyg::rebuild(ui, shared);
@@ -6904,7 +7565,11 @@ fn confirm_folder_move(ui: &AppWindow, shared: &Shared) {
     }
     schedule_recovery(ui, shared);
     save_session(ui, shared);
-    ui.invoke_focus_editor();
+    if let Some(warning) = warning {
+        set_folder_error(ui, shared, warning);
+    } else {
+        ui.invoke_focus_editor();
+    }
 }
 
 fn cancel_folder_move(ui: &AppWindow, shared: &Shared) {
@@ -8757,5 +9422,301 @@ mod folder_demotion_tests {
             shared.tabs.borrow().active().document().text(),
             "[other](other.md)\n"
         );
+    }
+}
+
+#[cfg(test)]
+mod folder_clipboard_tests {
+    use super::*;
+
+    #[test]
+    fn folder_rows_paste_into_themselves_and_note_files_paste_as_children() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = paths::storage_path(&paths::absolute_path(directory.path()));
+        let folder = root.join("notes");
+        let note = folder.join("note.md");
+        let attachment = folder.join("photo.png");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&note, "# Note\n").unwrap();
+        std::fs::write(&attachment, "png").unwrap();
+
+        assert_eq!(
+            folder_paste_target(&root, true),
+            Some(FolderPasteTarget::Directory(root.clone()))
+        );
+        assert_eq!(
+            folder_paste_target(&folder, true),
+            Some(FolderPasteTarget::Directory(folder.clone()))
+        );
+        assert_eq!(
+            folder_paste_target(&note, false),
+            Some(FolderPasteTarget::NoteFile(note.clone()))
+        );
+        assert_eq!(
+            folder_paste_target(&attachment, false),
+            Some(FolderPasteTarget::Directory(folder))
+        );
+        assert_eq!(folder_paste_target(Path::new("photo.png"), false), None);
+    }
+
+    #[test]
+    fn newer_system_file_lists_override_internal_clipboard_but_same_snapshot_keeps_cut() {
+        let internal = Some(file_ops::FileClipboard {
+            source: PathBuf::from("local.md"),
+            action: file_ops::ClipboardAction::Cut,
+        });
+        let old_snapshot = [PathBuf::from("os-old.md")];
+
+        let same = choose_file_paste_source(
+            internal.clone(),
+            Some(&old_snapshot),
+            Some(old_snapshot.to_vec()),
+        )
+        .unwrap();
+        assert!(
+            matches!(same, FilePasteSource::Internal(entry) if entry.source == Path::new("local.md") && entry.action == file_ops::ClipboardAction::Cut)
+        );
+
+        let newer = vec![PathBuf::from("os-new.md")];
+        assert_eq!(
+            choose_file_paste_source(internal.clone(), Some(&old_snapshot), Some(newer.clone()),),
+            Some(FilePasteSource::System(newer.clone()))
+        );
+        assert_eq!(
+            choose_file_paste_source(internal.clone(), Some(&old_snapshot), None),
+            internal.map(FilePasteSource::Internal)
+        );
+        assert_eq!(
+            choose_file_paste_source(None, None, Some(newer.clone())),
+            Some(FilePasteSource::System(newer))
+        );
+        assert_eq!(choose_file_paste_source(None, None, None), None);
+    }
+
+    #[test]
+    fn internal_copy_publishes_system_files_but_cut_does_not() {
+        let manager = TabManager::new();
+        let shared = Shared::new(manager, Settings::default(), FolderTree::default(), None);
+        let source = PathBuf::from("note.md");
+        let mut published = Vec::new();
+        let error = capture_internal_file_clipboard_with(
+            &shared,
+            file_ops::FileClipboard {
+                source: source.clone(),
+                action: file_ops::ClipboardAction::Copy,
+            },
+            |paths| {
+                published.extend_from_slice(paths);
+                Ok(())
+            },
+            || Some(vec![source.clone()]),
+        );
+        assert!(error.is_none());
+        assert_eq!(published, vec![source.clone()]);
+        assert_eq!(
+            *shared.os_file_clipboard_snapshot.borrow(),
+            Some(vec![source.clone()])
+        );
+        assert_eq!(
+            shared.file_clipboard.borrow().as_ref().unwrap().action,
+            file_ops::ClipboardAction::Copy
+        );
+
+        let cut_source = PathBuf::from("cut.md");
+        let error = capture_internal_file_clipboard_with(
+            &shared,
+            file_ops::FileClipboard {
+                source: cut_source.clone(),
+                action: file_ops::ClipboardAction::Cut,
+            },
+            |_| panic!("in-app Cut must not publish system clipboard files"),
+            || None,
+        );
+        assert!(error.is_none());
+        assert_eq!(
+            shared.file_clipboard.borrow().as_ref().unwrap().action,
+            file_ops::ClipboardAction::Cut
+        );
+        assert_eq!(*shared.os_file_clipboard_snapshot.borrow(), None);
+
+        let failing_source = PathBuf::from("fail.md");
+        let error = capture_internal_file_clipboard_with(
+            &shared,
+            file_ops::FileClipboard {
+                source: failing_source.clone(),
+                action: file_ops::ClipboardAction::Copy,
+            },
+            |_| Err(platform_clipboard::FileClipboardError::Write("busy".into())),
+            || None,
+        );
+        assert!(error.unwrap().contains("busy"));
+        assert_eq!(
+            shared.file_clipboard.borrow().as_ref().unwrap().source,
+            failing_source
+        );
+    }
+
+    #[test]
+    fn folder_shortcuts_map_chords_without_shift_or_alt() {
+        assert_eq!(
+            folder_shortcut_action("c", true, false, false),
+            Some(FolderShortcutAction::Copy)
+        );
+        assert_eq!(
+            folder_shortcut_action("X", true, false, false),
+            Some(FolderShortcutAction::Cut)
+        );
+        assert_eq!(
+            folder_shortcut_action("V", true, false, false),
+            Some(FolderShortcutAction::Paste)
+        );
+        assert_eq!(folder_shortcut_action("c", false, false, false), None);
+        assert_eq!(folder_shortcut_action("c", true, true, false), None);
+        assert_eq!(folder_shortcut_action("c", true, false, true), None);
+        assert_eq!(folder_shortcut_action("z", true, false, false), None);
+    }
+
+    #[test]
+    fn modifier_key_events_are_not_treated_as_editor_input() {
+        for modifier in [
+            "\u{10}", "\u{11}", "\u{12}", "\u{13}", "\u{14}", "\u{15}", "\u{16}", "\u{17}",
+            "\u{18}",
+        ] {
+            assert!(is_modifier_key(modifier), "{modifier:?}");
+        }
+        assert!(!is_modifier_key("v"));
+        assert!(!is_modifier_key("\u{1b}"));
+    }
+
+    #[test]
+    fn folder_keyboard_target_rebases_and_clears_within_paths() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = paths::storage_path(&paths::absolute_path(directory.path()));
+        let shared = Shared::new(
+            TabManager::new(),
+            Settings::default(),
+            FolderTree::default(),
+            None,
+        );
+        let source = root.join("drafts/note.md");
+        set_folder_keyboard_target(
+            &shared,
+            FolderMenuTarget {
+                path: source,
+                is_dir: false,
+                is_root: false,
+            },
+        );
+        assert!(shared.folder_keyboard_active.get());
+        rebase_folder_keyboard_target(&shared, &root.join("drafts"), &root.join("archive"));
+        assert_eq!(
+            shared
+                .folder_keyboard_target
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .path,
+            root.join("archive/note.md")
+        );
+        clear_folder_keyboard_selection_within(&shared, &root.join("drafts"));
+        assert!(shared.folder_keyboard_active.get());
+        clear_folder_keyboard_selection_within(&shared, &root.join("archive"));
+        assert!(!shared.folder_keyboard_active.get());
+        assert!(shared.folder_keyboard_target.borrow().is_none());
+    }
+
+    #[test]
+    fn blank_tree_area_selects_the_workspace_root_for_shortcut_paste() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = paths::storage_path(&paths::absolute_path(directory.path()));
+        let mut tree = FolderTree::default();
+        tree.open(&root).unwrap();
+        let shared = Shared::new(TabManager::new(), Settings::default(), tree, None);
+        assert!(select_folder_root_target(&shared));
+        assert!(shared.folder_keyboard_active.get());
+        let target = shared.folder_keyboard_target.borrow().clone().unwrap();
+        assert_eq!(target.path, root);
+        assert!(target.is_dir);
+        assert!(target.is_root);
+    }
+
+    #[test]
+    fn moving_the_sole_child_out_restores_the_parent_file_node() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = paths::storage_path(&paths::absolute_path(directory.path()));
+        let source = root.join("topic.md");
+        let other = root.join("other.md");
+        std::fs::write(&source, "[other](other.md)\n").unwrap();
+        std::fs::write(&other, "# Other\n").unwrap();
+        let created = file_ops::create_child_note(&source, "child").unwrap();
+        let destination = root.join("dest");
+        std::fs::create_dir(&destination).unwrap();
+
+        let mut manager = TabManager::new();
+        manager.open_in_new_tab(&created.note).unwrap();
+        let mut tree = FolderTree::default();
+        tree.open(&root).unwrap();
+        tree.set_document_mode(true);
+        tree.refresh().unwrap();
+        let shared = Shared::new(manager, Settings::default(), tree, None);
+        set_folder_keyboard_target(
+            &shared,
+            FolderMenuTarget {
+                path: created.folder.clone(),
+                is_dir: true,
+                is_root: false,
+            },
+        );
+
+        let moved = file_ops::move_entry(&created.child, &destination).unwrap();
+        assert_eq!(moved, destination.join("child.md"));
+        let mut warning = None;
+        let demoted = demote_source_parent_after_move(&shared, &created.child, &mut warning)
+            .expect("parent folder demoted");
+        assert!(warning.is_none());
+        assert_eq!(demoted.restored, source);
+        assert!(!created.folder.exists());
+        assert_eq!(
+            std::fs::read_to_string(&source).unwrap(),
+            "[other](other.md)\n"
+        );
+        assert_eq!(shared.tabs.borrow().path(), Some(source.as_path()));
+        let target = shared.folder_keyboard_target.borrow().clone().unwrap();
+        assert_eq!(target.path, source);
+        assert!(!target.is_dir);
+        assert!(!target.is_root);
+        shared.folder.borrow_mut().refresh().unwrap();
+        let row = shared
+            .folder
+            .borrow()
+            .rows()
+            .into_iter()
+            .find(|row| row.name == "topic.md")
+            .expect("restored file row");
+        assert!(!row.is_dir);
+    }
+
+    #[test]
+    fn moving_one_child_keeps_a_parent_that_still_has_children() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = paths::storage_path(&paths::absolute_path(directory.path()));
+        let source = root.join("topic.md");
+        std::fs::write(&source, "# Topic\n").unwrap();
+        let created = file_ops::create_child_note(&source, "child").unwrap();
+        let second = file_ops::create_file(&created.folder, "second").unwrap();
+        let destination = root.join("dest");
+        std::fs::create_dir(&destination).unwrap();
+        let mut tree = FolderTree::default();
+        tree.open(&root).unwrap();
+        let shared = Shared::new(TabManager::new(), Settings::default(), tree, None);
+
+        file_ops::move_entry(&created.child, &destination).unwrap();
+        let mut warning = None;
+        assert!(demote_source_parent_after_move(&shared, &created.child, &mut warning).is_none());
+        assert!(warning.is_none());
+        assert!(created.folder.is_dir());
+        assert!(created.note.is_file());
+        assert!(second.is_file());
+        assert!(!source.exists());
     }
 }

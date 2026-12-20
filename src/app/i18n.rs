@@ -184,17 +184,21 @@ fn zh_cn(source: &'static str) -> &'static str {
         "Cannot insert link: select text or enter link text first." => {
             "无法插入链接：请先选择文字或输入链接文字。"
         }
+        "Cannot copy a folder into itself or its subfolder" => "不能将文件夹复制到自己或子文件夹中",
         "Cannot move a folder into itself or its subfolder" => "不能将文件夹移动到自己或子文件夹中",
+        "Cannot paste an item into itself" => "不能将条目粘贴到其自身中",
         "Cannot open link: only http, https, and mailto are supported." => {
             "无法打开链接：仅支持 http、https 和 mailto 协议。"
         }
         "Child nodes" => "子节点",
+        "Clipboard is unavailable: {error}" => "剪贴板不可用：{error}",
         "Close" => "关闭",
         "Could not check whether the file changed on disk: {path}." => {
             "无法检查磁盘文件是否被外部修改：{path}。"
         }
         "Could not compute a relative path." => "无法计算相对路径。",
         "Could not copy image to {path}: {source}" => "无法复制图片到 {path}：{source}",
+        "Could not copy to {path}: {error}" => "无法复制到 {path}：{error}",
         "Could not create image directory {path}: {source}" => "无法创建图片目录 {path}：{source}",
         "Could not create {path}: {source}" => "无法创建 {path}：{source}",
         "Could not decode image (PNG, JPEG, GIF, WebP, BMP, ICO, and SVG are supported)" => {
@@ -209,6 +213,10 @@ fn zh_cn(source: &'static str) -> &'static str {
         "Could not find an available image file name in {dir}: {name}" => {
             "无法在 {dir} 中找到可用的图片文件名：{name}"
         }
+        "Could not find an available name in {dir}: {name}" => {
+            "无法在 {dir} 中找到可用名称：{name}"
+        }
+        "Could not inspect {path}: {source}" => "无法检查 {path}：{source}",
         "Could not move to trash: {error}" => "无法移到回收站：{error}",
         "Could not move {path}: {source}" => "无法移动 {path}：{source}",
         "Could not move: {error}" => "无法移动：{error}",
@@ -221,6 +229,8 @@ fn zh_cn(source: &'static str) -> &'static str {
             "无法读取文件夹中的一项（{path}）：{source}"
         }
         "Could not read child nodes: {error}" => "无法读取子节点：{error}",
+        "Could not read clipboard files: {error}" => "无法读取剪贴板文件：{error}",
+        "Could not write clipboard files: {error}" => "无法写入剪贴板文件：{error}",
         "Could not read directory {path}: {source}" => "无法读取目录 {path}：{source}",
         "Could not read file type {path}: {source}" => "无法读取文件类型 {path}：{source}",
         "Could not read folder {path}: {source}" => "无法读取文件夹 {path}：{source}",
@@ -252,6 +262,9 @@ fn zh_cn(source: &'static str) -> &'static str {
         }
         "Create a new Markdown note" => "创建一个新的 Markdown 笔记",
         "Delete to Trash" => "删除到回收站",
+        "Moved, but could not restore the parent note: {error}" => {
+            "已移动，但无法还原父笔记：{error}"
+        }
         "Disk file changed" => "磁盘文件已变化",
         "Draft recovered, but the original file on disk changed after the crash; saving will overwrite it. Please confirm first." => {
             "已恢复草稿，但磁盘上的原文件在崩溃后发生了变化；保存会覆盖该文件，请先确认。"
@@ -352,6 +365,7 @@ fn zh_cn(source: &'static str) -> &'static str {
         }
         "No file tree is open." => "当前没有打开的文件结构。",
         "No image file in the clipboard" => "剪贴板中没有图片文件",
+        "No files in the clipboard" => "剪贴板中没有文件",
         "No tabs from the previous session are available; started with an empty document." => {
             "上次会话的标签都不可用，已从空文档启动。"
         }
@@ -499,6 +513,8 @@ fn zh_cn(source: &'static str) -> &'static str {
         }
         "unknown" => "未知",
         "Unsupported image format: {path}" => "不支持的图片格式：{path}",
+        "Symbolic links are not supported: {path}" => "不支持符号链接：{path}",
+        "This entry type is not supported: {path}" => "不支持此条目类型：{path}",
         "Untitled" => "未命名",
         "Working folder root" => "工作区根目录",
         "{count} chars" => "{count} 字符",

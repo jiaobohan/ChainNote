@@ -2,6 +2,34 @@
 
 All notable changes to ChainNote are recorded here. `1.0.3` is the first published release: the `1.0.0` section adds P1 local Markdown links, P2 heading anchors, W5 footnotes/HTML text, P11 image tabs, P12 node reference sync and P13 folder demotion, plus later fixes; the `0.1.0` section records the M0–M10.9 development cycle, including W1–W4 Wysiwyg, S1 source virtualization, P7 local images, P9 non-Markdown defaults and P10 UI localization, and was not tagged or published on its own; the `1.0.1` section lists the fixes merged after the `v1.0.0` tag, the `1.0.2` section lists the Windows short-path handling fix merged after the `v1.0.1` tag, and the `1.0.3` section lists the Windows folder-operation short-path fix merged after the `v1.0.2` tag; the tag CI for `v1.0.0`, `v1.0.1` and `v1.0.2` failed before publishing any artifact. Packaging is limited to the portable Windows 11 amd64 ZIP and Debian 13 amd64 tar.gz; installers, code signing, macOS and other platforms remain out of scope, and M9 acceptance is two-platform only (2026-11-30 platform scope, ADR-0017).
 
+## [Unreleased]
+
+### 文件结构剪贴板、系统剪贴板互通与快捷键（P17–P20，2026-12-20）
+
+#### Added
+
+- 文件结构节点右键菜单新增“复制”“剪切”“粘贴”；工作区根标题与空白区菜单在剪贴板或系统文件列表非空时提供“粘贴”；文件行右键同样提供“粘贴”：可提升的 Markdown 文件节点按子节点粘贴（提升为文件夹节点并把粘贴项放入其子目录），附件等叶子文件粘贴到所在父目录；应用内使用进程内文件剪贴板，不写入会话或设置（ADR-0029，验收见 `doc/milestones/P17-folder-clipboard.md`）。
+- 复制保留原文件字节并递归复制文件夹（含空目录），同名自动选择 `stem-N.ext`/`name-N`；复制文件夹顶层改名时同步重命名自身隐藏笔记使副本仍为文件夹节点；拒绝符号链接、特殊条目、复制到自身/子目录与目标保留笔记名，递归失败回滚本次新建目标。
+- 剪切粘贴复用既有移动规则（同父目录/同名/自身子目录拒绝且不覆盖），成功后清空内部剪贴板并同步打开标签、最近文件与文件树展开；复制后保留剪贴板可连续粘贴，并刷新/揭示新路径。
+- 新增 `app::platform::clipboard` 统一读取/写入系统文件列表：系统文件管理器复制文件/文件夹后在文件结构粘贴（仅复制、不读取剪切标记、不移动/删除源，支持多文件/文件夹、递归目录、去重、预校验、同名编号与失败回滚）；应用内右键“复制”将单个源路径发布到系统文件剪贴板供文件管理器粘贴（仅复制、Cut 不写入系统剪贴板/剪切标记，写入失败保留内部剪贴板并在错误条提示，回读系统列表更新来源快照）。
+- 内部剪贴板与系统来源通过快照区分优先级：系统列表变化时优先系统来源并清除旧内部剪贴板，相同列表保留内部 Cut；系统粘贴后保留系统剪贴板可重复粘贴。
+- 文件结构节点支持 `Ctrl+C`/`Ctrl+X`/`Ctrl+V` 快捷键：点击文件/文件夹行、展开箭头、根标题、下方空白处（选择工作区根）或打开节点右键菜单后激活，复用右键菜单动作；修饰键事件不清除选择，其他按键、点击编辑区、切换标签或文本编辑退出树快捷键状态并恢复编辑器快捷键；菜单项显示快捷键提示；重命名/移动重绑定选择路径，删除/新工作区/关闭菜单清除。
+
+#### Changed
+
+- 抽取拖拽移动的 `apply_moved_entry` 供剪切粘贴与拖拽移动共用；`file_ops::paste_into_note`/`paste_copies_into_note` 复用节点提升/回滚规则；`apply_pasted_note_paths`/`apply_copied_paths` 统一同步标签、最近文件、树展开、布局、恢复与会话；`app::file_ops` 集中复制/剪切/粘贴校验与编号命名，文件复制继续复用 `file_service::copy_file_to_new`；`app::platform::clipboard` 集中平台剪贴板读写；`ui_bridge` 负责来源优先级、树选择与快捷键路由。
+
+#### Fixed
+
+- 文件结构下方空白处左键点击选择工作区根节点，剪切后可直接 `Ctrl+V` 粘贴到工作区根；修饰键（Control/Shift/Alt/Meta 等）按键事件不提前清除文件树选择，修复按 `Ctrl+V` 误粘贴到编辑区的问题。
+
+### 移动最后子节点时还原文件节点（P21，2026-12-20）
+
+#### Fixed
+
+- 将文件夹节点的唯一子节点剪切并粘贴到其他文件夹、工作区根或 Markdown 文件节点子目录后，父文件夹节点只剩隐藏笔记时自动还原为同级 `<folder>.md` 并删除空目录；拖拽移动唯一子节点离开文件夹同样触发还原（ADR-0021，验收见 `doc/milestones/P13-folder-demotion.md`）。
+- 移动后还原复用 P13 的前置条件、引用重写、标签/最近文件同步与回滚；快捷键选择目标同步更新为还原文件，还原失败不回滚移动并显示类型化警告 `Moved, but could not restore the parent note: {error}`（已补 zh_CN 翻译）。
+
 ## [1.1.0] — 2026-12-19
 
 ### 非 UTF-8 文本手动切换显示编码（P16，2026-12-19）

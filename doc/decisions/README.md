@@ -22,7 +22,7 @@
 | [ADR-0018](ADR-0018-footnotes-and-html-as-text.md) | 脚注渲染、HTML 作为纯文本、引用定义行模型化 |
 | [ADR-0019](ADR-0019-image-viewer-tabs.md) | 独立图片查看页签 |
 | [ADR-0020](ADR-0020-node-reference-sync.md) | 节点提升时的文档内相对引用同步与旧路径回退解析 |
-| [ADR-0021](ADR-0021-folder-demotion.md) | 删除最后子节点时文件夹节点还原为文件节点 |
+| [ADR-0021](ADR-0021-folder-demotion.md) | 删除或移出最后子节点时还原文件节点（P13、P21） |
 | [ADR-0022](ADR-0022-image-refresh.md) | 本地图片刷新（手动强制刷新与激活元数据复核） |
 | [ADR-0023](ADR-0023-inline-images.md) | 行内本地图片（有界行内槽与源码显隐） |
 | [ADR-0024](ADR-0024-incremental-block-reparse.md) | WYSIWYG 块级增量重解析（P8.1） |
@@ -30,5 +30,6 @@
 | [ADR-0026](ADR-0026-chunked-row-storage.md) | WYSIWYG 分块行存储与块相对坐标（P14） |
 | [ADR-0027](ADR-0027-non-utf8-readonly-display.md) | 非 UTF-8 文本只读显示（P15） |
 | [ADR-0028](ADR-0028-manual-display-encoding.md) | 非 UTF-8 文本手动切换显示编码（P16） |
+| [ADR-0029](ADR-0029-folder-clipboard.md) | 工作区文件剪贴板、系统剪贴板互通与快捷键（P17–P20） |
 
 各 ADR 的状态（accepted / superseded 等）以对应 ADR 文首为准；本索引只维护链接与标题。

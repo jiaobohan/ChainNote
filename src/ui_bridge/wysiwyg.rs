@@ -23,6 +23,7 @@ use chainnote::app::image_service;
 use chainnote::app::link_service;
 use chainnote::app::local_path;
 use chainnote::app::node_title;
+use chainnote::app::platform::clipboard as platform_clipboard;
 use chainnote::app::platform::paths;
 use chainnote::app::settings as app_settings;
 use chainnote::core::analysis;
@@ -7523,7 +7524,7 @@ fn paste(ui: &AppWindow, shared: &Shared) {
     let mut clipboard = arboard::Clipboard::new().ok();
     let files = clipboard
         .as_mut()
-        .and_then(|clipboard| clipboard.get().file_list().ok())
+        .and_then(|clipboard| platform_clipboard::read_file_list_from(clipboard).ok())
         .unwrap_or_default();
     let (images, ignored) = image_paste::split_image_files(&files);
     if !images.is_empty() {

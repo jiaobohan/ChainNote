@@ -923,3 +923,51 @@ msgstr "手动显示编码；点击可恢复或更改（不会修改文件）"
 #: src/app/editor_controller.rs
 msgid "The file changed while switching the display encoding; try again."
 msgstr "切换显示编码期间文件发生变化，请重试。"
+
+#: src/app/file_ops.rs
+msgid "Cannot copy a folder into itself or its subfolder"
+msgstr "不能将文件夹复制到自己或子文件夹中"
+
+#: src/app/file_ops.rs
+msgid "Symbolic links are not supported: {path}"
+msgstr "不支持符号链接：{path}"
+
+#: src/app/file_ops.rs
+msgid "This entry type is not supported: {path}"
+msgstr "不支持此条目类型：{path}"
+
+#: src/app/file_ops.rs
+msgid "Could not find an available name in {dir}: {name}"
+msgstr "无法在 {dir} 中找到可用名称：{name}"
+
+#: src/app/file_ops.rs
+msgid "Could not inspect {path}: {source}"
+msgstr "无法检查 {path}：{source}"
+
+#: src/app/file_ops.rs
+msgid "Could not copy to {path}: {error}"
+msgstr "无法复制到 {path}：{error}"
+
+#: src/app/file_ops.rs
+msgid "Cannot paste an item into itself"
+msgstr "不能将条目粘贴到其自身中"
+
+#: src/app/platform/clipboard.rs
+msgid "Clipboard is unavailable: {error}"
+msgstr "剪贴板不可用：{error}"
+
+#: src/app/platform/clipboard.rs
+msgid "Could not read clipboard files: {error}"
+msgstr "无法读取剪贴板文件：{error}"
+
+#: src/app/file_ops.rs
+msgid "No files in the clipboard"
+msgstr "剪贴板中没有文件"
+
+#: src/app/platform/clipboard.rs
+msgid "Could not write clipboard files: {error}"
+msgstr "无法写入剪贴板文件：{error}"
+
+#: src/ui_bridge/mod.rs
+msgid "Moved, but could not restore the parent note: {error}"
+msgstr "已移动，但无法还原父笔记：{error}"

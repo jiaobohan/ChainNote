@@ -840,6 +840,7 @@ export component AppWindow inherits Window {
     in-out property <bool> folder-menu-on-root: false;
     in-out property <bool> folder-menu-has-open-tab: false;
     in-out property <bool> folder-menu-can-create-child: false;
+    in-out property <bool> folder-menu-can-paste: false;
     property <length> folder-menu-card-x: clamp(
         root.folder-menu-x,
         Theme.space.xs,
@@ -1034,6 +1035,7 @@ export component AppWindow inherits Window {
     callback folder-row-clicked(int);
     callback folder-row-toggle-requested(int);
     callback folder-root-open-requested();
+    callback folder-empty-clicked();
     callback folder-locate-requested();
     callback folder-collapse-requested();
     callback folder-refresh-requested();
@@ -1051,6 +1053,9 @@ export component AppWindow inherits Window {
     callback folder-context-reveal();
     callback folder-context-copy-path();
     callback folder-context-copy-relative-path();
+    callback folder-context-copy();
+    callback folder-context-cut();
+    callback folder-context-paste();
     callback folder-context-new-file();
     callback folder-context-new-folder();
     callback folder-context-new-child();
@@ -3896,6 +3901,7 @@ export component AppWindow inherits Window {
         TouchArea {
             width: 100%;
             height: 100%;
+            clicked => { root.folder-empty-clicked(); }
             pointer-event(event) => {
                 if (event.kind == PointerEventKind.down
                     && event.button == PointerEventButton.right) {
@@ -4190,6 +4196,7 @@ export component AppWindow inherits Window {
                     y: max(0px, folder-view.content-height);
                     width: parent.width;
                     height: max(0px, folder-view.visible-height - folder-view.content-height);
+                    clicked => { root.folder-empty-clicked(); }
                     pointer-event(event) => {
                         if (event.kind == PointerEventKind.down
                             && event.button == PointerEventButton.right) {
@@ -5426,6 +5433,37 @@ export component AppWindow inherits Window {
                         background: Theme.color.border;
                     }
                     if root.folder-menu-on-node : MenuItem {
+                        icon: Icons.copy;
+                        text: @tr("Copy");
+                        shortcut: "Ctrl+C";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-copy();
+                        }
+                    }
+                    if root.folder-menu-on-node : MenuItem {
+                        icon: Icons.cut;
+                        text: @tr("Cut");
+                        shortcut: "Ctrl+X";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-cut();
+                        }
+                    }
+                    if root.folder-menu-on-node && root.folder-menu-can-paste : MenuItem {
+                        icon: Icons.paste;
+                        text: @tr("Paste");
+                        shortcut: "Ctrl+V";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-paste();
+                        }
+                    }
+                    if root.folder-menu-on-node : Rectangle {
+                        height: Theme.border.width;
+                        background: Theme.color.border;
+                    }
+                    if root.folder-menu-on-node : MenuItem {
                         icon: Icons.external-link;
                         text: @tr("Open with default app");
                         clicked => {
@@ -5512,6 +5550,15 @@ export component AppWindow inherits Window {
                         clicked => {
                             root.folder-menu-visible = false;
                             root.folder-context-new-child();
+                        }
+                    }
+                    if root.folder-menu-on-root && root.folder-menu-can-paste : MenuItem {
+                        icon: Icons.paste;
+                        text: @tr("Paste");
+                        shortcut: "Ctrl+V";
+                        clicked => {
+                            root.folder-menu-visible = false;
+                            root.folder-context-paste();
                         }
                     }
                     if root.folder-menu-on-root : Rectangle {

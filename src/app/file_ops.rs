@@ -7,7 +7,8 @@
 //! operation and returns the new path. Callers refresh the affected tree and
 //! update open-tab paths through `TabManager`.
 
-use std::ffi::OsStr;
+use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,8 @@ use crate::core::document::LineEnding;
 const MAX_NAME_CHARS: usize = 255;
 /// Default extension for new notes that do not already have one.
 const DEFAULT_NOTE_EXTENSION: &str = "md";
+/// Upper bound for numbered copy/collision candidates (`name-2` ...).
+const MAX_COPY_NAME_ATTEMPTS: u32 = 1_000;
 
 /// File-operation failures. Every message is user-facing and path-safe.
 #[derive(Debug, Error)]
@@ -51,12 +54,30 @@ pub enum FileOpError {
     SameParent,
     #[error("Cannot move a folder into itself or its subfolder")]
     MoveIntoSelf,
+    #[error("Cannot copy a folder into itself or its subfolder")]
+    CopyIntoSelf,
+    #[error("Cannot paste an item into itself")]
+    PasteIntoSelf,
+    #[error("No files in the clipboard")]
+    NoFilesInClipboard,
+    #[error("Symbolic links are not supported: {0}")]
+    Symlink(PathBuf),
+    #[error("This entry type is not supported: {0}")]
+    UnsupportedEntry(PathBuf),
+    #[error("Could not find an available name in {dir}: {name}")]
+    NoAvailableName { dir: PathBuf, name: String },
     #[error("File or folder does not exist: {0}")]
     Missing(PathBuf),
     #[error("Target already exists: {0}")]
     AlreadyExists(PathBuf),
     #[error("Parent is missing or is not a directory: {0}")]
     NotDirectory(PathBuf),
+    #[error("Could not inspect {path}: {source}")]
+    Inspect {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("Could not read directory {path}: {source}")]
     ReadDirectory {
         path: PathBuf,
@@ -89,6 +110,12 @@ pub enum FileOpError {
     },
     #[error("Could not update links in {path}: {source}")]
     Rewrite {
+        path: PathBuf,
+        #[source]
+        source: file_service::FileError,
+    },
+    #[error("Could not copy to {path}: {source}")]
+    Copy {
         path: PathBuf,
         #[source]
         source: file_service::FileError,
@@ -132,6 +159,23 @@ impl FileOpError {
             Self::MoveIntoSelf => {
                 i18n::tr("Cannot move a folder into itself or its subfolder").to_owned()
             }
+            Self::CopyIntoSelf => {
+                i18n::tr("Cannot copy a folder into itself or its subfolder").to_owned()
+            }
+            Self::PasteIntoSelf => i18n::tr("Cannot paste an item into itself").to_owned(),
+            Self::NoFilesInClipboard => i18n::tr("No files in the clipboard").to_owned(),
+            Self::Symlink(path) => i18n::trf(
+                "Symbolic links are not supported: {path}",
+                &[("path", path.display().to_string())],
+            ),
+            Self::UnsupportedEntry(path) => i18n::trf(
+                "This entry type is not supported: {path}",
+                &[("path", path.display().to_string())],
+            ),
+            Self::NoAvailableName { dir, name } => i18n::trf(
+                "Could not find an available name in {dir}: {name}",
+                &[("dir", dir.display().to_string()), ("name", name.clone())],
+            ),
             Self::Missing(path) => i18n::trf(
                 "File or folder does not exist: {path}",
                 &[("path", path.display().to_string())],
@@ -143,6 +187,13 @@ impl FileOpError {
             Self::NotDirectory(path) => i18n::trf(
                 "Parent is missing or is not a directory: {path}",
                 &[("path", path.display().to_string())],
+            ),
+            Self::Inspect { path, source } => i18n::trf(
+                "Could not inspect {path}: {source}",
+                &[
+                    ("path", path.display().to_string()),
+                    ("source", source.to_string()),
+                ],
             ),
             Self::ReadDirectory { path, source } => i18n::trf(
                 "Could not read directory {path}: {source}",
@@ -183,7 +234,14 @@ impl FileOpError {
                 "Could not update links in {path}: {error}",
                 &[
                     ("path", path.display().to_string()),
-                    ("error", source.to_string()),
+                    ("error", source.user_message()),
+                ],
+            ),
+            Self::Copy { path, source } => i18n::trf(
+                "Could not copy to {path}: {error}",
+                &[
+                    ("path", path.display().to_string()),
+                    ("error", source.user_message()),
                 ],
             ),
             Self::Trash(error) => error.user_message(),
@@ -210,6 +268,35 @@ pub fn create_file(parent: &Path, input: &str) -> Result<PathBuf, FileOpError> {
 /// content is not kept as an empty hidden note, so `note` may point at a
 /// missing file just like a folder that never had a note.
 pub fn create_child_note(source: &Path, input: &str) -> Result<CreatedChild, FileOpError> {
+    let (folder, note) = prepare_note_promotion(source)?;
+    let child_name = new_note_file_name(input, &folder)?;
+    let child = folder.join(&child_name);
+    if fs::symlink_metadata(&child).is_ok() {
+        return Err(FileOpError::AlreadyExists(child));
+    }
+
+    let promotion = promote_note_to_folder(source, &folder, &note)?;
+    if let Err(error) = create_empty_file(&child) {
+        rollback_promotion(source, &promotion);
+        return Err(error);
+    }
+    if let Err(error) = rewrite_promoted_note(source, &promotion.note) {
+        let _ = fs::remove_file(&child);
+        rollback_promotion(source, &promotion);
+        return Err(error);
+    }
+    finish_promoted_note(&promotion.note);
+    Ok(CreatedChild {
+        folder: promotion.folder,
+        note: promotion.note,
+        child,
+        created_folder: promotion.created_folder,
+    })
+}
+
+/// Validate a source file node and its future folder/hidden-note paths
+/// without changing the filesystem.
+fn prepare_note_promotion(source: &Path) -> Result<(PathBuf, PathBuf), FileOpError> {
     let metadata = fs::symlink_metadata(source).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
             FileOpError::Missing(source.to_path_buf())
@@ -223,48 +310,31 @@ pub fn create_child_note(source: &Path, input: &str) -> Result<CreatedChild, Fil
     if !metadata.is_file() || metadata.file_type().is_symlink() {
         return Err(FileOpError::NotNote(source.to_path_buf()));
     }
-
     let folder =
         note_folder_path(source).ok_or_else(|| FileOpError::NotNote(source.to_path_buf()))?;
-    let child_name = new_note_file_name(input, &folder)?;
     let note =
         folder_note_path(&folder).ok_or_else(|| FileOpError::NotNote(source.to_path_buf()))?;
     if fs::symlink_metadata(&note).is_ok() {
         return Err(FileOpError::AlreadyExists(note));
     }
-    let child = folder.join(&child_name);
-    if fs::symlink_metadata(&child).is_ok() {
-        return Err(FileOpError::AlreadyExists(child));
-    }
+    Ok((folder, note))
+}
 
-    let promotion = promote_note_to_folder(source, &folder, &note)?;
-    if let Err(error) = create_empty_file(&child) {
-        let _ = fs::rename(&promotion.note, source);
-        if promotion.created_folder {
-            let _ = fs::remove_dir(&promotion.folder);
-        }
-        return Err(error);
+/// Restore the source note and remove an empty folder created by a failed
+/// promotion. Best-effort cleanup keeps the original failure actionable.
+fn rollback_promotion(source: &Path, promotion: &Promotion) {
+    let _ = fs::rename(&promotion.note, source);
+    if promotion.created_folder {
+        let _ = fs::remove_dir(&promotion.folder);
     }
-    if let Err(error) = rewrite_promoted_note(source, &promotion.note) {
-        let _ = fs::remove_file(&child);
-        let _ = fs::rename(&promotion.note, source);
-        if promotion.created_folder {
-            let _ = fs::remove_dir(&promotion.folder);
-        }
-        return Err(error);
+}
+
+/// A promoted folder note has no content of its own when it was blank; keep
+/// the folder node virtual instead of leaving an empty hidden file.
+fn finish_promoted_note(note: &Path) {
+    if note_is_blank(note) {
+        let _ = fs::remove_file(note);
     }
-    // A folder note only exists when it has content. Removing the promoted
-    // blank note is best-effort: a failed cleanup leaves an empty hidden file
-    // behind but must not report the already-created child as failed.
-    if note_is_blank(&promotion.note) {
-        let _ = fs::remove_file(&promotion.note);
-    }
-    Ok(CreatedChild {
-        folder: promotion.folder,
-        note: promotion.note,
-        child,
-        created_folder: promotion.created_folder,
-    })
 }
 
 /// Keep relative references inside the promoted note pointing at the same
@@ -680,16 +750,7 @@ pub fn rename_folder_with_note(path: &Path, input: &str) -> Result<PathBuf, File
 /// perform the operation). It never changes the filesystem.
 pub fn check_move(source: &Path, target_dir: &Path) -> Result<PathBuf, FileOpError> {
     ensure_directory(target_dir)?;
-    let metadata = fs::symlink_metadata(source).map_err(|error| {
-        if error.kind() == io::ErrorKind::NotFound {
-            FileOpError::Missing(source.to_path_buf())
-        } else {
-            FileOpError::Move {
-                path: source.to_path_buf(),
-                source: error,
-            }
-        }
-    })?;
+    let metadata = entry_metadata(source)?;
     if metadata.is_dir() && paths::is_within(target_dir, source) {
         return Err(FileOpError::MoveIntoSelf);
     }
@@ -722,6 +783,503 @@ pub fn move_entry(source: &Path, target_dir: &Path) -> Result<PathBuf, FileOpErr
             source: error,
         }),
     }
+}
+
+/// Direction of one file-tree clipboard entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipboardAction {
+    Copy,
+    Cut,
+}
+
+/// One copied or cut workspace entry waiting to be pasted.
+///
+/// This is an in-process menu clipboard, not the operating-system file
+/// clipboard. It stores only the source path and action; existence and type are
+/// revalidated when pasting so a stale entry fails cleanly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileClipboard {
+    pub source: PathBuf,
+    pub action: ClipboardAction,
+}
+
+/// Result of pasting one clipboard entry into a directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PastedEntry {
+    pub source: PathBuf,
+    pub path: PathBuf,
+    pub action: ClipboardAction,
+    pub is_dir: bool,
+}
+
+/// Validate and capture one file or folder for the menu clipboard.
+///
+/// Symlinks and special entries are rejected so copy/paste never follows a
+/// link cycle or copies a device. Missing paths return a typed [`FileOpError`].
+pub fn clipboard_entry(
+    source: &Path,
+    action: ClipboardAction,
+) -> Result<FileClipboard, FileOpError> {
+    entry_metadata(source)?;
+    if source.file_name().is_none() {
+        return Err(FileOpError::UnsupportedEntry(source.to_path_buf()));
+    }
+    Ok(FileClipboard {
+        source: source.to_path_buf(),
+        action,
+    })
+}
+
+/// Paste one clipboard entry into `target_dir`.
+///
+/// Copy duplicates the source and picks the first free `name-N` destination;
+/// cut delegates to [`move_entry`] so moving keeps the existing no-overwrite,
+/// same-parent and self-nesting rules. The clipboard itself is owned by the
+/// caller so it can clear a cut after success while keeping a copy reusable.
+pub fn paste_entry(
+    clipboard: &FileClipboard,
+    target_dir: &Path,
+) -> Result<PastedEntry, FileOpError> {
+    ensure_directory(target_dir)?;
+    let metadata = entry_metadata(&clipboard.source)?;
+    let path = match clipboard.action {
+        ClipboardAction::Copy => copy_entry(&clipboard.source, target_dir)?,
+        ClipboardAction::Cut => move_entry(&clipboard.source, target_dir)?,
+    };
+    Ok(PastedEntry {
+        source: clipboard.source.clone(),
+        path,
+        action: clipboard.action,
+        is_dir: metadata.is_dir(),
+    })
+}
+
+/// Result of pasting a clipboard entry as a child of a file node that was
+/// promoted to a folder node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PastedNoteChild {
+    /// Clipboard source before any move.
+    pub source: PathBuf,
+    /// Pasting destination inside the promoted folder.
+    pub path: PathBuf,
+    pub action: ClipboardAction,
+    pub is_dir: bool,
+    /// Original file node path (`<folder>.md`).
+    pub target_note: PathBuf,
+    /// Promoted folder node path (`<folder>`).
+    pub folder: PathBuf,
+    /// Hidden folder note that now holds the original file content
+    /// (`<folder>/.<folder>.md`).
+    pub note: PathBuf,
+    pub created_folder: bool,
+}
+
+/// Paste a clipboard entry as a child of a file node.
+///
+/// A file node cannot own children on disk, so the target note is promoted
+/// with the same rules as creating a child node (`<stem>.md` ->
+/// `<stem>/.<stem>.md`), then the clipboard entry is pasted into `<stem>/`.
+/// Relative references inside the promoted note are rewritten exactly like
+/// [`create_child_note`]. If pasting fails the promotion is rolled back so the
+/// source file node and the source entry are left unchanged; if the reference
+/// rewrite fails the pasted entry and promotion are both rolled back.
+///
+/// Pasting a node into itself, or pasting a folder into its own subfolder, is
+/// rejected before the target note is moved for promotion.
+pub fn paste_into_note(
+    clipboard: &FileClipboard,
+    target_note: &Path,
+) -> Result<PastedNoteChild, FileOpError> {
+    let source_metadata = entry_metadata(&clipboard.source)?;
+    let (folder, note) = prepare_note_promotion(target_note)?;
+    if paths::path_key(&clipboard.source) == paths::path_key(target_note) {
+        return Err(FileOpError::PasteIntoSelf);
+    }
+    if source_metadata.is_dir() && paths::is_within(&folder, &clipboard.source) {
+        return Err(match clipboard.action {
+            ClipboardAction::Copy => FileOpError::CopyIntoSelf,
+            ClipboardAction::Cut => FileOpError::MoveIntoSelf,
+        });
+    }
+
+    let prepared = prepare_note_rewrite(target_note, target_note, &note);
+    let promotion = promote_note_to_folder(target_note, &folder, &note)?;
+    let pasted = match paste_entry(clipboard, &promotion.folder) {
+        Ok(pasted) => pasted,
+        Err(error) => {
+            rollback_promotion(target_note, &promotion);
+            return Err(error);
+        }
+    };
+    finish_note_paste(target_note, &promotion, prepared, || {
+        rollback_pasted_entry(pasted.action, &pasted.path, &clipboard.source);
+    })?;
+    Ok(PastedNoteChild {
+        source: clipboard.source.clone(),
+        path: pasted.path,
+        action: pasted.action,
+        is_dir: pasted.is_dir,
+        target_note: target_note.to_path_buf(),
+        folder: promotion.folder,
+        note: promotion.note,
+        created_folder: promotion.created_folder,
+    })
+}
+
+/// Complete a promoted-note paste by writing the prepared relative-reference
+/// rewrite. A rewrite failure rolls back the pasted entries and promotion.
+fn finish_note_paste(
+    target_note: &Path,
+    promotion: &Promotion,
+    prepared: Option<PreparedNoteRewrite>,
+    rollback_entries: impl FnOnce(),
+) -> Result<(), FileOpError> {
+    if let Some(prepared) = prepared
+        && let Err(error) = write_prepared_rewrite(&promotion.note, &prepared)
+    {
+        rollback_entries();
+        rollback_promotion(target_note, promotion);
+        return Err(error);
+    }
+    finish_promoted_note(&promotion.note);
+    Ok(())
+}
+
+/// Result of pasting one or more copied files/folders into a promoted file
+/// node's child folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PastedNoteCopies {
+    /// Normalized, de-duplicated source paths.
+    pub sources: Vec<PathBuf>,
+    /// Destinations inside the promoted folder, in source order.
+    pub paths: Vec<PathBuf>,
+    pub target_note: PathBuf,
+    pub folder: PathBuf,
+    pub note: PathBuf,
+    pub created_folder: bool,
+}
+
+/// Copy one or more clipboard files/folders into `target_dir`.
+///
+/// All sources are validated before the first copy. Duplicate source paths
+/// are ignored; colliding names receive the same `-2`/`-3` suffixes as
+/// [`copy_entry`]. If a later entry fails, every entry copied by this call is
+/// removed again so the destination never keeps a partial paste.
+pub fn paste_copies(sources: &[PathBuf], target_dir: &Path) -> Result<Vec<PathBuf>, FileOpError> {
+    ensure_directory(target_dir)?;
+    let sources = prepare_copy_sources(sources, target_dir)?;
+    let mut paths = Vec::with_capacity(sources.len());
+    for source in &sources {
+        match copy_entry(source, target_dir) {
+            Ok(path) => paths.push(path),
+            Err(error) => {
+                rollback_copied_paths(&paths);
+                return Err(error);
+            }
+        }
+    }
+    Ok(paths)
+}
+
+/// Copy one or more clipboard files/folders as children of a file node.
+///
+/// The target note is promoted once with the same rules as
+/// [`paste_into_note`], all entries are copied into its folder, and relative
+/// references in the promoted note are rewritten. Failures roll back both the
+/// copied entries and the promotion so the source file node remains intact.
+pub fn paste_copies_into_note(
+    sources: &[PathBuf],
+    target_note: &Path,
+) -> Result<PastedNoteCopies, FileOpError> {
+    let (folder, note) = prepare_note_promotion(target_note)?;
+    let sources = prepare_copy_sources(sources, &folder)?;
+    for source in &sources {
+        if paths::path_key(source) == paths::path_key(target_note) {
+            return Err(FileOpError::PasteIntoSelf);
+        }
+    }
+
+    let prepared = prepare_note_rewrite(target_note, target_note, &note);
+    let promotion = promote_note_to_folder(target_note, &folder, &note)?;
+    let mut paths = Vec::with_capacity(sources.len());
+    for source in &sources {
+        match copy_entry(source, &promotion.folder) {
+            Ok(path) => paths.push(path),
+            Err(error) => {
+                rollback_copied_paths(&paths);
+                rollback_promotion(target_note, &promotion);
+                return Err(error);
+            }
+        }
+    }
+    finish_note_paste(target_note, &promotion, prepared, || {
+        rollback_copied_paths(&paths);
+    })?;
+    Ok(PastedNoteCopies {
+        sources,
+        paths,
+        target_note: target_note.to_path_buf(),
+        folder: promotion.folder,
+        note: promotion.note,
+        created_folder: promotion.created_folder,
+    })
+}
+
+/// Normalize and validate clipboard sources before any destination changes.
+///
+/// Rejects missing entries, symlinks/special files, a folder containing the
+/// destination, and names reserved for the destination folder's hidden note.
+fn prepare_copy_sources(
+    sources: &[PathBuf],
+    target_dir: &Path,
+) -> Result<Vec<PathBuf>, FileOpError> {
+    if sources.is_empty() {
+        return Err(FileOpError::NoFilesInClipboard);
+    }
+    let mut seen = HashSet::new();
+    let mut prepared = Vec::with_capacity(sources.len());
+    for raw in sources {
+        let source = paths::storage_path(raw);
+        let metadata = entry_metadata(&source)?;
+        if !seen.insert(paths::path_key(&source)) {
+            continue;
+        }
+        if metadata.is_dir() && paths::is_within(target_dir, &source) {
+            return Err(FileOpError::CopyIntoSelf);
+        }
+        let Some(name) = source.file_name() else {
+            return Err(FileOpError::UnsupportedEntry(source));
+        };
+        ensure_not_reserved_note(target_dir, name)?;
+        prepared.push(source);
+    }
+    if prepared.is_empty() {
+        return Err(FileOpError::NoFilesInClipboard);
+    }
+    Ok(prepared)
+}
+
+fn rollback_copied_paths(paths: &[PathBuf]) {
+    for path in paths.iter().rev() {
+        let _ = remove_entry(path);
+    }
+}
+
+/// Undo a successful paste when the following reference rewrite fails.
+fn rollback_pasted_entry(action: ClipboardAction, pasted_path: &Path, source: &Path) {
+    match action {
+        ClipboardAction::Copy => {
+            let _ = remove_entry(pasted_path);
+        }
+        ClipboardAction::Cut => {
+            let _ = fs::rename(pasted_path, source);
+        }
+    }
+}
+
+fn remove_entry(path: &Path) -> io::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.is_dir() && !metadata.file_type().is_symlink() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+/// Copy one file or directory into `target_dir`.
+///
+/// Bytes are copied verbatim through [`file_service::copy_file_to_new`], so
+/// BOM and line endings are never normalized. A name collision selects the
+/// first free `stem-N.ext` (or `folder-N`) destination without overwriting.
+/// When the copied folder's top-level name changes, its own hidden folder note
+/// (`.<source>.md` -> `.<destination>.md`) follows the new folder name so the
+/// copy remains a document node; other relative references are left untouched.
+/// Any failure removes the newly created destination directory tree.
+pub fn copy_entry(source: &Path, target_dir: &Path) -> Result<PathBuf, FileOpError> {
+    ensure_directory(target_dir)?;
+    let metadata = entry_metadata(source)?;
+    if metadata.is_dir() && paths::is_within(target_dir, source) {
+        return Err(FileOpError::CopyIntoSelf);
+    }
+    let Some(name) = source.file_name() else {
+        return Err(FileOpError::UnsupportedEntry(source.to_path_buf()));
+    };
+    ensure_not_reserved_note(target_dir, name)?;
+    let taken = directory_entry_keys(target_dir)?;
+    let destination = unique_copy_destination(source, target_dir, metadata.is_dir(), &taken)?;
+    if metadata.is_dir() {
+        let rename_own_note = destination.file_name() != Some(name);
+        copy_directory(source, &destination, rename_own_note)?;
+    } else {
+        copy_file_new(source, &destination)?;
+    }
+    Ok(destination)
+}
+
+/// Inspect a source entry and reject symlinks/special files before touching
+/// any target. Missing paths and metadata failures stay typed.
+fn entry_metadata(path: &Path) -> Result<fs::Metadata, FileOpError> {
+    let metadata = fs::symlink_metadata(path).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            FileOpError::Missing(path.to_path_buf())
+        } else {
+            FileOpError::Inspect {
+                path: path.to_path_buf(),
+                source: error,
+            }
+        }
+    })?;
+    if metadata.file_type().is_symlink() {
+        return Err(FileOpError::Symlink(path.to_path_buf()));
+    }
+    if !metadata.is_dir() && !metadata.is_file() {
+        return Err(FileOpError::UnsupportedEntry(path.to_path_buf()));
+    }
+    Ok(metadata)
+}
+
+fn directory_entry_keys(directory: &Path) -> Result<HashSet<PathBuf>, FileOpError> {
+    let mut keys = HashSet::new();
+    let reader = fs::read_dir(directory).map_err(|source| FileOpError::ReadDirectory {
+        path: directory.to_path_buf(),
+        source,
+    })?;
+    for entry in reader {
+        let entry = entry.map_err(|source| FileOpError::ReadDirectory {
+            path: directory.to_path_buf(),
+            source,
+        })?;
+        keys.insert(paths::path_key(&entry.path()));
+    }
+    Ok(keys)
+}
+
+fn unique_copy_destination(
+    source: &Path,
+    target_dir: &Path,
+    is_dir: bool,
+    taken: &HashSet<PathBuf>,
+) -> Result<PathBuf, FileOpError> {
+    let Some(name) = source.file_name() else {
+        return Err(FileOpError::UnsupportedEntry(source.to_path_buf()));
+    };
+    let direct = target_dir.join(name);
+    if !taken.contains(&paths::path_key(&direct)) {
+        return Ok(direct);
+    }
+    for index in 2..=MAX_COPY_NAME_ATTEMPTS {
+        let Some(candidate_name) = numbered_name(source, is_dir, index) else {
+            break;
+        };
+        let candidate = target_dir.join(candidate_name);
+        if !taken.contains(&paths::path_key(&candidate)) {
+            return Ok(candidate);
+        }
+    }
+    Err(FileOpError::NoAvailableName {
+        dir: target_dir.to_path_buf(),
+        name: name.to_string_lossy().into_owned(),
+    })
+}
+
+fn numbered_name(source: &Path, is_dir: bool, index: u32) -> Option<OsString> {
+    let name = source.file_name()?;
+    let suffix = format!("-{index}");
+    if !is_dir && let (Some(stem), Some(extension)) = (source.file_stem(), source.extension()) {
+        let mut candidate = stem.to_os_string();
+        candidate.push(&suffix);
+        candidate.push(".");
+        candidate.push(extension);
+        return Some(candidate);
+    }
+    let mut candidate = name.to_os_string();
+    candidate.push(&suffix);
+    Some(candidate)
+}
+
+fn copy_file_new(source: &Path, destination: &Path) -> Result<(), FileOpError> {
+    file_service::copy_file_to_new(source, destination).map_err(|source| FileOpError::Copy {
+        path: destination.to_path_buf(),
+        source,
+    })
+}
+
+fn copy_directory(
+    source: &Path,
+    destination: &Path,
+    rename_own_note: bool,
+) -> Result<(), FileOpError> {
+    match fs::create_dir(destination) {
+        Ok(()) => {}
+        Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {
+            return Err(FileOpError::AlreadyExists(destination.to_path_buf()));
+        }
+        Err(source) => {
+            return Err(FileOpError::Create {
+                path: destination.to_path_buf(),
+                source,
+            });
+        }
+    }
+    let result = copy_directory_contents(source, destination, rename_own_note);
+    if result.is_err() {
+        let _ = fs::remove_dir_all(destination);
+    }
+    result
+}
+
+fn copy_directory_contents(
+    source: &Path,
+    destination: &Path,
+    rename_own_note: bool,
+) -> Result<(), FileOpError> {
+    let renamed_note = if rename_own_note {
+        folder_note_path(destination).and_then(|note| note.file_name().map(OsStr::to_os_string))
+    } else {
+        None
+    };
+    let reader = fs::read_dir(source).map_err(|error| FileOpError::ReadDirectory {
+        path: source.to_path_buf(),
+        source: error,
+    })?;
+    for entry in reader {
+        let entry = entry.map_err(|error| FileOpError::ReadDirectory {
+            path: source.to_path_buf(),
+            source: error,
+        })?;
+        let source_path = entry.path();
+        let source_name = entry.file_name();
+        let file_type = entry.file_type().map_err(|error| FileOpError::Inspect {
+            path: source_path.clone(),
+            source: error,
+        })?;
+        if file_type.is_symlink() {
+            return Err(FileOpError::Symlink(source_path));
+        }
+        let destination_name = if rename_own_note && is_folder_note_name(source, &source_name) {
+            renamed_note.clone().unwrap_or(source_name)
+        } else {
+            source_name
+        };
+        let destination_path = destination.join(destination_name);
+        if file_type.is_dir() {
+            match fs::create_dir(&destination_path) {
+                Ok(()) => {}
+                Err(error) => {
+                    return Err(FileOpError::Create {
+                        path: destination_path,
+                        source: error,
+                    });
+                }
+            }
+            copy_directory_contents(&source_path, &destination_path, false)?;
+        } else if file_type.is_file() {
+            copy_file_new(&source_path, &destination_path)?;
+        } else {
+            return Err(FileOpError::UnsupportedEntry(source_path));
+        }
+    }
+    Ok(())
 }
 
 /// Move a file or directory to the platform trash.
