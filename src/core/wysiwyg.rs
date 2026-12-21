@@ -23,6 +23,7 @@ use super::markdown::{
     Block, FootnoteRef, LinkTarget, MarkdownDoc, ReferenceDefinition, StyledRun, TableAlignment,
     TableCellInfo, TableGrid, TableRowKind,
 };
+use super::syntax::SyntaxSegment;
 
 /// Horizontal padding inside the editor content area.
 pub const PADDING_X: f32 = 18.0;
@@ -1873,6 +1874,42 @@ impl Row {
         x
     }
 
+    /// Horizontal display position inside a visual line using the painted
+    /// syntax segments for a plain Source row.
+    ///
+    /// Each synthesized Source `Text` span is rounded up to a whole logical
+    /// pixel by Slint, so geometry must iterate the same syntax segments and
+    /// apply the same ceiling instead of measuring the whole source line as
+    /// one span. Non-plain rows, or an empty segment list, fall back to
+    /// [`Self::x_at_local_in_line_visible`].
+    pub fn x_at_local_in_line_visible_with_syntax(
+        &self,
+        local: usize,
+        line: usize,
+        visible_markers: &[Range<usize>],
+        syntax_segments: &[SyntaxSegment],
+    ) -> f32 {
+        if !self.plain || syntax_segments.is_empty() {
+            return self.x_at_local_in_line_visible(local, line, visible_markers);
+        }
+        let visual = self.visual_line(line);
+        let local = local.clamp(visual.start, visual.end);
+        let mut x = self.visible_text_start(visible_markers, line);
+        for segment in syntax_segments {
+            let start = segment.range.start.max(visual.start);
+            let end = segment.range.end.min(visual.end);
+            if start >= end {
+                continue;
+            }
+            if start >= local {
+                break;
+            }
+            let upto = end.min(local);
+            x += self.width_px_range(start, upto).ceil();
+        }
+        x
+    }
+
     /// Row-local byte offset nearest an x position inside a visual line.
     pub fn local_at_x_in_line_visible(
         &self,
@@ -1911,6 +1948,39 @@ impl Row {
                 continue;
             }
             let width = self.span_display_width_range(start, end);
+            if target_x < x + width {
+                let column = ((target_x - x).max(0.0) / self.char_width()).max(0.0);
+                let text = self.text.get(start..end).unwrap_or_default();
+                return start + local_at_column(text, column, &self.metrics);
+            }
+            x += width;
+        }
+        visual.end
+    }
+
+    /// Row-local byte offset nearest to `target_x` using painted syntax spans.
+    ///
+    /// Mirrors [`Self::x_at_local_in_line_visible_with_syntax`] so click and
+    /// drag hit-testing maps to the same glyph boundaries the UI paints.
+    pub fn local_at_x_in_line_visible_with_syntax(
+        &self,
+        target_x: f32,
+        line: usize,
+        visible_markers: &[Range<usize>],
+        syntax_segments: &[SyntaxSegment],
+    ) -> usize {
+        if !self.plain || syntax_segments.is_empty() {
+            return self.local_at_x_in_line_visible(target_x, line, visible_markers);
+        }
+        let visual = self.visual_line(line);
+        let mut x = self.visible_text_start(visible_markers, line);
+        for segment in syntax_segments {
+            let start = segment.range.start.max(visual.start);
+            let end = segment.range.end.min(visual.end);
+            if start >= end {
+                continue;
+            }
+            let width = self.width_px_range(start, end).ceil();
             if target_x < x + width {
                 let column = ((target_x - x).max(0.0) / self.char_width()).max(0.0);
                 let text = self.text.get(start..end).unwrap_or_default();
@@ -5757,6 +5827,24 @@ impl WysiwygLayout {
         info.source_offset(local)
     }
 
+    /// Source byte offset for an x coordinate inside one visual line using the
+    /// painted syntax spans for a plain Source row.
+    pub fn offset_for_line_visible_x_with_syntax(
+        &self,
+        row: usize,
+        line: usize,
+        x: f32,
+        visible_markers: &[Range<usize>],
+        syntax_segments: &[SyntaxSegment],
+    ) -> usize {
+        let Some(info) = self.rows.get(row) else {
+            return 0;
+        };
+        let local =
+            info.local_at_x_in_line_visible_with_syntax(x, line, visible_markers, syntax_segments);
+        info.source_offset(local)
+    }
+
     /// Source byte offset for a row-local x coordinate (first visual line).
     pub fn offset_for_row_x(&self, row: usize, x: f32) -> usize {
         let row = row.min(self.rows.len().saturating_sub(1));
@@ -5887,6 +5975,19 @@ impl WysiwygLayout {
         selection: &Range<usize>,
         visible_markers: &[Range<usize>],
     ) -> Vec<SelectionSegment> {
+        self.selection_segments_for_row_visible_with_syntax(row, selection, visible_markers, &[])
+    }
+
+    /// Selection segments on each visual line using the painted syntax spans
+    /// for a plain Source row, so the highlight rectangle matches the rounded
+    /// per-span text widths exactly.
+    pub fn selection_segments_for_row_visible_with_syntax(
+        &self,
+        row: usize,
+        selection: &Range<usize>,
+        visible_markers: &[Range<usize>],
+        syntax_segments: &[SyntaxSegment],
+    ) -> Vec<SelectionSegment> {
         let Some(info) = self.rows.get(row) else {
             return Vec::new();
         };
@@ -5911,8 +6012,18 @@ impl WysiwygLayout {
             if line_start >= line_end {
                 continue;
             }
-            let x1 = info.x_at_local_in_line_visible(line_start, line, visible_markers);
-            let x2 = info.x_at_local_in_line_visible(line_end, line, visible_markers);
+            let x1 = info.x_at_local_in_line_visible_with_syntax(
+                line_start,
+                line,
+                visible_markers,
+                syntax_segments,
+            );
+            let x2 = info.x_at_local_in_line_visible_with_syntax(
+                line_end,
+                line,
+                visible_markers,
+                syntax_segments,
+            );
             if x2 > x1 {
                 segments.push(SelectionSegment { line, x1, x2 });
             }

@@ -3190,6 +3190,7 @@ pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
     ui.set_settings_word_wrap(settings.editor.word_wrap);
     ui.set_settings_center_layout(settings.editor.center_layout);
     ui.set_settings_source_for_non_markdown(settings.editor.source_for_non_markdown);
+    ui.set_settings_syntax_highlighting(settings.editor.syntax_highlighting);
     ui.set_settings_node_mode(settings.workspace.folder_display == FolderDisplayMode::Document);
     ui.set_settings_show_folder_notes(settings.workspace.show_folder_notes);
     ui.set_settings_reveal_on_tab_switch(settings.workspace.reveal_active_on_tab_switch);
@@ -3212,6 +3213,7 @@ fn reset_settings_dialog(ui: &AppWindow) {
     ui.set_settings_word_wrap(defaults.editor.word_wrap);
     ui.set_settings_center_layout(defaults.editor.center_layout);
     ui.set_settings_source_for_non_markdown(defaults.editor.source_for_non_markdown);
+    ui.set_settings_syntax_highlighting(defaults.editor.syntax_highlighting);
     ui.set_settings_node_mode(defaults.workspace.folder_display == FolderDisplayMode::Document);
     ui.set_settings_show_folder_notes(defaults.workspace.show_folder_notes);
     ui.set_settings_reveal_on_tab_switch(defaults.workspace.reveal_active_on_tab_switch);
@@ -3280,6 +3282,7 @@ fn apply_settings_from_ui(ui: &AppWindow, shared: &Shared) {
             word_wrap: ui.get_settings_word_wrap(),
             center_layout: ui.get_settings_center_layout(),
             source_for_non_markdown: ui.get_settings_source_for_non_markdown(),
+            syntax_highlighting: ui.get_settings_syntax_highlighting(),
         },
         session: chainnote::app::settings::SessionSettings {
             restore: ui.get_settings_session_restore(),
@@ -3308,6 +3311,7 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
     let font_changed =
         family_changed || (previous.editor.font_size - settings.editor.font_size).abs() > 0.001;
     let wrap_changed = previous.editor.word_wrap != settings.editor.word_wrap;
+    let syntax_changed = previous.editor.syntax_highlighting != settings.editor.syntax_highlighting;
     let source_default_changed =
         previous.editor.source_for_non_markdown != settings.editor.source_for_non_markdown;
     let recent_changed = previous.recent.max != settings.recent.max;
@@ -3321,6 +3325,11 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
 
     apply_settings_to_ui(ui, &settings);
     *shared.settings.borrow_mut() = settings.clone();
+    shared
+        .wysiwyg
+        .borrow()
+        .rows_model
+        .set_syntax_highlighting(settings.editor.syntax_highlighting);
     if tab_stacking_changed {
         if settings.workspace.tab_stacking {
             // The stacked grid has no horizontal offset; drop any stale
@@ -3392,6 +3401,9 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
     } else if wrap_changed {
         // Width is unchanged; only the visual-line model needs recomputing.
         wysiwyg::rewrap_current(ui, shared);
+    } else if syntax_changed {
+        // Same layout/scroll anchor; only the display-layer spans change.
+        wysiwyg::rebuild_preserving_source_anchor(ui, shared);
     }
     if recent_changed {
         refresh_recent(shared);

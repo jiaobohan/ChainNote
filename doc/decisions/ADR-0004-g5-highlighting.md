@@ -77,6 +77,8 @@ Slint 1.18.1 的 `TextInput`：
 
 M6 已由 ADR-0005 取消；本 ADR 保留 G5 验证记录，不再等待 C 决策。源码高亮作为 P4（实验）保留，待 WYSIWYG 架构或 Slint 能力变化后再评估。
 
+2026-12-20：W1 自定义富文本行模型、Source 虚拟化（ADR-0008）与 P14 分块行存储落地后，G5 的原否决理由对代码文件 Source 模式高亮不再成立；[ADR-0030](ADR-0030-code-syntax-highlighting.md) 复审并确认 P4 仅作为显示层行内着色实现，不恢复 M6 对 Markdown 源码高亮的范围。随后 [ADR-0031](ADR-0031-code-syntax-highlighting-grammar.md) 扩展为 VS Code 默认基础高亮层次的声明式规则/跨行状态着色，仍只作用于非 Markdown 代码文件 Source 模式。
+
 ## 8. 原待确认项
 
 已由 ADR-0005 关闭：M6 取消，不另立源码高亮编辑器；源码高亮保留为 P4 实验。

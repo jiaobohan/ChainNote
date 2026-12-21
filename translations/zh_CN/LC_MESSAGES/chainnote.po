@@ -817,6 +817,18 @@ msgid "Open non-.md files in Source by default"
 msgstr "非.md文件默认用源码模式打开"
 
 #: ui/app-window.slint
+msgid "Syntax highlighting"
+msgstr "语法高亮"
+
+#: ui/app-window.slint
+msgid "Code files in Source mode"
+msgstr "Source 模式下的代码文件"
+
+#: ui/app-window.slint
+msgid "Enable syntax highlighting"
+msgstr "启用语法高亮"
+
+#: ui/app-window.slint
 msgid "Node mode"
 msgstr "节点模式"
 

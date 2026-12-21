@@ -158,6 +158,8 @@ cargo bench            # 若使用 criterion
 
 P15 非 UTF-8 只读显示的 UTF-8 快路径基准（Windows 11 amd64，release，10 MB 含中文/emoji 文本，5 次中位数，同机）：严格 `file_service::read` 约 9.81 ms，显示读取 `file_service::read_with_stamp` 约 9.62 ms；1 MB GBK 显示读取约 6.93 ms（包含检测、解码与元数据读取，不参与 UTF-8 编辑热路径）。测量方法为对同一临时 10 MB UTF-8 文件与重复 `fixtures/files/gbk.md` 生成的 1 MB GBK 文件各运行 5 次取中位数；UTF-8 路径仅增加有界 64 KiB 前缀的 NUL 模式扫描，未改变保存、行模型或内存结构。P16 手动显示编码切换只在用户显式操作时读取一次源文件并解码，不缓存原始字节或双份解码文本，也不改变 UTF-8 打开/编辑/保存热路径与内存结构。
 
+P4 代码文件语法高亮只在显示层按需构建可见行 DTO 时调用声明式规则/跨行状态引擎，`WysiwygLayout::build_source` 不建立全文 token 或样式缓存，不改变行模型/编辑/保存热路径；跨行状态使用固定 8 帧有界状态栈（`SyntaxState` 136 B）与每 64 个源码行一个紧凑起始状态检查点，按可见 Source 行懒填充并在本地编辑行/路径/重载等变化时失效。Windows 11 amd64、release、约 10 MB Rust 代码夹具实测：Source 布局构建约 55.2 ms（98,415 行），视口可见 42 行顺序高亮 210 次样本中位数约 0.0122 ms、p95 约 0.0204 ms；98,415 行全部检查点状态理论上界约 209 KB（1539 × 136 B），不建立全文 token/样式缓存；同机复核 M9/P14 基线仍达标（10 MB Markdown 打开约 617 ms、工作集峰值约 268.6 MB，20k 行布局约 15.9 ms）。基准命令：`cargo test --release --test p4_syntax_highlighting -- --ignored --nocapture visible_row_highlight_cost_stays_bounded`。
+
 ## 8. 回归策略
 
 - 每个路标结束时，运行之前所有路标的自动化测试；

@@ -36,6 +36,7 @@ fn save_and_load_roundtrip() {
             word_wrap: false,
             center_layout: true,
             source_for_non_markdown: false,
+            syntax_highlighting: false,
         },
         session: SessionSettings { restore: false },
         recovery: RecoverySettings {
@@ -56,6 +57,7 @@ fn save_and_load_roundtrip() {
     assert!(text.contains("\"font_size\": 18.0"));
     assert!(text.contains("\"center_layout\": true"));
     assert!(text.contains("\"source_for_non_markdown\": false"));
+    assert!(text.contains("\"syntax_highlighting\": false"));
     assert!(!text.to_lowercase().contains("document text"));
 
     let loaded = settings::load_from(&path).unwrap().unwrap();
@@ -219,4 +221,100 @@ fn write_failure_leaves_existing_settings_intact() {
     ));
 
     assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn syntax_highlighting_setting_defaults_on_and_roundtrips_off() {
+    assert!(Settings::default().editor.syntax_highlighting);
+
+    let directory = tempfile::tempdir().unwrap();
+    let legacy = directory.path().join("legacy.json");
+    fs::write(
+        &legacy,
+        br#"{
+            "version": 2,
+            "editor": {
+                "font_family": "Consolas",
+                "font_size": 18,
+                "word_wrap": false,
+                "center_layout": true,
+                "source_for_non_markdown": false
+            }
+        }"#,
+    )
+    .unwrap();
+    let loaded = settings::load_from(&legacy).unwrap().unwrap();
+    assert!(loaded.settings.editor.syntax_highlighting);
+    assert!(loaded.warnings.is_empty());
+
+    let disabled = Settings {
+        editor: EditorSettings {
+            syntax_highlighting: false,
+            ..EditorSettings::default()
+        },
+        ..Settings::default()
+    };
+    let path = directory.path().join("config.json");
+    settings::save_to(&path, &disabled).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("\"version\": 2"));
+    assert!(text.contains("\"syntax_highlighting\": false"));
+    let reloaded = settings::load_from(&path).unwrap().unwrap();
+    assert_eq!(reloaded.settings, disabled);
+    assert!(reloaded.warnings.is_empty());
+}
+
+#[test]
+fn syntax_highlighting_setting_is_wired_through_ui_and_bridge() {
+    let settings = include_str!("../src/app/settings.rs");
+    let window = include_str!("../ui/app-window.slint");
+    let bridge = include_str!("../src/ui_bridge/mod.rs");
+    let row_model = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let po = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po");
+
+    for needle in [
+        "pub syntax_highlighting: bool",
+        "syntax_highlighting: true",
+        "syntax_highlighting: self.editor.syntax_highlighting",
+        "syntax_highlighting: settings.editor.syntax_highlighting",
+    ] {
+        assert!(settings.contains(needle), "settings.rs missing {needle}");
+    }
+    for needle in [
+        "in-out property <bool> settings-syntax-highlighting: true;",
+        "label: @tr(\"Syntax highlighting\");",
+        "hint: @tr(\"Code files in Source mode\");",
+        "label: @tr(\"Enable syntax highlighting\");",
+        "checked <=> root.settings-syntax-highlighting;",
+    ] {
+        assert!(window.contains(needle), "app-window.slint missing {needle}");
+    }
+    for needle in [
+        "ui.set_settings_syntax_highlighting(settings.editor.syntax_highlighting);",
+        "ui.set_settings_syntax_highlighting(defaults.editor.syntax_highlighting);",
+        "syntax_highlighting: ui.get_settings_syntax_highlighting(),",
+        "set_syntax_highlighting(settings.editor.syntax_highlighting)",
+        "else if syntax_changed",
+        "wysiwyg::rebuild_preserving_source_anchor(ui, shared);",
+    ] {
+        assert!(bridge.contains(needle), "ui_bridge/mod.rs missing {needle}");
+    }
+    for needle in [
+        "syntax_highlighting: bool",
+        "set_syntax_highlighting",
+        "ensure_source_syntax",
+    ] {
+        assert!(
+            row_model.contains(needle),
+            "wysiwyg bridge missing {needle}"
+        );
+    }
+    for (msgid, msgstr) in [
+        ("Syntax highlighting", "语法高亮"),
+        ("Code files in Source mode", "Source 模式下的代码文件"),
+        ("Enable syntax highlighting", "启用语法高亮"),
+    ] {
+        let entry = format!("msgid \"{msgid}\"\nmsgstr \"{msgstr}\"");
+        assert!(po.contains(&entry), "chainnote.po missing {entry}");
+    }
 }

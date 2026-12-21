@@ -28,6 +28,7 @@ use chainnote::app::platform::paths;
 use chainnote::app::settings as app_settings;
 use chainnote::core::analysis;
 use chainnote::core::markdown::{self, LinkKind, LinkTarget};
+use chainnote::core::syntax::{self, Language, SyntaxKind, SyntaxSegment, SyntaxState};
 use chainnote::core::wysiwyg::{
     self, CaretMotion, FontMetrics, InlineStyle, LayoutEdit, Row as LayoutRow, RowKind,
     WysiwygLayout,
@@ -450,8 +451,161 @@ fn tail_row(index: usize, padding: TailPadding) -> RichRow {
     }
 }
 
-/// Layout/selection/caret shared with the lazy Slint row model.
+/// Last highlighted Source row reused while Slint paints its wrapped lines.
+///
+/// The cache is single-row and ephemeral: it is never filled for off-screen
+/// rows and is cleared on any text/layout/path change, so a document-wide
+/// highlight cache is never built.
+struct SourceSyntaxCache {
+    row: usize,
+    source_start: usize,
+    text_len: usize,
+    segments: Vec<SyntaxSegment>,
+}
+
+/// Row spacing of compact line-start state checkpoints for cross-line syntax.
+///
+/// Checkpoints only store the bounded state stack (not tokens or styles) and
+/// are filled lazily as visible rows are requested. Sequential scrolling uses
+/// the cursor state directly; jumps reuse the nearest checkpoint.
+const SYNTAX_CHECKPOINT_STRIDE: usize = 64;
+
 #[derive(Default)]
+struct SourceSyntaxScan {
+    language: Option<Language>,
+    checkpoints: Vec<SyntaxState>,
+    cursor_row: usize,
+    cursor_state: SyntaxState,
+}
+
+impl SourceSyntaxScan {
+    fn reset(&mut self) {
+        self.language = None;
+        self.checkpoints.clear();
+        self.checkpoints.push(SyntaxState::default());
+        self.cursor_row = 0;
+        self.cursor_state = SyntaxState::default();
+    }
+
+    fn ensure_loaded(&mut self, language: Language) {
+        if self.language != Some(language) || self.checkpoints.is_empty() {
+            self.reset();
+            self.language = Some(language);
+        }
+    }
+
+    /// Drop checkpoints whose start row is after an edited row. State at the
+    /// start of the edited row only depends on earlier lines and stays valid.
+    fn truncate_from(&mut self, row: usize) {
+        if self.checkpoints.is_empty() {
+            self.checkpoints.push(SyntaxState::default());
+        }
+        let keep = (row / SYNTAX_CHECKPOINT_STRIDE + 1)
+            .min(self.checkpoints.len())
+            .max(1);
+        self.checkpoints.truncate(keep);
+        if self.cursor_row > row {
+            let checkpoint_row = (keep - 1) * SYNTAX_CHECKPOINT_STRIDE;
+            self.cursor_row = checkpoint_row;
+            if let Some(state) = self.checkpoints.get(keep - 1) {
+                self.cursor_state = *state;
+            } else {
+                self.cursor_state = SyntaxState::default();
+            }
+        }
+    }
+
+    fn state_before_row(
+        &mut self,
+        layout: &WysiwygLayout,
+        row: usize,
+        language: Language,
+    ) -> SyntaxState {
+        self.ensure_loaded(language);
+        if self.cursor_row == row {
+            return self.cursor_state;
+        }
+        let last_checkpoint = self.checkpoints.len().saturating_sub(1);
+        let checkpoint_index = (row / SYNTAX_CHECKPOINT_STRIDE).min(last_checkpoint);
+        let mut scan_row = checkpoint_index * SYNTAX_CHECKPOINT_STRIDE;
+        let mut state = self
+            .checkpoints
+            .get(checkpoint_index)
+            .copied()
+            .unwrap_or_default();
+        while scan_row < row {
+            let row_view = layout.row(scan_row);
+            let _ = syntax::highlight_line_with_state(language, &row_view.text, &mut state);
+            scan_row += 1;
+            if scan_row.is_multiple_of(SYNTAX_CHECKPOINT_STRIDE) {
+                let index = scan_row / SYNTAX_CHECKPOINT_STRIDE;
+                if index == self.checkpoints.len() {
+                    self.checkpoints.push(state);
+                } else if index < self.checkpoints.len() {
+                    self.checkpoints[index] = state;
+                }
+            }
+        }
+        self.cursor_row = row;
+        self.cursor_state = state;
+        state
+    }
+
+    fn record_row(&mut self, row: usize, state_after: SyntaxState) {
+        let next_row = row + 1;
+        self.cursor_row = next_row;
+        self.cursor_state = state_after;
+        if next_row.is_multiple_of(SYNTAX_CHECKPOINT_STRIDE) {
+            let index = next_row / SYNTAX_CHECKPOINT_STRIDE;
+            if index == self.checkpoints.len() {
+                self.checkpoints.push(state_after);
+            } else if index < self.checkpoints.len() {
+                self.checkpoints[index] = state_after;
+            }
+        }
+    }
+}
+
+/// Ensure the single-row syntax cache holds the segments for one plain Source
+/// row. Both the rendered row DTOs and caret-prefix measurement call this
+/// helper so painted spans and measured prefix spans split at the same syntax
+/// boundaries.
+fn ensure_source_syntax(
+    layout: &WysiwygLayout,
+    row: usize,
+    syntax_highlighting: bool,
+    language: Option<Language>,
+    syntax_cache: &mut Option<SourceSyntaxCache>,
+    syntax_scan: &mut SourceSyntaxScan,
+) {
+    if !syntax_highlighting {
+        *syntax_cache = None;
+        return;
+    }
+    let row_view = layout.row(row);
+    let Some(language) = language.filter(|_| row_view.plain) else {
+        *syntax_cache = None;
+        return;
+    };
+    let source_start = row_view.source_start();
+    let text_len = row_view.text.len();
+    let stale = syntax_cache.as_ref().is_none_or(|cache| {
+        cache.row != row || cache.source_start != source_start || cache.text_len != text_len
+    });
+    if stale {
+        let mut state = syntax_scan.state_before_row(layout, row, language);
+        let segments = syntax::highlight_line_with_state(language, &row_view.text, &mut state);
+        syntax_scan.record_row(row, state);
+        *syntax_cache = Some(SourceSyntaxCache {
+            row,
+            source_start,
+            text_len,
+            segments,
+        });
+    }
+}
+
+/// Layout/selection/caret shared with the lazy Slint row model.
 struct RowModelData {
     layout: Option<Rc<WysiwygLayout>>,
     selection: Range<usize>,
@@ -463,8 +617,32 @@ struct RowModelData {
     /// already part of `spans`; the UI paints only its background segments.
     preedit: Option<Range<usize>>,
     images: ImageCache,
+    /// Highlight language derived from the current document path.
+    language: Option<Language>,
+    /// Whether Source-mode code highlighting is enabled in the settings.
+    syntax_highlighting: bool,
+    syntax_cache: Option<SourceSyntaxCache>,
+    syntax_scan: SourceSyntaxScan,
     /// Scroll-past-end rows, appended after every real visual line.
     tail: TailPadding,
+}
+
+impl Default for RowModelData {
+    fn default() -> Self {
+        Self {
+            layout: None,
+            selection: 0..0,
+            caret: (0, 0),
+            ime_selection: None,
+            preedit: None,
+            images: ImageCache::default(),
+            language: None,
+            syntax_highlighting: true,
+            syntax_cache: None,
+            syntax_scan: SourceSyntaxScan::default(),
+            tail: TailPadding::default(),
+        }
+    }
 }
 
 /// Lazy `Model` for Wysiwyg rows.
@@ -565,12 +743,59 @@ impl WysiwygRowsModel {
         }
     }
 
-    /// Install the document context used to resolve relative image paths.
+    /// Syntax segments for one Source row, using the same cache/state scan as
+    /// the rendered row DTO. Used by caret measurement so the hidden text
+    /// layout mirrors the painted syntax-split spans.
+    fn syntax_segments_for_row(&self, layout: &WysiwygLayout, row: usize) -> Vec<SyntaxSegment> {
+        let mut data = self.data.borrow_mut();
+        let RowModelData {
+            language,
+            syntax_highlighting,
+            syntax_cache,
+            syntax_scan,
+            ..
+        } = &mut *data;
+        ensure_source_syntax(
+            layout,
+            row,
+            *syntax_highlighting,
+            *language,
+            syntax_cache,
+            syntax_scan,
+        );
+        if *syntax_highlighting && layout.row(row).plain && language.is_some() {
+            syntax_cache
+                .as_ref()
+                .map_or_else(Vec::new, |cache| cache.segments.clone())
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Update the Source-mode syntax highlighting switch without rebuilding
+    /// the layout; callers reset or repaint after changing it.
+    pub(crate) fn set_syntax_highlighting(&self, enabled: bool) {
+        let mut data = self.data.borrow_mut();
+        if data.syntax_highlighting == enabled {
+            return;
+        }
+        data.syntax_highlighting = enabled;
+        data.syntax_cache = None;
+        data.syntax_scan.reset();
+    }
+
+    /// Install the document context used to resolve relative image paths and
+    /// syntax highlighting languages.
     ///
-    /// Changing the path clears decoded images so switching tabs or Save As
-    /// cannot show a thumbnail from the previous document.
+    /// Changing the path clears decoded images and the highlight language so
+    /// switching tabs, Save As or rename cannot reuse the previous document's
+    /// thumbnail or highlighting.
     fn set_document_path(&self, path: Option<&Path>) {
-        self.data.borrow_mut().images.set_document_path(path);
+        let mut data = self.data.borrow_mut();
+        data.images.set_document_path(path);
+        data.language = syntax::language_for_path(path);
+        data.syntax_cache = None;
+        data.syntax_scan.reset();
     }
 
     /// Drop decoded images/failures after the paste copied new files.
@@ -586,6 +811,9 @@ impl WysiwygRowsModel {
     fn revalidate_images_for_document(&self, path: Option<&Path>) -> Vec<String> {
         let mut data = self.data.borrow_mut();
         data.images.set_document_path(path);
+        data.language = syntax::language_for_path(path);
+        data.syntax_cache = None;
+        data.syntax_scan.reset();
         data.images.revalidate()
     }
 
@@ -645,6 +873,8 @@ impl WysiwygRowsModel {
             // no longer match the new layout; the bridge clears its mirror too.
             data.ime_selection = None;
             data.preedit = None;
+            data.syntax_cache = None;
+            data.syntax_scan.reset();
         }
         #[cfg(test)]
         self.resets.set(self.resets.get() + 1);
@@ -722,12 +952,34 @@ impl WysiwygRowsModel {
     /// place for a resize rewrap. The caller must reset the model synchronously
     /// before the next UI pass.
     fn detach_layout(&self) {
-        self.data.borrow_mut().layout = None;
+        let mut data = self.data.borrow_mut();
+        data.layout = None;
+        data.syntax_cache = None;
     }
 
-    /// Install a layout after an in-place edit without resetting the model.
+    /// Install a layout whose text may have changed; drop highlight state.
+    #[cfg(test)]
     fn update_layout(&self, layout: Rc<WysiwygLayout>) {
-        self.data.borrow_mut().layout = Some(layout);
+        let mut data = self.data.borrow_mut();
+        data.layout = Some(layout);
+        data.syntax_cache = None;
+        data.syntax_scan.reset();
+    }
+
+    /// Install a layout changed only by wrapping/marker visibility; row text
+    /// and cross-line highlighter states stay valid.
+    fn update_layout_keep_syntax(&self, layout: Rc<WysiwygLayout>) {
+        let mut data = self.data.borrow_mut();
+        data.layout = Some(layout);
+    }
+
+    /// Install a layout after one local edit and invalidate only checkpoints
+    /// at or after the edited source row.
+    fn update_layout_after_edit(&self, layout: Rc<WysiwygLayout>, edited_row: usize) {
+        let mut data = self.data.borrow_mut();
+        data.layout = Some(layout);
+        data.syntax_cache = None;
+        data.syntax_scan.truncate_from(edited_row);
     }
 
     /// Notify only the rows affected by an in-place local edit.
@@ -743,10 +995,13 @@ impl WysiwygRowsModel {
         selection: Range<usize>,
         caret: (usize, usize),
     ) {
+        let edited_row = edit.row;
         {
             let mut data = self.data.borrow_mut();
             data.selection = selection.clone();
             data.caret = caret;
+            data.syntax_cache = None;
+            data.syntax_scan.truncate_from(edited_row);
         }
 
         let table_rows = edit.table_rows.clone();
@@ -927,7 +1182,31 @@ impl Model for WysiwygRowsModel {
             return (index < data.tail.rows).then(|| tail_row(index, data.tail));
         }
         let (row, line) = layout.row_for_visual(visual)?;
-        Some(build_row_with_preedit(
+        let row_view = layout.row(row);
+        let RowModelData {
+            images,
+            language,
+            syntax_highlighting,
+            syntax_cache,
+            syntax_scan,
+            ..
+        } = &mut *data;
+        ensure_source_syntax(
+            &layout,
+            row,
+            *syntax_highlighting,
+            *language,
+            syntax_cache,
+            syntax_scan,
+        );
+        let segments = if *syntax_highlighting && row_view.plain && language.is_some() {
+            syntax_cache
+                .as_ref()
+                .map_or(&[][..], |cache| cache.segments.as_slice())
+        } else {
+            &[][..]
+        };
+        Some(build_row_with_preedit_with_syntax(
             &layout,
             row,
             line,
@@ -936,7 +1215,8 @@ impl Model for WysiwygRowsModel {
             caret.1,
             ime_selection.as_ref(),
             preedit.as_ref(),
-            &mut data.images,
+            images,
+            segments,
         ))
     }
 
@@ -1509,8 +1789,12 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_
         RebuildScroll::KeepSource | RebuildScroll::KeepSourceEdited { .. } => source_anchor,
     };
     let tail_padding = tail_padding_for(ui, &layout);
+    let syntax_highlighting = shared.settings.borrow().editor.syntax_highlighting;
     {
         let mut state = shared.wysiwyg.borrow_mut();
+        state
+            .rows_model
+            .set_syntax_highlighting(syntax_highlighting);
         state.rows_model.set_document_path(document_path.as_deref());
         state.rows_model.set_tail_padding_silent(tail_padding);
         state
@@ -1928,7 +2212,7 @@ pub(crate) fn rewrap(ui: &AppWindow, shared: &Shared, wrap_width: Option<f32>) {
             ui.set_preedit_inline(false);
         } else {
             state.preedit_preview = Some(preview);
-            state.rows_model.update_layout(layout.clone());
+            state.rows_model.update_layout_keep_syntax(layout.clone());
             state.layout = Some(layout);
             return;
         }
@@ -2345,7 +2629,7 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
                 .reset(layout.clone(), selection, caret_position);
             reset_first_row_report(ui);
         } else {
-            state.rows_model.update_layout(layout.clone());
+            state.rows_model.update_layout_keep_syntax(layout.clone());
         }
         state.layout = Some(layout);
         (changed, content_width)
@@ -2616,7 +2900,13 @@ fn sync_caret_inner(ui: &AppWindow, shared: &Shared, mode: CaretSyncMode) {
                 )
                 .min(row.text.len());
             let visible = visible_markers_at_caret(layout, &row, marker_local);
-            let caret_x = row.x_at_local_in_line_visible(local_cursor, line, &visible);
+            let syntax_segments = state.rows_model.syntax_segments_for_row(layout, caret_row);
+            let caret_x = row.x_at_local_in_line_visible_with_syntax(
+                local_cursor,
+                line,
+                &visible,
+                &syntax_segments,
+            );
             let caret_y = caret_row_top + (row.line_height - caret_height) * 0.5;
             (
                 visual,
@@ -2733,8 +3023,14 @@ fn sync_caret_inner(ui: &AppWindow, shared: &Shared, mode: CaretSyncMode) {
                 .min(row.text.len());
             let visible = visible_markers_at_caret(layout, &row, marker_local);
             let visual = row.visual_line(line);
+            let syntax_segments = state.rows_model.syntax_segments_for_row(layout, caret_row);
             CaretMeasure {
-                spans: ui_spans_for_range(&row, visual.start..local_cursor, &visible),
+                spans: ui_spans_for_range_with_syntax(
+                    &row,
+                    visual.start..local_cursor,
+                    &visible,
+                    &syntax_segments,
+                ),
                 start: row.visible_text_start(&visible, line),
                 font_size: row.font_size,
                 heading: matches!(row.kind, RowKind::Heading(_)),
@@ -4058,7 +4354,7 @@ fn apply_preedit_layout_edit(
     let mut layout = state.layout.take()?;
     state.rows_model.detach_layout();
     let Some(edit) = Rc::make_mut(&mut layout).apply_local_preedit(range, replacement) else {
-        state.rows_model.update_layout(layout.clone());
+        state.rows_model.update_layout_keep_syntax(layout.clone());
         state.layout = Some(layout);
         return None;
     };
@@ -4066,7 +4362,9 @@ fn apply_preedit_layout_edit(
         .caret_position(caret)
         .map_or((0, 0), |position| (position.row, position.local));
     let content_width = layout.ui_content_width();
-    state.rows_model.update_layout(layout.clone());
+    state
+        .rows_model
+        .update_layout_after_edit(layout.clone(), edit.row);
     state
         .rows_model
         .notify_local_edit(edit.clone(), &[], None, selection, caret_position);
@@ -5794,8 +6092,9 @@ fn row_offset_at(shared: &Shared, visual: usize, x: f32) -> Option<(usize, bool)
     let selection = tabs.selection();
     let visible =
         visible_markers_for_row(layout, &info, row, position.row, position.local, &selection);
+    let syntax_segments = state.rows_model.syntax_segments_for_row(layout, row);
     Some((
-        layout.offset_for_line_visible_x(row, line, x, &visible),
+        layout.offset_for_line_visible_x_with_syntax(row, line, x, &visible, &syntax_segments),
         info.readonly,
     ))
 }
@@ -7090,7 +7389,7 @@ fn try_apply_local_edit(
     let analysis_window = layout.analysis_edit_window(range, replacement);
     state.rows_model.detach_layout();
     let Some(edit) = Rc::make_mut(&mut layout).apply_local_edit(range.clone(), replacement) else {
-        state.rows_model.update_layout(layout.clone());
+        state.rows_model.update_layout_keep_syntax(layout.clone());
         state.layout = Some(layout);
         return false;
     };
@@ -7124,7 +7423,9 @@ fn try_apply_local_edit(
         let offsets = table_scroll_offsets_for_layout(ui, previous_layout.as_deref(), &layout);
         (readonly, offsets)
     });
-    state.rows_model.update_layout(layout.clone());
+    state
+        .rows_model
+        .update_layout_after_edit(layout.clone(), edit_row);
     if wrap_changed {
         let tail_padding = tail_padding_for(ui, &layout);
         state.rows_model.set_tail_padding_silent(tail_padding);
@@ -7707,6 +8008,34 @@ fn build_row(
     )
 }
 
+/// Test helper for rows without syntax highlighting.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn build_row_with_preedit(
+    layout: &WysiwygLayout,
+    index: usize,
+    line_index: usize,
+    selection: &Range<usize>,
+    caret_row: usize,
+    caret_local: usize,
+    ime_selection: Option<&Range<usize>>,
+    preedit: Option<&Range<usize>>,
+    images: &mut ImageCache,
+) -> RichRow {
+    build_row_with_preedit_with_syntax(
+        layout,
+        index,
+        line_index,
+        selection,
+        caret_row,
+        caret_local,
+        ime_selection,
+        preedit,
+        images,
+        &[],
+    )
+}
+
 /// Resolve and decode the hidden inline images of one visual line.
 ///
 /// The row geometry reserves a bounded slot independent of the decoded image,
@@ -7755,7 +8084,7 @@ fn inline_images_for_line(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_row_with_preedit(
+fn build_row_with_preedit_with_syntax(
     layout: &WysiwygLayout,
     index: usize,
     line_index: usize,
@@ -7765,6 +8094,7 @@ fn build_row_with_preedit(
     ime_selection: Option<&Range<usize>>,
     preedit: Option<&Range<usize>>,
     images: &mut ImageCache,
+    syntax_segments: &[SyntaxSegment],
 ) -> RichRow {
     let row = layout.row(index);
     let read_only = layout.is_read_only();
@@ -7789,23 +8119,44 @@ fn build_row_with_preedit(
     let preedit_on_line = ime_range_on_line(row, &visual, preedit);
     let (preedit_x1, preedit_x2) = preedit_on_line.as_ref().map_or((0.0, 0.0), |range| {
         (
-            row.x_at_local_in_line_visible(range.start, line_index, &visible_markers),
-            row.x_at_local_in_line_visible(range.end, line_index, &visible_markers),
+            row.x_at_local_in_line_visible_with_syntax(
+                range.start,
+                line_index,
+                &visible_markers,
+                syntax_segments,
+            ),
+            row.x_at_local_in_line_visible_with_syntax(
+                range.end,
+                line_index,
+                &visible_markers,
+                syntax_segments,
+            ),
         )
     });
     // While an IME composition replaces a selection, its text is not rendered:
     // the preedit box takes its place on the caret row and the remaining rows
     // show only the unselected parts.
     let spans = if let Some(ime) = ime_on_line.as_ref() {
-        let mut spans = ui_spans_for_range(&row, visual.start..ime.start, &visible_markers);
-        spans.extend(ui_spans_for_range(
+        let mut spans = ui_spans_for_range_with_syntax(
+            &row,
+            visual.start..ime.start,
+            &visible_markers,
+            syntax_segments,
+        );
+        spans.extend(ui_spans_for_range_with_syntax(
             &row,
             ime.end..visual.end,
             &visible_markers,
+            syntax_segments,
         ));
         spans
     } else {
-        ui_spans_for_range(&row, visual.start..visual.end, &visible_markers)
+        ui_spans_for_range_with_syntax(
+            &row,
+            visual.start..visual.end,
+            &visible_markers,
+            syntax_segments,
+        )
     };
     let caret_local = caret_local.min(row.text.len());
     let caret_on_line = index == caret_row && line_index == row.line_for_local(caret_local);
@@ -7814,14 +8165,29 @@ fn build_row_with_preedit(
             .as_ref()
             .map_or(caret_local, |ime| ime.end.max(caret_local));
         (
-            ui_spans_for_range(&row, visual.start..caret_local, &visible_markers),
-            ui_spans_for_range(&row, suffix_start..visual.end, &visible_markers),
+            ui_spans_for_range_with_syntax(
+                &row,
+                visual.start..caret_local,
+                &visible_markers,
+                syntax_segments,
+            ),
+            ui_spans_for_range_with_syntax(
+                &row,
+                suffix_start..visual.end,
+                &visible_markers,
+                syntax_segments,
+            ),
         )
     } else {
         (Vec::new(), Vec::new())
     };
     let geometry = layout
-        .selection_segments_for_row_visible(index, selection, &visible_markers)
+        .selection_segments_for_row_visible_with_syntax(
+            index,
+            selection,
+            &visible_markers,
+            syntax_segments,
+        )
         .into_iter()
         .find(|segment| segment.line == line_index);
     let quote_bars = quote_bars_for_row(&row, &visible_markers);
@@ -8277,6 +8643,7 @@ fn rich_spans_from_runs(runs: &[markdown::StyledRun]) -> Vec<RichSpan> {
             marker: false,
             inline_image: false,
             slot_width: 0.0,
+            syntax: 0,
         })
         .collect()
 }
@@ -8365,6 +8732,18 @@ fn ui_spans_for_range(
     range: Range<usize>,
     visible_markers: &[Range<usize>],
 ) -> Vec<RichSpan> {
+    ui_spans_for_range_with_syntax(row, range, visible_markers, &[])
+}
+
+/// Convert one row byte range into Slint spans, splitting Source-mode plain
+/// rows by their line-local syntax segments. Syntax color never changes the
+/// byte ranges or geometry; it only fills the per-span category code.
+fn ui_spans_for_range_with_syntax(
+    row: &LayoutRow,
+    range: Range<usize>,
+    visible_markers: &[Range<usize>],
+    syntax_segments: &[SyntaxSegment],
+) -> Vec<RichSpan> {
     let mut spans = Vec::new();
     let footnote_prefix = row.footnote.as_ref().map(|info| info.prefix.clone());
     for span in &row.spans {
@@ -8393,6 +8772,7 @@ fn ui_spans_for_range(
                         marker: false,
                         inline_image: true,
                         slot_width: row.inline_image_width(),
+                        syntax: 0,
                     });
                 }
                 continue;
@@ -8417,6 +8797,7 @@ fn ui_spans_for_range(
                     marker: false,
                     inline_image: false,
                     slot_width: 0.0,
+                    syntax: 0,
                 });
             }
             continue;
@@ -8426,34 +8807,114 @@ fn ui_spans_for_range(
         if start >= end {
             continue;
         }
-        let Some(text) = row.text.get(start..end) else {
+        if syntax_segments.is_empty() {
+            let Some(text) = row.text.get(start..end) else {
+                continue;
+            };
+            spans.push(rich_span_for_text(row, span, text, footnote_prefix_span, 0));
             continue;
-        };
-        // Slint's `Text` paints a literal tab as a missing-glyph box. Source
-        // rows geometrically count a tab as four cells, so expand it for
-        // painting only; the document and hidden IME input keep the original
-        // tab byte.
-        let text: slint::SharedString = if row.plain {
-            text.replace('\t', "    ").into()
-        } else {
-            text.into()
-        };
-        spans.push(RichSpan {
-            text,
-            bold: span.bold,
-            italic: span.italic,
-            strike: span.strikethrough,
-            code: span.code,
-            link: span.link,
-            footnote: span.footnote || footnote_prefix_span,
-            chip: false,
-            openable: span.url.is_some(),
-            marker: span.marker,
-            inline_image: false,
-            slot_width: 0.0,
-        });
+        }
+        for segment in syntax_segments {
+            let segment_start = segment.range.start.max(start);
+            let segment_end = segment.range.end.min(end);
+            if segment_start >= segment_end {
+                continue;
+            }
+            let Some(text) = row.text.get(segment_start..segment_end) else {
+                continue;
+            };
+            spans.push(rich_span_for_text(
+                row,
+                span,
+                text,
+                footnote_prefix_span,
+                syntax_code(segment.kind),
+            ));
+        }
     }
     spans
+}
+
+fn rich_span_for_text(
+    row: &LayoutRow,
+    span: &wysiwyg::StyleSpan,
+    text: &str,
+    footnote_prefix_span: bool,
+    syntax: i32,
+) -> RichSpan {
+    // Slint's `Text` paints a literal tab as a missing-glyph box. Source
+    // rows geometrically count a tab as four cells, so expand it for
+    // painting only; the document and hidden IME input keep the original
+    // tab byte.
+    let text: slint::SharedString = if row.plain {
+        text.replace('\t', "    ").into()
+    } else {
+        text.into()
+    };
+    RichSpan {
+        text,
+        bold: span.bold,
+        italic: span.italic,
+        strike: span.strikethrough,
+        code: span.code,
+        link: span.link,
+        footnote: span.footnote || footnote_prefix_span,
+        chip: false,
+        openable: span.url.is_some(),
+        marker: span.marker,
+        inline_image: false,
+        slot_width: 0.0,
+        syntax,
+    }
+}
+
+/// Stable category codes consumed by the Slint row DTO (`syntax-color`).
+fn syntax_code(kind: SyntaxKind) -> i32 {
+    match kind {
+        SyntaxKind::Plain => 0,
+        SyntaxKind::Comment => 1,
+        SyntaxKind::Keyword => 2,
+        SyntaxKind::String => 3,
+        SyntaxKind::Number => 4,
+        SyntaxKind::Constant => 5,
+        SyntaxKind::CommentLine => 6,
+        SyntaxKind::CommentBlock => 7,
+        SyntaxKind::CommentDoc => 8,
+        SyntaxKind::KeywordControl => 9,
+        SyntaxKind::KeywordDeclaration => 10,
+        SyntaxKind::KeywordImport => 11,
+        SyntaxKind::StringEscape => 12,
+        SyntaxKind::StringTemplate => 13,
+        SyntaxKind::StringRaw => 14,
+        SyntaxKind::Heredoc => 15,
+        SyntaxKind::Type => 16,
+        SyntaxKind::Class => 17,
+        SyntaxKind::Interface => 18,
+        SyntaxKind::Enum => 19,
+        SyntaxKind::TypeParameter => 20,
+        SyntaxKind::BuiltinType => 21,
+        SyntaxKind::Function => 22,
+        SyntaxKind::FunctionDeclaration => 23,
+        SyntaxKind::Method => 24,
+        SyntaxKind::MethodDeclaration => 25,
+        SyntaxKind::Constructor => 26,
+        SyntaxKind::Property => 27,
+        SyntaxKind::Field => 28,
+        SyntaxKind::Variable => 29,
+        SyntaxKind::Parameter => 30,
+        SyntaxKind::Decorator => 31,
+        SyntaxKind::Attribute => 32,
+        SyntaxKind::Annotation => 33,
+        SyntaxKind::Operator => 34,
+        SyntaxKind::Punctuation => 35,
+        SyntaxKind::SqlKeyword => 36,
+        SyntaxKind::SqlFunction => 37,
+        SyntaxKind::CssProperty => 38,
+        SyntaxKind::CssSelector => 39,
+        SyntaxKind::CssValue => 40,
+        SyntaxKind::CssUnit => 41,
+        SyntaxKind::CssAtRule => 42,
+    }
 }
 
 /// Visible list bullet/number for inactive rows (source markers are hidden).
@@ -9350,6 +9811,341 @@ second
         assert!(!row.task);
         assert!(!row.show_task);
         assert_eq!(row.text, "- [ ] task");
+    }
+
+    #[test]
+    fn source_rows_render_syntax_only_for_known_non_markdown_paths() {
+        let source = "let ok = true; let n = 42; let s = \"hi\"; // note\n";
+        let layout = Rc::new(WysiwygLayout::build_source(
+            source,
+            1.0,
+            FontMetrics::default(),
+            None,
+        ));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+
+        model.set_document_path(Some(Path::new("src/main.rs")));
+        model.reset(layout.clone(), 0..0, (0, 0));
+        let row = model.row_data(0).expect("source row");
+        let styled: Vec<(String, i32)> = row
+            .spans
+            .iter()
+            .map(|span| (span.text.to_string(), span.syntax))
+            .collect();
+        let keyword_decl = syntax_code(SyntaxKind::KeywordDeclaration);
+        assert!(
+            styled.contains(&("let".to_owned(), keyword_decl)),
+            "{styled:?}"
+        );
+        assert!(
+            styled.contains(&("true".to_owned(), syntax_code(SyntaxKind::Constant))),
+            "{styled:?}"
+        );
+        assert!(
+            styled.contains(&("42".to_owned(), syntax_code(SyntaxKind::Number))),
+            "{styled:?}"
+        );
+        assert!(
+            styled.contains(&("\"hi\"".to_owned(), syntax_code(SyntaxKind::String))),
+            "{styled:?}"
+        );
+        assert!(
+            styled.contains(&("// note".to_owned(), syntax_code(SyntaxKind::CommentLine))),
+            "{styled:?}"
+        );
+        let visible: String = row.spans.iter().map(|span| span.text.to_string()).collect();
+        assert_eq!(visible, source.trim_end_matches('\n'));
+
+        // Markdown files, unknown extensions and Untitled documents stay plain.
+        for path in [
+            Some(Path::new("note.md")),
+            Some(Path::new("notes.txt")),
+            None,
+        ] {
+            model.set_document_path(path);
+            let row = model.row_data(0).expect("source row");
+            assert!(
+                row.spans.iter().all(|span| span.syntax == 0),
+                "{path:?} must not color Source rows"
+            );
+        }
+
+        // A rename/save-as path update changes the language without keeping
+        // the previous row's tokens.
+        model.set_document_path(Some(Path::new("main.py")));
+        model.reset(layout.clone(), 0..0, (0, 0));
+        let row = model.row_data(0).expect("python row");
+        assert!(
+            !row.spans.iter().any(|span| {
+                span.text.as_str() == "let"
+                    && span.syntax == syntax_code(SyntaxKind::KeywordDeclaration)
+            }),
+            "the Rust keyword classification must not leak into Python"
+        );
+        assert!(row.spans.iter().any(|span| {
+            span.text.as_str() == "let" && span.syntax == syntax_code(SyntaxKind::Variable)
+        }));
+
+        // WYSIWYG rows for the same path have `plain == false` and never get
+        // code-file syntax colors.
+        let rich = Rc::new(WysiwygLayout::build(source, &markdown::parse(source)));
+        model.set_document_path(Some(Path::new("src/main.rs")));
+        model.reset(rich, 0..0, (0, 0));
+        let row = model.row_data(0).expect("rich row");
+        assert!(row.spans.iter().all(|span| span.syntax == 0));
+
+        // An in-place layout replacement invalidates the single-row cache.
+        model.set_document_path(Some(Path::new("src/main.rs")));
+        model.reset(layout, 0..0, (0, 0));
+        let before = model.row_data(0).expect("cached row");
+        assert!(before.spans.iter().any(|span| {
+            span.text.as_str() == "let"
+                && span.syntax == syntax_code(SyntaxKind::KeywordDeclaration)
+        }));
+        model.detach_layout();
+        let edited = Rc::new(WysiwygLayout::build_source(
+            "fn updated() {}\n",
+            1.0,
+            FontMetrics::default(),
+            None,
+        ));
+        model.update_layout(edited);
+        let after = model.row_data(0).expect("edited row");
+        assert!(after.spans.iter().any(|span| {
+            span.text.as_str() == "fn" && span.syntax == syntax_code(SyntaxKind::KeywordDeclaration)
+        }));
+        assert!(!after.spans.iter().any(|span| span.text.as_str() == "let"));
+    }
+
+    #[test]
+    fn source_rows_keep_syntax_on_ime_prefix_and_suffix() {
+        let source = "let ok = \"hello\";\n";
+        let layout = Rc::new(WysiwygLayout::build_source(
+            source,
+            1.0,
+            FontMetrics::default(),
+            None,
+        ));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        let hello = source.find("hello").unwrap();
+        model.set_document_path(Some(Path::new("main.rs")));
+        model.reset(layout.clone(), 0..0, (0, hello));
+        model.set_ime_selection(Some(hello..hello + "hello".len()));
+
+        let row = model.row_data(0).expect("composing row");
+        let prefix: String = row
+            .prefix_spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        let suffix: String = row
+            .suffix_spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(prefix, "let ok = \"");
+        assert_eq!(suffix, "\";");
+        assert!(row.prefix_spans.iter().any(|span| {
+            span.text.as_str() == "let"
+                && span.syntax == syntax_code(SyntaxKind::KeywordDeclaration)
+        }));
+        assert!(row.prefix_spans.iter().any(|span| {
+            span.text.as_str() == "\"" && span.syntax == syntax_code(SyntaxKind::String)
+        }));
+        assert!(row.suffix_spans.iter().any(|span| {
+            span.text.as_str() == "\"" && span.syntax == syntax_code(SyntaxKind::String)
+        }));
+        let visible: String = row.spans.iter().map(|span| span.text.to_string()).collect();
+        assert_eq!(visible, "let ok = \"\";");
+
+        model.set_ime_selection(None);
+        let row = model.row_data(0).expect("restored row");
+        assert!(row.spans.iter().any(|span| {
+            span.text.as_str() == "\"hello\"" && span.syntax == syntax_code(SyntaxKind::String)
+        }));
+    }
+
+    #[test]
+    fn source_rows_keep_multiline_state_across_edits_and_random_access() {
+        let source = "/* open\nstill comment\n*/\nlet x = 1;\n";
+        let layout = Rc::new(WysiwygLayout::build_source(
+            source,
+            1.0,
+            FontMetrics::default(),
+            None,
+        ));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.set_document_path(Some(Path::new("main.rs")));
+        model.reset(layout.clone(), 0..0, (0, 0));
+
+        let comment_block = syntax_code(SyntaxKind::CommentBlock);
+        let line0 = model.row_data(0).expect("row 0");
+        assert!(line0.spans.iter().all(|span| span.syntax == comment_block));
+        let line1 = model.row_data(1).expect("row 1");
+        assert!(line1.spans.iter().all(|span| span.syntax == comment_block));
+        let line2 = model.row_data(2).expect("row 2");
+        assert!(line2.spans.iter().all(|span| span.syntax == comment_block));
+
+        // Jumping to a later row reconstructs the state from checkpoints.
+        model.reset(layout, 0..0, (0, 0));
+        let line3 = model.row_data(3).expect("row 3");
+        assert!(line3.spans.iter().any(|span| {
+            span.text.as_str() == "let"
+                && span.syntax == syntax_code(SyntaxKind::KeywordDeclaration)
+        }));
+
+        // A local edit invalidates checkpoints from the edited row onward.
+        let edited = Rc::new(WysiwygLayout::build_source(
+            "/* closed */\nstill comment\n// note\nlet x = 1;\n",
+            1.0,
+            FontMetrics::default(),
+            None,
+        ));
+        model.update_layout_after_edit(edited, 0);
+        let line1 = model.row_data(1).expect("edited row 1");
+        assert!(
+            line1
+                .spans
+                .iter()
+                .all(|span| span.syntax == 0 || span.syntax == syntax_code(SyntaxKind::Variable)),
+            "row 1 must no longer inherit the closed block comment: {:?}",
+            line1
+                .spans
+                .iter()
+                .map(|span| (span.text.to_string(), span.syntax))
+                .collect::<Vec<_>>()
+        );
+        let line2 = model.row_data(2).expect("edited row 2");
+        assert!(line2.spans.iter().any(|span| {
+            span.text.as_str() == "// note" && span.syntax == syntax_code(SyntaxKind::CommentLine)
+        }));
+        let line3 = model.row_data(3).expect("edited row 3");
+        assert!(line3.spans.iter().any(|span| {
+            span.text.as_str() == "let"
+                && span.syntax == syntax_code(SyntaxKind::KeywordDeclaration)
+        }));
+    }
+
+    #[test]
+    fn source_caret_measure_prefix_spans_match_painted_syntax_spans() {
+        let source = "pub const CHAR_WIDTH_RATIO: f32 = 7.0 / 12.0\n";
+        let text = source.trim_end_matches('\n');
+        let layout = Rc::new(WysiwygLayout::build_source(
+            source,
+            1.0,
+            FontMetrics::default(),
+            None,
+        ));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.set_document_path(Some(Path::new("src/main.rs")));
+        model.reset(layout.clone(), 0..0, (0, text.len()));
+        let painted = model.row_data(0).expect("painted source row");
+        let syntax_segments = model.syntax_segments_for_row(&layout, 0);
+        assert!(
+            syntax_segments.len() > 1,
+            "syntax segments must be available for caret measurement"
+        );
+        let row = layout.row(0);
+        let measured: Vec<(String, i32)> =
+            ui_spans_for_range_with_syntax(&row, 0..text.len(), &[], &syntax_segments)
+                .into_iter()
+                .map(|span| (span.text.to_string(), span.syntax))
+                .collect();
+        let painted_spans: Vec<(String, i32)> = painted
+            .spans
+            .iter()
+            .map(|span| (span.text.to_string(), span.syntax))
+            .collect();
+        assert_eq!(
+            measured, painted_spans,
+            "measured prefix spans must split like the painted spans"
+        );
+        assert!(
+            painted_spans.iter().any(|(_, syntax)| *syntax != 0),
+            "source spans carry syntax scopes"
+        );
+        let prefix_end = text.len() - 1;
+        let prefix: String =
+            ui_spans_for_range_with_syntax(&row, 0..prefix_end, &[], &syntax_segments)
+                .into_iter()
+                .map(|span| span.text.to_string())
+                .collect();
+        assert_eq!(prefix, &text[..prefix_end]);
+    }
+
+    #[test]
+    fn source_selection_background_uses_painted_syntax_spans() {
+        let source = "System.out.println(cache.get(4)); // 4";
+        let start = source.find("cache").unwrap();
+        let end = start + "cache".len();
+        let layout = Rc::new(WysiwygLayout::build_source(
+            source,
+            1.0,
+            FontMetrics::default(),
+            None,
+        ));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.set_document_path(Some(Path::new("src/Main.java")));
+        model.reset(layout.clone(), start..end, (0, start));
+        let row = model.row_data(0).expect("selected source row");
+        assert!(row.sel_visible);
+        let segments = syntax::highlight_line(Language::Java, source);
+        let expected =
+            layout.selection_segments_for_row_visible_with_syntax(0, &(start..end), &[], &segments);
+        assert_eq!(expected.len(), 1);
+        assert!((row.sel_x1 - expected[0].x1).abs() < 0.01);
+        assert!((row.sel_x2 - expected[0].x2).abs() < 0.01);
+        let unsplit = layout.selection_segments_for_row_visible(0, &(start..end), &[]);
+        assert!(
+            (row.sel_x1 - unsplit[0].x1).abs() > 0.01 || (row.sel_x2 - unsplit[0].x2).abs() > 0.01,
+            "selection background must use syntax-split rounded widths"
+        );
+    }
+
+    #[test]
+    fn source_rows_disable_highlighting_when_setting_is_off() {
+        let source = "pub const CHAR_WIDTH_RATIO: f32 = 7.0 / 12.0\n";
+        let text = source.trim_end_matches('\n');
+        let layout = Rc::new(WysiwygLayout::build_source(
+            source,
+            1.0,
+            FontMetrics::default(),
+            None,
+        ));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.set_document_path(Some(Path::new("src/main.rs")));
+        model.set_syntax_highlighting(false);
+        model.reset(layout.clone(), 0..0, (0, 0));
+        let plain = model.row_data(0).expect("plain source row");
+        assert!(
+            plain.spans.iter().all(|span| span.syntax == 0),
+            "disabled highlighting must keep plain spans"
+        );
+        assert_eq!(
+            plain
+                .spans
+                .iter()
+                .map(|span| span.text.to_string())
+                .collect::<String>(),
+            text
+        );
+        assert!(model.syntax_segments_for_row(&layout, 0).is_empty());
+        // Turning it back on updates the single-row cache without a reset.
+        model.set_syntax_highlighting(true);
+        let highlighted = model.row_data(0).expect("highlighted source row");
+        assert!(
+            highlighted
+                .spans
+                .iter()
+                .any(|span| span.syntax == syntax_code(SyntaxKind::KeywordDeclaration))
+        );
+        assert!(!model.syntax_segments_for_row(&layout, 0).is_empty());
     }
 
     #[test]

@@ -33,8 +33,9 @@
 | M10.7 | [文件夹文档与子节点面板](history/delivered.md#m107) | 文件夹作为隐藏同名笔记文档（`.<folder-name>.md`）；直接子节点右侧栏只读面板（与大纲共用，仅一个时占满整栏）及同行前 50 字预览、可拖动居中分割线、无子节点空状态；树形/文档节点设置；空白笔记保存不落盘并自动删除；节点标题隐藏小写笔记后缀（ADR-0011、ADR-0012） | M10.6 | v1.0 | 已完成（2026-11-22） |
 | M10.8 | [外部修改检测与保存保护](history/delivered.md#m108) | 切换/点击标签和打开已打开路径时检测外部修改；干净文档自动重载；脏文档重载/保留；保存前检查并提供覆盖/另存为/取消；关闭保存复用同一保护 | M8, M10.7 | v1.0 | 已完成（2026-11-22） |
 | M10.9 | [文件节点与子节点创建](history/delivered.md#m109) | 文件首次创建子节点时提升为文件夹节点（`foo.md` → `foo/.foo.md` + `foo/bar.md`）；文件/文件夹及空白区共用节点右键菜单，支持新建同级节点；附件保持叶子（ADR-0013） | M10.7 | v1.0 | 已完成（2026-11-22） |
+| P4 | [代码文件源码模式语法高亮（VS Code 默认基础高亮扩展）](milestones/P4-code-syntax-highlighting.md) | 基础五类行内高亮已交付（ADR-0030，2026-12-20）；VS Code 默认基础高亮扩展已交付（ADR-0031，2026-12-20）：声明式规则/跨行状态、更细 scope 类别（类型/类、函数、方法、属性、字段、装饰器/属性/注解、运算符/标点、SQL/CSS 等）与 40 个明暗主题 token，保持 Markdown/Wysiwyg/Untitled 边界、只读约束与 10 MB 性能预算 | W1, S1, P9, P14 | 后续版本 | 已完成（2026-12-20；基础行内高亮与 VS Code 默认基础高亮扩展） |
 
-> M6 源码高亮已取消；支持矩阵见 `doc/README.md` 3.5，门禁与性能口径见 `doc/verification.md`，CI 工作流见 `.github/workflows/`。验收项由自动化测试、质量门禁与性能命令覆盖；内存目标与基线以 `doc/verification.md` 7.1/7.2 为准。各阶段历史实现与验证见 `doc/history/delivered.md`、`doc/decisions/`、`doc/evidence/` 与 Git 历史。
+> M6 源码高亮已取消；P4 基础行内语法高亮（ADR-0030）与 VS Code 默认基础高亮扩展（ADR-0031）均已完成（2026-12-20）；支持矩阵见 `doc/README.md` 3.5，门禁与性能口径见 `doc/verification.md`，CI 工作流见 `.github/workflows/`。验收项由自动化测试、质量门禁与性能命令覆盖；内存目标与基线以 `doc/verification.md` 7.1/7.2 为准。各阶段历史实现与验证见 `doc/history/delivered.md`、`doc/decisions/`、`doc/evidence/` 与 Git 历史。
 
 ## 2. 依赖关系
 
@@ -81,6 +82,14 @@ M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13（含 P21 移�
 ### 变更记录
 
 > 只记录范围、决策、平台与里程碑状态迁移；逐条版本历史与发布说明见 `CHANGELOG.md`，实际发布产物见 GitHub Releases。2026-12-07 之前的逐日过程记录可从 Git 历史与对应提交取回。
+
+- 2026-12-20：**P4 设置新增语法高亮开关**（用户请求）。在设置 → 外观新增“语法高亮”开关（`editor.syntax_highlighting`，默认开启，旧配置缺字段按开启处理），关闭后非 Markdown 代码文件 Source 模式显示普通文本并即时刷新，不改变编辑/只读/模式/其它设置；`ui_bridge::wysiwyg` 行模型增加显示层开关并跳过语法分段/跨行状态扫描，设置持久化与中英文文案（语法高亮、Source 模式下的代码文件、启用语法高亮）同步；ADR-0031 与 P4 验收项更新（P4-AC8），验收见 `tests/m9_settings.rs`、`tests/i18n_catalog.rs` 与 `source_rows_disable_highlighting_when_setting_is_off`。
+
+- 2026-12-20：**P4 扩展完成（VS Code 默认基础高亮）**（用户请求）。按扩展方案实现声明式语法规则/状态引擎（`begin`/`end`/嵌套深度/`while`/`include`/捕获分组/有界状态栈）、跨行多行注释/多行与模板/raw 字符串/heredoc/文档注释及更细 scope 类别（类型/类/接口/枚举/类型参数/内置类型、函数/方法/构造函数、属性/字段、变量/参数、装饰器/属性/注解、运算符/标点、SQL/CSS 特定类别）；`ui/theme.slint` 扩展为 40 个明暗成对 `syntax-*` token 并通过对比度检查，`ui/app-window.slint` 仅按类别码映射主题色。着色仍只在显示层按需构建可见 Source 行，跨行状态采用跨行状态栈与每 64 行紧凑检查点懒填充/按编辑行及路径变化失效，不写入行模型、不建立全文 token/样式缓存、不进入编辑/历史/IME/保存路径；不新增依赖、不引入 WebView/VS Code 运行时/LSP/Tree-sitter/外部进程，Markdown/Wysiwyg/Untitled 边界与只读约束不变。决策见 [ADR-0031](decisions/ADR-0031-code-syntax-highlighting-grammar.md)，验收见 [P4 代码文件源码模式语法高亮](milestones/P4-code-syntax-highlighting.md)，性能与基准见 `doc/verification.md` 7.2。
+
+- 2026-12-20：**P4 方案扩展为 VS Code 默认基础高亮（待项目所有者确认）**（用户请求）。修订 [P4](milestones/P4-code-syntax-highlighting.md)：在现有五类行内高亮基础上，目标范围扩展为 VS Code 默认 TextMate 语法规则层次的声明式状态/scope 着色与跨行能力，覆盖多行注释/字符串、模板/raw 字符串、heredoc、装饰器/属性以及类型/类、函数、方法、属性、运算符/标点等更细类别与明暗主题 token 映射；不引入 VS Code 运行时、WebView、LSP/Tree-sitter 或外部进程，不改变编辑/IME/只读/大文档性能边界。本文件不涉及具体代码实现，当前实现、用户指南与已知限制继续保持描述已交付的五类行内高亮；实现前需补 ADR、测试与性能验证。
+
+- 2026-12-20：**P4 完成（非 Markdown 代码文件 Source 模式简单语法高亮）**（用户请求）。新增 [ADR-0030](decisions/ADR-0030-code-syntax-highlighting.md) 复审 ADR-0004 的 G5 结论并固定 P4 范围；`core::syntax` 提供按扩展名识别与通用按行扫描器，首批支持 `.rs`、`.py`、`.js`/`.jsx`、`.ts`/`.tsx`、`.json`/`.jsonc`、`.toml`、`.yaml`/`.yml`、`.sh`/`.bash`、`.c`/`.h`、`.cc`/`.cpp`/`.hpp`、`.go`、`.java`、`.sql`、`.css`（大小写不敏感），不处理跨行注释/字符串/heredoc 状态；着色只在显示层按需构建可见行 DTO 时计算并保留单行临时缓存，不改动 Source 行模型、编辑/历史/IME/保存路径；`ui/theme.slint` 明暗成对新增 `syntax-comment`/`syntax-keyword`/`syntax-string`/`syntax-number`/`syntax-constant` 并满足编辑器背景对比度，Slint 行 span 按类别码映射主题色；默认开启、无新增设置项或文案。验收见 [P4 代码文件源码模式简单语法高亮](milestones/P4-code-syntax-highlighting.md)。
 
 - 2026-12-19：**P5/P6 暂缓**（项目所有者决策）。评估认为 P5 收益集中于比例字体排版精度且 P6 依赖 P5，而实现需复刻 Slint 私有 shaping 配方并迁移大面积网格几何，全量 shaping 估算会突破 1 MB/10 MB 打开与 rewrap 性能目标并挤压 300 MB 内存上限；P5、P6 状态改为暂缓，第 8 节补充暂缓说明与重新评估触发条件，暂缓期间保留非等宽警告且不单独实现 P6。
 
@@ -153,21 +162,21 @@ M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13（含 P21 移�
 
 ## 7. 当前状态
 
-- 规划文档：完成（含 P17–P22）；
-- 代码：M0–M10.9（含 M8.5、W1–W5、S1、P7、P9、P10 与全部 UI follow-up）、P1/P2 均已提交并按已完成记录；M6 已取消；v1.0 功能范围无未完成项；
+- 规划文档：完成（含 P4、P17–P22）；P4 基础行内高亮与 VS Code 默认基础高亮扩展均已完成（ADR-0030、ADR-0031）；
+- 代码：M0–M10.9（含 M8.5、W1–W5、S1、P7、P9、P10 与全部 UI follow-up）、P1/P2、P4（基础行内高亮与 VS Code 默认基础高亮扩展）均已实现并按已完成记录；M6 已取消；v1.0 功能范围无未完成项；
 - 验证策略：功能文档的每个验收项只引用自动化测试、质量门禁或性能命令，并写明对应测试或命令；自动化测试、质量门禁与性能数据必须执行并保留结果；
 - 支持范围：平台矩阵见 `doc/README.md` 3.5（ADR-0017）；
 
 - 发布：M9 已完成（2026-12-18），v1.0 已发布；当前版本号见 `Cargo.toml`，发布历史与发布说明见 `CHANGELOG.md`，实际发布产物与状态见 GitHub Releases；打包、门禁与校验流程见 `doc/release.md`；安装包/签名暂缓（见 M9 第 8 节）；
-- v1.0 后：按第 8 节评估 P4–P6；P4 保持未排期，P5/P6 已暂缓（2026-12-19，见第 8 节 P5/P6 暂缓说明）；P7 图片刷新与行内图片均已完成（2026-12-18，见 [P7 图片刷新](milestones/P7-image-refresh.md)、[P7 行内图片](milestones/P7-inline-images.md)），P7 无剩余候选，自然尺寸已移出候选；P11 图片查看页签、P12 节点提升引用同步/回退解析与 P13（含 P21 移动还原）删除或移出最后子节点还原文件节点均已提交并标记完成（2026-12-16）；P8 已完成（P8.1–P8.4，2026-12-19，见 [P8 块级增量重解析](milestones/P8-incremental-wysiwyg.md)）；P14 已完成（2026-12-19，见 [P14 分块行存储与块相对坐标](milestones/P14-chunked-row-storage.md)），原 P8.0 的块相对坐标/分块行存储已交付，普通段落回车 10 MB p95 约 0.1 ms（目标 <3 ms 达成），记录见 `doc/verification.md` 7.2；P15 非 UTF-8 文本只读显示已完成（2026-12-19，见 [P15 非 UTF-8 文本只读显示](milestones/P15-non-utf8-readonly.md) 与 [ADR-0027](decisions/ADR-0027-non-utf8-readonly-display.md)）；P16 非 UTF-8 文本手动切换显示编码已完成（2026-12-19，见 [P16 非 UTF-8 文本手动切换显示编码](milestones/P16-encoding-switch.md) 与 [ADR-0028](decisions/ADR-0028-manual-display-encoding.md)）；P17–P20 文件结构剪贴板、系统剪贴板互通与快捷键已完成（2026-12-20，见 [P17–P20 文件结构剪贴板、系统剪贴板互通与快捷键](milestones/P17-folder-clipboard.md) 与 [ADR-0029](decisions/ADR-0029-folder-clipboard.md)）；P21 移动最后子节点时还原文件节点已完成（2026-12-20，见 [P13/P21 删除或移出最后子节点时还原文件节点](milestones/P13-folder-demotion.md) 与 [ADR-0021](decisions/ADR-0021-folder-demotion.md)）；P22 工具栏刷新当前文档已完成（2026-12-20，见 [P22 工具栏刷新当前文档](milestones/P22-refresh-document.md)）。
+- v1.0 后：按第 8 节评估 P4–P6；P4 基础行内语法高亮与 VS Code 默认基础高亮扩展均已完成（2026-12-20，见 [P4 代码文件源码模式语法高亮](milestones/P4-code-syntax-highlighting.md)、[ADR-0030](decisions/ADR-0030-code-syntax-highlighting.md) 与 [ADR-0031](decisions/ADR-0031-code-syntax-highlighting-grammar.md)）；P5/P6 已暂缓（2026-12-19，见第 8 节 P5/P6 暂缓说明）；P7 图片刷新与行内图片均已完成（2026-12-18，见 [P7 图片刷新](milestones/P7-image-refresh.md)、[P7 行内图片](milestones/P7-inline-images.md)），P7 无剩余候选，自然尺寸已移出候选；P11 图片查看页签、P12 节点提升引用同步/回退解析与 P13（含 P21 移动还原）删除或移出最后子节点还原文件节点均已提交并标记完成（2026-12-16）；P8 已完成（P8.1–P8.4，2026-12-19，见 [P8 块级增量重解析](milestones/P8-incremental-wysiwyg.md)）；P14 已完成（2026-12-19，见 [P14 分块行存储与块相对坐标](milestones/P14-chunked-row-storage.md)），原 P8.0 的块相对坐标/分块行存储已交付，普通段落回车 10 MB p95 约 0.1 ms（目标 <3 ms 达成），记录见 `doc/verification.md` 7.2；P15 非 UTF-8 文本只读显示已完成（2026-12-19，见 [P15 非 UTF-8 文本只读显示](milestones/P15-non-utf8-readonly.md) 与 [ADR-0027](decisions/ADR-0027-non-utf8-readonly-display.md)）；P16 非 UTF-8 文本手动切换显示编码已完成（2026-12-19，见 [P16 非 UTF-8 文本手动切换显示编码](milestones/P16-encoding-switch.md) 与 [ADR-0028](decisions/ADR-0028-manual-display-encoding.md)）；P17–P20 文件结构剪贴板、系统剪贴板互通与快捷键已完成（2026-12-20，见 [P17–P20 文件结构剪贴板、系统剪贴板互通与快捷键](milestones/P17-folder-clipboard.md) 与 [ADR-0029](decisions/ADR-0029-folder-clipboard.md)）；P21 移动最后子节点时还原文件节点已完成（2026-12-20，见 [P13/P21 删除或移出最后子节点时还原文件节点](milestones/P13-folder-demotion.md) 与 [ADR-0021](decisions/ADR-0021-folder-demotion.md)）；P22 工具栏刷新当前文档已完成（2026-12-20，见 [P22 工具栏刷新当前文档](milestones/P22-refresh-document.md)）。
 
 ## 8. 后续候选需求（未排期）
 
-> 已关闭：P1（本地链接）、P2（标题锚点）2026-11-30 完成；P3 已提升为主线；P9（非 Markdown 默认 Source）、P10（i18n）已完成；P7 第一/二阶段、图片刷新与行内图片均已完成。P8 已完成（P8.1–P8.4）；P14（由 P8.0 拆分）已完成（2026-12-19）；P15 非 UTF-8 文本只读显示已完成（2026-12-19）；P16 非 UTF-8 文本手动切换显示编码已完成（2026-12-19）；P17–P20 文件结构剪贴板、系统剪贴板互通与快捷键已完成（2026-12-20）；P21 移动最后子节点还原文件节点已完成（并入 P13，2026-12-20）；P22 工具栏刷新当前文档已完成（2026-12-20）；P4 未排期，P5/P6 已暂缓（2026-12-19，见下文）；进入实现前必须补里程碑/ADR 和验证范围，并经项目所有者确认。
+> 已关闭：P1（本地链接）、P2（标题锚点）2026-11-30 完成；P3 已提升为主线；P9（非 Markdown 默认 Source）、P10（i18n）已完成；P7 第一/二阶段、图片刷新与行内图片均已完成。P8 已完成（P8.1–P8.4）；P14（由 P8.0 拆分）已完成（2026-12-19）；P15 非 UTF-8 文本只读显示已完成（2026-12-19）；P16 非 UTF-8 文本手动切换显示编码已完成（2026-12-19）；P17–P20 文件结构剪贴板、系统剪贴板互通与快捷键已完成（2026-12-20）；P21 移动最后子节点还原文件节点已完成（并入 P13，2026-12-20）；P22 工具栏刷新当前文档已完成（2026-12-20）；P4 基础行内语法高亮与 VS Code 默认基础高亮扩展均已完成（2026-12-20）；P5/P6 已暂缓（2026-12-19，见下文）；进入实现前必须补里程碑/ADR 和验证范围，并经项目所有者确认。
 
 | 编号 | 候选需求 | 前置条件 | 状态 |
 | --- | --- | --- | --- |
-| P4 | 源码语法高亮（实验） | 仅在 WYSIWYG 架构允许或 Slint 提供可编辑富文本后评估 | 未排期 |
+| P4 | [代码文件源码模式语法高亮（VS Code 默认基础高亮扩展）](milestones/P4-code-syntax-highlighting.md) | 基础行内高亮（ADR-0030，2026-12-20）与 VS Code 默认基础高亮扩展（ADR-0031，2026-12-20）均已完成：声明式规则/跨行状态、更细 scope 类别与明暗主题 token，保持 Markdown/Wysiwyg/Untitled 边界、只读约束、对比度与 10 MB 性能预算 | 已完成（2026-12-20） |
 | P5 | 非等宽/比例字体与 fallback 的完整 WYSIWYG 排版 | 统一渲染/布局源（扩展前缀测量或引入 shaping）；比例字体不得用近似宽度验收 | 暂缓（2026-12-19，见下文） |
 | P6 | CJK / 无 italic 字形的真正倾斜 | 依赖 P5 的 shaping/合成斜切；见下文 | 暂缓（依赖 P5） |
 | P7 | [行内图片](milestones/P7-inline-images.md)；刷新见 [P7 图片刷新](milestones/P7-image-refresh.md) | 第一/二阶段与刷新已完成；行内图片复用既有图片安全/缓存与布局槽 | 已完成（2026-12-18） |
@@ -199,6 +208,6 @@ Cascadia Mono 与常见 CJK fallback 没有 italic face，Slint 1.18 的 `Text` 
 
 ### P5/P6 暂缓说明（2026-12-19）
 
-项目所有者评估后决定暂缓 P5 及依赖它的 P6，不投入实现；P4 保持未排期。收益集中于手动选择比例字体的排版精度与 CJK 真正倾斜，默认等宽字体路径已可用且非等宽警告保留；实现需直接依赖 parley 并复刻 Slint 私有 shaping 配方（Slint 1.18.1 未公开 shaping/text layout API，`fontique` 特性标记为 unstable），同时迁移 `core`/`ui_bridge` 的大面积网格几何。性能与内存风险高：临时 parley 探针估算全量 shaping 后 1 MB 打开超过 500 ms、10 MB 打开约 5.5 s（目标 <3 s）、10 MB rewrap 由约 5.11 ms 升至数秒，缓存 advance 还会挤压 300 MB 工作集上限；且验收不允许用近似宽度，需额外建立与 Slint 绘制一致的自动化对比。
+项目所有者评估后决定暂缓 P5 及依赖它的 P6，不投入实现；P4 后于同日按 ADR-0030 完成独立实现，不改变 P5/P6 暂缓结论。收益集中于手动选择比例字体的排版精度与 CJK 真正倾斜，默认等宽字体路径已可用且非等宽警告保留；实现需直接依赖 parley 并复刻 Slint 私有 shaping 配方（Slint 1.18.1 未公开 shaping/text layout API，`fontique` 特性标记为 unstable），同时迁移 `core`/`ui_bridge` 的大面积网格几何。性能与内存风险高：临时 parley 探针估算全量 shaping 后 1 MB 打开超过 500 ms、10 MB 打开约 5.5 s（目标 <3 s）、10 MB rewrap 由约 5.11 ms 升至数秒，缓存 advance 还会挤压 300 MB 工作集上限；且验收不允许用近似宽度，需额外建立与 Slint 绘制一致的自动化对比。
 
 重新评估的触发条件：Slint 提供公开且稳定的 shaping/文本布局/光标位置 API，不再需要复刻私有配方；出现明确要求比例字体精确交互或 CJK 真倾斜的真实用户需求；或并行/紧凑缓存/按需布局等优化使耗时与内存回到门禁预算内。届时先补 ADR 与里程碑再进入实现。

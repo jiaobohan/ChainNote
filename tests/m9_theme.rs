@@ -78,7 +78,7 @@ fn assert_contrast(palette: &BTreeMap<String, String>, fg: &str, bg: &str, minim
 fn light_and_dark_palettes_define_the_same_tokens() {
     let light = palette("global ThemeLight", "global ThemeDark");
     let dark = palette("global ThemeDark", "export global Theme");
-    assert_eq!(light.len(), 47, "light palette looks incomplete");
+    assert_eq!(light.len(), 87, "light palette looks incomplete");
     assert_eq!(
         light.keys().collect::<Vec<_>>(),
         dark.keys().collect::<Vec<_>>(),
@@ -116,6 +116,7 @@ fn runtime_theme_and_font_hooks_exist() {
         "settings-theme-mode",
         "settings-reveal-on-tab-switch",
         "settings-source-for-non-markdown",
+        "settings-syntax-highlighting",
         "measured-editor-metrics",
         "EditorFontMetrics",
         "editor-metrics-changed",
@@ -150,6 +151,23 @@ fn body_and_status_text_meet_wcag_aa_contrast() {
         assert_contrast(&palette, "text", "footnote-surface", 4.5);
         assert_contrast(&palette, "footnote-badge-text", "footnote-badge", 4.5);
         assert_contrast(&palette, "footnote-reference", "editor-background", 4.5);
+        // Code-file syntax highlighting categories stay legible on the editor
+        // canvas in both themes (P4). Every paired syntax token must meet AA
+        // contrast; the 40-token set covers scope families, declarations,
+        // types/functions/members, decorators/attributes/annotations,
+        // operators/punctuation and SQL/CSS categories.
+        let syntax_tokens: Vec<&String> = palette
+            .keys()
+            .filter(|token| token.starts_with("syntax-"))
+            .collect();
+        assert_eq!(
+            syntax_tokens.len(),
+            40,
+            "{name} palette must define every syntax token"
+        );
+        for token in syntax_tokens {
+            assert_contrast(&palette, token, "editor-background", 4.5);
+        }
         // `AppButton.danger` paints its label on both the banner and pressed fills.
         assert_contrast(&palette, "danger", "danger-background", 4.5);
         assert_contrast(&palette, "danger", "danger-border", 4.5);

@@ -70,6 +70,9 @@ export struct RichSpan {
     // shared HorizontalLayout never has to re-measure image handles.
     inline-image: bool,
     slot-width: length,
+    // Source-mode code-file syntax scope category code; 0 is plain and
+    // `syntax-color` maps every non-zero category to a paired theme token.
+    syntax: int,
 }
 
 // One resolved inline image painted inside a text row. Coordinates are row
@@ -938,6 +941,7 @@ export component AppWindow inherits Window {
     in-out property <bool> settings-word-wrap: true;
     in-out property <bool> settings-center-layout: true;
     in-out property <bool> settings-source-for-non-markdown: true;
+    in-out property <bool> settings-syntax-highlighting: true;
     in-out property <bool> settings-node-mode: true;
     in-out property <bool> settings-show-folder-notes: false;
     in-out property <bool> settings-reveal-on-tab-switch: false;
@@ -1177,6 +1181,132 @@ export component AppWindow inherits Window {
     callback context-task-toggle-requested();
     callback table-add-row-requested(int);
     callback table-add-column-requested(int);
+
+    // Map one Source-mode syntax category code to its paired theme token.
+    // Plain or unstyled Markdown spans keep their existing color decision.
+    function syntax-color(code: int, base: color) -> color {
+        if code == 1 || code == 6 || code == 7 {
+            return Theme.color.syntax-comment;
+        }
+        if code == 2 {
+            return Theme.color.syntax-keyword;
+        }
+        if code == 3 {
+            return Theme.color.syntax-string;
+        }
+        if code == 4 {
+            return Theme.color.syntax-number;
+        }
+        if code == 5 {
+            return Theme.color.syntax-constant;
+        }
+        if code == 8 {
+            return Theme.color.syntax-comment-doc;
+        }
+        if code == 9 {
+            return Theme.color.syntax-keyword-control;
+        }
+        if code == 10 {
+            return Theme.color.syntax-keyword-declaration;
+        }
+        if code == 11 {
+            return Theme.color.syntax-keyword-import;
+        }
+        if code == 12 {
+            return Theme.color.syntax-string-escape;
+        }
+        if code == 13 {
+            return Theme.color.syntax-string-template;
+        }
+        if code == 14 {
+            return Theme.color.syntax-string-raw;
+        }
+        if code == 15 {
+            return Theme.color.syntax-heredoc;
+        }
+        if code == 16 {
+            return Theme.color.syntax-type;
+        }
+        if code == 17 {
+            return Theme.color.syntax-class;
+        }
+        if code == 18 {
+            return Theme.color.syntax-interface;
+        }
+        if code == 19 {
+            return Theme.color.syntax-enum;
+        }
+        if code == 20 {
+            return Theme.color.syntax-type-parameter;
+        }
+        if code == 21 {
+            return Theme.color.syntax-builtin-type;
+        }
+        if code == 22 {
+            return Theme.color.syntax-function;
+        }
+        if code == 23 {
+            return Theme.color.syntax-function-declaration;
+        }
+        if code == 24 {
+            return Theme.color.syntax-method;
+        }
+        if code == 25 {
+            return Theme.color.syntax-method-declaration;
+        }
+        if code == 26 {
+            return Theme.color.syntax-constructor;
+        }
+        if code == 27 {
+            return Theme.color.syntax-property;
+        }
+        if code == 28 {
+            return Theme.color.syntax-field;
+        }
+        if code == 29 {
+            return Theme.color.syntax-variable;
+        }
+        if code == 30 {
+            return Theme.color.syntax-parameter;
+        }
+        if code == 31 {
+            return Theme.color.syntax-decorator;
+        }
+        if code == 32 {
+            return Theme.color.syntax-attribute;
+        }
+        if code == 33 {
+            return Theme.color.syntax-annotation;
+        }
+        if code == 34 {
+            return Theme.color.syntax-operator;
+        }
+        if code == 35 {
+            return Theme.color.syntax-punctuation;
+        }
+        if code == 36 {
+            return Theme.color.syntax-sql-keyword;
+        }
+        if code == 37 {
+            return Theme.color.syntax-sql-function;
+        }
+        if code == 38 {
+            return Theme.color.syntax-css-property;
+        }
+        if code == 39 {
+            return Theme.color.syntax-css-selector;
+        }
+        if code == 40 {
+            return Theme.color.syntax-css-value;
+        }
+        if code == 41 {
+            return Theme.color.syntax-css-unit;
+        }
+        if code == 42 {
+            return Theme.color.syntax-css-at-rule;
+        }
+        return base;
+    }
 
     // A click starts a layout rebuild while the pointer is still over the old
     // strip. Clear the hover state so the old strip cannot linger until the
@@ -2741,7 +2871,7 @@ export component AppWindow inherits Window {
                                             font-size: row.font-size;
                                             font-weight: span.bold ? 600 : 400;
                                             font-italic: span.italic;
-                                            color: span.chip ? Theme.color.footnote-reference : (span.footnote ? Theme.color.footnote-reference : (span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)))));
+                                            color: root.syntax-color(span.syntax, span.chip ? Theme.color.footnote-reference : (span.footnote ? Theme.color.footnote-reference : (span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text))))));
                                             wrap: TextWrap.no-wrap;
                                             vertical-alignment: center;
                                             horizontal-stretch: 0;
@@ -2781,7 +2911,7 @@ export component AppWindow inherits Window {
                                             font-size: row.font-size;
                                             font-weight: span.bold ? 600 : 400;
                                             font-italic: span.italic;
-                                            color: span.chip ? Theme.color.footnote-reference : (span.footnote ? Theme.color.footnote-reference : (span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)))));
+                                            color: root.syntax-color(span.syntax, span.chip ? Theme.color.footnote-reference : (span.footnote ? Theme.color.footnote-reference : (span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text))))));
                                             wrap: TextWrap.no-wrap;
                                             vertical-alignment: center;
                                             horizontal-stretch: 0;
@@ -2807,7 +2937,7 @@ export component AppWindow inherits Window {
                                             font-size: row.font-size;
                                             font-weight: span.bold ? 600 : 400;
                                             font-italic: span.italic;
-                                            color: span.chip ? Theme.color.footnote-reference : (span.footnote ? Theme.color.footnote-reference : (span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text)))));
+                                            color: root.syntax-color(span.syntax, span.chip ? Theme.color.footnote-reference : (span.footnote ? Theme.color.footnote-reference : (span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : Theme.color.text))))));
                                             wrap: TextWrap.no-wrap;
                                             vertical-alignment: center;
                                             horizontal-stretch: 0;
@@ -2978,7 +3108,7 @@ export component AppWindow inherits Window {
                                 font-size: span.chip ? row.font-size * 0.7 : row.font-size;
                                 font-weight: (!span.chip && (span.bold || (row.kind == "heading" && !span.marker))) ? 700 : 400;
                                 font-italic: span.chip ? false : span.italic;
-                                color: span.chip ? Theme.color.footnote-reference : (span.footnote ? Theme.color.footnote-reference : (span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : (span.italic ? Theme.color.text-muted : Theme.color.text))))));
+                                color: root.syntax-color(span.syntax, span.chip ? Theme.color.footnote-reference : (span.footnote ? Theme.color.footnote-reference : (span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : (span.italic ? Theme.color.text-muted : Theme.color.text)))))));
                                 wrap: TextWrap.no-wrap;
                                 vertical-alignment: top;
                                 horizontal-stretch: 0;
@@ -3006,7 +3136,7 @@ export component AppWindow inherits Window {
                                 font-size: span.chip ? row.font-size * 0.7 : row.font-size;
                                 font-weight: (!span.chip && (span.bold || (row.kind == "heading" && !span.marker))) ? 700 : 400;
                                 font-italic: span.chip ? false : span.italic;
-                                color: span.chip ? Theme.color.footnote-reference : (span.footnote ? Theme.color.footnote-reference : (span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : (span.italic ? Theme.color.text-muted : Theme.color.text))))));
+                                color: root.syntax-color(span.syntax, span.chip ? Theme.color.footnote-reference : (span.footnote ? Theme.color.footnote-reference : (span.marker ? Theme.color.marker : (span.link ? Theme.color.accent : (span.code ? Theme.color.code-text : (span.strike ? Theme.color.text-disabled : (span.italic ? Theme.color.text-muted : Theme.color.text)))))));
                                 wrap: TextWrap.no-wrap;
                                 vertical-alignment: top;
                                 horizontal-stretch: 0;
@@ -7220,6 +7350,16 @@ export component AppWindow inherits Window {
                                 ToggleSwitch {
                                     label: @tr("Open non-.md files in Source by default");
                                     checked <=> root.settings-source-for-non-markdown;
+                                }
+                            }
+
+                            SettingRow {
+                                label: @tr("Syntax highlighting");
+                                hint: @tr("Code files in Source mode");
+
+                                ToggleSwitch {
+                                    label: @tr("Enable syntax highlighting");
+                                    checked <=> root.settings-syntax-highlighting;
                                 }
                             }
 

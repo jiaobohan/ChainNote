@@ -150,6 +150,9 @@ pub struct EditorSettings {
     /// This is a default for future opens and auto modes whose path changes
     /// between Markdown and non-Markdown; it never switches an open tab.
     pub source_for_non_markdown: bool,
+    /// Enable syntax highlighting for non-Markdown code files in Source mode.
+    /// On by default; toggling it only affects the display-layer spans.
+    pub syntax_highlighting: bool,
 }
 
 impl Default for EditorSettings {
@@ -160,6 +163,7 @@ impl Default for EditorSettings {
             word_wrap: true,
             center_layout: true,
             source_for_non_markdown: true,
+            syntax_highlighting: true,
         }
     }
 }
@@ -307,6 +311,7 @@ impl Settings {
                     word_wrap: self.editor.word_wrap,
                     center_layout: self.editor.center_layout,
                     source_for_non_markdown: self.editor.source_for_non_markdown,
+                    syntax_highlighting: self.editor.syntax_highlighting,
                 },
                 session: self.session,
                 recovery: RecoverySettings {
@@ -438,6 +443,7 @@ impl From<&Settings> for SettingsDto {
                 word_wrap: settings.editor.word_wrap,
                 center_layout: settings.editor.center_layout,
                 source_for_non_markdown: settings.editor.source_for_non_markdown,
+                syntax_highlighting: settings.editor.syntax_highlighting,
             },
             session: SessionDto {
                 restore: settings.session.restore,
@@ -494,6 +500,7 @@ impl SettingsDto {
                 word_wrap: self.editor.word_wrap,
                 center_layout: self.editor.center_layout,
                 source_for_non_markdown: self.editor.source_for_non_markdown,
+                syntax_highlighting: self.editor.syntax_highlighting,
             },
             session: SessionSettings {
                 restore: self.session.restore,
@@ -541,6 +548,7 @@ struct EditorDto {
     word_wrap: bool,
     center_layout: bool,
     source_for_non_markdown: bool,
+    syntax_highlighting: bool,
 }
 
 impl Default for EditorDto {
@@ -552,6 +560,7 @@ impl Default for EditorDto {
             word_wrap: editor.word_wrap,
             center_layout: editor.center_layout,
             source_for_non_markdown: editor.source_for_non_markdown,
+            syntax_highlighting: editor.syntax_highlighting,
         }
     }
 }
@@ -657,6 +666,7 @@ mod tests {
         assert!(settings.editor.word_wrap);
         assert!(settings.editor.center_layout);
         assert!(settings.editor.source_for_non_markdown);
+        assert!(settings.editor.syntax_highlighting);
         assert!(settings.session.restore);
         assert!(settings.recovery.enabled);
         assert_eq!(settings.recovery.interval_ms(), 5_000);
@@ -680,6 +690,7 @@ mod tests {
                 word_wrap: false,
                 center_layout: true,
                 source_for_non_markdown: false,
+                syntax_highlighting: false,
             },
             session: SessionSettings { restore: false },
             recovery: RecoverySettings {
@@ -699,6 +710,7 @@ mod tests {
         assert!(!settings.editor.word_wrap);
         assert!(settings.editor.center_layout);
         assert!(!settings.editor.source_for_non_markdown);
+        assert!(!settings.editor.syntax_highlighting);
         assert!(!settings.session.restore);
         assert!(!settings.recovery.enabled);
         assert_eq!(
@@ -740,6 +752,7 @@ mod tests {
                 word_wrap: false,
                 center_layout: true,
                 source_for_non_markdown: false,
+                syntax_highlighting: false,
             },
             session: SessionSettings { restore: false },
             recovery: RecoverySettings {

@@ -6,4 +6,5 @@ pub mod error;
 pub mod history;
 pub mod markdown;
 pub mod search;
+pub mod syntax;
 pub mod wysiwyg;

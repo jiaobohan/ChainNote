@@ -31,5 +31,7 @@
 | [ADR-0027](ADR-0027-non-utf8-readonly-display.md) | 非 UTF-8 文本只读显示（P15） |
 | [ADR-0028](ADR-0028-manual-display-encoding.md) | 非 UTF-8 文本手动切换显示编码（P16） |
 | [ADR-0029](ADR-0029-folder-clipboard.md) | 工作区文件剪贴板、系统剪贴板互通与快捷键（P17–P20） |
+| [ADR-0030](ADR-0030-code-syntax-highlighting.md) | 代码文件 Source 模式行内语法高亮（P4） |
+| [ADR-0031](ADR-0031-code-syntax-highlighting-grammar.md) | 代码文件 Source 模式 VS Code 默认基础高亮（P4 扩展） |
 
 各 ADR 的状态（accepted / superseded 等）以对应 ADR 文首为准；本索引只维护链接与标题。
