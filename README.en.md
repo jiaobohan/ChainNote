@@ -1,12 +1,12 @@
 # ChainNote
 
+[简体中文](README.md) | **English**
+
 ChainNote is a local-first Markdown desktop editor that edits UTF-8 Markdown files directly. Each tab offers two modes, Wysiwyg ("Rendered") and Source, with no browser engine and no cloud service.
 
 - Local-first: documents always stay local; no uploads, telemetry, or background network requests.
 - Native desktop: Windows 11 (amd64) and Debian 13 (amd64, KDE Plasma 6 / Wayland).
 - Safe by default: raw HTML is shown only as editable plain text—nothing is rendered, no scripts run, and no remote images or other resources are loaded.
-
-[简体中文](README.md) | **English**
 
 ## Screenshots
 

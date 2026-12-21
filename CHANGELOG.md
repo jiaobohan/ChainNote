@@ -1,27 +1,27 @@
 # Changelog
 
-All notable changes to ChainNote are recorded here. `1.0.3` is the first published release: the `1.0.0` section adds P1 local Markdown links, P2 heading anchors, W5 footnotes/HTML text, P11 image tabs, P12 node reference sync and P13 folder demotion, plus later fixes; the `0.1.0` section records the M0–M10.9 development cycle, including W1–W4 Wysiwyg, S1 source virtualization, P7 local images, P9 non-Markdown defaults and P10 UI localization, and was not tagged or published on its own; the `1.0.1` section lists the fixes merged after the `v1.0.0` tag, the `1.0.2` section lists the Windows short-path handling fix merged after the `v1.0.1` tag, and the `1.0.3` section lists the Windows folder-operation short-path fix merged after the `v1.0.2` tag; the tag CI for `v1.0.0`, `v1.0.1` and `v1.0.2` failed before publishing any artifact. Packaging is limited to the portable Windows 11 amd64 ZIP and Debian 13 amd64 tar.gz; installers, code signing, macOS and other platforms remain out of scope, and M9 acceptance is two-platform only (2026-11-30 platform scope, ADR-0017).
+本文件记录 ChainNote 面向用户的版本变更。版本号以 `Cargo.toml` 为准，实际发布产物与状态以 [GitHub Releases](https://github.com/jiaobohan/ChainNote/releases/) 为准；平台支持与打包范围见 `doc/README.md` 第 3.5 节与 [doc/release.md](doc/release.md)。
+
+`1.0.3` 为首次实际发布版本；`1.0.0` 及更早小节记录发布前的开发周期。
+
+未发布变更写入 `## [Unreleased]`，发布时由 `scripts/bump-version.ps1` 合并为 `## [<版本>] — YYYY-MM-DD`；变更类型使用 `Added` / `Changed` / `Fixed` / `Removed`，只记录用户可见结果，内部编号、测试与验收细节见对应里程碑与设计文档。
 
 ## [Unreleased]
 
-### 代码文件 Source 模式 VS Code 默认基础高亮（P4 扩展，2026-12-20）
+### Added
 
-#### Added
+- **Source 模式代码语法高亮**：非 Markdown 代码文件 Source 模式默认启用声明式规则与跨行状态着色，支持嵌套/多行块注释、行/块/文档注释、多行字符串、模板/raw 字符串、转义、heredoc、装饰器/属性/注解及语言常见字面量；不新增快捷键、状态栏指示或界面文案。
+- **语法高亮开关**：设置 → 外观新增“语法高亮”开关（`editor.syntax_highlighting`，默认开启），关闭后代码文件 Source 模式恢复普通文本显示并即时刷新，不改变编辑、撤销、选区、查找、IME、保存、只读约束或 Markdown/Wysiwyg 边界；写入 `config.json`，旧配置缺少字段默认开启，中英文文案同步。
+- **语法 scope 与主题**：覆盖注释、关键字、字符串、类型、函数、属性/字段、变量/参数、装饰器/属性/注解、运算符/标点及 SQL/CSS 类别；明/暗主题成对扩展至 40 个 `syntax-*` token，全部满足编辑器背景对比度 ≥ 4.5:1。新增语言只扩展规则数据，不新增依赖。
 
-- 非 Markdown 代码文件 Source 模式扩展为与 VS Code 默认基础高亮同层的声明式规则/跨行状态着色（默认开启，不新增快捷键、状态栏指示或额外界面文案）：支持嵌套/多行块注释、行/块/文档注释、多行字符串、模板/raw 字符串、转义、heredoc、装饰器/属性/注解及语言常见字面量（ADR-0031）。
-- 设置 → 外观新增“语法高亮”开关（`editor.syntax_highlighting`，默认开启）：关闭后非 Markdown 代码文件 Source 模式保持普通文本显示并即时刷新，不改变编辑/撤销/选区/查找/IME/保存、只读约束、Markdown/Wysiwyg 边界或其他设置；写入 `config.json`，旧配置缺少字段默认开启，中英文文案同步（ADR-0031，验收见 P4-AC8）。
-- 语法 scope 扩展为注释族、关键字族（控制流/声明/导入）、字符串族（转义/模板/raw/heredoc）、类型/类/接口/枚举/类型参数/内置类型、函数/方法/构造函数、属性/字段、变量/参数、装饰器/属性/注解、运算符/标点及 SQL/CSS 特定类别；`ui/theme.slint` 明/暗成对扩展至 40 个 `syntax-*` token，全部满足编辑器背景对比度 ≥ 4.5:1，`ui/app-window.slint` 仅按类别码映射主题色。
-- `core::syntax` 提供唯一声明式规则引擎，支持 `begin`/`end` 状态、嵌套深度、`while` 行守卫、`include` 规则复用、捕获分组、有界状态栈（8 帧）与 heredoc 动态分隔符；新增语言只扩展规则数据，不复制扫描逻辑，不新增依赖。
-- 显示层跨行状态使用紧凑 `SyntaxState` 与每 64 个源码行一个起始状态检查点，随可见 Source 行懒填充；本地编辑从被编辑行起失效检查点，路径/语言/重置/重载/rewrap 清空，不写入行模型、不建立全文 token 或样式缓存。
+### Changed
 
-#### Changed
+- **着色范围与边界**：着色仅在显示层按需计算，不进入编辑、撤销历史、IME、查找或保存路径，关闭开关后跳过语法分段与跨行扫描；编辑、选区、软换行、复制/剪切、只读（含非 UTF-8 只读）与刷新行为不变。
+- **不着色范围与语言识别**：Markdown 文件（含其 Source 模式）、Markdown 围栏代码块、未识别扩展名、未保存 `Untitled` 与 Wysiwyg 模式保持不着色；语言识别仍仅按路径扩展名、大小写不敏感，并在另存为/重命名后更新。
 
-- 着色仍只在显示层按需构建可见 Source 行 DTO 时计算，不进入编辑/撤销历史/IME/查找/保存路径；编辑、选区、软换行、复制/剪切、只读（含非 UTF-8 只读）与刷新行为不变；关闭语法高亮开关后显示层跳过语法分段与跨行状态扫描，保持普通文本分段。
-- Markdown 文件（含其 Source 模式）、Markdown 围栏代码块、未识别扩展名、未保存 `Untitled` 与 Wysiwyg 模式保持不着色；语言识别仍仅按路径扩展名、大小写不敏感并在另存为/重命名后更新。
+### Fixed
 
-#### Fixed
-
-- 源码模式语法高亮按语法 scope 拆分绘制 span 后，光标前缀测量、选区高亮背景、点击/拖拽命中与 IME 预编辑几何统一使用同一组语法分段与逐段取整宽度，修复插入光标与选区背景在行尾或语法边界处横向偏移/覆盖字符的问题。
+- **Source 模式光标与选区定位**：语法高亮的光标前缀测量、选区高亮背景、点击/拖拽命中与 IME 预编辑几何统一使用同一组语法分段与逐段取整宽度，修复插入光标与选区背景在行尾或语法边界处横向偏移/覆盖字符的问题。
 
 ## [1.2.0] — 2026-12-20
 

@@ -1,12 +1,12 @@
 # ChainNote
 
+**简体中文** | [English](README.en.md)
+
 ChainNote 是一款本地优先的 Markdown 桌面编辑器，直接编辑 UTF-8 Markdown 文件，在同一个标签内提供“渲染”（Wysiwyg）与“源码”（Source）两种模式；无需浏览器，也不依赖云服务。
 
 - 本地优先：文档始终保存在本地，不上传文档、不采集遥测、不发起后台网络请求。
 - 原生桌面：支持 Windows 11（amd64）与 Debian 13（amd64，KDE Plasma 6 / Wayland）。
 - 安全默认：原始 HTML 只按可编辑纯文本显示，不渲染、不执行脚本，也不加载远程图片和其他资源。
-
-**简体中文** | [English](README.en.md)
 
 ## 界面截图
 
