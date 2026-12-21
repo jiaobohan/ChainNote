@@ -5828,7 +5828,7 @@ fn footnote_definition_label(layout: &WysiwygLayout, row: usize) -> Option<&str>
         return None;
     }
     let info = &layout.row(row);
-    if info.footnote.is_none() && !info.footnote_body {
+    if info.footnote.is_none() && (info.text.trim().is_empty() || !info.footnote_body) {
         return None;
     }
     let mut index = row;
@@ -7211,6 +7211,13 @@ fn insert_newline(ui: &AppWindow, shared: &Shared) {
             let after = selection.start + inserted.len();
             (selection, inserted, after, after)
         } else if let Some(edit) = wysiwyg::empty_list_exit(source, cursor) {
+            (
+                edit.range,
+                edit.replacement,
+                edit.cursor_after,
+                edit.anchor_after,
+            )
+        } else if let Some(edit) = wysiwyg::empty_footnote_exit(source, cursor) {
             (
                 edit.range,
                 edit.replacement,
@@ -11080,7 +11087,7 @@ second
 
     #[test]
     fn footnote_definition_label_resolves_body_and_separator_rows() {
-        let source = "[^a]: first\n    second\n\n    third\n\n[^b]: other\n";
+        let source = "[^a]: first\n    second\n    \n    third\n\n[^b]: other\n";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
         assert_eq!(footnote_definition_label(&layout, 0), Some("a"));
         assert_eq!(footnote_definition_label(&layout, 1), Some("a"));
@@ -11146,6 +11153,19 @@ second
         assert!(next.footnote_body);
         assert!(next.footnote_first);
         assert!(next.footnote_last);
+    }
+
+    #[test]
+    fn multi_paragraph_footnote_keeps_one_card_across_internal_blank_rows() {
+        let source = "[^a]: first\n    \n    second\n\n[^b]: other\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let mut cache = ImageCache::default();
+        let first = build_row(&layout, 0, 0, &(0..0), 0, 0, None, &mut cache);
+        let separator = build_row(&layout, 1, 0, &(0..0), 0, 0, None, &mut cache);
+        let second = build_row(&layout, 2, 0, &(0..0), 0, 0, None, &mut cache);
+        assert!(first.footnote_first && !first.footnote_last);
+        assert!(separator.footnote_body && !separator.footnote_first && !separator.footnote_last);
+        assert!(!second.footnote_first && second.footnote_last);
     }
 
     #[test]

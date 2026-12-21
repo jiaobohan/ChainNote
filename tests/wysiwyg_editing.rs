@@ -1164,6 +1164,67 @@ fn footnote_prefix_and_body_edits_are_editable() {
 }
 
 #[test]
+fn footnote_enter_continues_and_unindented_line_is_paragraph() {
+    use chainnote::core::markdown;
+    use chainnote::core::wysiwyg::{RowKind, WysiwygLayout, enter_edit};
+
+    let source = "ref[^a]\n\n[^a]: first\n";
+    let caret = source.find("first").unwrap() + "first".len();
+    let edit = enter_edit(source, caret).expect("footnote continuation");
+    assert_eq!(edit.replacement, "\n    ");
+    let mut controller = controller_with(source);
+    controller.update_cursor(caret, caret);
+    assert!(controller.replace_source_range(
+        edit.range,
+        &edit.replacement,
+        edit.cursor_after,
+        edit.anchor_after
+    ));
+    let typed = edit.cursor_after;
+    assert!(controller.replace_source_range(
+        typed..typed,
+        "second",
+        typed + "second".len(),
+        typed + "second".len()
+    ));
+    let edited = controller.document().text().to_owned();
+    assert_eq!(edited, "ref[^a]\n\n[^a]: first\n    second\n");
+    let layout = WysiwygLayout::build(&edited, &markdown::parse(&edited));
+    let continued = layout
+        .rows
+        .iter()
+        .find(|row| row.text == "    second")
+        .expect("continuation row");
+    assert_eq!(continued.kind, RowKind::Paragraph);
+    assert!(continued.footnote_body);
+
+    let unindented = "ref[^a]\n\n[^a]: first\nsecond\n";
+    let layout = WysiwygLayout::build(unindented, &markdown::parse(unindented));
+    let paragraph = layout
+        .rows
+        .iter()
+        .find(|row| row.text == "second")
+        .expect("ordinary paragraph row");
+    assert_eq!(paragraph.kind, RowKind::Paragraph);
+    assert!(!paragraph.footnote_body);
+
+    // An empty continuation line created by Enter stays in the footnote card;
+    // the next Enter removes that line's leading spaces and exits the card.
+    use chainnote::core::wysiwyg::empty_footnote_exit;
+    let first = enter_edit("[^a]: 第一段", "[^a]: 第一段".len()).expect("first Enter");
+    let continued = format!("[^a]: 第一段{}", first.replacement);
+    let layout = WysiwygLayout::build(&continued, &markdown::parse(&continued));
+    assert!(layout.rows[1].footnote_body);
+    let exit = empty_footnote_exit(&continued, continued.len()).expect("second Enter");
+    assert_eq!(exit.replacement, "");
+    let mut exited = continued;
+    exited.replace_range(exit.range, &exit.replacement);
+    assert_eq!(exited, "[^a]: 第一段\n");
+    let layout = WysiwygLayout::build(&exited, &markdown::parse(&exited));
+    assert!(!layout.rows[1].footnote_body);
+}
+
+#[test]
 fn footnote_definition_badge_jumps_back_to_the_first_citation() {
     let ui = include_str!("../ui/app-window.slint");
     let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");

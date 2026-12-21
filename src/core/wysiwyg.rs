@@ -3489,6 +3489,13 @@ impl WysiwygLayout {
         // Footnote definitions are matched the same way; only their first line
         // carries the marker, while the body rows stay ordinary editable prose.
         let mut footnote_cursor = 0usize;
+        // A lazy continuation without the required indentation is ordinary
+        // prose, and later indented lines in the same paragraph stay outside
+        // the footnote card. Blank separators keep the card only when they
+        // carry the expected continuation indentation themselves.
+        let mut footnote_lazy_continuation = false;
+        let mut footnote_continuation_closed = false;
+        let mut footnote_expected_prefix: Option<String> = None;
         let mut previous: Option<BlockSpan> = None;
         let wrap_width = wrap_width.filter(|width| width.is_finite() && *width > 1.0);
         let right_padding = PADDING_X * font_scale;
@@ -3612,20 +3619,58 @@ impl WysiwygLayout {
             {
                 footnote_cursor += 1;
             }
-            // Only the line that owns the protected prefix is the definition
-            // row; the rest of the body stays ordinary prose.
+            let footnote_range = footnotes.get(footnote_cursor).map(|(range, _)| range);
             let footnote_line = footnotes
                 .get(footnote_cursor)
                 .filter(|(_, info)| info.prefix.start >= start && info.prefix.start < end)
                 .map(|(_, info)| info.clone());
-            // The parser's definition range covers the body rows. Blank
-            // separators stay ordinary rows so the card does not include the
-            // trailing empty line before the next block.
-            let footnote_body = empty_footnote.is_some()
-                || (!text.trim().is_empty()
-                    && footnotes
-                        .get(footnote_cursor)
-                        .is_some_and(|(range, _)| range.contains(&start)));
+            if let Some(info) = footnote_line.as_ref() {
+                let marker_start = info.prefix.start.saturating_sub(start).min(text.len());
+                footnote_expected_prefix =
+                    footnote_first_line_continuation_prefix(&text, marker_start);
+            } else if let Some(prefix) = empty_footnote.as_ref() {
+                footnote_expected_prefix =
+                    footnote_first_line_continuation_prefix(&text, prefix.start);
+            }
+            // The parser's definition range covers the body rows, including
+            // same-paragraph lazy continuations. Only the first line, the
+            // synthetic empty-label card, matching continuation prefixes, and
+            // blank separators that themselves carry the expected indentation
+            // stay in the footnote card; an unindented line or an empty
+            // separator closes the card until the next definition starts.
+            let inside_footnote_range = footnote_range.is_some_and(|range| range.contains(&start));
+            let footnote_blank = text.trim().is_empty();
+            let footnote_continuation = footnote_expected_prefix
+                .as_deref()
+                .is_some_and(|prefix| !prefix.is_empty() && text.starts_with(prefix));
+            let footnote_body = if empty_footnote.is_some() || footnote_line.is_some() {
+                footnote_lazy_continuation = false;
+                footnote_continuation_closed = false;
+                true
+            } else if inside_footnote_range && footnote_blank {
+                let prefix_only = footnote_expected_prefix
+                    .as_deref()
+                    .is_some_and(|prefix| !prefix.is_empty() && text.starts_with(prefix));
+                if prefix_only && !footnote_continuation_closed && !footnote_lazy_continuation {
+                    true
+                } else {
+                    if !prefix_only {
+                        footnote_continuation_closed = true;
+                    }
+                    false
+                }
+            } else if inside_footnote_range && !footnote_blank {
+                if footnote_continuation_closed || footnote_lazy_continuation {
+                    false
+                } else if footnote_continuation {
+                    true
+                } else {
+                    footnote_lazy_continuation = true;
+                    false
+                }
+            } else {
+                false
+            };
             let mut row_footnote = None;
             let mut kind = if in_front_matter {
                 // Front matter is metadata, not the paragraph/heading the
@@ -3648,7 +3693,7 @@ impl WysiwygLayout {
                 // runs, so rendering them as prose would hide the brackets as
                 // unmatched markers; keep the source line visible instead.
                 RowKind::ReferenceDefinition
-            } else if let Some(info) = footnote_line {
+            } else if let Some(info) = footnote_line.as_ref() {
                 // The definition marker is a hidden, protected prefix; the
                 // body (child blocks) stays editable. The kind lets the bridge
                 // paint the footnote number in the indent column. Store the
@@ -3903,7 +3948,7 @@ impl WysiwygLayout {
                     || kind.is_readonly()
                     || literal_placeholder
             };
-            let spans = if let Some(prefix) = empty_footnote.as_ref() {
+            let mut spans = if let Some(prefix) = empty_footnote.as_ref() {
                 empty_footnote_spans(&text, prefix)
             } else if let Some(definition) = reference_definition {
                 reference_definition_spans(&text, start, definition)
@@ -3916,6 +3961,16 @@ impl WysiwygLayout {
                     line_runs.as_deref().unwrap_or(&[]),
                 )
             };
+            if footnote_body
+                && footnote_line.is_none()
+                && empty_footnote.is_none()
+                && kind == RowKind::Paragraph
+                && let Some(prefix) = footnote_expected_prefix.as_deref()
+                && !prefix.is_empty()
+                && text.starts_with(prefix)
+            {
+                spans = mark_footnote_continuation_prefix(spans, prefix.len());
+            }
             let raw_columns = columns_of(&text, &metrics);
             let mut row = Row {
                 text,
@@ -6884,6 +6939,12 @@ fn previous_non_marker_span(row: &Row, index: usize, block_prefix: Option<usize>
 /// Shared by caret marker reveal and wrapping: neither may pull the prefix
 /// into a link source range.
 fn block_prefix_span_index(row: &Row) -> Option<usize> {
+    if row.kind == RowKind::Paragraph && row.footnote_body {
+        return row
+            .spans
+            .iter()
+            .position(|span| span.marker && span.range.start == 0);
+    }
     if row.kind == RowKind::FootnoteDefinition {
         // The footnote marker can sit after a quote/list prefix, so it is not
         // always the leading marker span. Return the marker that covers the
@@ -7987,6 +8048,20 @@ fn line_end(source: &str, offset: usize) -> usize {
         .map_or(source.len(), |index| offset + index)
 }
 
+/// Indentation columns of leading spaces/tabs (tabs advance to the next
+/// four-column stop), used by Markdown container rules.
+fn indentation_columns(text: &str) -> usize {
+    let mut columns = 0usize;
+    for character in text.chars() {
+        match character {
+            ' ' => columns += 1,
+            '\t' => columns += 4 - columns % 4,
+            _ => break,
+        }
+    }
+    columns
+}
+
 struct LineLayout<'a> {
     quote_len: usize,
     content_start: usize,
@@ -9073,15 +9148,7 @@ fn table_header_enter(source: &str, cursor: usize) -> Option<FormatEdit> {
 /// same item. Returns `None` for a line without the table's `|`.
 fn table_continuation_prefix(line: &str) -> Option<String> {
     let pipe_start = line.find('|')?;
-    Some(
-        line.get(..pipe_start)?
-            .chars()
-            .map(|character| match character {
-                '>' | ' ' | '\t' => character,
-                _ => ' ',
-            })
-            .collect(),
-    )
+    Some(continuation_prefix(line.get(..pipe_start)?))
 }
 
 /// Number of GFM columns in an unparsed header row.
@@ -9158,12 +9225,271 @@ fn innermost_list_continuation(source: &str, cursor: usize) -> Option<(String, u
     Some((inserted, depth))
 }
 
-/// Inserted prefix when Enter continues the innermost list/quote block.
+/// Prefix inserted when a line inside an in-place footnote definition
+/// continues under Enter.
 ///
-/// This picks the innermost prefix (for example a quote inside a list) without
-/// changing ordered-list numbering; callers that need renumbering use
-/// [`enter_edit`].
-pub fn block_continuation(source: &str, cursor: usize) -> Option<String> {
+/// GFM footnote definitions treat indented continuation lines (four spaces
+/// after any quote/list container prefix) as body content. A line without
+/// that indentation is ordinary prose, so only the first definition line and
+/// genuinely indented body lines return a prefix here.
+fn footnote_continuation(source: &str, cursor: usize) -> Option<String> {
+    let cursor = clamp_to_char_boundary(source, cursor);
+    let start = line_start(source, cursor);
+    let end = line_end(source, cursor);
+    let line = source.get(start..end)?;
+    let local = cursor - start;
+    let layout = line_layout(line);
+    let indented = line
+        .get(layout.quote_len..layout.content_start)
+        .is_some_and(|indent| indentation_columns(indent) >= 4);
+    let starts_footnote = line
+        .get(block_prefix_end(line)..)
+        .is_some_and(|rest| rest.starts_with("[^") && rest.contains("]:"));
+    // Avoid parsing on ordinary paragraph Enter; parsing only runs when the
+    // current line could be a footnote definition or an indented continuation
+    // in a document that contains footnote syntax at all.
+    if !starts_footnote && !(indented && source.contains("[^")) {
+        return None;
+    }
+    let doc = super::markdown::parse(source);
+    let kind = footnote_enter_context(&doc.blocks, source, cursor)?;
+    match kind {
+        FootnoteEnterKind::FirstLine {
+            prefix_start,
+            prefix_end,
+        } => {
+            let marker_start = prefix_start.checked_sub(start)?;
+            let body = source.get(prefix_end..end)?;
+            if cursor < prefix_end || body.trim().is_empty() {
+                return None;
+            }
+            let prefix = footnote_first_line_continuation_prefix(line, marker_start)?;
+            Some(format!("\n{prefix}"))
+        }
+        FootnoteEnterKind::Continuation => {
+            let content_start = layout.content_start;
+            if local < content_start || layout.content.trim().is_empty() || !indented {
+                return None;
+            }
+            Some(format!("\n{}", line.get(..content_start)?))
+        }
+        FootnoteEnterKind::EmptyContinuation { .. } => None,
+    }
+}
+
+/// Remove the current whitespace-only continuation line when Enter is pressed
+/// a second time after the automatic four-space continuation.
+pub fn empty_footnote_exit(source: &str, cursor: usize) -> Option<FormatEdit> {
+    let cursor = clamp_to_char_boundary(source, cursor);
+    let start = line_start(source, cursor);
+    let end = line_end(source, cursor);
+    let line = source.get(start..end)?;
+    if line.is_empty()
+        || !line
+            .chars()
+            .all(|character| matches!(character, ' ' | '\t'))
+    {
+        return None;
+    }
+    if !source.contains("[^") {
+        return None;
+    }
+    if start == 0 {
+        return None;
+    }
+    let previous_end = start - 1;
+    let previous_start = source[..previous_end]
+        .rfind('\n')
+        .map_or(0, |index| index + 1);
+    let previous_line = source.get(previous_start..previous_end);
+    let doc = super::markdown::parse(source);
+    let FootnoteEnterKind::EmptyContinuation { prefix_start } =
+        footnote_enter_context(&doc.blocks, source, cursor)?
+    else {
+        return None;
+    };
+    let definition_start = line_start(source, prefix_start);
+    let definition_end = line_end(source, prefix_start);
+    let definition_line = source.get(definition_start..definition_end)?;
+    let marker_start = prefix_start.checked_sub(definition_start)?;
+    let expected = footnote_first_line_continuation_prefix(definition_line, marker_start)?;
+    if !line.starts_with(&expected) {
+        return None;
+    }
+    if previous_line.is_some_and(|line| line.trim().is_empty() && !line.starts_with(&expected)) {
+        return None;
+    }
+    Some(FormatEdit {
+        range: start..end,
+        replacement: String::new(),
+        cursor_after: start,
+        anchor_after: start,
+    })
+}
+
+#[derive(Debug, Clone, Copy)]
+enum FootnoteEnterKind {
+    FirstLine {
+        prefix_start: usize,
+        prefix_end: usize,
+    },
+    Continuation,
+    EmptyContinuation {
+        prefix_start: usize,
+    },
+}
+
+fn range_contains_cursor(range: &Range<usize>, cursor: usize, source_len: usize) -> bool {
+    range.start <= cursor
+        && (cursor < range.end || (cursor == range.end && range.end == source_len))
+}
+
+/// Find whether `cursor` is on a footnote definition's first line or in a
+/// plain continuation paragraph directly owned by that definition.
+///
+/// Nested lists/quotes/tables/code inside the definition keep their own Enter
+/// rules, so only direct paragraph children return `Continuation`.
+fn footnote_enter_context(
+    blocks: &[Block],
+    source: &str,
+    cursor: usize,
+) -> Option<FootnoteEnterKind> {
+    let source_len = source.len();
+    for block in blocks {
+        match block {
+            Block::FootnoteDefinition {
+                prefix,
+                blocks,
+                range,
+                ..
+            } => {
+                if !range_contains_cursor(range, cursor, source_len) {
+                    continue;
+                }
+                if line_start(source, cursor) == line_start(source, prefix.start) {
+                    return (cursor >= prefix.end).then_some(FootnoteEnterKind::FirstLine {
+                        prefix_start: prefix.start,
+                        prefix_end: prefix.end,
+                    });
+                }
+                for child in blocks {
+                    if matches!(child, Block::Paragraph { .. })
+                        && range_contains_cursor(&child.range(), cursor, source_len)
+                    {
+                        return Some(FootnoteEnterKind::Continuation);
+                    }
+                }
+                let line_start = line_start(source, cursor);
+                let line_end = line_end(source, cursor);
+                if source.get(line_start..line_end).is_some_and(|line| {
+                    !line.is_empty()
+                        && line
+                            .chars()
+                            .all(|character| matches!(character, ' ' | '\t'))
+                }) {
+                    return Some(FootnoteEnterKind::EmptyContinuation {
+                        prefix_start: prefix.start,
+                    });
+                }
+                return None;
+            }
+            Block::BlockQuote { blocks, range }
+                if range_contains_cursor(range, cursor, source_len) =>
+            {
+                if let Some(kind) = footnote_enter_context(blocks, source, cursor) {
+                    return Some(kind);
+                }
+            }
+            Block::List { items, range, .. }
+                if range_contains_cursor(range, cursor, source_len) =>
+            {
+                for item in items {
+                    if range_contains_cursor(&item.range, cursor, source_len)
+                        && let Some(kind) = footnote_enter_context(&item.blocks, source, cursor)
+                    {
+                        return Some(kind);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Blank list markers while keeping quote markers and indentation columns.
+fn continuation_prefix(prefix: &str) -> String {
+    prefix
+        .chars()
+        .map(|character| match character {
+            '>' | ' ' | '\t' => character,
+            _ => ' ',
+        })
+        .collect()
+}
+
+/// Continuation prefix below a footnote definition's first line.
+///
+/// Container prefixes (quotes/lists) keep their indentation shape while list
+/// markers become spaces; top-level leading whitespace before the definition
+/// marker is not a container and does not carry into continuation lines.
+fn footnote_first_line_continuation_prefix(line: &str, marker_start: usize) -> Option<String> {
+    let before = line.get(..marker_start)?;
+    let mut prefix = if before.trim().is_empty() {
+        String::new()
+    } else {
+        continuation_prefix(before)
+    };
+    prefix.push_str("    ");
+    Some(prefix)
+}
+
+/// Replace the structural continuation indentation of a footnote paragraph
+/// with a hidden marker span so inactive rows align with the definition body.
+fn mark_footnote_continuation_prefix(
+    spans: Box<[StyleSpan]>,
+    prefix_end: usize,
+) -> Box<[StyleSpan]> {
+    if prefix_end == 0
+        || spans.first().is_some_and(|span| {
+            span.marker && span.range.start == 0 && span.range.end >= prefix_end
+        })
+    {
+        return spans;
+    }
+    let mut next = Vec::with_capacity(spans.len() + 2);
+    for span in spans.iter().cloned() {
+        if span.range.start >= prefix_end {
+            next.push(span);
+            continue;
+        }
+        if span.range.start < prefix_end {
+            let mut marker = span.clone();
+            marker.range = span.range.start..span.range.end.min(prefix_end);
+            marker.bold = false;
+            marker.italic = false;
+            marker.strikethrough = false;
+            marker.code = false;
+            marker.link = false;
+            marker.footnote = false;
+            marker.footnote_number = None;
+            marker.url = None;
+            marker.marker = true;
+            marker.image = None;
+            next.push(marker);
+        }
+        if span.range.end > prefix_end {
+            let mut after = span;
+            after.range.start = prefix_end;
+            next.push(after);
+        }
+    }
+    merge_spans(&mut next);
+    next.into_boxed_slice()
+}
+
+/// Continue the structural list/quote prefix without handling footnotes.
+fn structural_block_continuation(source: &str, cursor: usize) -> Option<String> {
     let cursor = clamp_to_char_boundary(source, cursor);
     let line_start = source[..cursor].rfind('\u{a}').map_or(0, |index| index + 1);
     let line_end = source[cursor..]
@@ -9184,6 +9510,16 @@ pub fn block_continuation(source: &str, cursor: usize) -> Option<String> {
     }
 }
 
+/// Inserted prefix when Enter continues the innermost list/quote block.
+///
+/// This picks the innermost prefix (for example a quote inside a list) without
+/// changing ordered-list numbering; callers that need renumbering use
+/// [`enter_edit`].
+pub fn block_continuation(source: &str, cursor: usize) -> Option<String> {
+    let cursor = clamp_to_char_boundary(source, cursor);
+    footnote_continuation(source, cursor).or_else(|| structural_block_continuation(source, cursor))
+}
+
 /// Full Enter edit for the current line, including ordered-list renumbering.
 ///
 /// Empty list/quote exits are handled by [`empty_list_exit`] and
@@ -9198,6 +9534,15 @@ pub fn enter_edit(source: &str, cursor: usize) -> Option<FormatEdit> {
     if let Some(edit) = table_header_enter(source, cursor) {
         return Some(edit);
     }
+    if let Some(inserted) = footnote_continuation(source, cursor) {
+        let after = cursor + inserted.len();
+        return Some(FormatEdit {
+            range: cursor..cursor,
+            replacement: inserted,
+            cursor_after: after,
+            anchor_after: after,
+        });
+    }
     if content_block_prefix(line) == RowKind::BlockQuote {
         let inserted = quote_continuation(source, cursor)?;
         let after = cursor + inserted.len();
@@ -9211,7 +9556,7 @@ pub fn enter_edit(source: &str, cursor: usize) -> Option<FormatEdit> {
     let nested_list =
         innermost_list_continuation(source, cursor).is_some_and(|(_, depth)| depth > 1);
     if nested_list {
-        let inserted = block_continuation(source, cursor)?;
+        let inserted = structural_block_continuation(source, cursor)?;
         let after = cursor + inserted.len();
         return Some(FormatEdit {
             range: cursor..cursor,
@@ -9221,7 +9566,7 @@ pub fn enter_edit(source: &str, cursor: usize) -> Option<FormatEdit> {
         });
     }
     ordered_list_enter(source, cursor).or_else(|| {
-        let inserted = block_continuation(source, cursor)?;
+        let inserted = structural_block_continuation(source, cursor)?;
         let after = cursor + inserted.len();
         Some(FormatEdit {
             range: cursor..cursor,
@@ -13547,8 +13892,201 @@ mod tests {
         let layout = layout(source);
         assert_eq!(layout.row(0).kind, RowKind::FootnoteDefinition);
         assert_eq!(layout.row(1).kind, RowKind::Paragraph);
+        assert!(
+            !layout.row(1).footnote_body,
+            "two spaces are not a footnote continuation"
+        );
         let second = source.find("second").unwrap();
         assert!(layout.is_editable_range(&(second..second + 1)));
+    }
+
+    #[test]
+    fn enter_in_footnote_body_inserts_four_space_continuation() {
+        let source = "[^a]: first\n\nref[^a]\n";
+        let caret = "[^a]: first".len();
+        for document in ["[^a]: note\n", "[^a]: note"] {
+            let line_end = document.find('\n').unwrap_or(document.len());
+            assert_eq!(
+                enter_edit(document, line_end)
+                    .expect("single-line footnote edit")
+                    .replacement,
+                "\n    "
+            );
+        }
+        let edit = enter_edit(source, caret).expect("footnote continuation edit");
+        assert_eq!(edit.range, caret..caret);
+        assert_eq!(edit.replacement, "\n    ");
+        assert_eq!(edit.cursor_after, caret + 5);
+        assert_eq!(edit.anchor_after, caret + 5);
+        assert_eq!(block_continuation(source, caret).as_deref(), Some("\n    "));
+
+        let mut edited = source.to_owned();
+        edited.replace_range(edit.range, &edit.replacement);
+        edited.insert_str(edit.cursor_after, "second");
+        assert_eq!(edited, "[^a]: first\n    second\n\nref[^a]\n");
+        let built = layout(&edited);
+        assert_eq!(built.row(0).kind, RowKind::FootnoteDefinition);
+        assert!(built.row(0).footnote_body);
+        assert_eq!(built.row(1).kind, RowKind::Paragraph);
+        assert!(built.row(1).footnote_body);
+        assert_eq!(built.row(1).text, "    second");
+    }
+
+    #[test]
+    fn enter_in_footnote_continuation_and_containers_keeps_the_prefix() {
+        let continued = "[^a]: first\n    second\n\nref[^a]\n";
+        let caret = continued.find("second").unwrap() + "second".len();
+        assert_eq!(
+            enter_edit(continued, caret)
+                .expect("continuation edit")
+                .replacement,
+            "\n    "
+        );
+
+        for (source, expected) in [
+            ("> [^a]: first\n\nref[^a]\n", "\n>     "),
+            ("- [^a]: first\n\nref[^a]\n", "\n      "),
+            ("  > [^a]: first\n\nref[^a]\n", "\n  >     "),
+        ] {
+            let caret = source.find("first").unwrap() + "first".len();
+            let edit = enter_edit(source, caret).expect("container footnote edit");
+            assert_eq!(edit.replacement, expected);
+            let mut edited = source.to_owned();
+            edited.replace_range(edit.range, &edit.replacement);
+            edited.insert_str(edit.cursor_after, "second");
+            let built = layout(&edited);
+            let body = built
+                .rows
+                .iter()
+                .find(|row| row.text.ends_with("second"))
+                .expect("indented footnote continuation row");
+            assert!(body.footnote_body, "{source:?} -> {edited:?}");
+        }
+
+        let quoted = "> [^a]: first\n>     second\n\nref[^a]\n";
+        let caret = quoted.find("second").unwrap() + "second".len();
+        assert_eq!(
+            enter_edit(quoted, caret)
+                .expect("quoted continuation edit")
+                .replacement,
+            "\n>     "
+        );
+    }
+
+    #[test]
+    fn footnote_enter_keeps_empty_continuation_in_card_until_next_enter() {
+        let source = "[^a]: 第一段";
+        let first = enter_edit(source, source.len()).expect("first footnote Enter");
+        assert_eq!(first.replacement, "\n    ");
+        let continued = format!("{source}{}", first.replacement);
+        let built = layout(&continued);
+        let empty_line = built.row(1);
+        assert_eq!(empty_line.text, "    ");
+        assert_eq!(empty_line.kind, RowKind::Blank);
+        assert!(
+            empty_line.footnote_body,
+            "the automatic continuation line keeps the footnote background"
+        );
+
+        let exit = empty_footnote_exit(&continued, continued.len())
+            .expect("second Enter removes the continuation spaces");
+        assert_eq!(exit.range, source.len() + 1..continued.len());
+        assert_eq!(exit.replacement, "");
+        assert_eq!(exit.cursor_after, source.len() + 1);
+        let mut after = continued;
+        after.replace_range(exit.range, &exit.replacement);
+        assert_eq!(after, "[^a]: 第一段\n");
+        let built = layout(&after);
+        assert!(!built.row(1).footnote_body);
+        assert!(!built.row(1).is_marker_at(0));
+    }
+
+    #[test]
+    fn footnote_enter_keeps_nested_blocks_and_exits_without_body() {
+        let nested_list = "[^a]: first\n    - item\n\nref[^a]\n";
+        let caret = nested_list.find("item").unwrap() + "item".len();
+        let edit = enter_edit(nested_list, caret).expect("nested list continuation");
+        assert_eq!(edit.replacement, "\n    - ");
+
+        assert!(enter_edit("[^a]:", "[^a]:".len()).is_none());
+        assert!(
+            enter_edit("[^a]: first\n    ", "[^a]: first\n    ".len()).is_none(),
+            "an empty continuation line exits the footnote without adding spaces"
+        );
+        assert!(
+            enter_edit("[^a]: first", 2).is_none(),
+            "Enter inside the definition prefix stays a plain newline"
+        );
+
+        let fenced = "```\n[^a]: first\n```\n";
+        let caret = fenced.find("first").unwrap() + "first".len();
+        assert!(enter_edit(fenced, caret).is_none());
+    }
+
+    #[test]
+    fn footnote_card_uses_prefixed_blank_separators() {
+        // A blank separator keeps the card only when every intermediate blank
+        // line carries the expected continuation indentation.
+        let prefixed = "[^a]: first\n    \n    second\n";
+        let built = layout(prefixed);
+        assert!(built.row(1).footnote_body);
+        assert!(built.row(2).footnote_body);
+
+        let prefixed_multi = "[^a]: first\n    \n    \n    second\n";
+        let built = layout(prefixed_multi);
+        assert!(built.row(1).footnote_body);
+        assert!(built.row(2).footnote_body);
+        assert!(built.row(3).footnote_body);
+
+        let empty = "[^a]: first\n\n    second\n";
+        let built = layout(empty);
+        assert!(!built.row(1).footnote_body);
+        assert!(!built.row(2).footnote_body);
+
+        let mixed = "[^a]: first\n    \n\n    second\n";
+        let built = layout(mixed);
+        assert!(built.row(1).footnote_body);
+        assert!(!built.row(2).footnote_body);
+        assert!(!built.row(3).footnote_body);
+
+        let multiple = "[^a]: first\n\n\n    new\n    next\n\n[^b]: other\n";
+        let built = layout(multiple);
+        assert!(built.row(0).footnote_body);
+        assert!(!built.row(1).footnote_body);
+        assert!(!built.row(2).footnote_body);
+        assert!(!built.row(3).footnote_body);
+        assert!(!built.row(4).footnote_body);
+        assert!(built.row(6).footnote_body);
+
+        let spaces = "[^a]: first\n\n\n    ";
+        let built = layout(spaces);
+        assert!(!built.row(2).footnote_body);
+        assert!(!built.row(3).footnote_body);
+        assert!(empty_footnote_exit(spaces, spaces.len()).is_none());
+    }
+
+    #[test]
+    fn unindented_footnote_lazy_line_is_an_ordinary_paragraph() {
+        let source = "[^a]: first\nsecond\n\nref[^a]\n";
+        let built = layout(source);
+        assert_eq!(built.row(0).kind, RowKind::FootnoteDefinition);
+        assert!(built.row(0).footnote_body);
+        assert_eq!(built.row(1).kind, RowKind::Paragraph);
+        assert!(!built.row(1).footnote_body);
+
+        // An indented line in the same lazy paragraph stays outside the card
+        // too, and an unprefixed blank separator closes the card.
+        let mixed = "[^a]: first\nsecond\n    third\n\n    fourth\n\nref[^a]\n";
+        let built = layout(mixed);
+        assert!(!built.row(1).footnote_body);
+        assert!(!built.row(2).footnote_body);
+        assert!(!built.row(4).footnote_body);
+
+        let caret = source.find("second").unwrap() + "second".len();
+        assert!(
+            enter_edit(source, caret).is_none(),
+            "an unindented continuation is ordinary prose on Enter"
+        );
     }
 
     #[test]
@@ -13724,7 +14262,7 @@ mod tests {
 
     #[test]
     fn footnote_body_rows_share_the_definition_card() {
-        let source = "[^a]: first\n    second\n\n    third\n\n[^b]: other\n";
+        let source = "[^a]: first\n    second\n    \n    third\n\n[^b]: other\n";
         let layout = layout(source);
         let flags: Vec<(&str, bool)> = (0..layout.rows.len())
             .map(|index| {
@@ -13737,9 +14275,9 @@ mod tests {
             vec![
                 ("[^a]: first", true),
                 ("    second", true),
-                // Blank separators stay ordinary rows so the card does not
-                // include the trailing empty line before the next block.
-                ("", false),
+                // Blank separators prefixed with the continuation indent stay
+                // in the same card; unprefixed trailing separators do not.
+                ("    ", true),
                 ("    third", true),
                 ("", false),
                 ("[^b]: other", true),
@@ -13748,6 +14286,42 @@ mod tests {
         );
         assert!(layout.row(0).footnote.is_some());
         assert!(layout.row(5).footnote.is_some());
+    }
+
+    #[test]
+    fn footnote_multiline_body_keeps_one_card_and_hides_continuation_indent() {
+        let source = "   [^a]: 第一段\n    \n       第二段\n";
+        let built = layout(source);
+        assert!(built.row(0).footnote_body);
+        assert!(
+            built.row(1).footnote_body,
+            "a prefixed blank separator stays inside the footnote card"
+        );
+        let second = built.row(2);
+        assert!(second.footnote_body);
+        assert!(
+            second.is_marker_at(0),
+            "the four-space container indent is hidden"
+        );
+        assert!(
+            !second.is_marker_at(4),
+            "extra paragraph indentation stays visible"
+        );
+        assert!(
+            visible_markers_for_caret(&second, 8)
+                .iter()
+                .any(|range| range == &(0..4)),
+            "the caret row reveals the hidden continuation indent"
+        );
+
+        // Top-level leading spaces before the definition marker are not a
+        // container, so Enter still adds only the four-space continuation.
+        assert_eq!(
+            enter_edit("   [^a]: first", "   [^a]: first".len())
+                .expect("indented definition enter")
+                .replacement,
+            "\n    "
+        );
     }
 
     #[test]
