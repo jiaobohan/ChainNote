@@ -8130,6 +8130,10 @@ struct BlockPrefixScan {
     last_quote_end: usize,
     /// First quote marker after the most recent list marker, if any.
     first_quote_after_list: Option<usize>,
+    /// End of the last container marker and its mandatory separator.
+    prefix_end: usize,
+    /// First content byte after container markers and whitespace.
+    content_start: usize,
 }
 
 /// Scan quote/list prefixes in source order without allocating.
@@ -8158,6 +8162,7 @@ fn scan_block_prefix(line: &str) -> BlockPrefixScan {
             {
                 position += 1;
             }
+            scan.prefix_end = position;
             scan.quote_depth += 1;
             scan.last_quote_end = position;
             if after_list && scan.first_quote_after_list.is_none() {
@@ -8172,6 +8177,7 @@ fn scan_block_prefix(line: &str) -> BlockPrefixScan {
         if let Some((_, after)) = strip_list_prefix(rest) {
             first_prefix = false;
             position += rest.len() - after.len();
+            scan.prefix_end = position;
             let whitespace = line.get(position..).map_or(0, |after| {
                 after.len() - after.trim_start_matches([' ', '\t']).len()
             });
@@ -8182,6 +8188,7 @@ fn scan_block_prefix(line: &str) -> BlockPrefixScan {
         }
         break;
     }
+    scan.content_start = position;
     scan
 }
 
@@ -9521,6 +9528,141 @@ fn structural_block_continuation(source: &str, cursor: usize) -> Option<String> 
         RowKind::BlockQuote => quote_continuation(source, cursor),
         _ => None,
     }
+}
+
+/// Opening fence marker on one line, after its container prefixes.
+///
+/// The returned offset is the fence's first byte in `line`; the marker is the
+/// fence character and its run length. Indentation after the container must
+/// be at most three spaces (CommonMark indented code has no opening fence).
+fn fence_opening_line(line: &str) -> Option<(usize, char, usize)> {
+    let scan = scan_block_prefix(line);
+    let indent = line.get(scan.prefix_end..scan.content_start)?;
+    if indent.len() > 3 || !indent.bytes().all(|byte| byte == b' ') {
+        return None;
+    }
+    if line.get(..scan.content_start)?.contains('\t') {
+        return None;
+    }
+    let rest = line.get(scan.content_start..)?;
+    let marker = rest.chars().next()?;
+    if marker != '`' && marker != '~' {
+        return None;
+    }
+    let marker_len = rest
+        .chars()
+        .take_while(|character| *character == marker)
+        .count();
+    (marker_len >= 3).then_some((scan.content_start, marker, marker_len))
+}
+
+/// Whether one line closes a fence opened with `marker`/`min_len` inside
+/// `quote_depth` quote containers.
+fn closing_fence_line(line: &str, quote_depth: usize, marker: char, min_len: usize) -> bool {
+    let mut rest = line.trim_start_matches([' ', '\t']);
+    for _ in 0..quote_depth {
+        let Some(after) = rest.strip_prefix('>') else {
+            return false;
+        };
+        rest = after.trim_start_matches([' ', '\t']);
+    }
+    rest = rest.trim_start_matches([' ', '\t']);
+    let marker_len = rest
+        .chars()
+        .take_while(|character| *character == marker)
+        .count();
+    if marker_len < min_len {
+        return false;
+    }
+    rest.get(marker_len..)
+        .is_some_and(|after| after.trim_end_matches([' ', '\t']).is_empty())
+}
+
+/// First fenced code block starting at `start`, including nested containers.
+fn code_block_range_starting_at(blocks: &[Block], start: usize) -> Option<Range<usize>> {
+    for block in blocks {
+        match block {
+            Block::CodeBlock { range, .. } if range.start == start => {
+                return Some(range.clone());
+            }
+            Block::BlockQuote { blocks, .. } | Block::FootnoteDefinition { blocks, .. } => {
+                if let Some(range) = code_block_range_starting_at(blocks, start) {
+                    return Some(range);
+                }
+            }
+            Block::List { items, .. } => {
+                for item in items {
+                    if let Some(range) = code_block_range_starting_at(&item.blocks, start) {
+                        return Some(range);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether a parsed code block starting at `cursor_line` already has a closing
+/// fence line. The final line inside the parsed block range is the only line
+/// that can close it; the parser already decided which lines belong to it.
+fn fenced_block_is_closed(
+    source: &str,
+    range: &Range<usize>,
+    opener_line_end: usize,
+    quote_depth: usize,
+    marker: char,
+    marker_len: usize,
+) -> bool {
+    let block_end = range.end.min(source.len());
+    if opener_line_end >= block_end || opener_line_end >= source.len() {
+        return false;
+    }
+    let rest_start = opener_line_end + 1;
+    if rest_start >= block_end {
+        return false;
+    }
+    let Some(rest) = source.get(rest_start..block_end) else {
+        return false;
+    };
+    let trimmed = rest.trim_end_matches('\n');
+    let last_line = trimmed.rsplit('\n').next().unwrap_or_default();
+    !last_line.is_empty() && closing_fence_line(last_line, quote_depth, marker, marker_len)
+}
+
+/// Enter on the opening line of an unclosed code fence in Wysiwyg.
+///
+/// The edit inserts the new empty code line and a matching closing fence as
+/// one transaction, keeping quote/list continuation prefixes. It returns
+/// `None` for every other line, closed blocks, and non-fence syntax so callers
+/// keep their normal newline behavior. Source mode stays literal and does not
+/// call this helper.
+pub fn fence_enter(source: &str, cursor: usize) -> Option<FormatEdit> {
+    let cursor = clamp_to_char_boundary(source, cursor);
+    let line_start = line_start(source, cursor);
+    let line_end = line_end(source, cursor);
+    if cursor != line_end {
+        return None;
+    }
+    let line = source.get(line_start..line_end)?;
+    let (marker_start, marker, marker_len) = fence_opening_line(line)?;
+    let marker_at = line_start + marker_start;
+    let parsed = super::markdown::parse(source);
+    let range = code_block_range_starting_at(&parsed.blocks, marker_at)?;
+    let quote_depth = scan_block_prefix(line).quote_depth;
+    if fenced_block_is_closed(source, &range, line_end, quote_depth, marker, marker_len) {
+        return None;
+    }
+    let prefix = continuation_prefix(line.get(..marker_start)?);
+    let fence = marker.to_string().repeat(marker_len);
+    let inserted = format!("\n{prefix}\n{prefix}{fence}");
+    let cursor_after = cursor + 1 + prefix.len();
+    Some(FormatEdit {
+        range: cursor..cursor,
+        replacement: inserted,
+        cursor_after,
+        anchor_after: cursor_after,
+    })
 }
 
 /// Inserted prefix when Enter continues the innermost list/quote block.
@@ -14070,6 +14212,84 @@ mod tests {
                 .replacement,
             "\n>     "
         );
+    }
+
+    #[test]
+    fn enter_on_unclosed_fence_opening_line_inserts_matching_closing_fence() {
+        for (source, expected, cursor_after) in [
+            ("```rust", "```rust\n\n```", 8),
+            ("```", "```\n\n```", 4),
+            ("~~~py", "~~~py\n\n~~~", 6),
+            ("  ```rust", "  ```rust\n  \n  ```", 12),
+            ("> ```rust", "> ```rust\n> \n> ```", 12),
+            ("- ```rust", "- ```rust\n  \n  ```", 12),
+            ("> - ```rust", "> - ```rust\n>   \n>   ```", 16),
+        ] {
+            let caret = source.len();
+            let edit = fence_enter(source, caret).unwrap_or_else(|| panic!("{source:?}"));
+            assert_eq!(edit.range, caret..caret);
+            assert_eq!(edit.cursor_after, cursor_after, "{source:?}");
+            assert_eq!(edit.anchor_after, cursor_after, "{source:?}");
+            let mut edited = source.to_owned();
+            edited.replace_range(edit.range, &edit.replacement);
+            assert_eq!(edited, expected, "{source:?}");
+            assert_eq!(
+                edited
+                    .get(cursor_after..)
+                    .and_then(|rest| rest.chars().next()),
+                Some('\n'),
+                "the caret sits at the end of the inserted body line"
+            );
+        }
+
+        let longer = "````rust";
+        assert_eq!(
+            fence_enter(longer, longer.len())
+                .expect("four-backtick fence")
+                .replacement,
+            "\n\n````"
+        );
+
+        // An unclosed block with existing following lines closes at the caret;
+        // the display text below the caret returns outside the code block.
+        let unclosed = "> ```rust\n> code\n";
+        let caret = "> ```rust".len();
+        let edit = fence_enter(unclosed, caret).expect("unclosed quoted fence");
+        assert_eq!(edit.replacement, "\n> \n> ```");
+        let mut edited = unclosed.to_owned();
+        edited.replace_range(edit.range, &edit.replacement);
+        assert_eq!(edited, "> ```rust\n> \n> ```\n> code\n");
+    }
+
+    #[test]
+    fn fence_enter_skips_closed_blocks_non_opening_lines_and_invalid_fences() {
+        for source in [
+            "```rust\ncode\n```\n",
+            "> ```rust\n> code\n> ```\n",
+            "-   ```rust\n    code\n    ```\n",
+            "~~~\ncode\n~~~\n",
+        ] {
+            let caret = source.find('\n').expect("opening line");
+            assert!(fence_enter(source, caret).is_none(), "{source:?}");
+        }
+
+        let closed = "```\ncode\n```";
+        let code_end = closed.find("code").unwrap() + "code".len();
+        assert!(fence_enter(closed, code_end).is_none());
+        let closing_end = closed.rfind("```").unwrap() + 3;
+        assert!(fence_enter(closed, closing_end).is_none());
+
+        assert!(fence_enter("```rust", 3).is_none(), "caret is mid-line");
+        assert!(
+            fence_enter("``` a ` b", "``` a ` b".len()).is_none(),
+            "a backtick in the info string is not an opening fence"
+        );
+        assert!(
+            fence_enter("    ```", 7).is_none(),
+            "four-space indentation is indented code, not a fence"
+        );
+        assert!(fence_enter("a ```", 5).is_none());
+        assert!(fence_enter("plain", 5).is_none());
     }
 
     #[test]

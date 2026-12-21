@@ -7212,6 +7212,17 @@ fn insert_newline(ui: &AppWindow, shared: &Shared) {
         // paragraph split out of table chrome in case this helper is reused.
         return;
     }
+    if let Some(edit) = enter_fence_edit(shared) {
+        apply_range(
+            ui,
+            shared,
+            edit.range,
+            &edit.replacement,
+            edit.cursor_after,
+            edit.anchor_after,
+        );
+        return;
+    }
     let code_context = {
         let selection = shared.tabs.borrow().selection();
         if selection.is_empty() {
@@ -7279,6 +7290,22 @@ fn insert_newline(ui: &AppWindow, shared: &Shared) {
         }
     };
     apply_range(ui, shared, range, &inserted, cursor_after, anchor_after);
+}
+
+/// Auto-close edit for Enter on an unclosed code fence opening line.
+///
+/// Only Wysiwyg with an empty selection outside an active IME composition
+/// reaches the fence helper; Source, read-only preview and selections keep the
+/// literal newline path.
+fn enter_fence_edit(shared: &Shared) -> Option<wysiwyg::FormatEdit> {
+    if shared.wysiwyg.borrow().preedit_active {
+        return None;
+    }
+    let controller = shared.tabs.borrow();
+    if controller.view_mode() != ViewMode::Wysiwyg || !controller.selection().is_empty() {
+        return None;
+    }
+    wysiwyg::fence_enter(controller.document().text(), controller.cursor())
 }
 
 /// Visual rows covered by the current selection and the caret's visual row.
@@ -9094,6 +9121,44 @@ mod tests {
         // counting raw CRLF bytes would land two bytes into "line2".
         assert_eq!(cursor_after, 10);
         assert_eq!((controller.cursor(), controller.anchor()), (10, 10));
+    }
+
+    #[test]
+    fn fence_enter_edit_requires_empty_wysiwyg_selection_and_no_composition() {
+        let source = "```rust";
+        let mut tabs = chainnote::app::tab_manager::TabManager::new();
+        assert!(tabs.active_mut().replace_source_range(0..0, source, 0, 0));
+        tabs.active_mut().update_cursor(source.len(), source.len());
+        let shared = crate::ui_bridge::Shared::new(
+            tabs,
+            app_settings::Settings::default(),
+            chainnote::app::folder_tree::FolderTree::default(),
+            None,
+        );
+
+        let edit = enter_fence_edit(&shared).expect("unclosed fence edit");
+        assert_eq!(edit.replacement, "\n\n```");
+        assert_eq!(edit.cursor_after, source.len() + 1);
+
+        shared.tabs.borrow_mut().update_cursor(0, source.len());
+        assert!(
+            enter_fence_edit(&shared).is_none(),
+            "a selection keeps the literal newline path"
+        );
+        shared
+            .tabs
+            .borrow_mut()
+            .update_cursor(source.len(), source.len());
+
+        shared.wysiwyg.borrow_mut().preedit_active = true;
+        assert!(
+            enter_fence_edit(&shared).is_none(),
+            "an active IME composition must not auto-close fences"
+        );
+        shared.wysiwyg.borrow_mut().preedit_active = false;
+
+        shared.tabs.borrow_mut().set_view_mode(ViewMode::Source);
+        assert!(enter_fence_edit(&shared).is_none(), "Source stays literal");
     }
 
     #[test]

@@ -83,6 +83,38 @@ fn tab_indentation_uses_the_configured_two_space_width() {
 }
 
 #[test]
+fn fence_enter_auto_closes_unclosed_code_block_as_one_undo() {
+    use chainnote::core::wysiwyg::fence_enter;
+
+    let source = "before\n\n```rust";
+    let mut controller = controller_with(source);
+    let caret = source.len();
+    let edit = fence_enter(source, caret).expect("unclosed fence edit");
+    let applied = controller
+        .replace_source_range_applied(
+            edit.range.clone(),
+            &edit.replacement,
+            edit.cursor_after,
+            edit.anchor_after,
+        )
+        .expect("fence auto-close transaction");
+    assert_eq!(applied.range, caret..caret);
+    assert_eq!(controller.document().text(), "before\n\n```rust\n\n```");
+    assert_eq!(controller.cursor(), caret + 1);
+    assert_eq!(controller.selection(), caret + 1..caret + 1);
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+    assert!(controller.redo());
+    assert_eq!(controller.document().text(), "before\n\n```rust\n\n```");
+
+    let quoted = "> ```rust";
+    let edit = fence_enter(quoted, quoted.len()).expect("quoted fence edit");
+    assert_eq!(edit.replacement, "\n> \n> ```");
+    let closed = "```rust\ncode\n```\n";
+    assert!(fence_enter(closed, "```rust".len()).is_none());
+}
+
+#[test]
 fn view_mode_switch_preserves_text_cursor_history_and_dirty_state() {
     let mut controller = controller_with("hello world\n");
     controller.update_cursor(5, 2);
