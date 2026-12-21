@@ -3576,6 +3576,7 @@ impl WysiwygLayout {
                     quote: 0,
                     list: 0,
                     readonly: false,
+                    soft_indented: false,
                     table: None,
                     image: None,
                     runs: None,
@@ -3672,6 +3673,7 @@ impl WysiwygLayout {
                 false
             };
             let mut row_footnote = None;
+            let context_soft_indented = context.soft_indented;
             let mut kind = if in_front_matter {
                 // Front matter is metadata, not the paragraph/heading the
                 // Markdown parser may see. Keep it visible and read-only
@@ -3717,6 +3719,8 @@ impl WysiwygLayout {
                 // to `previous`. Only blank lines actually inside the literal
                 // range keep that kind; otherwise they are ordinary blanks.
                 RowKind::Blank
+            } else if context_soft_indented {
+                RowKind::Paragraph
             } else if matches!(context.kind, RowKind::BlockQuote | RowKind::List) {
                 // A quote/list child block starts after the prefix, so it may
                 // not be active yet at the source line's first byte. Use the
@@ -7715,23 +7719,27 @@ pub fn toggle_block_style(
 
 /// Indent or outdent the complete lines covered by the selection.
 ///
-/// With no selection, Tab inserts four spaces at the caret and Shift+Tab
-/// removes the current line's indentation. Selection edits remain one
-/// controller transaction.
+/// With no selection, Tab inserts one indent unit (`indent_width` spaces) at
+/// the caret and Shift+Tab removes the current line's indentation. Selection
+/// edits remain one controller transaction. `indent_width` is the configured
+/// 2- or 4-space unit; structural Markdown prefixes keep their own syntax
+/// width and are not rewritten here.
 pub fn indent_selection(
     source: &str,
     selection: Range<usize>,
     outdent: bool,
+    indent_width: u8,
 ) -> Option<FormatEdit> {
     let start = clamp_to_char_boundary(source, selection.start.min(selection.end));
     let end = clamp_to_char_boundary(source, selection.end.max(selection.start));
+    let indent_width = usize::from(indent_width.clamp(2, 4));
+    let unit = " ".repeat(indent_width);
     if selection.is_empty() && !outdent {
-        let replacement = "    ";
         return Some(FormatEdit {
             range: start..start,
-            replacement: replacement.to_owned(),
-            cursor_after: start + replacement.len(),
-            anchor_after: start + replacement.len(),
+            replacement: unit,
+            cursor_after: start + indent_width,
+            anchor_after: start + indent_width,
         });
     }
 
@@ -7752,7 +7760,7 @@ pub fn indent_selection(
                         .chars()
                         .take_while(|character| *character == ' ')
                         .count()
-                        .min(4)
+                        .min(indent_width)
                 };
                 if remove == 0 {
                     (*line).to_owned()
@@ -7766,7 +7774,12 @@ pub fn indent_selection(
             } else if layout.content.is_empty() {
                 (*line).to_owned()
             } else {
-                format!("{}    {}", &line[..layout.content_start], layout.content)
+                format!(
+                    "{}{}{}",
+                    &line[..layout.content_start],
+                    unit,
+                    layout.content
+                )
             }
         })
         .collect::<Vec<_>>();
@@ -9953,6 +9966,9 @@ struct BlockSpan {
     quote: usize,
     list: usize,
     readonly: bool,
+    /// Top-level non-fenced indented code displayed as ordinary text so
+    /// leading indentation stays visible in Wysiwyg.
+    soft_indented: bool,
     table: Option<Arc<TableGrid>>,
     image: Option<Arc<ImageInfo>>,
     /// Inline runs owned by this leaf block. Container spans keep `None`;
@@ -9975,6 +9991,7 @@ fn collect_block_spans(
             quote,
             list,
             readonly: false,
+            soft_indented: false,
             table: None,
             image: None,
             runs: block_inline_runs(block),
@@ -9985,20 +10002,55 @@ fn collect_block_spans(
             quote,
             list,
             readonly: false,
+            soft_indented: false,
             table: None,
             image: None,
             runs: block_inline_runs(block),
         }),
-        Block::CodeBlock { range, .. } => parts.block_spans.push(BlockSpan {
-            range: range.clone(),
-            kind: RowKind::CodeBlock,
-            quote,
-            list,
-            readonly: false,
-            table: None,
-            image: None,
-            runs: None,
-        }),
+        Block::CodeBlock { range, .. } => {
+            // CommonMark turns a top-level 4-space indented line after a blank
+            // line into an indented code block. Wysiwyg keeps that line as
+            // ordinary text so Tab's leading spaces stay visible as text; only
+            // fenced code blocks and containers stay code cards.
+            let soft_indented =
+                quote == 0 && list == 0 && !is_fenced_code_block_source(source, range);
+            if soft_indented {
+                let run = LayoutInline {
+                    range: range.clone(),
+                    bold: false,
+                    italic: false,
+                    strikethrough: false,
+                    code: false,
+                    link: None,
+                    link_syntax: false,
+                    footnote: None,
+                    image: None,
+                };
+                parts.block_spans.push(BlockSpan {
+                    range: range.clone(),
+                    kind: RowKind::Paragraph,
+                    quote,
+                    list,
+                    readonly: false,
+                    soft_indented: true,
+                    table: None,
+                    image: None,
+                    runs: Some(Arc::from(vec![run])),
+                });
+            } else {
+                parts.block_spans.push(BlockSpan {
+                    range: range.clone(),
+                    kind: RowKind::CodeBlock,
+                    quote,
+                    list,
+                    readonly: false,
+                    soft_indented: false,
+                    table: None,
+                    image: None,
+                    runs: None,
+                });
+            }
+        }
         Block::BlockQuote { blocks, range } => {
             parts.block_spans.push(BlockSpan {
                 range: range.clone(),
@@ -10006,6 +10058,7 @@ fn collect_block_spans(
                 quote,
                 list,
                 readonly: false,
+                soft_indented: false,
                 table: None,
                 image: None,
                 runs: None,
@@ -10021,6 +10074,7 @@ fn collect_block_spans(
                 quote,
                 list,
                 readonly: false,
+                soft_indented: false,
                 table: None,
                 image: None,
                 runs: None,
@@ -10032,6 +10086,7 @@ fn collect_block_spans(
                     quote,
                     list: list + 1,
                     readonly: false,
+                    soft_indented: false,
                     table: None,
                     image: None,
                     runs: None,
@@ -10047,6 +10102,7 @@ fn collect_block_spans(
             quote,
             list,
             readonly: true,
+            soft_indented: false,
             table: TableGrid::from_block(source, block).map(Arc::new),
             image: None,
             runs: block_inline_runs(block),
@@ -10057,6 +10113,7 @@ fn collect_block_spans(
             quote,
             list,
             readonly: false,
+            soft_indented: false,
             table: None,
             image: None,
             runs: None,
@@ -10068,6 +10125,7 @@ fn collect_block_spans(
             list,
             // HTML is literal text: visible and editable, never executed.
             readonly: false,
+            soft_indented: false,
             table: None,
             image: None,
             runs: None,
@@ -10086,6 +10144,7 @@ fn collect_block_spans(
             // The thumbnail is the inactive render; entering the row reveals
             // the source as an ordinary editable line.
             readonly: false,
+            soft_indented: false,
             table: None,
             image: Some(Arc::new(ImageInfo {
                 alt: alt.clone(),
@@ -10115,6 +10174,46 @@ fn collect_block_spans(
             }
         }
     }
+}
+
+/// Whether a top-level code block starts with a fenced delimiter.
+///
+/// CommonMark allows up to three spaces before a fence; four spaces (or a
+/// tab) is an indented code block whose literal content may happen to start
+/// with backticks or tildes.
+fn is_fenced_code_block_source(source: &str, range: &Range<usize>) -> bool {
+    let start = range.start.min(source.len());
+    let line_start = source[..start].rfind('\n').map_or(0, |index| index + 1);
+    let line_end = source[line_start..]
+        .find('\n')
+        .map_or(source.len(), |index| line_start + index);
+    let first_line = source.get(line_start..line_end).unwrap_or_default();
+    let indent = first_line.bytes().take_while(|byte| *byte == b' ').count();
+    indent <= 3
+        && first_line
+            .get(indent..)
+            .is_some_and(|rest| rest.starts_with("```") || rest.starts_with("~~~"))
+}
+
+/// Whether a source line begins a structural Markdown block marker (after
+/// optional leading whitespace). Used only to warn when indenting before the
+/// marker may change the parsed block type.
+pub fn line_starts_structural_marker(text: &str) -> bool {
+    let trimmed = text.trim_start_matches([' ', '\t']);
+    if trimmed.starts_with("[^") {
+        return true;
+    }
+    matches!(
+        content_block_prefix(text),
+        RowKind::Heading(_)
+            | RowKind::BlockQuote
+            | RowKind::List
+            | RowKind::ListItem
+            | RowKind::CodeBlock
+            | RowKind::Table
+            | RowKind::Rule
+            | RowKind::RawHtml
+    )
 }
 
 fn block_inline_runs(block: &Block) -> Option<Arc<[LayoutInline]>> {
@@ -16238,6 +16337,45 @@ code
     }
 
     #[test]
+    fn leading_spaces_stay_ordinary_text_at_block_start_and_after_blank() {
+        // CommonMark classifies a top-level 4-space indented line after a
+        // blank line (or at the document start) as an indented code block.
+        // Wysiwyg keeps ordinary text as ordinary text so Tab's leading spaces
+        // remain visible instead of turning the row into a code card.
+        for source in ["    first\n", "first\n\n    second\n"] {
+            let built = layout(source);
+            let row = built
+                .rows
+                .iter()
+                .find(|row| row.text.contains("first") || row.text.contains("second"))
+                .expect("ordinary text row");
+            assert_eq!(row.kind, RowKind::Paragraph, "{}", row.text);
+            assert!(
+                row.spans.iter().all(|span| !span.marker),
+                "leading indentation and text must stay visible: {:?}",
+                row.spans
+            );
+            assert_eq!(row.display_columns_up_to(4, true), 4.0);
+            assert!(row.x_at_local_visible(4, &[]) > row.content_x + 3.0);
+        }
+
+        // Fenced code blocks still render as code cards with their own kind,
+        // including up to three leading spaces allowed before the fence. A
+        // four-space indented line that happens to start with ``` is an
+        // indented code block, so it stays ordinary text like other indented
+        // top-level lines.
+        let fenced = layout("```\n    code\n```\n");
+        assert_eq!(fenced.row(0).kind, RowKind::CodeBlock);
+        assert_eq!(fenced.row(1).kind, RowKind::CodeBlock);
+        assert_eq!(fenced.row(2).kind, RowKind::CodeBlock);
+        let spaced_fence = layout("   ```\ncode\n   ```\n");
+        assert_eq!(spaced_fence.row(0).kind, RowKind::CodeBlock);
+        let indented_fence = layout("    ```\n    code\n");
+        assert_eq!(indented_fence.row(0).kind, RowKind::Paragraph);
+        assert!(indented_fence.row(0).spans.iter().all(|span| !span.marker));
+    }
+
+    #[test]
     fn marker_reveal_follows_the_caret_across_adjacent_marker_groups() {
         // Leading indentation is normal content now, so a caret inside it does
         // not borrow the emphasis markers. At the left text boundary the caret
@@ -16648,19 +16786,27 @@ Sub
     #[test]
     fn indentation_uses_four_spaces_and_outdents_up_to_four() {
         let source = "one\n  two\n";
-        let edit = indent_selection(source, 0..source.trim_end().len(), false).unwrap();
+        let edit = indent_selection(source, 0..source.trim_end().len(), false, 4).unwrap();
         assert_eq!(edit.replacement, "    one\n      two");
         let out = indent_selection(
             &edit.replacement,
             0..edit.replacement.trim_end().len(),
             true,
+            4,
         )
         .unwrap();
         assert_eq!(out.replacement, source.trim_end());
 
-        let inserted = indent_selection("abc", 1..1, false).unwrap();
+        let inserted = indent_selection("abc", 1..1, false, 4).unwrap();
         assert_eq!(inserted.replacement, "    ");
         assert_eq!(inserted.cursor_after, 5);
+
+        // A 2-space unit inserts/removes two spaces and remains reversible.
+        let two = indent_selection("abc", 0..0, false, 2).unwrap();
+        assert_eq!(two.replacement, "  ");
+        assert_eq!(two.cursor_after, 2);
+        let out_two = indent_selection("  abc", 0..0, true, 2).unwrap();
+        assert_eq!(out_two.replacement, "abc");
     }
 
     fn wrapped(source: &str, width: f32) -> WysiwygLayout {

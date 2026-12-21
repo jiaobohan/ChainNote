@@ -320,6 +320,10 @@ pub(crate) struct Shared {
     /// a file that cannot be opened). Loading another document or dismissing
     /// the strip clears it.
     transient_error: Rc<RefCell<Option<String>>>,
+    /// Short status-bar feedback for a no-op or boundary action. It is not an
+    /// error banner and clears automatically after a few seconds.
+    status_hint: Rc<RefCell<Option<String>>>,
+    status_hint_generation: Rc<Cell<u64>>,
     meta_generation: Rc<Cell<u64>>,
     meta_key: Rc<Cell<Option<(u64, u64)>>>,
     /// Last incremental outline/word-count cache (keyed by document serial and
@@ -501,6 +505,8 @@ impl Shared {
             folder_drag: Rc::new(RefCell::new(None)),
             external_prompt: Rc::new(RefCell::new(None)),
             transient_error: Rc::new(RefCell::new(None)),
+            status_hint: Rc::new(RefCell::new(None)),
+            status_hint_generation: Rc::new(Cell::new(0)),
             meta_generation: Rc::new(Cell::new(0)),
             meta_key: Rc::new(Cell::new(None)),
             analysis_cache: Rc::new(RefCell::new(None)),
@@ -3192,6 +3198,7 @@ pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
     ui.set_settings_theme_mode(settings.theme.as_slint_mode());
     ui.set_settings_editor_font(settings.editor.font_family.as_str().into());
     ui.set_settings_editor_size(format_font_size(settings.editor.font_size).into());
+    ui.set_settings_indent_width(i32::from(settings.editor.indent_width));
     ui.set_settings_word_wrap(settings.editor.word_wrap);
     ui.set_settings_center_layout(settings.editor.center_layout);
     ui.set_settings_source_for_non_markdown(settings.editor.source_for_non_markdown);
@@ -3215,6 +3222,7 @@ fn reset_settings_dialog(ui: &AppWindow) {
     ui.set_settings_theme_mode(defaults.theme.as_slint_mode());
     ui.set_settings_editor_font(defaults.editor.font_family.as_str().into());
     ui.set_settings_editor_size(format_font_size(defaults.editor.font_size).into());
+    ui.set_settings_indent_width(i32::from(defaults.editor.indent_width));
     ui.set_settings_word_wrap(defaults.editor.word_wrap);
     ui.set_settings_center_layout(defaults.editor.center_layout);
     ui.set_settings_source_for_non_markdown(defaults.editor.source_for_non_markdown);
@@ -3288,6 +3296,10 @@ fn apply_settings_from_ui(ui: &AppWindow, shared: &Shared) {
             center_layout: ui.get_settings_center_layout(),
             source_for_non_markdown: ui.get_settings_source_for_non_markdown(),
             syntax_highlighting: ui.get_settings_syntax_highlighting(),
+            indent_width: u8::try_from(ui.get_settings_indent_width())
+                .ok()
+                .filter(|width| matches!(width, 2 | 4))
+                .unwrap_or(settings::DEFAULT_INDENT_WIDTH),
         },
         session: chainnote::app::settings::SessionSettings {
             restore: ui.get_settings_session_restore(),
@@ -3317,6 +3329,7 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
         family_changed || (previous.editor.font_size - settings.editor.font_size).abs() > 0.001;
     let wrap_changed = previous.editor.word_wrap != settings.editor.word_wrap;
     let syntax_changed = previous.editor.syntax_highlighting != settings.editor.syntax_highlighting;
+    let indent_changed = previous.editor.indent_width != settings.editor.indent_width;
     let source_default_changed =
         previous.editor.source_for_non_markdown != settings.editor.source_for_non_markdown;
     let recent_changed = previous.recent.max != settings.recent.max;
@@ -3335,6 +3348,11 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
         .borrow()
         .rows_model
         .set_syntax_highlighting(settings.editor.syntax_highlighting);
+    shared
+        .wysiwyg
+        .borrow()
+        .rows_model
+        .set_indent_width(settings.editor.indent_width);
     if tab_stacking_changed {
         if settings.workspace.tab_stacking {
             // The stacked grid has no horizontal offset; drop any stale
@@ -3406,8 +3424,9 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
     } else if wrap_changed {
         // Width is unchanged; only the visual-line model needs recomputing.
         wysiwyg::rewrap_current(ui, shared);
-    } else if syntax_changed {
-        // Same layout/scroll anchor; only the display-layer spans change.
+    } else if syntax_changed || indent_changed {
+        // Same layout/scroll anchor; only display-layer spans or indent
+        // guides change.
         wysiwyg::rebuild_preserving_source_anchor(ui, shared);
     }
     if recent_changed {
@@ -5262,19 +5281,60 @@ pub(crate) fn apply_block_style(ui: &AppWindow, shared: &Shared, style: BlockSty
 }
 
 pub(crate) fn apply_indent(ui: &AppWindow, shared: &Shared, outdent: bool) {
-    if shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg && wysiwyg::selection_in_table(shared)
-    {
-        shared.tabs.borrow_mut().set_error(i18n::tr(
-            "Cannot indent inside a table cell; use Tab to move between cells.",
-        ));
-        refresh_ui_status(ui, shared);
+    if shared.tabs.borrow().is_read_only() {
+        set_status_hint(ui, shared, i18n::tr("Cannot indent while read-only"));
         ui.invoke_focus_editor();
         return;
     }
-    let changed = shared.tabs.borrow_mut().indent_selection(outdent);
+    if shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg && wysiwyg::selection_in_table(shared)
+    {
+        set_status_hint(
+            ui,
+            shared,
+            i18n::tr("Cannot indent inside a table cell; use Tab to move between cells."),
+        );
+        ui.invoke_focus_editor();
+        return;
+    }
+    let indent_width = shared.settings.borrow().editor.indent_width;
+    let warn_structure = if !outdent && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
+        let tabs = shared.tabs.borrow();
+        let controller = tabs.active();
+        let selection = controller.selection();
+        if selection.is_empty() {
+            let source = controller.document().text();
+            let cursor = controller.cursor().min(source.len());
+            let line_start = source[..cursor].rfind('\n').map_or(0, |index| index + 1);
+            let line_end = source[cursor..]
+                .find('\n')
+                .map_or(source.len(), |index| cursor + index);
+            let line = source.get(line_start..line_end).unwrap_or_default();
+            let local = cursor.saturating_sub(line_start);
+            let first_non_ws = line.len() - line.trim_start_matches([' ', '\t']).len();
+            local <= first_non_ws && chainnote::core::wysiwyg::line_starts_structural_marker(line)
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    let changed = shared
+        .tabs
+        .borrow_mut()
+        .indent_selection(outdent, indent_width);
     if changed {
         after_edit(ui, shared);
+        if warn_structure {
+            set_status_hint(
+                ui,
+                shared,
+                i18n::tr("Indenting before a Markdown marker may change the block type"),
+            );
+        }
     } else {
+        if outdent {
+            set_status_hint(ui, shared, i18n::tr("No indentation to remove"));
+        }
         refresh_ui_status(ui, shared);
         ui.invoke_focus_editor();
     }
@@ -5470,8 +5530,38 @@ pub(crate) fn refresh_ui_status(ui: &AppWindow, shared: &Shared) {
             },
         );
     }
+    ui.set_status_hint(
+        shared
+            .status_hint
+            .borrow()
+            .as_deref()
+            .unwrap_or_default()
+            .into(),
+    );
     refresh_tabs(ui, shared);
     sync_outline_availability(ui, shared);
+}
+
+/// Show a short status-bar hint without turning it into a document error.
+/// Repeated calls replace the previous hint and restart the clear timer.
+pub(crate) fn set_status_hint(ui: &AppWindow, shared: &Shared, message: impl Into<String>) {
+    let generation = shared.status_hint_generation.get().wrapping_add(1);
+    shared.status_hint_generation.set(generation);
+    let message = message.into();
+    *shared.status_hint.borrow_mut() = Some(message.clone());
+    ui.set_status_hint(message.into());
+    let weak = ui.as_weak();
+    let shared = shared.clone();
+    Timer::single_shot(Duration::from_millis(2600), move || {
+        if shared.status_hint_generation.get() != generation {
+            return;
+        }
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        shared.status_hint.borrow_mut().take();
+        ui.set_status_hint("".into());
+    });
 }
 
 /// Whether the active tab publishes headings to the outline list.
@@ -5639,6 +5729,7 @@ fn clear_transient_error(shared: &Shared) {
 /// Dismiss both the shell notice and the active document error.
 fn dismiss_all_errors(shared: &Shared) {
     clear_transient_error(shared);
+    shared.status_hint.borrow_mut().take();
     shared.tabs.borrow_mut().dismiss_error();
 }
 
@@ -10045,5 +10136,119 @@ mod folder_click_scroll_tests {
             "clicking the active file must keep the editor viewport"
         );
         assert_eq!(shared.tabs.borrow().active_view().wysiwyg_scroll, -500.0);
+    }
+}
+
+#[cfg(test)]
+mod tab_behavior_tests {
+    use super::*;
+
+    fn setup(text: &str, cursor: usize) -> (AppWindow, Shared) {
+        i_slint_backend_testing::init_no_event_loop();
+        let mut manager = TabManager::new();
+        {
+            let controller = manager.active_mut();
+            assert!(controller.on_full_text_edited_with_cursor(text.to_owned(), cursor, cursor));
+            controller.update_cursor(cursor, cursor);
+        }
+        let shared = Shared::new(manager, Settings::default(), FolderTree::default(), None);
+        let ui = AppWindow::new().unwrap();
+        ui.set_wysiwyg_rows(ModelRc::new(shared.wysiwyg.borrow().rows_model.clone()));
+        ui.set_outline_items(ModelRc::new(shared.outline_model.clone()));
+        ui.set_link_headings(ModelRc::new(shared.link_heading_model.clone()));
+        ui.set_inline_link_entries(ModelRc::new(shared.inline_link_model.clone()));
+        ui.set_tab_items(ModelRc::new(shared.tab_model.clone()));
+        ui.set_pinned_tab_items(ModelRc::new(shared.pinned_tab_model.clone()));
+        wysiwyg::rebuild(&ui, &shared);
+        (ui, shared)
+    }
+
+    fn press_tab(ui: &AppWindow, shared: &Shared, shift: bool) -> bool {
+        wysiwyg::handle_key(ui, shared, "\t", false, shift, false)
+    }
+
+    #[test]
+    fn tab_at_ordinary_line_start_inserts_visible_space_and_shows_guides() {
+        let (ui, shared) = setup("first\n\nsecond\n", "first\n\n".len());
+        assert!(press_tab(&ui, &shared, false));
+        assert_eq!(
+            shared.tabs.borrow().active().document().text(),
+            "first\n\n    second\n"
+        );
+        assert!(ui.get_status_hint().is_empty());
+        let row = shared.wysiwyg.borrow().rows_model.row_data(2).unwrap();
+        assert_eq!(row.indent_guides.row_count(), 1);
+        assert!(press_tab(&ui, &shared, true));
+        assert_eq!(
+            shared.tabs.borrow().active().document().text(),
+            "first\n\nsecond\n"
+        );
+    }
+
+    #[test]
+    fn tab_on_a_whitespace_only_line_keeps_a_visible_indent_guide() {
+        let (ui, shared) = setup("first\n\nsecond\n", "first\n".len());
+        assert!(press_tab(&ui, &shared, false));
+        assert_eq!(
+            shared.tabs.borrow().active().document().text(),
+            "first\n    \nsecond\n"
+        );
+        let row = shared.wysiwyg.borrow().rows_model.row_data(1).unwrap();
+        assert_eq!(row.indent_guides.row_count(), 1);
+    }
+
+    #[test]
+    fn tab_in_a_read_only_view_is_reported_without_changing_text() {
+        let (ui, shared) = setup("plain\n", 0);
+        assert!(shared.tabs.borrow_mut().active_mut().set_read_only(true));
+        wysiwyg::rebuild(&ui, &shared);
+        assert!(press_tab(&ui, &shared, false));
+        assert_eq!(shared.tabs.borrow().active().document().text(), "plain\n");
+        assert!(!ui.get_status_hint().is_empty());
+    }
+
+    #[test]
+    fn tab_before_a_structural_marker_warns_about_block_change() {
+        let (ui, shared) = setup("- item\n", 0);
+        assert!(press_tab(&ui, &shared, false));
+        assert_eq!(
+            shared.tabs.borrow().active().document().text(),
+            "    - item\n"
+        );
+        assert!(!ui.get_status_hint().is_empty());
+    }
+
+    #[test]
+    fn tab_at_the_last_table_cell_reports_the_boundary_without_editing() {
+        let source = "| a | b |\n| - | - |\n| 1 | 2 |\n";
+        let cursor = source.find('2').unwrap();
+        let (ui, shared) = setup(source, cursor);
+        assert!(press_tab(&ui, &shared, false));
+        assert_eq!(shared.tabs.borrow().active().document().text(), source);
+        assert!(!ui.get_status_hint().is_empty());
+    }
+
+    #[test]
+    fn tab_accepts_inline_completion_as_one_action() {
+        let source = "# Heading\n\n[x](#";
+        let (ui, shared) = setup(source, source.len());
+        wysiwyg::refresh_inline_link_completion(&ui, &shared);
+        assert!(shared.inline_link_model.row_count() > 0);
+        assert!(press_tab(&ui, &shared, false));
+        assert_eq!(
+            shared.tabs.borrow().active().document().text(),
+            "# Heading\n\n[x](#heading"
+        );
+        assert_eq!(shared.inline_link_model.row_count(), 0);
+    }
+
+    #[test]
+    fn outdent_without_indentation_reports_a_hint_without_a_transaction() {
+        let (ui, shared) = setup("plain\n", 0);
+        let undo = shared.tabs.borrow().active().can_undo();
+        assert!(press_tab(&ui, &shared, true));
+        assert_eq!(shared.tabs.borrow().active().document().text(), "plain\n");
+        assert_eq!(shared.tabs.borrow().active().can_undo(), undo);
+        assert!(!ui.get_status_hint().is_empty());
     }
 }

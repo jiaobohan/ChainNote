@@ -137,6 +137,9 @@ export struct RichRow {
     // visual line of an active heading/list/quote starts on the plain-text
     // column so the revealed prefix and following text match Source mode.
     prefix-start: length,
+    // Vertical guide positions for visible leading indentation on ordinary
+    // text and blank rows (one per complete indent unit).
+    indent-guides: [length],
     // Scaled list indent: left offset of the bullet box from the item text.
     bullet-offset: length,
     // Left edge of the task checkbox. The bridge derives it from the same
@@ -517,6 +520,9 @@ export component AppWindow inherits Window {
     property <string> title-resize-tooltip: @tr("Drag to resize the title/summary; double-click to recenter");
     property <string> children-resize-tooltip: @tr("Drag to resize the child nodes panel; double-click to reset");
     in-out property <string> status-path: @tr("Untitled");
+    // Transient status-bar notice for no-op/boundary feedback; never used as
+    // a document error banner.
+    in-out property <string> status-hint: "";
     in-out property <string> status-position: @tr("Ln 1, Col 1");
     in-out property <string> status-selection: @tr("Sel 0");
     in-out property <string> status-chars: @tr("0 chars");
@@ -938,6 +944,7 @@ export component AppWindow inherits Window {
             : root.settings-language-mode == 1 ? @tr("Simplified Chinese") : "English";
     in-out property <string> settings-editor-font: "Maple Mono Normal NL NF CN";
     in-out property <string> settings-editor-size: "16";
+    in-out property <int> settings-indent-width: 4;
     in-out property <bool> settings-word-wrap: true;
     in-out property <bool> settings-center-layout: true;
     in-out property <bool> settings-source-for-non-markdown: true;
@@ -2680,6 +2687,17 @@ export component AppWindow inherits Window {
                             background: Theme.color.border;
                         }
 
+                        // Leading-space indentation on ordinary text rows stays
+                        // visible as subtle vertical guides, including on
+                        // whitespace-only blank lines.
+                        for guide in row.indent-guides : Rectangle {
+                            x: guide;
+                            y: 2px;
+                            width: 1px;
+                            height: max(0px, parent.height - 4px);
+                            background: Theme.color.border;
+                        }
+
                         if row.readonly && !row.table && !row.image-row && !row.metadata : Rectangle {
                             x: root.editor-block-left;
                             y: 0px;
@@ -3732,6 +3750,14 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                if root.status-hint != "" : Text {
+                    text: root.status-hint;
+                    color: Theme.color.accent;
+                    font-size: Theme.font.status-size;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    wrap: TextWrap.no-wrap;
+                }
                 Text {
                     text: root.status-position;
                     color: Theme.color.status-text;
@@ -7303,6 +7329,44 @@ export component AppWindow inherits Window {
                                     text <=> root.settings-editor-size;
                                     accessible-label: @tr("Editor font size");
                                     accepted => { root.settings-apply-requested(); }
+                                }
+                            }
+
+                            SettingRow {
+                                label: @tr("Indent width");
+                                hint: @tr("Spaces inserted by Tab");
+
+                                Rectangle {
+                                    width: 180px;
+                                    height: Theme.metrics.control-height + 4px;
+                                    background: Theme.color.surface;
+                                    border-radius: Theme.radius.md;
+                                    border-width: Theme.border.width;
+                                    border-color: Theme.color.border;
+
+                                    HorizontalLayout {
+                                        padding: 2px;
+                                        spacing: 2px;
+
+                                        AppButton {
+                                            text: @tr("2 spaces");
+                                            width: 86px;
+                                            button-height: Theme.metrics.control-height;
+                                            checkable: true;
+                                            toggle-on-click: false;
+                                            checked: root.settings-indent-width == 2;
+                                            clicked => { root.settings-indent-width = 2; }
+                                        }
+                                        AppButton {
+                                            text: @tr("4 spaces");
+                                            width: 86px;
+                                            button-height: Theme.metrics.control-height;
+                                            checkable: true;
+                                            toggle-on-click: false;
+                                            checked: root.settings-indent-width == 4;
+                                            clicked => { root.settings-indent-width = 4; }
+                                        }
+                                    }
                                 }
                             }
 

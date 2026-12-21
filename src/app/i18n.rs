@@ -178,6 +178,16 @@ fn zh_cn(source: &'static str) -> &'static str {
         "Cannot indent inside a table cell; use Tab to move between cells." => {
             "表格单元格内不能缩进；请用 Tab 在单元格间移动。"
         }
+        "Cannot indent while read-only" => "只读状态下不能缩进",
+        "Indenting before a Markdown marker may change the block type" => {
+            "在 Markdown 标记前插入缩进可能改变块类型"
+        }
+        "No indentation to remove" => "当前行没有可移除的缩进",
+        "Already at the last table cell" => "已在表格最后一个单元格",
+        "Already at the first table cell" => "已在表格第一个单元格",
+        "Settings field editor.indent_width is invalid; restored default {default}" => {
+            "设置字段 editor.indent_width 无效；已恢复默认值 {default}"
+        }
         "Cannot insert link: only http, https, mailto, existing file or folder paths, and heading anchors are supported." => {
             "无法插入链接：仅支持 http、https、mailto、已存在的文件或文件夹路径和标题锚点。"
         }

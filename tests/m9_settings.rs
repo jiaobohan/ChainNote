@@ -4,9 +4,9 @@ use std::fs;
 
 use chainnote::app::i18n::Language;
 use chainnote::app::settings::{
-    self, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, DEFAULT_RECENT_MAX, EditorSettings,
-    FolderDisplayMode, RecentSettings, RecoverySettings, SessionSettings, Settings, ThemeChoice,
-    WorkspaceSettings,
+    self, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, DEFAULT_INDENT_WIDTH, DEFAULT_RECENT_MAX,
+    EditorSettings, FolderDisplayMode, RecentSettings, RecoverySettings, SessionSettings, Settings,
+    ThemeChoice, WorkspaceSettings,
 };
 
 #[test]
@@ -37,6 +37,7 @@ fn save_and_load_roundtrip() {
             center_layout: true,
             source_for_non_markdown: false,
             syntax_highlighting: false,
+            indent_width: 2,
         },
         session: SessionSettings { restore: false },
         recovery: RecoverySettings {
@@ -58,6 +59,7 @@ fn save_and_load_roundtrip() {
     assert!(text.contains("\"center_layout\": true"));
     assert!(text.contains("\"source_for_non_markdown\": false"));
     assert!(text.contains("\"syntax_highlighting\": false"));
+    assert!(text.contains("\"indent_width\": 2"));
     assert!(!text.to_lowercase().contains("document text"));
 
     let loaded = settings::load_from(&path).unwrap().unwrap();
@@ -313,6 +315,107 @@ fn syntax_highlighting_setting_is_wired_through_ui_and_bridge() {
         ("Syntax highlighting", "语法高亮"),
         ("Code files in Source mode", "Source 模式下的代码文件"),
         ("Enable syntax highlighting", "启用语法高亮"),
+    ] {
+        let entry = format!("msgid \"{msgid}\"\nmsgstr \"{msgstr}\"");
+        assert!(po.contains(&entry), "chainnote.po missing {entry}");
+    }
+}
+
+#[test]
+fn indent_width_setting_defaults_to_four_and_roundtrips_two() {
+    assert_eq!(
+        Settings::default().editor.indent_width,
+        DEFAULT_INDENT_WIDTH
+    );
+
+    let directory = tempfile::tempdir().unwrap();
+    let legacy = directory.path().join("legacy.json");
+    fs::write(
+        &legacy,
+        br#"{
+            "version": 2,
+            "editor": {
+                "font_family": "Consolas",
+                "font_size": 18,
+                "word_wrap": false,
+                "center_layout": true,
+                "source_for_non_markdown": false,
+                "syntax_highlighting": false
+            }
+        }"#,
+    )
+    .unwrap();
+    let loaded = settings::load_from(&legacy).unwrap().unwrap();
+    assert_eq!(loaded.settings.editor.indent_width, DEFAULT_INDENT_WIDTH);
+    assert!(loaded.warnings.is_empty());
+
+    let two = Settings {
+        editor: EditorSettings {
+            indent_width: 2,
+            ..EditorSettings::default()
+        },
+        ..Settings::default()
+    };
+    let path = directory.path().join("config.json");
+    settings::save_to(&path, &two).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("\"indent_width\": 2"));
+    let reloaded = settings::load_from(&path).unwrap().unwrap();
+    assert_eq!(reloaded.settings, two);
+    assert!(reloaded.warnings.is_empty());
+}
+
+#[test]
+fn indent_width_setting_is_wired_through_ui_and_bridge() {
+    let settings = include_str!("../src/app/settings.rs");
+    let window = include_str!("../ui/app-window.slint");
+    let bridge = include_str!("../src/ui_bridge/mod.rs");
+    let row_model = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let po = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po");
+
+    for needle in [
+        "pub indent_width: u8",
+        "indent_width: DEFAULT_INDENT_WIDTH",
+        "indent_width: self.editor.indent_width",
+        "indent_width: settings.editor.indent_width",
+    ] {
+        assert!(settings.contains(needle), "settings.rs missing {needle}");
+    }
+    for needle in [
+        "in-out property <int> settings-indent-width: 4;",
+        "label: @tr(\"Indent width\");",
+        "hint: @tr(\"Spaces inserted by Tab\");",
+        "text: @tr(\"2 spaces\");",
+        "text: @tr(\"4 spaces\");",
+        "checked: root.settings-indent-width == 2;",
+        "checked: root.settings-indent-width == 4;",
+    ] {
+        assert!(window.contains(needle), "app-window.slint missing {needle}");
+    }
+    for needle in [
+        "ui.set_settings_indent_width(i32::from(settings.editor.indent_width));",
+        "ui.set_settings_indent_width(i32::from(defaults.editor.indent_width));",
+        "indent_width: u8::try_from(ui.get_settings_indent_width())",
+        "indent_changed",
+        "set_indent_width(settings.editor.indent_width)",
+    ] {
+        assert!(bridge.contains(needle), "ui_bridge/mod.rs missing {needle}");
+    }
+    for needle in [
+        "indent_width: u8",
+        "set_indent_width",
+        "indent_guides_for_row",
+    ] {
+        assert!(
+            row_model.contains(needle),
+            "wysiwyg bridge missing {needle}"
+        );
+    }
+    for (msgid, msgstr) in [
+        ("Indent width", "缩进宽度"),
+        ("Spaces inserted by Tab", "Tab 插入的空格数"),
+        ("2 spaces", "2 个空格"),
+        ("4 spaces", "4 个空格"),
     ] {
         let entry = format!("msgid \"{msgid}\"\nmsgstr \"{msgstr}\"");
         assert!(po.contains(&entry), "chainnote.po missing {entry}");

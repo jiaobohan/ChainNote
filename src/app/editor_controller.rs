@@ -1022,10 +1022,10 @@ impl EditorController {
     }
 
     /// Indent or outdent selected lines (M7 Tab/Shift+Tab).
-    pub fn indent_selection(&mut self, outdent: bool) -> bool {
+    pub fn indent_selection(&mut self, outdent: bool, indent_width: u8) -> bool {
         let source = self.document.text();
         let selection = self.selection();
-        let Some(edit) = wysiwyg::indent_selection(source, selection, outdent) else {
+        let Some(edit) = wysiwyg::indent_selection(source, selection, outdent, indent_width) else {
             return false;
         };
         if !self.wysiwyg_range_editable(&edit.range) {

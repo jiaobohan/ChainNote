@@ -21,7 +21,7 @@ fn paragraph_leading_spaces_stay_visible_after_tab_indent() {
     let source = "one\ntwo\n";
     let mut controller = controller_with(source);
     controller.update_cursor(4, 4);
-    assert!(controller.indent_selection(false));
+    assert!(controller.indent_selection(false, 4));
     assert_eq!(controller.document().text(), "one\n    two\n");
     let text = controller.document().text().to_owned();
     let layout = WysiwygLayout::build(&text, &markdown::parse(&text));
@@ -42,6 +42,43 @@ fn paragraph_leading_spaces_stay_visible_after_tab_indent() {
         "text after the indentation must start four cells right"
     );
     assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+}
+
+#[test]
+fn tab_indentation_at_a_normal_line_start_stays_plain_text_after_a_blank_line() {
+    use chainnote::core::wysiwyg::RowKind;
+
+    let source = "first\n\nsecond\n";
+    let mut controller = controller_with(source);
+    let line_start = source.find("second").unwrap();
+    controller.update_cursor(line_start, line_start);
+    assert!(controller.indent_selection(false, 4));
+    assert_eq!(controller.document().text(), "first\n\n    second\n");
+    let text = controller.document().text().to_owned();
+    let layout = WysiwygLayout::build(&text, &markdown::parse(&text));
+    let row = layout.row(2);
+    assert_eq!(row.kind, RowKind::Paragraph);
+    assert!(
+        row.spans.iter().all(|span| !span.marker),
+        "the indented line must remain ordinary visible text: {:?}",
+        row.spans
+    );
+    assert_eq!(row.display_columns_up_to(4, true), 4.0);
+    assert!(row.x_at_local_visible(4, &[]) > row.content_x + 3.0);
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+}
+
+#[test]
+fn tab_indentation_uses_the_configured_two_space_width() {
+    let source = "first\n\nsecond\n";
+    let mut controller = controller_with(source);
+    let line_start = source.find("second").unwrap();
+    controller.update_cursor(line_start, line_start);
+    assert!(controller.indent_selection(false, 2));
+    assert_eq!(controller.document().text(), "first\n\n  second\n");
+    assert!(controller.indent_selection(true, 2));
     assert_eq!(controller.document().text(), source);
 }
 

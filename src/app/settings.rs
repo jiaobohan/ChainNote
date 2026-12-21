@@ -24,6 +24,8 @@ pub const SETTINGS_VERSION: u32 = 2;
 pub const DEFAULT_FONT_FAMILY: &str = "Maple Mono Normal NL NF CN";
 /// Default editor font size in logical pixels.
 pub const DEFAULT_FONT_SIZE: f32 = 16.0;
+/// Default indent width in spaces for Tab in ordinary text and code.
+pub const DEFAULT_INDENT_WIDTH: u8 = 4;
 /// Wysiwyg layout design baseline in logical pixels.
 ///
 /// Row metrics, indents and the painted caret/strike geometry are calibrated
@@ -153,6 +155,8 @@ pub struct EditorSettings {
     /// Enable syntax highlighting for non-Markdown code files in Source mode.
     /// On by default; toggling it only affects the display-layer spans.
     pub syntax_highlighting: bool,
+    /// Number of spaces inserted by one Tab indent level (2 or 4).
+    pub indent_width: u8,
 }
 
 impl Default for EditorSettings {
@@ -164,6 +168,7 @@ impl Default for EditorSettings {
             center_layout: true,
             source_for_non_markdown: true,
             syntax_highlighting: true,
+            indent_width: DEFAULT_INDENT_WIDTH,
         }
     }
 }
@@ -287,6 +292,16 @@ impl Settings {
             DEFAULT_RECOVERY_INTERVAL_SECS
         };
 
+        let indent_width = if matches!(self.editor.indent_width, 2 | 4) {
+            self.editor.indent_width
+        } else {
+            warnings.push(i18n::trf(
+                "Settings field editor.indent_width is invalid; restored default {default}",
+                &[("default", DEFAULT_INDENT_WIDTH.to_string())],
+            ));
+            DEFAULT_INDENT_WIDTH
+        };
+
         let recent_max = if self.recent.max == 0 || self.recent.max > MAX_RECENT_MAX {
             warnings.push(i18n::trf(
                 "Settings field recent.max is outside 1–{max}; restored default {default}",
@@ -312,6 +327,7 @@ impl Settings {
                     center_layout: self.editor.center_layout,
                     source_for_non_markdown: self.editor.source_for_non_markdown,
                     syntax_highlighting: self.editor.syntax_highlighting,
+                    indent_width,
                 },
                 session: self.session,
                 recovery: RecoverySettings {
@@ -444,6 +460,7 @@ impl From<&Settings> for SettingsDto {
                 center_layout: settings.editor.center_layout,
                 source_for_non_markdown: settings.editor.source_for_non_markdown,
                 syntax_highlighting: settings.editor.syntax_highlighting,
+                indent_width: settings.editor.indent_width,
             },
             session: SessionDto {
                 restore: settings.session.restore,
@@ -501,6 +518,7 @@ impl SettingsDto {
                 center_layout: self.editor.center_layout,
                 source_for_non_markdown: self.editor.source_for_non_markdown,
                 syntax_highlighting: self.editor.syntax_highlighting,
+                indent_width: self.editor.indent_width,
             },
             session: SessionSettings {
                 restore: self.session.restore,
@@ -549,6 +567,7 @@ struct EditorDto {
     center_layout: bool,
     source_for_non_markdown: bool,
     syntax_highlighting: bool,
+    indent_width: u8,
 }
 
 impl Default for EditorDto {
@@ -561,6 +580,7 @@ impl Default for EditorDto {
             center_layout: editor.center_layout,
             source_for_non_markdown: editor.source_for_non_markdown,
             syntax_highlighting: editor.syntax_highlighting,
+            indent_width: editor.indent_width,
         }
     }
 }
@@ -667,6 +687,7 @@ mod tests {
         assert!(settings.editor.center_layout);
         assert!(settings.editor.source_for_non_markdown);
         assert!(settings.editor.syntax_highlighting);
+        assert_eq!(settings.editor.indent_width, DEFAULT_INDENT_WIDTH);
         assert!(settings.session.restore);
         assert!(settings.recovery.enabled);
         assert_eq!(settings.recovery.interval_ms(), 5_000);
@@ -691,6 +712,7 @@ mod tests {
                 center_layout: true,
                 source_for_non_markdown: false,
                 syntax_highlighting: false,
+                indent_width: 3,
             },
             session: SessionSettings { restore: false },
             recovery: RecoverySettings {
@@ -711,6 +733,7 @@ mod tests {
         assert!(settings.editor.center_layout);
         assert!(!settings.editor.source_for_non_markdown);
         assert!(!settings.editor.syntax_highlighting);
+        assert_eq!(settings.editor.indent_width, DEFAULT_INDENT_WIDTH);
         assert!(!settings.session.restore);
         assert!(!settings.recovery.enabled);
         assert_eq!(
@@ -718,7 +741,7 @@ mod tests {
             DEFAULT_RECOVERY_INTERVAL_SECS
         );
         assert_eq!(settings.recent.max, DEFAULT_RECENT_MAX);
-        assert_eq!(warnings.len(), 4);
+        assert_eq!(warnings.len(), 5);
     }
 
     #[test]
@@ -753,6 +776,7 @@ mod tests {
                 center_layout: true,
                 source_for_non_markdown: false,
                 syntax_highlighting: false,
+                indent_width: 2,
             },
             session: SessionSettings { restore: false },
             recovery: RecoverySettings {

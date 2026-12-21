@@ -621,6 +621,8 @@ struct RowModelData {
     language: Option<Language>,
     /// Whether Source-mode code highlighting is enabled in the settings.
     syntax_highlighting: bool,
+    /// Configured spaces per Tab indent level (2 or 4).
+    indent_width: u8,
     syntax_cache: Option<SourceSyntaxCache>,
     syntax_scan: SourceSyntaxScan,
     /// Scroll-past-end rows, appended after every real visual line.
@@ -638,6 +640,7 @@ impl Default for RowModelData {
             images: ImageCache::default(),
             language: None,
             syntax_highlighting: true,
+            indent_width: app_settings::DEFAULT_INDENT_WIDTH,
             syntax_cache: None,
             syntax_scan: SourceSyntaxScan::default(),
             tail: TailPadding::default(),
@@ -782,6 +785,16 @@ impl WysiwygRowsModel {
         data.syntax_highlighting = enabled;
         data.syntax_cache = None;
         data.syntax_scan.reset();
+    }
+
+    /// Update the indent unit used for ordinary text guides and Tab edits.
+    pub(crate) fn set_indent_width(&self, width: u8) {
+        let width = if matches!(width, 2 | 4) {
+            width
+        } else {
+            app_settings::DEFAULT_INDENT_WIDTH
+        };
+        self.data.borrow_mut().indent_width = width;
     }
 
     /// Install the document context used to resolve relative image paths and
@@ -1187,6 +1200,7 @@ impl Model for WysiwygRowsModel {
             images,
             language,
             syntax_highlighting,
+            indent_width,
             syntax_cache,
             syntax_scan,
             ..
@@ -1217,6 +1231,7 @@ impl Model for WysiwygRowsModel {
             preedit.as_ref(),
             images,
             segments,
+            *indent_width,
         ))
     }
 
@@ -1789,12 +1804,19 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_
         RebuildScroll::KeepSource | RebuildScroll::KeepSourceEdited { .. } => source_anchor,
     };
     let tail_padding = tail_padding_for(ui, &layout);
-    let syntax_highlighting = shared.settings.borrow().editor.syntax_highlighting;
+    let (syntax_highlighting, indent_width) = {
+        let settings = shared.settings.borrow();
+        (
+            settings.editor.syntax_highlighting,
+            settings.editor.indent_width,
+        )
+    };
     {
         let mut state = shared.wysiwyg.borrow_mut();
         state
             .rows_model
             .set_syntax_highlighting(syntax_highlighting);
+        state.rows_model.set_indent_width(indent_width);
         state.rows_model.set_document_path(document_path.as_deref());
         state.rows_model.set_tail_padding_silent(tail_padding);
         state
@@ -3731,19 +3753,21 @@ pub(crate) fn handle_key(
                 hide_inline_link_completion(ui, shared);
                 return true;
             }
+            "\u{9}" if !control && !alt => {
+                if !shift {
+                    apply_inline_link_completion(ui, shared, ui.get_inline_link_cursor());
+                } else {
+                    hide_inline_link_completion(ui, shared);
+                }
+                return true;
+            }
             _ => {}
         }
         if control
             || alt
             || matches!(
                 text,
-                "\u{F702}"
-                    | "\u{F703}"
-                    | "\u{F729}"
-                    | "\u{F72B}"
-                    | "\u{F72C}"
-                    | "\u{F72D}"
-                    | "\u{9}"
+                "\u{F702}" | "\u{F703}" | "\u{F729}" | "\u{F72B}" | "\u{F72C}" | "\u{F72D}"
             )
         {
             hide_inline_link_completion(ui, shared);
@@ -6657,6 +6681,16 @@ fn move_table_cell(ui: &AppWindow, shared: &Shared, forward: bool) -> bool {
     if let Some(next) = next {
         shared.tabs.borrow_mut().update_cursor(next, next);
         finish_selection(ui, shared);
+    } else {
+        super::set_status_hint(
+            ui,
+            shared,
+            if forward {
+                i18n::tr("Already at the last table cell")
+            } else {
+                i18n::tr("Already at the first table cell")
+            },
+        );
     }
     true
 }
@@ -8040,6 +8074,7 @@ fn build_row_with_preedit(
         preedit,
         images,
         &[],
+        app_settings::DEFAULT_INDENT_WIDTH,
     )
 }
 
@@ -8090,6 +8125,37 @@ fn inline_images_for_line(
     result
 }
 
+/// Vertical guide positions for visible leading indentation on ordinary text
+/// rows and whitespace-only blank lines. Each complete indent unit gets one
+/// guide at the text edge it introduces.
+fn indent_guides_for_row(row: &LayoutRow, prefix_start: f32, indent_width: u8) -> Vec<f32> {
+    if row.plain || !matches!(row.kind, RowKind::Paragraph | RowKind::Blank) {
+        return Vec::new();
+    }
+    let leading = row.text.len() - row.text.trim_start_matches([' ', '\t']).len();
+    if leading == 0 {
+        return Vec::new();
+    }
+    let Some(prefix) = row.text.get(..leading) else {
+        return Vec::new();
+    };
+    let unit = if matches!(indent_width, 2 | 4) {
+        f32::from(indent_width)
+    } else {
+        f32::from(app_settings::DEFAULT_INDENT_WIDTH)
+    };
+    let metrics = row.metrics();
+    let columns = wysiwyg::columns_of(prefix, &metrics);
+    let levels = (columns / unit + 0.001).floor() as usize;
+    if levels == 0 {
+        return Vec::new();
+    }
+    let char_width = row.char_width();
+    (1..=levels)
+        .map(|level| prefix_start + level as f32 * unit * char_width)
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_row_with_preedit_with_syntax(
     layout: &WysiwygLayout,
@@ -8102,6 +8168,7 @@ fn build_row_with_preedit_with_syntax(
     preedit: Option<&Range<usize>>,
     images: &mut ImageCache,
     syntax_segments: &[SyntaxSegment],
+    indent_width: u8,
 ) -> RichRow {
     let row = layout.row(index);
     let read_only = layout.is_read_only();
@@ -8122,6 +8189,11 @@ fn build_row_with_preedit_with_syntax(
     // visual line 0; wrapped continuation lines start after it, and inactive
     // rows use the rich indent.
     let prefix_start = row.visible_text_start(&visible_markers, line_index);
+    let indent_guides = if line_index == 0 {
+        indent_guides_for_row(&row, prefix_start, indent_width)
+    } else {
+        Vec::new()
+    };
     let ime_on_line = ime_range_on_line(row, &visual, ime_selection);
     let preedit_on_line = ime_range_on_line(row, &visual, preedit);
     let (preedit_x1, preedit_x2) = preedit_on_line.as_ref().map_or((0.0, 0.0), |range| {
@@ -8362,6 +8434,7 @@ fn build_row_with_preedit_with_syntax(
         text_top: text_top_for_row(&row),
         indent: row.content_x,
         prefix_start,
+        indent_guides: ModelRc::new(VecModel::from(indent_guides)),
         bullet_offset: if row.footnote.is_some() {
             16.0
         } else {
@@ -13170,5 +13243,33 @@ next
                 < 1e-4
         );
         assert!(text_top_for_row(tall_rich_row) > 0.0);
+    }
+
+    #[test]
+    fn indent_guides_mark_leading_spaces_and_whitespace_only_lines() {
+        let source = "    text\n\n    \n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let paragraph = layout.row(0);
+        let guides = indent_guides_for_row(&paragraph, paragraph.content_x, 4);
+        assert_eq!(guides.len(), 1);
+        assert!(
+            (guides[0] - (paragraph.content_x + 4.0 * paragraph.char_width())).abs() < 0.01,
+            "four spaces produce one guide at the text edge: {guides:?}"
+        );
+        let two_space_guides = indent_guides_for_row(&paragraph, paragraph.content_x, 2);
+        assert_eq!(two_space_guides.len(), 2);
+        assert!(
+            (two_space_guides[1] - (paragraph.content_x + 4.0 * paragraph.char_width())).abs()
+                < 0.01
+        );
+
+        let blank = layout.row(2);
+        assert_eq!(blank.kind, RowKind::Blank);
+        let blank_guides = indent_guides_for_row(&blank, blank.content_x, 4);
+        assert_eq!(blank_guides.len(), 1);
+        assert!(
+            (blank_guides[0] - (blank.content_x + 4.0 * blank.char_width())).abs() < 0.01,
+            "Tab spaces on an empty line still show an indent guide"
+        );
     }
 }

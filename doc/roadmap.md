@@ -1,6 +1,6 @@
 # ChainNote 路标总表
 
-> 状态：以第 1 节状态表和第 7 节当前状态为准。更新日期：2026-12-20
+> 状态：以第 1 节状态表和第 7 节当前状态为准。更新日期：2026-12-21
 
 本文件只负责“顺序、依赖、发布切片和状态”。路标文档见 `milestones/`，2026-12-07 前已交付的早期路标索引见 `history/delivered.md`。
 
@@ -82,6 +82,8 @@ M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13（含 P21 移�
 ### 变更记录
 
 > 只记录范围、决策、平台与里程碑状态迁移；逐条版本历史与发布说明见 `CHANGELOG.md`，实际发布产物见 GitHub Releases。2026-12-07 之前的逐日过程记录可从 Git 历史与对应提交取回。
+
+- 2026-12-21：**`Tab` 行为与行首缩进显示优化**（用户请求）。普通文本与 Source 的 `Tab` 保持为在光标处插入一级缩进空格（设置新增 2/4 空格缩进宽度，默认 4），不引入整行智能缩进；Wysiwyg 将文档首行与空行后的顶层非围栏 4 空格缩进也按普通文本显示，并为普通文本与含空格空行增加缩进参考线；补全弹窗打开时 `Tab` 只接受当前建议并结束；表格首尾单元格、只读状态、无缩进可反缩进及结构标记前缩进在状态栏给出短提示。验收见 `tests/wysiwyg_editing.rs` 的 `tab_indentation_at_a_normal_line_start_stays_plain_text_after_a_blank_line`、`tab_indentation_uses_the_configured_two_space_width`，`src/core/wysiwyg.rs` 的 `leading_spaces_stay_ordinary_text_at_block_start_and_after_blank`，`src/ui_bridge/wysiwyg.rs` 的 `indent_guides_mark_leading_spaces_and_whitespace_only_lines`，`src/ui_bridge/mod.rs` 的 `tab_behavior_tests`，以及 `tests/m9_settings.rs` 的 `indent_width_setting_defaults_to_four_and_roundtrips_two`、`indent_width_setting_is_wired_through_ui_and_bridge`。
 
 - 2026-12-20：**P4 设置新增语法高亮开关**（用户请求）。在设置 → 外观新增“语法高亮”开关（`editor.syntax_highlighting`，默认开启，旧配置缺字段按开启处理），关闭后非 Markdown 代码文件 Source 模式显示普通文本并即时刷新，不改变编辑/只读/模式/其它设置；`ui_bridge::wysiwyg` 行模型增加显示层开关并跳过语法分段/跨行状态扫描，设置持久化与中英文文案（语法高亮、Source 模式下的代码文件、启用语法高亮）同步；ADR-0031 与 P4 验收项更新（P4-AC8），验收见 `tests/m9_settings.rs`、`tests/i18n_catalog.rs` 与 `source_rows_disable_highlighting_when_setting_is_off`。
 

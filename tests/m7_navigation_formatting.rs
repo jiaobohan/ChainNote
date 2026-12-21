@@ -140,7 +140,7 @@ fn block_formatting_commands_are_single_undo_transactions() {
         controller.update_cursor(selection.end, selection.start);
     }
 
-    assert!(controller.indent_selection(false));
+    assert!(controller.indent_selection(false, 4));
     assert_eq!(controller.document().text(), "    one\n    two\n");
     assert!(controller.undo());
     assert_eq!(controller.document().text(), source);
@@ -256,7 +256,7 @@ fn outdent_without_indent_does_not_create_a_transaction() {
     controller.update_cursor(2, 2);
     let can_undo = controller.can_undo();
     let dirty = controller.is_dirty();
-    assert!(!controller.indent_selection(true));
+    assert!(!controller.indent_selection(true, 4));
     assert_eq!(controller.can_undo(), can_undo);
     assert_eq!(controller.is_dirty(), dirty);
 }
@@ -265,7 +265,7 @@ fn outdent_without_indent_does_not_create_a_transaction() {
 fn tab_inside_a_list_is_applied_as_source_text_by_the_controller() {
     let mut controller = controller_with("- item");
     controller.update_cursor(2, 2);
-    assert!(controller.indent_selection(false));
+    assert!(controller.indent_selection(false, 4));
     assert_eq!(controller.document().text(), "-     item");
     assert!(controller.undo());
     assert_eq!(controller.document().text(), "- item");

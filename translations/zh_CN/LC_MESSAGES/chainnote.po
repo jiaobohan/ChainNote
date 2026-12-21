@@ -983,3 +983,43 @@ msgstr "无法写入剪贴板文件：{error}"
 #: src/ui_bridge/mod.rs
 msgid "Moved, but could not restore the parent note: {error}"
 msgstr "已移动，但无法还原父笔记：{error}"
+
+#: ui/app-window.slint
+msgid "Indent width"
+msgstr "缩进宽度"
+
+#: ui/app-window.slint
+msgid "Spaces inserted by Tab"
+msgstr "Tab 插入的空格数"
+
+#: ui/app-window.slint
+msgid "2 spaces"
+msgstr "2 个空格"
+
+#: ui/app-window.slint
+msgid "4 spaces"
+msgstr "4 个空格"
+
+#: src/app/settings.rs
+msgid "Settings field editor.indent_width is invalid; restored default {default}"
+msgstr "设置字段 editor.indent_width 无效；已恢复默认值 {default}"
+
+#: src/ui_bridge/mod.rs
+msgid "Cannot indent while read-only"
+msgstr "只读状态下不能缩进"
+
+#: src/ui_bridge/mod.rs
+msgid "Indenting before a Markdown marker may change the block type"
+msgstr "在 Markdown 标记前插入缩进可能改变块类型"
+
+#: src/ui_bridge/mod.rs
+msgid "No indentation to remove"
+msgstr "当前行没有可移除的缩进"
+
+#: src/ui_bridge/wysiwyg.rs
+msgid "Already at the last table cell"
+msgstr "已在表格最后一个单元格"
+
+#: src/ui_bridge/wysiwyg.rs
+msgid "Already at the first table cell"
+msgstr "已在表格第一个单元格"
