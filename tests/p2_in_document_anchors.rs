@@ -75,7 +75,7 @@ fn anchors_include_quoted_headings_but_skip_front_matter() {
             .into_iter()
             .map(|item| item.text)
             .collect::<Vec<_>>(),
-        vec!["Real", "Nested"]
+        vec!["Real", "Quoted", "Nested"]
     );
 }
 

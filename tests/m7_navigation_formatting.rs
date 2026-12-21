@@ -6,7 +6,8 @@ use std::fs;
 
 use chainnote::app::editor_controller::{EditorController, ViewMode};
 use chainnote::core::analysis::{active_outline_index, analyze_source, count_words};
-use chainnote::core::wysiwyg::{BlockStyle, InlineStyle};
+use chainnote::core::markdown;
+use chainnote::core::wysiwyg::{BlockStyle, InlineStyle, RowKind, WysiwygLayout};
 
 fn controller_with(text: &str) -> EditorController {
     let mut controller = EditorController::new();
@@ -43,6 +44,48 @@ fn outline_extracts_headings_and_jumps_without_history_or_dirty_change() {
     // empty document created by the test fixture.
     assert!(controller.undo());
     assert_eq!(controller.document().text(), "");
+
+    let quoted = "# 一级\n正文\n\n> ## 引用标题\n>\n> 引用正文\n";
+    let mut controller = controller_with(quoted);
+    let analysis = controller.analysis();
+    assert_eq!(analysis.outline.len(), 2);
+    assert_eq!(analysis.outline[1].level, 2);
+    assert_eq!(analysis.outline[1].text, "引用标题");
+    let jump = analysis.outline[1].source_range.start;
+    assert_eq!(&quoted[jump..jump + 2], "##");
+    let dirty = controller.is_dirty();
+    let can_undo = controller.can_undo();
+    controller.jump_to(jump);
+    assert_eq!(controller.cursor(), jump);
+    assert_eq!(controller.anchor(), jump);
+    assert_eq!(controller.is_dirty(), dirty);
+    assert_eq!(controller.can_undo(), can_undo);
+    assert_eq!(controller.document().text(), quoted);
+
+    let layout = WysiwygLayout::build(quoted, &markdown::parse(quoted));
+    let row_index = layout.row_for_offset(jump);
+    let row = layout.row(row_index);
+    assert_eq!(row.kind, RowKind::Heading(2));
+    assert_eq!(row.quote_depth, 1);
+    assert!(row.source_start() <= jump && jump <= row.source_end());
+    assert!(row.text.contains("引用标题"));
+}
+
+#[test]
+fn outline_active_section_highlights_quoted_headings() {
+    let source = "# A\n\n> ## Quoted\n>\n> body\n\n## B\n";
+    let analysis = analyze_source(source);
+    assert_eq!(analysis.outline.len(), 3);
+    let quoted = source.find("## Quoted").unwrap();
+    assert_eq!(active_outline_index(&analysis.outline, quoted), Some(1));
+    assert_eq!(
+        active_outline_index(&analysis.outline, source.find("body").unwrap()),
+        Some(1)
+    );
+    assert_eq!(
+        active_outline_index(&analysis.outline, source.find("## B").unwrap()),
+        Some(2)
+    );
 }
 
 #[test]

@@ -265,34 +265,13 @@ fn block_words(block: &Block) -> usize {
     count_words(&text)
 }
 
-/// Collect outline headings for one top-level block, keeping ranges relative to
-/// `block_base` so shifting a top-level block needs only one range update.
+/// Collect outline headings under one top-level block, keeping ranges relative
+/// to `block_base` so shifting a top-level block needs only one range update.
+///
+/// Delegates to [`collect_headings`] so incremental caches always match the
+/// full outline traversal.
 fn collect_block_outline(block: &Block, block_base: usize, out: &mut Vec<OutlineItem>) {
-    match block {
-        Block::Heading { level, runs, range } => {
-            out.push(OutlineItem {
-                level: *level,
-                text: heading_text(runs),
-                source_range: (range.start - block_base)..(range.end - block_base),
-            });
-        }
-        Block::List { items, .. } => {
-            for item in items {
-                for child in &item.blocks {
-                    collect_block_outline(child, block_base, out);
-                }
-            }
-        }
-        // Outline excludes block-quote headings; other blocks have none.
-        Block::BlockQuote { .. }
-        | Block::Paragraph { .. }
-        | Block::CodeBlock { .. }
-        | Block::Table { .. }
-        | Block::Rule { .. }
-        | Block::RawHtml { .. }
-        | Block::Image { .. }
-        | Block::FootnoteDefinition { .. } => {}
-    }
+    collect_headings(std::slice::from_ref(block), block_base, block_base, out);
 }
 
 /// Flatten heading runs into the single-line text used by outline rows and
@@ -303,28 +282,26 @@ fn heading_text(runs: &[StyledRun]) -> String {
     plain_text(runs).replace('\n', " ")
 }
 
-/// Extract top-level outline headings in source order.
+/// Extract document outline headings in source order.
 ///
-/// Block-quote headings are intentionally excluded in v0.2 (M7 scope).
-/// Headings nested in list items are kept because they are ordinary
-/// document-order headings in the Markdown model. Leading YAML front matter is
-/// not prose: the parser turns its `#` comments and Setext-looking closing
-/// fence into headings, so everything inside the metadata block is skipped.
+/// Headings inside block quotes and list items are included because the
+/// Markdown model treats them as ordinary document-order headings. Leading
+/// YAML front matter is not prose: the parser turns its `#` comments and
+/// Setext-looking closing fence into headings, so everything inside the
+/// metadata block is skipped.
 pub fn outline(doc: &MarkdownDoc) -> Vec<OutlineItem> {
     let mut items = Vec::new();
-    collect_headings(&doc.blocks, doc.body_start(), false, &mut items);
+    collect_headings(&doc.blocks, doc.body_start(), 0, &mut items);
     items
 }
 
 /// Generate GitHub-style heading anchors for the whole document.
 ///
-/// Unlike [`outline`], block-quote headings are included: they are rendered as
-/// real headings and other Markdown tools generate IDs for them. IDs are
-/// assigned in document order so duplicate suffixes stay stable when outline
-/// filtering changes later.
+/// Uses the same heading traversal as [`outline`] so quoted/nested headings
+/// get stable IDs and the duplicate suffixes match the displayed outline.
 pub fn heading_anchors(doc: &MarkdownDoc) -> Vec<HeadingAnchor> {
     let mut items = Vec::new();
-    collect_headings(&doc.blocks, doc.body_start(), true, &mut items);
+    collect_headings(&doc.blocks, doc.body_start(), 0, &mut items);
     let mut used = HashSet::new();
     items
         .into_iter()
@@ -418,12 +395,7 @@ pub fn anchor_offset(source: &str, fragment: &str) -> Option<usize> {
     resolve_anchor(&heading_anchors(&doc), fragment)
 }
 
-fn collect_headings(
-    blocks: &[Block],
-    body_start: usize,
-    include_quotes: bool,
-    out: &mut Vec<OutlineItem>,
-) {
+fn collect_headings(blocks: &[Block], body_start: usize, base: usize, out: &mut Vec<OutlineItem>) {
     for block in blocks {
         if block.range().start < body_start {
             continue;
@@ -434,17 +406,15 @@ fn collect_headings(
                 out.push(OutlineItem {
                     level: *level,
                     text,
-                    source_range: range.clone(),
+                    source_range: (range.start - base)..(range.end - base),
                 });
             }
-            Block::BlockQuote { blocks, .. } if include_quotes => {
-                collect_headings(blocks, body_start, include_quotes, out);
+            Block::BlockQuote { blocks, .. } => {
+                collect_headings(blocks, body_start, base, out);
             }
-            // M7 v0.2: quote headings are not part of the outline.
-            Block::BlockQuote { .. } => {}
             Block::List { items, .. } => {
                 for item in items {
-                    collect_headings(&item.blocks, body_start, include_quotes, out);
+                    collect_headings(&item.blocks, body_start, base, out);
                 }
             }
             _ => {}
@@ -644,6 +614,7 @@ mod tests {
             "---\ntitle: meta\n---\n\n# Heading\n\nBody words here.\n",
             "Setext\n===\n\n![alt text](x.png)\n",
             "First line\nsecond line\n---\n\ntail\n",
+            "> ## Quoted heading\n>\n> quote body\n",
         ];
         for source in sources {
             let doc = markdown::parse(source);
@@ -733,7 +704,7 @@ mod tests {
     #[test]
     fn analysis_cache_tracks_local_edits_like_full_analysis() {
         let mut source = String::from(
-            "# Title\n\npara **bold** and `code`\n\n- item one\n- item two\n\n> quote\n\n```\ncode line\n```\n\ntail\n",
+            "# Title\n\npara **bold** and `code`\n\n- item one\n- item two\n\n> quote\n\n> ## quoted heading\n\n```\ncode line\n```\n\ntail\n",
         );
         let mut layout = WysiwygLayout::build(&source, &markdown::parse(&source));
         let mut cache = AnalysisCache::from_doc(&markdown::parse(&source));
@@ -774,13 +745,17 @@ mod tests {
     }
 
     #[test]
-    fn outline_covers_atx_setext_and_ignores_code_and_quotes() {
+    fn outline_covers_atx_setext_quotes_and_ignores_code() {
         let source = "\
 # One
 ## Two **bold** and `code`
 Setext H1
 =========
 > # quoted
+
+> > ## nested quote
+
+> - ### quoted list
 ```md
 # not a heading
 ```
@@ -789,16 +764,92 @@ List item
 ";
         let items = outline_of(source);
         let levels: Vec<u8> = items.iter().map(|item| item.level).collect();
-        assert_eq!(levels, vec![1, 2, 1, 3]);
-        assert_eq!(items[0].text, "One");
-        assert_eq!(items[1].text, "Two bold and code");
-        assert_eq!(items[2].text, "Setext H1");
-        assert_eq!(items[3].text, "nested heading");
+        let texts: Vec<&str> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(levels, vec![1, 2, 1, 1, 2, 3, 3]);
+        assert_eq!(
+            texts,
+            vec![
+                "One",
+                "Two bold and code",
+                "Setext H1",
+                "quoted",
+                "nested quote",
+                "quoted list",
+                "nested heading"
+            ]
+        );
         assert_eq!(source[items[0].source_range.clone()].trim_end(), "# One");
         assert_eq!(
             source[items[2].source_range.clone()].trim_end(),
             "Setext H1\n========="
         );
+        assert_eq!(source[items[3].source_range.clone()].trim_end(), "# quoted");
+        assert_eq!(
+            source[items[5].source_range.clone()].trim_end(),
+            "### quoted list"
+        );
+    }
+
+    #[test]
+    fn outline_and_cache_include_nested_blockquote_headings() {
+        let source =
+            "> ## Quoted\n\n> > ### Nested quote\n\n> - #### Quote list\n\n- > ##### List quote\n";
+        let doc = super::super::markdown::parse(source);
+        let items = outline(&doc);
+        let texts: Vec<&str> = items.iter().map(|item| item.text.as_str()).collect();
+        let levels: Vec<u8> = items.iter().map(|item| item.level).collect();
+        assert_eq!(
+            texts,
+            vec!["Quoted", "Nested quote", "Quote list", "List quote"]
+        );
+        assert_eq!(levels, vec![2, 3, 4, 5]);
+        assert!(items.iter().all(|item| {
+            source[item.source_range.clone()]
+                .trim_end()
+                .starts_with('#')
+        }));
+        assert_eq!(AnalysisCache::from_doc(&doc).analysis().outline, items);
+
+        let anchors = heading_anchors(&doc);
+        let ids: Vec<&str> = anchors.iter().map(|anchor| anchor.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["quoted", "nested-quote", "quote-list", "list-quote"]
+        );
+        assert_eq!(
+            anchors
+                .iter()
+                .map(|anchor| anchor.source_start)
+                .collect::<Vec<_>>(),
+            items
+                .iter()
+                .map(|item| item.source_range.start)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn analysis_cache_updates_blockquote_outline_after_local_edit() {
+        let mut source = String::from("> ## Quoted heading\n>\n> quote body\n");
+        let doc = super::super::markdown::parse(&source);
+        let mut layout = WysiwygLayout::build(&source, &doc);
+        let mut cache = AnalysisCache::from_doc(&doc);
+        let at = source.find("heading").unwrap() + "heading".len();
+        assert!(apply_cache_edit(
+            &mut source,
+            &mut layout,
+            &mut cache,
+            at..at,
+            "!"
+        ));
+        let texts: Vec<String> = cache
+            .analysis()
+            .outline
+            .into_iter()
+            .map(|item| item.text)
+            .collect();
+        assert_eq!(texts, vec!["Quoted heading!"]);
+        assert!(source.contains("> ## Quoted heading!"));
     }
 
     #[test]
@@ -863,7 +914,7 @@ List item
         }
 
         let outline_ids: Vec<String> = outline(&doc).into_iter().map(|item| item.text).collect();
-        assert_eq!(outline_ids, vec!["Real", "Nested"]);
+        assert_eq!(outline_ids, vec!["Real", "Quoted", "Nested"]);
     }
 
     #[test]
