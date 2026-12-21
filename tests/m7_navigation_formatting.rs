@@ -2,6 +2,8 @@
 //!
 //! These are headless controller/core tests.
 
+use std::fs;
+
 use chainnote::app::editor_controller::{EditorController, ViewMode};
 use chainnote::core::analysis::{active_outline_index, analyze_source, count_words};
 use chainnote::core::wysiwyg::{BlockStyle, InlineStyle};
@@ -224,4 +226,60 @@ fn tab_inside_a_list_is_applied_as_source_text_by_the_controller() {
     assert_eq!(controller.document().text(), "-     item");
     assert!(controller.undo());
     assert_eq!(controller.document().text(), "- item");
+}
+
+#[test]
+fn outline_is_limited_to_markdown_wysiwyg_and_untitled_drafts() {
+    let directory = tempfile::tempdir().unwrap();
+    let markdown = directory.path().join("note.md");
+    fs::write(&markdown, "# One\n").unwrap();
+    let text = directory.path().join("note.txt");
+    fs::write(&text, "# Not an outline\n").unwrap();
+
+    let mut controller = EditorController::new();
+    assert!(
+        controller.supports_outline(),
+        "untitled Wysiwyg is Markdown"
+    );
+    assert!(controller.set_view_mode(ViewMode::Source));
+    assert!(!controller.supports_outline());
+    assert!(controller.set_view_mode(ViewMode::Wysiwyg));
+    assert!(controller.supports_outline());
+    assert!(controller.set_read_only(true));
+    assert!(
+        controller.supports_outline(),
+        "read-only preview stays in Wysiwyg"
+    );
+    assert!(controller.set_read_only(false));
+
+    controller.open_path(&markdown).unwrap();
+    assert_eq!(controller.view_mode(), ViewMode::Wysiwyg);
+    assert!(controller.supports_outline());
+    assert!(controller.set_view_mode(ViewMode::Source));
+    assert!(!controller.supports_outline());
+
+    let mut controller = EditorController::new();
+    controller.open_path(&text).unwrap();
+    assert_eq!(controller.view_mode(), ViewMode::Source);
+    assert!(!controller.supports_outline());
+    assert!(controller.set_view_mode(ViewMode::Wysiwyg));
+    assert!(
+        !controller.supports_outline(),
+        "non-Markdown stays hidden even in manual Wysiwyg"
+    );
+    controller.rename_path(directory.path().join("note.MD"));
+    assert!(controller.supports_outline());
+    controller.rename_path(directory.path().join("note.txt"));
+    assert!(!controller.supports_outline());
+
+    let mut controller = EditorController::new();
+    controller.on_full_text_edited_with_cursor("# Heading\n".to_owned(), 10, 10);
+    let saved_text = directory.path().join("saved.txt");
+    controller.save_as(&saved_text).unwrap();
+    assert_eq!(controller.view_mode(), ViewMode::Source);
+    assert!(!controller.supports_outline());
+    let saved_markdown = directory.path().join("saved.md");
+    controller.save_as(&saved_markdown).unwrap();
+    assert_eq!(controller.view_mode(), ViewMode::Wysiwyg);
+    assert!(controller.supports_outline());
 }

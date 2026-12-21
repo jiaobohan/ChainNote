@@ -360,10 +360,6 @@ msgid "Outline"
 msgstr "大纲"
 
 #: ui/app-window.slint
-msgid "This document has no headings"
-msgstr "当前文档没有标题"
-
-#: ui/app-window.slint
 msgid "Markdown source editor"
 msgstr "Markdown 源码编辑区"
 

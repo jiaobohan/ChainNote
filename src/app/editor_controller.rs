@@ -625,6 +625,20 @@ impl EditorController {
         self.view_mode_manual
     }
 
+    /// Whether the outline panel should list headings for this tab.
+    ///
+    /// The outline is a Markdown Wysiwyg navigation aid. Source mode and
+    /// non-Markdown files keep the panel shell with an empty list; an
+    /// untitled draft counts as Markdown until it is saved with another path.
+    pub fn supports_outline(&self) -> bool {
+        self.view_mode == ViewMode::Wysiwyg
+            && !self.is_image()
+            && self
+                .document
+                .path()
+                .is_none_or(node_title::is_markdown_path)
+    }
+
     /// Change the view mode and report whether it changed.
     ///
     /// Calling this is an explicit user choice, so the mode stops following

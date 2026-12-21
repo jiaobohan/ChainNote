@@ -4432,23 +4432,6 @@ export component AppWindow inherits Window {
                 }
             }
 
-            if root.outline-items.length == 0 : Rectangle {
-                height: 64px;
-                background: transparent;
-
-                Text {
-                    x: 12px;
-                    y: 12px;
-                    width: max(20px, parent.width - 24px);
-                    text: @tr("This document has no headings");
-                    color: Theme.color.text-subtle;
-                    font-size: Theme.font.caption-size;
-                    horizontal-alignment: left;
-                    vertical-alignment: top;
-                    wrap: TextWrap.word-wrap;
-                }
-            }
-
             outline-view := ListView {
                 vertical-stretch: 1;
                 for entry in root.outline-items : Rectangle {

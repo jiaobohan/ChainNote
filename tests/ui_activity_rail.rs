@@ -140,3 +140,31 @@ fn icon_button_exposes_the_full_rail_hit_target_and_accessible_tooltips() {
         )
     );
 }
+
+#[test]
+fn outline_keeps_its_panel_without_an_empty_state_placeholder() {
+    for needle in [
+        "x: root.width - root.outline-width;",
+        "width: root.outline-visible ? root.outline-width : 0px;",
+        "height: root.outline-pane-height;",
+        "visible: root.outline-visible;",
+    ] {
+        assert!(
+            WINDOW.contains(needle),
+            "the outline panel shell must stay unchanged: {needle}"
+        );
+    }
+    assert!(
+        !WINDOW.contains("This document has no headings"),
+        "an empty outline list must not render placeholder copy"
+    );
+    assert!(
+        !WINDOW.contains("outline-items.length == 0"),
+        "the outline list must stay the only content when entries exist"
+    );
+    let po = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po").replace("\r\n", "\n");
+    assert!(
+        !po.contains("This document has no headings"),
+        "remove the retired empty-state translation entry"
+    );
+}

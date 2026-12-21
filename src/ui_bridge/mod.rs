@@ -262,6 +262,10 @@ pub(crate) struct Shared {
     outline: Rc<RefCell<Vec<OutlineItem>>>,
     outline_collapsed: Rc<RefCell<HashSet<usize>>>,
     outline_model: Rc<VecModel<OutlineEntry>>,
+    /// Whether the published outline model belongs to an outline-capable tab
+    /// (Markdown Wysiwyg). Mode and path changes clear or restore the list
+    /// without running a new analysis.
+    outline_published_available: Rc<Cell<bool>>,
     /// Heading anchors captured when the link dialog opens; the URL field only
     /// filters this list on each edit instead of re-parsing the document.
     link_headings: Rc<RefCell<Vec<HeadingAnchor>>>,
@@ -470,6 +474,7 @@ impl Shared {
             outline: Rc::new(RefCell::new(Vec::new())),
             outline_collapsed: Rc::new(RefCell::new(HashSet::new())),
             outline_model: Rc::new(VecModel::<OutlineEntry>::default()),
+            outline_published_available: Rc::new(Cell::new(false)),
             link_headings: Rc::new(RefCell::new(Vec::new())),
             link_heading_target: Rc::new(RefCell::new(None)),
             link_headings_ready: Rc::new(Cell::new(false)),
@@ -4786,7 +4791,7 @@ fn refresh_document_meta(ui: &AppWindow, shared: &Shared) {
         );
         if shared.meta_key.get() == Some(key) {
             drop(controller);
-            refresh_outline_active(ui, shared);
+            sync_outline_availability(ui, shared);
             return;
         }
         let cached = shared.analysis_cache_analysis(key);
@@ -4822,7 +4827,7 @@ pub(crate) fn apply_document_meta(
     document_analysis: DocumentAnalysis,
 ) {
     if shared.meta_key.get() == Some(key) {
-        refresh_outline_active(ui, shared);
+        sync_outline_availability(ui, shared);
         return;
     }
     if shared
@@ -4832,6 +4837,8 @@ pub(crate) fn apply_document_meta(
     {
         shared.outline_collapsed.borrow_mut().clear();
     }
+    let availability_changed =
+        shared.outline_published_available.get() != active_outline_available(shared);
     let same_shape = {
         let outline = shared.outline.borrow();
         outline.len() == document_analysis.outline.len()
@@ -4859,7 +4866,11 @@ pub(crate) fn apply_document_meta(
         *shared.outline.borrow_mut() = document_analysis.outline;
         shared.meta_key.set(Some(key));
         set_status_words(ui, &document_analysis.stats);
-        refresh_outline_active(ui, shared);
+        if availability_changed {
+            refresh_outline_model(ui, shared);
+        } else {
+            refresh_outline_active(ui, shared);
+        }
         return;
     }
     *shared.outline.borrow_mut() = document_analysis.outline;
@@ -4883,6 +4894,13 @@ fn set_status_words(ui: &AppWindow, stats: &analysis::TextStats) {
 
 /// Rebuild the visible outline rows from the current collapse state.
 fn refresh_outline_model(ui: &AppWindow, shared: &Shared) {
+    let available = active_outline_available(shared);
+    shared.outline_published_available.set(available);
+    if !available {
+        shared.outline_model.set_vec(Vec::new());
+        refresh_outline_active(ui, shared);
+        return;
+    }
     let collapsed_flags = {
         let outline = shared.outline.borrow();
         let collapsed = shared.outline_collapsed.borrow();
@@ -4916,6 +4934,9 @@ fn refresh_outline_model(ui: &AppWindow, shared: &Shared) {
 }
 
 pub(crate) fn toggle_outline_item(ui: &AppWindow, shared: &Shared, source_index: i32) {
+    if !active_outline_available(shared) {
+        return;
+    }
     let Some(index) = usize::try_from(source_index).ok() else {
         return;
     };
@@ -4945,6 +4966,10 @@ pub(crate) fn toggle_outline(ui: &AppWindow) {
 }
 
 pub(crate) fn refresh_outline_active(ui: &AppWindow, shared: &Shared) {
+    if !active_outline_available(shared) {
+        ui.set_outline_active_index(-1);
+        return;
+    }
     let cursor = shared.tabs.borrow().cursor();
     let outline = shared.outline.borrow();
     let Some(active) = analysis::active_outline_index(&outline, cursor) else {
@@ -4991,6 +5016,9 @@ fn schedule_document_meta(ui: &AppWindow, shared: &Shared) {
 }
 
 pub(crate) fn jump_to_outline(ui: &AppWindow, shared: &Shared, index: i32) {
+    if !active_outline_available(shared) {
+        return;
+    }
     let Some(item) = shared.outline.borrow().get(index.max(0) as usize).cloned() else {
         return;
     };
@@ -5443,6 +5471,23 @@ pub(crate) fn refresh_ui_status(ui: &AppWindow, shared: &Shared) {
         );
     }
     refresh_tabs(ui, shared);
+    sync_outline_availability(ui, shared);
+}
+
+/// Whether the active tab publishes headings to the outline list.
+fn active_outline_available(shared: &Shared) -> bool {
+    shared.tabs.borrow().active().supports_outline()
+}
+
+/// Clear or restore the outline list after a mode/path change without a new
+/// analysis pass, or just update the active heading when availability is
+/// unchanged.
+fn sync_outline_availability(ui: &AppWindow, shared: &Shared) {
+    if shared.outline_published_available.get() != active_outline_available(shared) {
+        refresh_outline_model(ui, shared);
+    } else {
+        refresh_outline_active(ui, shared);
+    }
 }
 
 /// Apply one manual display-encoding menu selection (0 = detected encoding).
@@ -8885,6 +8930,91 @@ mod analysis_cache_tests {
         // A mismatched revision drops the cache instead of serving stale data.
         assert!(!shared.update_analysis_cache_after_edit((1, 0), (1, 2), None));
         assert_eq!(shared.analysis_cache_analysis((1, 1)), None);
+    }
+}
+
+#[cfg(test)]
+mod outline_availability_tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn outline_list_is_empty_for_source_and_non_markdown_tabs() {
+        i_slint_backend_testing::init_no_event_loop();
+        let directory = tempfile::tempdir().unwrap();
+        let markdown = directory.path().join("note.md");
+        fs::write(&markdown, "# One\n\nbody\n\n## Two\n").unwrap();
+        let text = directory.path().join("note.txt");
+        fs::write(&text, "# Not an outline heading\n").unwrap();
+
+        let mut manager = TabManager::new();
+        manager.open_in_new_tab(&markdown).unwrap();
+        let shared = Shared::new(manager, Settings::default(), FolderTree::default(), None);
+        let ui = AppWindow::new().unwrap();
+        ui.set_outline_items(ModelRc::new(shared.outline_model.clone()));
+
+        refresh_document_meta(&ui, &shared);
+        assert_eq!(shared.outline_model.row_count(), 2);
+
+        shared
+            .tabs
+            .borrow_mut()
+            .active_mut()
+            .set_view_mode(ViewMode::Source);
+        refresh_ui_status(&ui, &shared);
+        assert_eq!(shared.outline_model.row_count(), 0);
+        assert_eq!(ui.get_outline_active_index(), -1);
+        assert_eq!(
+            shared.outline.borrow().len(),
+            2,
+            "Source keeps the cached Markdown outline for toggling back"
+        );
+
+        shared
+            .tabs
+            .borrow_mut()
+            .active_mut()
+            .set_view_mode(ViewMode::Wysiwyg);
+        refresh_ui_status(&ui, &shared);
+        assert_eq!(shared.outline_model.row_count(), 2);
+
+        shared.tabs.borrow_mut().open_in_new_tab(&text).unwrap();
+        shared.meta_key.set(None);
+        shared.clear_analysis_cache();
+        refresh_document_meta(&ui, &shared);
+        assert_eq!(shared.outline_model.row_count(), 0);
+        assert_eq!(
+            shared.outline.borrow().len(),
+            1,
+            "analysis still runs for the word count"
+        );
+
+        shared
+            .tabs
+            .borrow_mut()
+            .active_mut()
+            .set_view_mode(ViewMode::Wysiwyg);
+        refresh_ui_status(&ui, &shared);
+        assert_eq!(
+            shared.outline_model.row_count(),
+            0,
+            "non-Markdown stays empty in manual Wysiwyg"
+        );
+        assert_eq!(ui.get_outline_active_index(), -1);
+
+        let markdown_index = shared
+            .tabs
+            .borrow()
+            .tabs()
+            .iter()
+            .position(|tab| tab.controller().path() == Some(markdown.as_path()))
+            .expect("markdown tab");
+        shared.tabs.borrow_mut().activate(markdown_index);
+        shared.meta_key.set(None);
+        shared.clear_analysis_cache();
+        refresh_document_meta(&ui, &shared);
+        assert_eq!(shared.outline_model.row_count(), 2);
     }
 }
 
