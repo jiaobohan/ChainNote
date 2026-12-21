@@ -272,7 +272,7 @@ fn collect_block_outline(block: &Block, block_base: usize, out: &mut Vec<Outline
         Block::Heading { level, runs, range } => {
             out.push(OutlineItem {
                 level: *level,
-                text: plain_text(runs),
+                text: heading_text(runs),
                 source_range: (range.start - block_base)..(range.end - block_base),
             });
         }
@@ -293,6 +293,14 @@ fn collect_block_outline(block: &Block, block_base: usize, out: &mut Vec<Outline
         | Block::Image { .. }
         | Block::FootnoteDefinition { .. } => {}
     }
+}
+
+/// Flatten heading runs into the single-line text used by outline rows and
+/// link suggestions. A multi-line Setext heading keeps its soft/hard line
+/// breaks in the parsed runs; turning each break into one space keeps the
+/// label on one line and matches how Markdown renders soft breaks as spaces.
+fn heading_text(runs: &[StyledRun]) -> String {
+    plain_text(runs).replace('\n', " ")
 }
 
 /// Extract top-level outline headings in source order.
@@ -422,7 +430,7 @@ fn collect_headings(
         }
         match block {
             Block::Heading { level, runs, range } => {
-                let text = plain_text(runs);
+                let text = heading_text(runs);
                 out.push(OutlineItem {
                     level: *level,
                     text,
@@ -635,6 +643,7 @@ mod tests {
             "text\n\n<div>raw</div>\n\n[ref]: https://example.com\n\nsee [ref] and [^a]\n\n[^a]: note body\n",
             "---\ntitle: meta\n---\n\n# Heading\n\nBody words here.\n",
             "Setext\n===\n\n![alt text](x.png)\n",
+            "First line\nsecond line\n---\n\ntail\n",
         ];
         for source in sources {
             let doc = markdown::parse(source);
@@ -790,6 +799,25 @@ List item
             source[items[2].source_range.clone()].trim_end(),
             "Setext H1\n========="
         );
+    }
+
+    #[test]
+    fn outline_flattens_multiline_setext_heading_breaks() {
+        let source = "First line\nsecond **line**\n---\n\nHard  \nbreak\n===\n";
+        let doc = super::super::markdown::parse(source);
+        let items = outline(&doc);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].level, 2);
+        assert_eq!(items[0].text, "First line second line");
+        assert_eq!(items[1].level, 1);
+        assert_eq!(items[1].text, "Hard break");
+        assert!(items.iter().all(|item| !item.text.contains('\n')));
+
+        let anchors = heading_anchors(&doc);
+        assert_eq!(anchors[0].text, "First line second line");
+        assert_eq!(anchors[0].id, "first-line-second-line");
+        assert_eq!(anchors[1].text, "Hard break");
+        assert_eq!(anchors[1].id, "hard-break");
     }
 
     #[test]
