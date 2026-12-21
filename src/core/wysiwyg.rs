@@ -4976,7 +4976,6 @@ impl WysiwygLayout {
         };
 
         let template = (*row).clone();
-        let is_plain = row.plain;
         let old_visual_count = template.line_count();
         let old_height = template.height;
         let old_row_width = row_right_edge(&template, self.right_padding);
@@ -4990,11 +4989,7 @@ impl WysiwygLayout {
         first.table_after = None;
         first.table_add_row = false;
         first.image = None;
-        first.spans = if is_plain {
-            plain_spans(&first.text)
-        } else {
-            plain_split_spans(&first.text, false)
-        };
+        first.spans = plain_spans(&first.text);
         first.footnote_body = !first.text.is_empty() && first.footnote_body;
         first.raw_columns = columns_of(&first.text, &first.metrics);
         first.apply_wrap(self.wrap_width, self.right_padding, &[]);
@@ -5008,11 +5003,7 @@ impl WysiwygLayout {
         second.table_after = None;
         second.table_add_row = false;
         second.image = None;
-        second.spans = if is_plain {
-            plain_spans(&second.text)
-        } else {
-            plain_split_spans(&second.text, true)
-        };
+        second.spans = plain_spans(&second.text);
         // The new line starts without the definition's indentation, so it is
         // outside the footnote body until a full rebuild proves otherwise.
         second.footnote_body = false;
@@ -7770,6 +7761,86 @@ fn block_prefix_end(line: &str) -> usize {
     position
 }
 
+/// End offset of the structural block prefix without content indentation.
+///
+/// Unlike [`block_prefix_end`], whitespace after the last quote/list/task/
+/// heading marker is left out so leading indentation can stay visible as
+/// ordinary content in Wysiwyg. Leading indentation before a real marker stays
+/// part of the prefix (CommonMark allows up to three spaces before `>`, `-`/
+/// `1.` and `#`), and whitespace between nested prefixes stays structural.
+fn structural_prefix_end(line: &str, kind: RowKind) -> usize {
+    if kind == RowKind::Paragraph {
+        // A paragraph row carries no block marker on this line (lazy
+        // continuations have no prefix), so all leading whitespace is content.
+        return 0;
+    }
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    if indent > 3 {
+        return 0;
+    }
+    let mut position = indent;
+    let mut prefix_end = 0usize;
+    loop {
+        let rest = line.get(position..).unwrap_or_default();
+        if rest.starts_with('>') {
+            let mut token_end = position + 1;
+            if line
+                .get(token_end..)
+                .is_some_and(|after| after.starts_with(' '))
+            {
+                token_end += 1;
+            }
+            let whitespace = line.get(token_end..).map_or(0, |after| {
+                after.len() - after.trim_start_matches([' ', '\t']).len()
+            });
+            let next = token_end + whitespace;
+            if starts_block_prefix_at(line, next) {
+                position = next;
+                prefix_end = token_end;
+                continue;
+            }
+            prefix_end = token_end;
+            position = next;
+            break;
+        }
+        if let Some((_, after)) = strip_list_prefix(rest) {
+            let marker_end = position + rest.len() - after.len();
+            let whitespace = line.get(marker_end..).map_or(0, |after| {
+                after.len() - after.trim_start_matches([' ', '\t']).len()
+            });
+            let next = marker_end + whitespace;
+            if let Some(task_len) = task_prefix_len(line.get(next..).unwrap_or_default()) {
+                prefix_end = next + task_len;
+                position = prefix_end;
+                break;
+            }
+            if starts_block_prefix_at(line, next) {
+                position = next;
+                prefix_end = marker_end;
+                continue;
+            }
+            prefix_end = marker_end;
+            position = next;
+            break;
+        }
+        break;
+    }
+    if let Some((_, heading_len)) = parse_heading_prefix(line.get(position..).unwrap_or_default()) {
+        prefix_end = position + heading_len;
+    }
+    prefix_end
+}
+
+/// Whether another structural block prefix starts at `position`.
+fn starts_block_prefix_at(line: &str, position: usize) -> bool {
+    let Some(rest) = line.get(position..) else {
+        return false;
+    };
+    rest.starts_with('>')
+        || strip_list_prefix(rest).is_some()
+        || parse_heading_prefix(rest).is_some()
+}
+
 /// Whether an inline image run sits inside a link label in the source.
 ///
 /// `pulldown-cmark` folds a link that contains only an image into an image
@@ -10269,52 +10340,6 @@ fn prefix_matches_row(old_kind: RowKind, prefix: RowKind) -> bool {
     }
 }
 
-/// Plain spans for one half of a split paragraph.
-///
-/// The full layout marks leading spaces of a paragraph line as hidden syntax
-/// markers (the parser run starts after them), while trailing whitespace stays
-/// visible. Only the second half of a split can gain that leading marker run.
-fn plain_split_spans(text: &str, mark_leading: bool) -> Box<[StyleSpan]> {
-    if !mark_leading {
-        return plain_spans(text);
-    }
-    let indent = text.len() - text.trim_start_matches(' ').len();
-    if indent == 0 || indent == text.len() {
-        return plain_spans(text);
-    }
-    vec![
-        StyleSpan {
-            range: 0..indent,
-            bold: false,
-            italic: false,
-            strikethrough: false,
-            code: false,
-            link: false,
-            footnote: false,
-            footnote_number: None,
-            url: None,
-            marker: true,
-
-            image: None,
-        },
-        StyleSpan {
-            range: indent..text.len(),
-            bold: false,
-            italic: false,
-            strikethrough: false,
-            code: false,
-            link: false,
-            footnote: false,
-            footnote_number: None,
-            url: None,
-            marker: false,
-
-            image: None,
-        },
-    ]
-    .into_boxed_slice()
-}
-
 /// Spans for inserting into an empty inline style placeholder.
 ///
 /// An empty toolbar toggle inserts `****`, `~~~~`, `**` or `` `` `` and leaves
@@ -11279,6 +11304,7 @@ fn style_line(
     let mut spans = split_inline_code_markers(spans, text, kind);
     unmark_trailing_whitespace_markers(&mut spans, text);
     unmark_empty_heading_markers(&mut spans, text, kind);
+    unmark_leading_indentation_markers(&mut spans, text, kind);
     spans.into_boxed_slice()
 }
 
@@ -11440,6 +11466,98 @@ fn unmark_empty_heading_markers(spans: &mut [StyleSpan], text: &str, kind: RowKi
     for span in spans.iter_mut().filter(|span| span.marker) {
         span.marker = false;
     }
+}
+
+/// Leading indentation is content, not hidden syntax.
+///
+/// The Markdown parser starts a paragraph-like line's inline run after leading
+/// whitespace, so `style_line` used to mark that whitespace as a syntax gap.
+/// Hiding it made indentation typed or loaded at the start of a line invisible
+/// in Wysiwyg while Source still laid out the spaces. Reveal the whitespace
+/// after the structural block prefix as an ordinary unstyled run so it occupies
+/// its source cells on inactive, active and read-only rows; the block prefix
+/// markers keep their normal hide/reveal behavior.
+fn unmark_leading_indentation_markers(spans: &mut Vec<StyleSpan>, text: &str, kind: RowKind) {
+    if !matches!(
+        kind,
+        RowKind::Paragraph
+            | RowKind::Heading(_)
+            | RowKind::List
+            | RowKind::ListItem
+            | RowKind::BlockQuote
+    ) {
+        return;
+    }
+    // Common case for styled prose: content starts at byte 0, so there is no
+    // leading indentation gap to split.
+    if spans
+        .first()
+        .is_some_and(|span| span.range.start == 0 && !span.marker)
+    {
+        return;
+    }
+    let prefix_end = structural_prefix_end(text, kind);
+    let Some(rest) = text.get(prefix_end..) else {
+        return;
+    };
+    let whitespace = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+    if whitespace == 0 {
+        return;
+    }
+    let indent_end = prefix_end + whitespace;
+    // Only reveal indentation that belongs to visible content. A line whose
+    // text is all markers (for example an unfinished inline placeholder) keeps
+    // its existing hidden state.
+    let Some(content_start) = spans
+        .iter()
+        .find(|span| !span.marker || span.image.is_some() || span.footnote)
+        .map(|span| span.range.start)
+    else {
+        return;
+    };
+    if content_start < prefix_end {
+        return;
+    }
+    let end = indent_end.min(content_start);
+    if end <= prefix_end {
+        return;
+    }
+    let mut next = Vec::with_capacity(spans.len() + 2);
+    for span in spans.drain(..) {
+        if span.range.end <= prefix_end || span.range.start >= end {
+            next.push(span);
+            continue;
+        }
+        if span.range.start < prefix_end {
+            let mut before = span.clone();
+            before.range.end = prefix_end;
+            next.push(before);
+        }
+        let mid_start = span.range.start.max(prefix_end);
+        let mid_end = span.range.end.min(end);
+        if mid_start < mid_end {
+            let mut indentation = span.clone();
+            indentation.range = mid_start..mid_end;
+            indentation.bold = false;
+            indentation.italic = false;
+            indentation.strikethrough = false;
+            indentation.code = false;
+            indentation.link = false;
+            indentation.footnote = false;
+            indentation.footnote_number = None;
+            indentation.url = None;
+            indentation.marker = false;
+            indentation.image = None;
+            next.push(indentation);
+        }
+        if span.range.end > end {
+            let mut after = span;
+            after.range.start = end;
+            next.push(after);
+        }
+    }
+    merge_spans(&mut next);
+    *spans = next;
 }
 
 /// Trailing spaces are content, not hidden syntax.
@@ -15449,24 +15567,121 @@ code
     }
 
     #[test]
+    fn leading_indentation_is_visible_content_not_a_marker() {
+        // A paragraph line's leading indentation is ordinary text, not hidden
+        // Markdown syntax: it occupies its source cells on every row state.
+        let paragraph = "one\n    two\n";
+        let paragraph_layout = layout(paragraph);
+        let second = paragraph_layout.row(1);
+        assert!(
+            second.spans.iter().all(|span| !span.marker),
+            "leading indentation must stay visible: {:?}",
+            second.spans
+        );
+        assert_eq!(
+            second.spans.len(),
+            1,
+            "indentation merges into the prose run"
+        );
+        assert_eq!(second.spans[0].range, 0..second.text.len());
+        assert!(!second.is_marker_at(0));
+        assert_eq!(second.display_columns_up_to(4, true), 4.0);
+        assert!(second.x_at_local_visible(4, &[]) > second.content_x);
+
+        // Container prefixes stay hidden markers; only the indentation after
+        // the structural prefix (or the heading marker) becomes content.
+        let quote_layout = layout("> one\n>     two\n");
+        let quote = quote_layout.row(1);
+        assert!(quote.is_marker_at(0), "the `> ` prefix stays a marker");
+        assert!(!quote.is_marker_at(2), "indentation after `> ` is visible");
+        assert!(
+            quote
+                .spans
+                .iter()
+                .any(|span| { span.marker && span.range == (0..2) })
+        );
+        assert!(
+            quote
+                .spans
+                .iter()
+                .any(|span| { !span.marker && span.range == (2..quote.text.len()) })
+        );
+
+        let heading_layout = layout("#     title\n");
+        let heading = heading_layout.row(0);
+        assert!(heading.is_marker_at(0));
+        assert!(!heading.is_marker_at(2));
+        assert!(
+            heading
+                .spans
+                .iter()
+                .any(|span| span.marker && span.range == (0..2))
+        );
+        assert!(
+            heading
+                .spans
+                .iter()
+                .any(|span| !span.marker && span.range == (2..heading.text.len()))
+        );
+
+        let task_layout = layout("- [ ]     task\n");
+        let task = task_layout.row(0);
+        assert!(task.is_marker_at(0));
+        assert!(task.is_marker_at(5), "the task separator stays structural");
+        assert!(
+            !task.is_marker_at(6),
+            "indentation after the task prefix is visible"
+        );
+        assert!(
+            task.spans
+                .iter()
+                .any(|span| !span.marker && span.range == (6..task.text.len()))
+        );
+
+        let emphasis_layout = layout("one\n  *two*\n");
+        let emphasis = emphasis_layout.row(1);
+        assert!(!emphasis.is_marker_at(0));
+        assert!(!emphasis.is_marker_at(1));
+        assert!(emphasis.is_marker_at(2), "the emphasis marker stays hidden");
+
+        // Adjacent nested prefixes keep their required space; only the
+        // whitespace after the innermost prefix is content indentation.
+        let nested_layout = layout("> -   item\n");
+        let nested = nested_layout.row(0);
+        assert!(nested.is_marker_at(0));
+        assert!(nested.is_marker_at(3), "the list marker stays structural");
+        assert!(
+            !nested.is_marker_at(4),
+            "indentation after `> - ` is visible"
+        );
+
+        // Spaces before a block quote are part of the quote's block prefix.
+        let quoted_layout = layout("  > quote\n");
+        let quoted = quoted_layout.row(0);
+        assert!(quoted.is_marker_at(0));
+        assert!(quoted.is_marker_at(1));
+        assert!(!quoted.is_marker_at(4));
+    }
+
+    #[test]
     fn marker_reveal_follows_the_caret_across_adjacent_marker_groups() {
-        // Leading indentation is a hidden marker run before the emphasis
-        // marker. The caret at the left text boundary used to reveal only the
-        // indentation because the first matching span won.
+        // Leading indentation is normal content now, so a caret inside it does
+        // not borrow the emphasis markers. At the left text boundary the caret
+        // still reveals the emphasis marker group that touches it.
         let indented = "  *foo*";
         let indented_layout = layout(indented);
         let indented_row = indented_layout.row(0);
-        for caret in [0, 2] {
-            let visible = visible_markers_for_caret(&indented_row, caret);
-            assert!(
-                visible.contains(&(0..2)),
-                "indent at caret {caret}: {visible:?}"
-            );
-            assert!(
-                visible.contains(&(2..3)) && visible.contains(&(6..7)),
-                "italic markers at caret {caret}: {visible:?}"
-            );
-        }
+        assert!(!indented_row.is_marker_at(0));
+        assert!(indented_row.is_marker_at(2));
+        assert!(
+            visible_markers_for_caret(&indented_row, 0).is_empty(),
+            "indentation is plain content, not an inline marker"
+        );
+        let boundary = visible_markers_for_caret(&indented_row, 2);
+        assert!(
+            boundary.contains(&(2..3)) && boundary.contains(&(6..7)),
+            "italic markers at the text boundary: {boundary:?}"
+        );
 
         // The heading prefix owns the first span at the content boundary; the
         // inline marker immediately after it must still be revealed.
@@ -17900,6 +18115,7 @@ plain";
         let mut spans = split_inline_code_markers(spans, text, kind);
         unmark_trailing_whitespace_markers(&mut spans, text);
         unmark_empty_heading_markers(&mut spans, text, kind);
+        unmark_leading_indentation_markers(&mut spans, text, kind);
         spans.into_boxed_slice()
     }
 

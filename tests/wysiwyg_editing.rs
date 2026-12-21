@@ -15,6 +15,37 @@ fn controller_with(text: &str) -> EditorController {
 }
 
 #[test]
+fn paragraph_leading_spaces_stay_visible_after_tab_indent() {
+    use chainnote::core::wysiwyg::visible_markers_for_caret;
+
+    let source = "one\ntwo\n";
+    let mut controller = controller_with(source);
+    controller.update_cursor(4, 4);
+    assert!(controller.indent_selection(false));
+    assert_eq!(controller.document().text(), "one\n    two\n");
+    let text = controller.document().text().to_owned();
+    let layout = WysiwygLayout::build(&text, &markdown::parse(&text));
+    let row = layout.row(1);
+    let visible = visible_markers_for_caret(&row, 0);
+    assert!(
+        visible.is_empty(),
+        "indent is not a hidden marker: {visible:?}"
+    );
+    assert!(
+        row.spans.iter().all(|span| !span.marker),
+        "paragraph indentation must stay visible: {:?}",
+        row.spans
+    );
+    assert_eq!(row.display_columns_up_to(4, true), 4.0);
+    assert!(
+        row.x_at_local_in_line_visible(4, 0, &visible) - row.content_x > 3.0,
+        "text after the indentation must start four cells right"
+    );
+    assert!(controller.undo());
+    assert_eq!(controller.document().text(), source);
+}
+
+#[test]
 fn view_mode_switch_preserves_text_cursor_history_and_dirty_state() {
     let mut controller = controller_with("hello world\n");
     controller.update_cursor(5, 2);
