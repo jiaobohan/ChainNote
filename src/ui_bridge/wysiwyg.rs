@@ -1109,6 +1109,69 @@ impl WysiwygRowsModel {
         }
     }
 
+    /// Install an active-row wrap change without resetting the whole model.
+    ///
+    /// Moving the caret into or out of a link, footnote definition or other
+    /// Markdown construct can change the visual line count of at most the old
+    /// and new active source rows. Emitting row insert/remove notifications
+    /// instead of `notify.reset()` lets `ListView` adjust its visible offset in
+    /// place and recompute its average-height anchor once, so a plain click
+    /// cannot leave a stale average-space scroll target behind.
+    ///
+    /// `affected` carries `(source_row, old_line_count)` from the outgoing
+    /// layout, sorted by row order. The new layout must already be installed by
+    /// this method.
+    fn notify_active_wrap_change(
+        &self,
+        layout: Rc<WysiwygLayout>,
+        selection: Range<usize>,
+        caret: (usize, usize),
+        affected: &[(usize, usize)],
+        tail_padding: TailPadding,
+    ) {
+        {
+            let mut data = self.data.borrow_mut();
+            data.layout = Some(layout.clone());
+            data.selection = selection;
+            data.caret = caret;
+        }
+
+        let mut changed_lines = Vec::new();
+        for &(source_row, old_count) in affected {
+            let Some(info) = layout.rows.get(source_row) else {
+                continue;
+            };
+            let new_start = info.visual_start();
+            let new_count = info.line_count();
+            if new_count > old_count {
+                let added = new_count - old_count;
+                #[cfg(test)]
+                self.added.set(self.added.get() + added);
+                self.notify.row_added(new_start + old_count, added);
+            } else if new_count < old_count {
+                let removed = old_count - new_count;
+                #[cfg(test)]
+                self.removed.set(self.removed.get() + removed);
+                self.notify.row_removed(new_start + new_count, removed);
+            }
+            changed_lines.extend(new_start..new_start + new_count);
+        }
+        // The tail rows follow the (possibly changed) real visual-line count.
+        // Their old rows already shifted with the structural notifications
+        // above, so `set_tail_padding` can diff them at the new boundary.
+        self.set_tail_padding(tail_padding);
+        changed_lines.sort_unstable();
+        changed_lines.dedup();
+        let row_count = self.row_count();
+        for row in changed_lines {
+            if row < row_count {
+                #[cfg(test)]
+                self.changed.set(self.changed.get() + 1);
+                self.notify.row_changed(row);
+            }
+        }
+    }
+
     /// Update selection/caret and notify the rows whose geometry changed.
     fn update(&self, selection: Range<usize>, caret: (usize, usize), extra_rows: &[usize]) {
         let (old_selection, old_caret, row_count) = {
@@ -1606,7 +1669,7 @@ pub(crate) fn toggle_metadata_card(ui: &AppWindow, shared: &Shared) {
             shared.tabs.borrow_mut().update_cursor(target, target);
         }
     }
-    rebuild_preserving_scroll(ui, shared);
+    rebuild_keeping_viewport(ui, shared);
     ui.invoke_focus_hidden();
 }
 
@@ -2625,18 +2688,27 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
     if !needs_update {
         return false;
     }
-    let anchor = {
-        let state = shared.wysiwyg.borrow();
-        state
-            .layout
-            .as_ref()
-            .and_then(|layout| capture_scroll_anchor(ui, layout))
-    };
     let (changed, content_width) = {
         let mut state = shared.wysiwyg.borrow_mut();
         let Some(mut layout) = state.layout.take() else {
             return false;
         };
+        // Only the old and new active source rows can change wrapping. Snapshot
+        // their outgoing visual ranges so the model can emit incremental
+        // insert/remove notifications instead of a full reset.
+        let mut affected_rows = vec![row];
+        if let Some((previous, _)) = layout.active_caret() {
+            affected_rows.push(previous);
+        }
+        affected_rows.sort_unstable();
+        affected_rows.dedup();
+        let affected: Vec<(usize, usize)> = affected_rows
+            .into_iter()
+            .filter_map(|source_row| {
+                let info = layout.rows.get(source_row)?;
+                Some((source_row, info.line_count()))
+            })
+            .collect();
         state.rows_model.detach_layout();
         let changed = Rc::make_mut(&mut layout).set_active_caret(row, local);
         let caret_position = layout
@@ -2645,11 +2717,13 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
         let content_width = layout.ui_content_width();
         if changed {
             let tail_padding = tail_padding_for(ui, &layout);
-            state.rows_model.set_tail_padding_silent(tail_padding);
-            state
-                .rows_model
-                .reset(layout.clone(), selection, caret_position);
-            reset_first_row_report(ui);
+            state.rows_model.notify_active_wrap_change(
+                layout.clone(),
+                selection,
+                caret_position,
+                &affected,
+                tail_padding,
+            );
         } else {
             state.rows_model.update_layout_keep_syntax(layout.clone());
         }
@@ -2657,13 +2731,6 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
         (changed, content_width)
     };
     publish_layout_geometry(ui, shared, content_width);
-    if changed {
-        let generation = shared.begin_scroll_restore();
-        if let Some(anchor) = anchor {
-            restore_scroll_anchor(ui, shared, anchor);
-            schedule_scroll_restore(ui, shared, anchor, generation);
-        }
-    }
     changed
 }
 
@@ -6008,7 +6075,6 @@ pub(crate) fn handle_row_context_menu(
         return;
     };
     let offset = end_preedit_preview_for_offset(ui, shared, offset);
-    let visual = visual_for_source_offset(shared, offset).unwrap_or(visual);
     // A context-menu click ends any composition, matching the old copy menu.
     // Recompute the selection afterwards because cancelling a pending IME
     // replacement can restore the previous selection.
@@ -6019,8 +6085,11 @@ pub(crate) fn handle_row_context_menu(
     };
     if !inside_selection {
         shared.tabs.borrow_mut().update_cursor(offset, offset);
-        finish_selection(ui, shared);
+        finish_pointer_click(ui, shared);
     }
+    // The right-click can move the active caret row and rewrap it. Resolve the
+    // visual row after that update so the menu target keeps the clicked line.
+    let visual = visual_for_source_offset(shared, offset).unwrap_or(visual);
 
     let context = {
         let state = shared.wysiwyg.borrow();
@@ -6872,6 +6941,17 @@ fn finish_selection(ui: &AppWindow, shared: &Shared) {
     finish_selection_inner(ui, shared, false);
 }
 
+/// Apply a click-driven caret/selection change while keeping the viewport
+/// under the clicked row. Right-click retargeting and menu actions operate on
+/// a visible row, so revealing an average-space caret would scroll away from
+/// the menu anchor on tall rows or near the viewport edge.
+fn finish_pointer_click(ui: &AppWindow, shared: &Shared) {
+    hide_inline_link_completion(ui, shared);
+    update_selection(shared);
+    sync_caret_after_pointer_click(ui, shared);
+    super::refresh_ui_status(ui, shared);
+}
+
 /// Selection update for a pointer press/move. The active-row wrap and the
 /// caret auto-scroll are deferred so the pressed `TouchArea` is not recycled
 /// mid-drag; see [`sync_caret_for_pointer`].
@@ -7631,7 +7711,7 @@ fn copy(ui: &AppWindow, shared: &Shared) {
     if let Some(text) = selected_clipboard_text(shared) {
         set_clipboard_text(&text);
     }
-    sync_caret(ui, shared);
+    sync_caret_preserving_viewport(ui, shared);
     super::refresh_ui_status(ui, shared);
 }
 
@@ -7659,7 +7739,7 @@ pub(crate) fn copy_plain_text(ui: &AppWindow, shared: &Shared) {
         set_clipboard_text(&text);
     }
     close_context_menu(ui);
-    sync_caret(ui, shared);
+    sync_caret_preserving_viewport(ui, shared);
     super::refresh_ui_status(ui, shared);
     ui.invoke_focus_hidden();
 }
@@ -7694,7 +7774,7 @@ pub(crate) fn copy_link_from_menu(ui: &AppWindow, shared: &Shared) {
     if let Some(target) = destination {
         set_clipboard_text(&target.destination);
     }
-    sync_caret(ui, shared);
+    sync_caret_preserving_viewport(ui, shared);
     super::refresh_ui_status(ui, shared);
     ui.invoke_focus_hidden();
 }
@@ -7707,7 +7787,7 @@ pub(crate) fn edit_link_from_menu(ui: &AppWindow, shared: &Shared) {
         return;
     };
     shared.tabs.borrow_mut().update_cursor(offset, offset);
-    finish_selection(ui, shared);
+    finish_pointer_click(ui, shared);
     prepare_link_edit(ui, shared);
 }
 
@@ -11704,6 +11784,73 @@ plain
         assert_eq!(
             model.row_data(1).expect("second line").prefix_start,
             content_x
+        );
+    }
+
+    #[test]
+    fn active_wrap_change_notifies_rows_without_resetting_the_model() {
+        let source = "[alpha](https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)\n[beta](https://example.com/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb)\n";
+        let doc = markdown::parse(source);
+        let mut layout = WysiwygLayout::build_with_font_wrap(
+            source,
+            &doc,
+            1.0,
+            FontMetrics::default(),
+            Some(120.0),
+        );
+        let alpha = source.find("alpha").unwrap();
+        let beta = source.find("beta").unwrap();
+        assert!(layout.set_active_caret(0, alpha));
+        let old: Vec<(usize, usize)> = (0..2)
+            .map(|row| (row, layout.row(row).line_count()))
+            .collect();
+        assert!(
+            old.iter().any(|&(_, lines)| lines > 1),
+            "the active link must wrap to multiple visual lines"
+        );
+        let layout = Rc::new(layout);
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.reset(layout.clone(), 0..0, (0, alpha));
+        assert_eq!(model.resets.get(), 1);
+
+        let mut next = layout;
+        model.detach_layout();
+        assert!(Rc::make_mut(&mut next).set_active_caret(1, beta));
+        let tail = TailPadding::default();
+        model.notify_active_wrap_change(next.clone(), 0..0, (1, beta), &old, tail);
+
+        assert_eq!(
+            model.resets.get(),
+            1,
+            "an active-row wrap change must not reset the ListView model"
+        );
+        assert!(
+            model.added.get() + model.removed.get() > 0,
+            "changing the active link row count must notify structural rows"
+        );
+        assert_eq!(model.row_count(), next.visual_line_count());
+        let active: String = model
+            .row_data(next.row(1).visual_start())
+            .expect("active link row")
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert!(
+            active.contains("[beta]("),
+            "the new active link row must expose its full source: {active:?}"
+        );
+        let inactive: String = model
+            .row_data(0)
+            .expect("inactive link row")
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert!(
+            !inactive.contains("https://"),
+            "the old active link row must collapse back to its visible label: {inactive:?}"
         );
     }
 

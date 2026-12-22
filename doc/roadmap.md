@@ -83,6 +83,8 @@ M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13（含 P21 移�
 
 > 只记录范围、决策、平台与里程碑状态迁移；逐条版本历史与发布说明见 `CHANGELOG.md`，实际发布产物见 GitHub Releases。2026-12-07 之前的逐日过程记录可从 Git 历史与对应提交取回。
 
+- 2026-12-22：**修复点击内容元素与右键菜单导致的页面抖动和视口跳转**（用户请求）。Wysiwyg 光标在链接、脚注定义等会改变换行的行之间移动时，`refresh_active_wrap` 不再重置整个 `ListView` 行模型并用平均行高坐标恢复锚点，而是按新旧活动源行的可视行数变化发出增量的行插入/删除/刷新通知；`ListView` 原地调整可视偏移并重新计算一次平均行高，视口顶部源行与行内偏移保持不变。点击 front matter 标题改为保持视口重建，不再把视口滚到屏外光标；右键点击渲染区、菜单复制与编辑链接改用不滚动到光标的点击同步，并按更新后的活动行重新解析菜单目标；点击任务复选框、表格加行/加列与导航跳转经回归验证视口锚点稳定。验收见 `src/ui_bridge/wysiwyg.rs` 的 `active_wrap_change_notifies_rows_without_resetting_the_model` 与 `src/ui_bridge/mod.rs` 的 `clicking_active_folder_row_and_link_text_keeps_editor_viewport`。
+
 - 2026-12-22：**修复脚注编号徽标落在定义卡片外**（用户请求）。Wysiwyg 脚注定义保持原有样式（编号徽标紧邻正文左侧、卡片左缘与正文左缘对齐）整体向右移动一个徽标宽度，非光标行的编号徽标位于写作栏左缘内，不再落入左侧页边距或卡片外；续行正文、引用/列表内脚注和空 label 卡片保持同一列，徽标点击与悬停命中区域同步移动；光标进入定义行显示 `[^label]:` 源码时，该行与卡片回到写作栏最左列（与其他活动行一致），徽标隐藏。验收见 `src/core/wysiwyg.rs` 的 `footnote_definition_rows_shift_right_by_the_badge_width` 与 `src/ui_bridge/wysiwyg.rs` 的 `footnote_badge_stays_inside_the_writing_column`。同机 release 1 MB 基准 before/after：`edit_1mb_supported_subset` 中位数 56.3→52.6 ms / p95 63.6→56.7 ms，`rewrap_1mb_footnotes_and_html` 中位数 6.79→6.16 ms / p95 9.44→8.11 ms。
 
 - 2026-12-22：**列表续行缩进随光标行显示**（用户请求）。列表/引用容器续行缩进及列表项续行段落前导缩进在光标位于该行任意位置时显示，非光标行隐藏；列表续行标题同时显示缩进与 `# ` 标记。验收见 `src/core/wysiwyg.rs` 的 `list_continuation_indent_hides_and_heading_prefix_reveals`、`list_continuation_heading_and_paragraph_share_line_start_x`，以及 `src/ui_bridge/wysiwyg.rs` 的 `indent_guides_skip_hidden_list_continuation_prefix`。
