@@ -1,6 +1,6 @@
 # ChainNote 路标总表
 
-> 状态：以第 1 节状态表和第 7 节当前状态为准。更新日期：2026-12-21
+> 状态：以第 1 节状态表和第 7 节当前状态为准。更新日期：2026-12-22
 
 本文件只负责“顺序、依赖、发布切片和状态”。路标文档见 `milestones/`，2026-12-07 前已交付的早期路标索引见 `history/delivered.md`。
 
@@ -82,6 +82,8 @@ M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13（含 P21 移�
 ### 变更记录
 
 > 只记录范围、决策、平台与里程碑状态迁移；逐条版本历史与发布说明见 `CHANGELOG.md`，实际发布产物见 GitHub Releases。2026-12-07 之前的逐日过程记录可从 Git 历史与对应提交取回。
+
+- 2026-12-22：**修复脚注编号徽标落在定义卡片外**（用户请求）。Wysiwyg 脚注定义保持原有样式（编号徽标紧邻正文左侧、卡片左缘与正文左缘对齐）整体向右移动一个徽标宽度，非光标行的编号徽标位于写作栏左缘内，不再落入左侧页边距或卡片外；续行正文、引用/列表内脚注和空 label 卡片保持同一列，徽标点击与悬停命中区域同步移动；光标进入定义行显示 `[^label]:` 源码时，该行与卡片回到写作栏最左列（与其他活动行一致），徽标隐藏。验收见 `src/core/wysiwyg.rs` 的 `footnote_definition_rows_shift_right_by_the_badge_width` 与 `src/ui_bridge/wysiwyg.rs` 的 `footnote_badge_stays_inside_the_writing_column`。同机 release 1 MB 基准 before/after：`edit_1mb_supported_subset` 中位数 56.3→52.6 ms / p95 63.6→56.7 ms，`rewrap_1mb_footnotes_and_html` 中位数 6.79→6.16 ms / p95 9.44→8.11 ms。
 
 - 2026-12-22：**列表续行缩进随光标行显示**（用户请求）。列表/引用容器续行缩进及列表项续行段落前导缩进在光标位于该行任意位置时显示，非光标行隐藏；列表续行标题同时显示缩进与 `# ` 标记。验收见 `src/core/wysiwyg.rs` 的 `list_continuation_indent_hides_and_heading_prefix_reveals`、`list_continuation_heading_and_paragraph_share_line_start_x`，以及 `src/ui_bridge/wysiwyg.rs` 的 `indent_guides_skip_hidden_list_continuation_prefix`。
 

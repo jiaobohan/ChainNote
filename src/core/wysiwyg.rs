@@ -48,6 +48,14 @@ pub const LIST_INDENT: f32 = 30.0;
 /// The code background stays on the writing column's text edge while the
 /// source text is inset like the reference code card.
 pub const CODE_INDENT: f32 = 16.0;
+/// Width of the in-place footnote number badge box (design pixels).
+pub const FOOTNOTE_BADGE_WIDTH: f32 = 16.0;
+/// Horizontal offset for an in-place footnote definition block.
+///
+/// The badge keeps its original position hanging immediately left of the
+/// card/body; shifting the whole definition right by the badge width keeps
+/// that badge inside the writing column instead of the left margin.
+pub const FOOTNOTE_INDENT: f32 = FOOTNOTE_BADGE_WIDTH;
 /// Superscript citation size relative to the row's editor font.
 ///
 /// The source `[^1]` is replaced by a smaller raised number on inactive rows;
@@ -1354,7 +1362,13 @@ impl Row {
     /// The UI hides these bars on a row whose literal `>` prefix is currently
     /// revealed, so the source marker and the bar never duplicate each other.
     pub fn quote_bar_positions(&self) -> Vec<f32> {
-        let block_left = PADDING_X * self.font_scale;
+        let block_left = (PADDING_X
+            + if self.footnote_body {
+                FOOTNOTE_INDENT
+            } else {
+                0.0
+            })
+            * self.font_scale;
         (0..self.quote_depth)
             .map(|level| block_left + level as f32 * QUOTE_BAR_STEP * self.font_scale)
             .collect()
@@ -1364,6 +1378,13 @@ impl Row {
     /// scaled with the editor font like [`LIST_INDENT`].
     pub fn list_indent(&self) -> f32 {
         LIST_INDENT * self.font_scale
+    }
+
+    /// Horizontal offset added to an in-place footnote definition block
+    /// (badge, card and text), scaled with the editor font like
+    /// [`FOOTNOTE_INDENT`].
+    pub fn footnote_indent(&self) -> f32 {
+        FOOTNOTE_INDENT * self.font_scale
     }
 
     /// Left edge of the text flow for one visual line.
@@ -1406,11 +1427,15 @@ impl Row {
     }
 
     /// Whether the row starts with an inline-renderable block prefix
-    /// (`#…`, list marker or quote chain).
+    /// (`#…`, list marker, quote chain or footnote definition marker).
     pub fn has_inline_block_prefix(&self) -> bool {
         matches!(
             self.kind,
-            RowKind::Heading(_) | RowKind::List | RowKind::ListItem | RowKind::BlockQuote
+            RowKind::Heading(_)
+                | RowKind::List
+                | RowKind::ListItem
+                | RowKind::BlockQuote
+                | RowKind::FootnoteDefinition
         ) && self
             .spans
             .first()
@@ -3973,10 +3998,12 @@ impl WysiwygLayout {
             } else {
                 0.0
             };
+            let footnote_indent = if footnote_body { FOOTNOTE_INDENT } else { 0.0 };
             let content_x = (PADDING_X
                 + quote_depth as f32 * QUOTE_INDENT
                 + list_depth as f32 * LIST_INDENT
-                + code_indent)
+                + code_indent
+                + footnote_indent)
                 * font_scale;
             let setext_underline =
                 matches!(kind, RowKind::Heading(_)) && is_setext_underline(&text);
@@ -14948,6 +14975,37 @@ mod tests {
                 .replacement,
             "\n    "
         );
+    }
+
+    #[test]
+    fn footnote_definition_rows_shift_right_by_the_badge_width() {
+        let source = "[^a]: first line\n    second line\n\nref[^a]\n";
+        let layout = layout(source);
+        let block_left = layout.block_left();
+        let first = layout.row(0);
+        let second = layout.row(1);
+        assert_eq!(first.kind, RowKind::FootnoteDefinition);
+        assert!(first.footnote_body);
+        assert!(second.footnote_body);
+        assert!(
+            (first.content_x - (block_left + FOOTNOTE_BADGE_WIDTH)).abs() < 0.01,
+            "the whole definition shifts right by the hanging badge width"
+        );
+        assert!(
+            (second.content_x - first.content_x).abs() < 0.01,
+            "continuation rows share the definition text column"
+        );
+        let visible = visible_markers_for_caret(&first, 0);
+        assert!(
+            (first.visible_text_start(&visible, 0) - block_left).abs() < 0.01,
+            "the revealed definition prefix starts on the plain-text column"
+        );
+        let paragraph = layout
+            .rows
+            .iter()
+            .find(|row| row.text == "ref[^a]")
+            .expect("ordinary paragraph");
+        assert!((paragraph.content_x - block_left).abs() < 0.01);
     }
 
     #[test]

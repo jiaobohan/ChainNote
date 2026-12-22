@@ -8388,6 +8388,17 @@ fn build_row_with_preedit_with_syntax(
             .iter()
             .any(|range| range.start <= info.prefix.start && range.end >= info.prefix.end)
     });
+    // Keep the footnote badge's original hanging position next to the body
+    // while shifting the whole definition (card included) right so the badge
+    // stays inside the writing column. The editing row reveals its source
+    // prefix on the plain-text column like other active block prefixes, so
+    // its card returns to the normal block edge.
+    let block_left = layout.block_left()
+        + if footnote_body && !footnote_prefix_visible {
+            row.footnote_indent()
+        } else {
+            0.0
+        };
     let raw_prefix_visible = footnote_prefix_visible
         || (first_line
             && matches!(row.kind, RowKind::List | RowKind::ListItem)
@@ -8488,10 +8499,11 @@ fn build_row_with_preedit_with_syntax(
         height: if row.hidden { 0.0 } else { row.line_height },
         text_top: text_top_for_row(&row),
         indent: row.content_x,
+        block_left,
         prefix_start,
         indent_guides: ModelRc::new(VecModel::from(indent_guides)),
         bullet_offset: if row.footnote.is_some() {
-            16.0
+            wysiwyg::FOOTNOTE_BADGE_WIDTH
         } else {
             row.list_indent()
         },
@@ -11332,6 +11344,48 @@ second
         assert!(first.footnote_first && !first.footnote_last);
         assert!(separator.footnote_body && !separator.footnote_first && !separator.footnote_last);
         assert!(!second.footnote_first && second.footnote_last);
+    }
+
+    #[test]
+    fn footnote_badge_stays_inside_the_writing_column() {
+        let source = "[^a]: note\n    more\n\nref[^a]\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let mut cache = ImageCache::default();
+        let inactive = build_row(&layout, 0, 0, &(0..0), 3, 0, None, &mut cache);
+        assert_eq!(inactive.kind.as_str(), "footnote-definition");
+        assert!(inactive.footnote_body);
+        assert!(!inactive.bullet.is_empty());
+        let badge_x = (inactive.indent - inactive.bullet_offset).max(2.0);
+        assert!(
+            (badge_x - layout.block_left()).abs() < 0.01,
+            "badge x {badge_x} must start at the writing column edge {}",
+            layout.block_left()
+        );
+        assert!(
+            (inactive.indent - (badge_x + wysiwyg::FOOTNOTE_BADGE_WIDTH)).abs() < 0.01,
+            "the body keeps its original tight position right of the badge"
+        );
+        assert!(
+            (inactive.block_left - (layout.block_left() + wysiwyg::FOOTNOTE_INDENT)).abs() < 0.01,
+            "the definition card moves with the badge and body"
+        );
+        assert!((inactive.prefix_start - inactive.indent).abs() < 0.01);
+
+        let active = build_row(&layout, 0, 0, &(0..0), 0, 0, None, &mut cache);
+        assert!(active.bullet.is_empty());
+        assert!(
+            (active.prefix_start - layout.block_left()).abs() < 0.01,
+            "the revealed prefix starts on the plain-text column"
+        );
+        assert!(
+            (active.block_left - layout.block_left()).abs() < 0.01,
+            "the editing definition card returns to the normal block edge"
+        );
+
+        let body = build_row(&layout, 1, 0, &(0..0), 3, 0, None, &mut cache);
+        assert!(body.footnote_body);
+        assert!((body.indent - inactive.indent).abs() < 0.01);
+        assert!((body.block_left - inactive.block_left).abs() < 0.01);
     }
 
     #[test]

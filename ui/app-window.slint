@@ -133,6 +133,10 @@ export struct RichRow {
     text-top: length,
     // Rich-text indent (bullets, tables, block backgrounds).
     indent: length,
+    // Left edge of this row's block background. Normally the writing
+    // column's text edge; in-place footnote blocks shift right by the badge
+    // width so the hanging number badge stays inside the writing column.
+    block-left: length,
     // Start of the painted text flow. Inactive rows use `indent`; the first
     // visual line of an active heading/list/quote starts on the plain-text
     // column so the revealed prefix and following text match Source mode.
@@ -2642,9 +2646,9 @@ export component AppWindow inherits Window {
                         // text edge so code/quote cards line up with headings;
                         // editing markers stay inline in the text flow.
                         Rectangle {
-                            x: root.editor-block-left;
+                            x: row.block-left;
                             y: 0px;
-                            width: max(0px, parent.width - root.editor-block-left);
+                            width: max(0px, parent.width - row.block-left);
                             height: parent.height;
                             background: row.metadata-first && row-touch.has-hover
                                 ? Theme.color.surface-muted
@@ -2655,16 +2659,16 @@ export component AppWindow inherits Window {
                         // the tinted surface; the first/last rows close it
                         // with a hairline so it does not read as a quote.
                         if row.footnote-first : Rectangle {
-                            x: root.editor-block-left;
+                            x: row.block-left;
                             y: 0px;
-                            width: max(0px, parent.width - root.editor-block-left);
+                            width: max(0px, parent.width - row.block-left);
                             height: Theme.border.width;
                             background: Theme.color.footnote-border;
                         }
                         if row.footnote-last : Rectangle {
-                            x: root.editor-block-left;
+                            x: row.block-left;
                             y: parent.height - Theme.border.width;
-                            width: max(0px, parent.width - root.editor-block-left);
+                            width: max(0px, parent.width - row.block-left);
                             height: Theme.border.width;
                             background: Theme.color.footnote-border;
                         }
