@@ -1381,11 +1381,27 @@ impl Row {
         if prefix_width <= 0.0 {
             return self.content_x;
         }
-        let plain = PADDING_X * self.font_scale;
-        if line == 0 {
-            plain
+        // A normal revealed block prefix starts on the plain-text column.
+        // When the first marker is only hidden container/heading indentation
+        // (list continuation heading), even a revealed indent keeps the
+        // prefix at the row's rich-text content column instead.
+        let first_visible = self.spans.first().is_some_and(|span| {
+            span.marker
+                && span.image.is_none()
+                && !self.span_text_is_whitespace(span)
+                && visible_markers
+                    .iter()
+                    .any(|range| range.start <= span.range.start && range.end >= span.range.end)
+        });
+        let prefix_start = if first_visible {
+            PADDING_X * self.font_scale
         } else {
-            plain + prefix_width
+            self.content_x
+        };
+        if line == 0 {
+            prefix_start
+        } else {
+            prefix_start + prefix_width
         }
     }
 
@@ -1420,17 +1436,36 @@ impl Row {
         if !self.has_inline_block_prefix() {
             return 0.0;
         }
-        let Some(prefix) = self.spans.first() else {
-            return 0.0;
-        };
-        let visible = visible_markers
-            .iter()
-            .any(|range| range.start <= prefix.range.start && range.end >= prefix.range.end);
-        if visible {
-            self.span_display_width(prefix)
-        } else {
-            0.0
+        let mut width = 0.0;
+        for span in &self.spans {
+            if !span.marker || span.image.is_some() {
+                break;
+            }
+            let visible = visible_markers
+                .iter()
+                .any(|range| range.start <= span.range.start && range.end >= span.range.end);
+            if visible {
+                width += self.span_display_width(span);
+            }
+            // A leading whitespace-only marker is hidden container/heading
+            // indentation; keep counting through it. The first structural
+            // marker ends the block prefix so adjacent inline markers are not
+            // absorbed.
+            if !self.span_text_is_whitespace(span) {
+                break;
+            }
         }
+        width
+    }
+
+    /// Whether a marker span contains only spaces/tabs.
+    fn span_text_is_whitespace(&self, span: &StyleSpan) -> bool {
+        self.text.get(span.range.clone()).is_some_and(|text| {
+            !text.is_empty()
+                && text
+                    .chars()
+                    .all(|character| matches!(character, ' ' | '\t'))
+        })
     }
 
     /// Width in pixels of a text slice at this row's font size.
@@ -3449,6 +3484,7 @@ impl WysiwygLayout {
     ) -> Self {
         let LayoutParts {
             mut block_spans,
+            continuation_prefixes,
             footnotes,
             reference_definitions,
         } = parts;
@@ -3576,7 +3612,7 @@ impl WysiwygLayout {
                     quote: 0,
                     list: 0,
                     readonly: false,
-                    soft_indented: false,
+                    indented_code: false,
                     table: None,
                     image: None,
                     runs: None,
@@ -3673,7 +3709,6 @@ impl WysiwygLayout {
                 false
             };
             let mut row_footnote = None;
-            let context_soft_indented = context.soft_indented;
             let mut kind = if in_front_matter {
                 // Front matter is metadata, not the paragraph/heading the
                 // Markdown parser may see. Keep it visible and read-only
@@ -3719,8 +3754,6 @@ impl WysiwygLayout {
                 // to `previous`. Only blank lines actually inside the literal
                 // range keep that kind; otherwise they are ordinary blanks.
                 RowKind::Blank
-            } else if context_soft_indented {
-                RowKind::Paragraph
             } else if matches!(context.kind, RowKind::BlockQuote | RowKind::List) {
                 // A quote/list child block starts after the prefix, so it may
                 // not be active yet at the source line's first byte. Use the
@@ -3737,10 +3770,15 @@ impl WysiwygLayout {
                     RowKind::BlockQuote if context.kind == RowKind::BlockQuote => line_prefix,
                     _ => context.kind,
                 }
-            } else if context.kind == RowKind::Paragraph && line_prefix != RowKind::Paragraph {
+            } else if context.kind == RowKind::Paragraph
+                && line_prefix != RowKind::Paragraph
+                && indentation_columns(&text) <= 3
+            {
                 // Valid block quotes/headings may be preceded by up to three
                 // spaces. The parser's span then starts after the line start,
-                // so recover the visual kind from the source prefix.
+                // so recover the visual kind from the source prefix. Four or
+                // more spaces stay a paragraph continuation (for example a
+                // `    # 1` line after its list item marker is removed).
                 match line_prefix {
                     RowKind::Heading(_)
                     | RowKind::BlockQuote
@@ -3952,6 +3990,48 @@ impl WysiwygLayout {
                     || kind.is_readonly()
                     || literal_placeholder
             };
+            // List/quote container indentation on a continuation line is
+            // structural, not paragraph content. The longest matching prefix
+            // belongs to the innermost enclosing list item; extra indentation
+            // beyond it stays visible as ordinary text.
+            let container_prefix_len = if footnote_body
+                || context_list == 0
+                || matches!(
+                    kind,
+                    RowKind::Blank
+                        | RowKind::Table
+                        | RowKind::FrontMatter
+                        | RowKind::ReferenceDefinition
+                        | RowKind::FootnoteDefinition
+                ) {
+                0
+            } else {
+                active
+                    .iter()
+                    .filter_map(|&index| continuation_prefixes[index].as_ref())
+                    .filter_map(|range| {
+                        let len = range.end.saturating_sub(range.start);
+                        if len == 0 || text.len() < len {
+                            return None;
+                        }
+                        let source_prefix = source.get(range.clone())?;
+                        source_prefix
+                            .bytes()
+                            .zip(text.bytes())
+                            .all(|(source_byte, text_byte)| {
+                                let expected = if matches!(source_byte, b'>' | b' ' | b'\t') {
+                                    source_byte
+                                } else {
+                                    b' '
+                                };
+                                text_byte == expected
+                            })
+                            .then_some(len)
+                    })
+                    .max()
+                    .unwrap_or(0)
+            };
+            let indented_code = context.indented_code;
             let mut spans = if let Some(prefix) = empty_footnote.as_ref() {
                 empty_footnote_spans(&text, prefix)
             } else if let Some(definition) = reference_definition {
@@ -3963,6 +4043,8 @@ impl WysiwygLayout {
                     readonly && kind != RowKind::Table,
                     start,
                     line_runs.as_deref().unwrap_or(&[]),
+                    container_prefix_len,
+                    indented_code,
                 )
             };
             if footnote_body
@@ -4893,7 +4975,15 @@ impl WysiwygLayout {
             .iter()
             .flat_map(|cell| cell.runs.iter().map(LayoutInline::from))
             .collect();
-        let spans = style_line(&new_text, RowKind::Table, false, edited_source_start, &runs);
+        let spans = style_line(
+            &new_text,
+            RowKind::Table,
+            false,
+            edited_source_start,
+            &runs,
+            0,
+            false,
+        );
         let grid = Arc::new(new_grid);
         let mut edited_spans = Some(spans);
 
@@ -6864,6 +6954,31 @@ pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usi
         }
     }
 
+    // Container continuation indentation belongs to the active row's source
+    // prefix: reveal it whenever the caret is anywhere on the row, like other
+    // block prefixes. Inline markers remain caret-local.
+    if !matches!(
+        row.kind,
+        RowKind::Blank | RowKind::FrontMatter | RowKind::Table
+    ) {
+        for span in &row.spans {
+            if !span.marker || span.image.is_some() {
+                break;
+            }
+            let whitespace = row.text.get(span.range.clone()).is_some_and(|text| {
+                !text.is_empty()
+                    && text
+                        .chars()
+                        .all(|character| matches!(character, ' ' | '\t'))
+            });
+            if whitespace {
+                visible.push(span.range.clone());
+            } else {
+                break;
+            }
+        }
+    }
+
     // Reveal every construct the caret touches. Boundaries are inclusive: at
     // an offset between a marker group and the styled run it belongs to, both
     // spans match. Looking only at the first match made `# *text*`, indented
@@ -6882,7 +6997,11 @@ pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usi
             continue;
         }
         if !span.marker {
-            add_style_marker_pair(row, index, block_prefix, &mut visible);
+            // Code-block content is literal: its `code` style is a card, not
+            // inline code with surrounding backtick markers.
+            if row.kind != RowKind::CodeBlock {
+                add_style_marker_pair(row, index, block_prefix, &mut visible);
+            }
         } else if Some(index) == block_prefix {
             // The section above already painted the block prefix itself. At
             // its right edge the caret also touches the first inline marker,
@@ -6959,21 +7078,48 @@ fn block_prefix_span_index(row: &Row) -> Option<usize> {
             span.marker && span.range.start <= prefix.start && span.range.end >= prefix.end
         });
     }
+    if matches!(row.kind, RowKind::Heading(_))
+        && let Some(index) = row.spans.iter().position(|span| {
+            span.marker
+                && span.image.is_none()
+                && row
+                    .text
+                    .get(span.range.clone())
+                    .is_some_and(|text| text.contains('#'))
+        })
+    {
+        return Some(index);
+    }
+    if row.kind == RowKind::CodeBlock {
+        // Reveal any leading code-block marker for the whole caret row:
+        // fence delimiters, container indentation and the four-space syntax
+        // indent of an indented code block. The active code line therefore
+        // reads as source and shifts right as one block while other code rows
+        // stay aligned.
+        return row
+            .spans
+            .iter()
+            .position(|span| span.marker && span.image.is_none() && span.range.start == 0);
+    }
     if matches!(
         row.kind,
         RowKind::Heading(_)
             | RowKind::List
             | RowKind::ListItem
             | RowKind::BlockQuote
-            | RowKind::CodeBlock
             | RowKind::Rule
     ) {
-        row.spans
-            .iter()
-            .position(|span| span.marker && span.image.is_none() && span.range.start == 0)
-    } else {
-        None
+        return row.spans.iter().position(|span| {
+            span.marker
+                && span.image.is_none()
+                && span.range.start == 0
+                && row
+                    .text
+                    .get(span.range.clone())
+                    .is_some_and(|text| !text.trim().is_empty())
+        });
     }
+    None
 }
 
 /// Whether the literal `>` prefix of a quote row is currently painted.
@@ -7842,15 +7988,27 @@ fn block_prefix_end(line: &str) -> usize {
 /// ordinary content in Wysiwyg. Leading indentation before a real marker stays
 /// part of the prefix (CommonMark allows up to three spaces before `>`, `-`/
 /// `1.` and `#`), and whitespace between nested prefixes stays structural.
-fn structural_prefix_end(line: &str, kind: RowKind) -> usize {
+fn structural_prefix_end(line: &str, kind: RowKind, container_prefix_len: usize) -> usize {
+    let container = container_prefix_len.min(line.len());
+    let Some(line) = line.get(container..) else {
+        return container;
+    };
     if kind == RowKind::Paragraph {
-        // A paragraph row carries no block marker on this line (lazy
-        // continuations have no prefix), so all leading whitespace is content.
-        return 0;
+        if container == 0 {
+            // Top-level paragraph rows carry no block marker; leading spaces
+            // stay visible as ordinary indentation content.
+            return 0;
+        }
+        // A paragraph continuation inside a list ignores its leading
+        // whitespace in CommonMark. Keep that whitespace with the hidden
+        // container prefix so the text aligns with the item; the caret row
+        // still reveals the full source indentation.
+        let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+        return container + indent;
     }
     let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
     if indent > 3 {
-        return 0;
+        return container;
     }
     let mut position = indent;
     let mut prefix_end = 0usize;
@@ -7902,7 +8060,7 @@ fn structural_prefix_end(line: &str, kind: RowKind) -> usize {
     if let Some((_, heading_len)) = parse_heading_prefix(line.get(position..).unwrap_or_default()) {
         prefix_end = position + heading_len;
     }
-    prefix_end
+    container + prefix_end
 }
 
 /// Whether another structural block prefix starts at `position`.
@@ -10059,6 +10217,10 @@ impl From<&StyledRun> for LayoutInline {
 /// Blocks and footnote metadata extracted from one parsed document.
 struct LayoutParts {
     block_spans: Vec<BlockSpan>,
+    /// Required continuation prefix source range for each block span, aligned
+    /// with `block_spans`. Only list-item spans carry a range; child rows use
+    /// the longest matching prefix from their active ancestors.
+    continuation_prefixes: Vec<Option<Range<usize>>>,
     /// Definition range and first-line metadata, sorted by definition start.
     footnotes: Vec<(Range<usize>, Arc<FootnoteRowInfo>)>,
     /// Link reference definitions in source order.
@@ -10068,6 +10230,7 @@ struct LayoutParts {
 fn layout_parts(source: &str, doc: &MarkdownDoc) -> LayoutParts {
     let mut parts = LayoutParts {
         block_spans: Vec::new(),
+        continuation_prefixes: Vec::new(),
         footnotes: Vec::new(),
         reference_definitions: doc.reference_definitions().to_vec(),
     };
@@ -10077,6 +10240,15 @@ fn layout_parts(source: &str, doc: &MarkdownDoc) -> LayoutParts {
     parts
         .block_spans
         .sort_by_key(|span| (span.range.start, std::cmp::Reverse(span.range.end)));
+    parts.continuation_prefixes = parts
+        .block_spans
+        .iter()
+        .map(|span| {
+            (span.kind == RowKind::ListItem)
+                .then(|| list_item_continuation_prefix(source, span.range.start))
+                .flatten()
+        })
+        .collect();
     parts
 }
 
@@ -10089,6 +10261,7 @@ fn layout_parts(source: &str, doc: &MarkdownDoc) -> LayoutParts {
 fn layout_parts_owned(source: &str, doc: MarkdownDoc) -> LayoutParts {
     let mut parts = LayoutParts {
         block_spans: Vec::new(),
+        continuation_prefixes: Vec::new(),
         footnotes: Vec::new(),
         reference_definitions: doc.reference_definitions().to_vec(),
     };
@@ -10098,6 +10271,15 @@ fn layout_parts_owned(source: &str, doc: MarkdownDoc) -> LayoutParts {
     parts
         .block_spans
         .sort_by_key(|span| (span.range.start, std::cmp::Reverse(span.range.end)));
+    parts.continuation_prefixes = parts
+        .block_spans
+        .iter()
+        .map(|span| {
+            (span.kind == RowKind::ListItem)
+                .then(|| list_item_continuation_prefix(source, span.range.start))
+                .flatten()
+        })
+        .collect();
     parts
 }
 
@@ -10108,9 +10290,9 @@ struct BlockSpan {
     quote: usize,
     list: usize,
     readonly: bool,
-    /// Top-level non-fenced indented code displayed as ordinary text so
-    /// leading indentation stays visible in Wysiwyg.
-    soft_indented: bool,
+    /// Top-level non-fenced indented code block whose four-space syntax
+    /// indentation is hidden on inactive rows.
+    indented_code: bool,
     table: Option<Arc<TableGrid>>,
     image: Option<Arc<ImageInfo>>,
     /// Inline runs owned by this leaf block. Container spans keep `None`;
@@ -10133,7 +10315,7 @@ fn collect_block_spans(
             quote,
             list,
             readonly: false,
-            soft_indented: false,
+            indented_code: false,
             table: None,
             image: None,
             runs: block_inline_runs(block),
@@ -10144,54 +10326,28 @@ fn collect_block_spans(
             quote,
             list,
             readonly: false,
-            soft_indented: false,
+            indented_code: false,
             table: None,
             image: None,
             runs: block_inline_runs(block),
         }),
         Block::CodeBlock { range, .. } => {
-            // CommonMark turns a top-level 4-space indented line after a blank
-            // line into an indented code block. Wysiwyg keeps that line as
-            // ordinary text so Tab's leading spaces stay visible as text; only
-            // fenced code blocks and containers stay code cards.
-            let soft_indented =
+            // CommonMark keeps top-level 4+ space indentation as an indented
+            // code block. Its four-space syntax indentation is hidden in the
+            // code card while any extra content indentation stays visible.
+            let indented_code =
                 quote == 0 && list == 0 && !is_fenced_code_block_source(source, range);
-            if soft_indented {
-                let run = LayoutInline {
-                    range: range.clone(),
-                    bold: false,
-                    italic: false,
-                    strikethrough: false,
-                    code: false,
-                    link: None,
-                    link_syntax: false,
-                    footnote: None,
-                    image: None,
-                };
-                parts.block_spans.push(BlockSpan {
-                    range: range.clone(),
-                    kind: RowKind::Paragraph,
-                    quote,
-                    list,
-                    readonly: false,
-                    soft_indented: true,
-                    table: None,
-                    image: None,
-                    runs: Some(Arc::from(vec![run])),
-                });
-            } else {
-                parts.block_spans.push(BlockSpan {
-                    range: range.clone(),
-                    kind: RowKind::CodeBlock,
-                    quote,
-                    list,
-                    readonly: false,
-                    soft_indented: false,
-                    table: None,
-                    image: None,
-                    runs: None,
-                });
-            }
+            parts.block_spans.push(BlockSpan {
+                range: range.clone(),
+                kind: RowKind::CodeBlock,
+                quote,
+                list,
+                readonly: false,
+                indented_code,
+                table: None,
+                image: None,
+                runs: None,
+            });
         }
         Block::BlockQuote { blocks, range } => {
             parts.block_spans.push(BlockSpan {
@@ -10200,7 +10356,7 @@ fn collect_block_spans(
                 quote,
                 list,
                 readonly: false,
-                soft_indented: false,
+                indented_code: false,
                 table: None,
                 image: None,
                 runs: None,
@@ -10216,7 +10372,7 @@ fn collect_block_spans(
                 quote,
                 list,
                 readonly: false,
-                soft_indented: false,
+                indented_code: false,
                 table: None,
                 image: None,
                 runs: None,
@@ -10228,7 +10384,7 @@ fn collect_block_spans(
                     quote,
                     list: list + 1,
                     readonly: false,
-                    soft_indented: false,
+                    indented_code: false,
                     table: None,
                     image: None,
                     runs: None,
@@ -10244,7 +10400,7 @@ fn collect_block_spans(
             quote,
             list,
             readonly: true,
-            soft_indented: false,
+            indented_code: false,
             table: TableGrid::from_block(source, block).map(Arc::new),
             image: None,
             runs: block_inline_runs(block),
@@ -10255,7 +10411,7 @@ fn collect_block_spans(
             quote,
             list,
             readonly: false,
-            soft_indented: false,
+            indented_code: false,
             table: None,
             image: None,
             runs: None,
@@ -10267,7 +10423,7 @@ fn collect_block_spans(
             list,
             // HTML is literal text: visible and editable, never executed.
             readonly: false,
-            soft_indented: false,
+            indented_code: false,
             table: None,
             image: None,
             runs: None,
@@ -10286,7 +10442,7 @@ fn collect_block_spans(
             // The thumbnail is the inactive render; entering the row reveals
             // the source as an ordinary editable line.
             readonly: false,
-            soft_indented: false,
+            indented_code: false,
             table: None,
             image: Some(Arc::new(ImageInfo {
                 alt: alt.clone(),
@@ -10335,6 +10491,52 @@ fn is_fenced_code_block_source(source: &str, range: &Range<usize>) -> bool {
         && first_line
             .get(indent..)
             .is_some_and(|rest| rest.starts_with("```") || rest.starts_with("~~~"))
+}
+
+/// Required continuation prefix for a list item's child lines.
+///
+/// The marker line is parsed from the item's own source position so nested
+/// items on the same line get their own prefix while an indented nested item
+/// also sees its parent's shorter prefix. Quote markers stay literal; list
+/// markers and task boxes become spaces, matching what a continuation line
+/// must repeat to remain inside the item.
+fn list_item_continuation_prefix(source: &str, offset: usize) -> Option<Range<usize>> {
+    let offset = offset.min(source.len());
+    let line_start = source[..offset].rfind('\n').map_or(0, |index| index + 1);
+    let line_end = source[offset..]
+        .find('\n')
+        .map_or(source.len(), |index| offset + index);
+    let line = source.get(line_start..line_end)?;
+    let local = offset.checked_sub(line_start)?;
+    let prefix = parse_list_prefix(line.get(local..)?)?;
+    let content_start = local.checked_add(prefix.content_start)?;
+    line.get(..content_start)?;
+    Some(line_start..line_start + content_start)
+}
+
+/// Byte length of an indented code block's four-column syntax indentation
+/// after any already-hidden container prefix.
+fn indented_code_prefix_len(text: &str, container_prefix_len: usize) -> usize {
+    let start = container_prefix_len.min(text.len());
+    let mut columns = 0usize;
+    let mut end = start;
+    for character in text.get(start..).unwrap_or_default().chars() {
+        if columns >= 4 {
+            break;
+        }
+        match character {
+            ' ' => {
+                columns += 1;
+                end += 1;
+            }
+            '\t' => {
+                columns += 4 - columns % 4;
+                end += 1;
+            }
+            _ => break,
+        }
+    }
+    end
 }
 
 /// Whether a source line begins a structural Markdown block marker (after
@@ -11677,10 +11879,18 @@ fn style_line(
     readonly: bool,
     line_start: usize,
     runs: &[LayoutInline],
+    container_prefix_len: usize,
+    indented_code: bool,
 ) -> Box<[StyleSpan]> {
     if text.is_empty() {
         return Box::new([]);
     }
+    let container_prefix_len = container_prefix_len.min(text.len());
+    let container_prefix_len = if text.is_char_boundary(container_prefix_len) {
+        container_prefix_len
+    } else {
+        0
+    };
     if readonly {
         return vec![StyleSpan {
             range: 0..text.len(),
@@ -11702,8 +11912,8 @@ fn style_line(
         // Raw HTML is plain editable text: no tag parsing, no hidden marker
         // bytes. It has no inline runs, so leaving it to the generic path
         // would hide every byte as an unmatched Markdown marker.
-        return vec![StyleSpan {
-            range: 0..text.len(),
+        let plain = |range: Range<usize>| StyleSpan {
+            range,
             bold: false,
             italic: false,
             strikethrough: false,
@@ -11715,13 +11925,24 @@ fn style_line(
             marker: false,
 
             image: None,
-        }]
-        .into_boxed_slice();
+        };
+        if container_prefix_len > 0 && container_prefix_len < text.len() {
+            return vec![
+                marker_span(0..container_prefix_len),
+                plain(container_prefix_len..text.len()),
+            ]
+            .into_boxed_slice();
+        }
+        if container_prefix_len == text.len() && container_prefix_len > 0 {
+            return vec![marker_span(0..container_prefix_len)].into_boxed_slice();
+        }
+        return vec![plain(0..text.len())].into_boxed_slice();
     }
     if kind == RowKind::CodeBlock {
-        let marker = text.trim_start().starts_with("```") || text.trim_start().starts_with("~~~");
-        return vec![StyleSpan {
-            range: 0..text.len(),
+        let marker = !indented_code
+            && (text.trim_start().starts_with("```") || text.trim_start().starts_with("~~~"));
+        let code = |range: Range<usize>| StyleSpan {
+            range,
             bold: false,
             italic: false,
             strikethrough: false,
@@ -11730,11 +11951,42 @@ fn style_line(
             footnote: false,
             footnote_number: None,
             url: None,
-            marker,
+            marker: false,
 
             image: None,
-        }]
-        .into_boxed_slice();
+        };
+        if marker {
+            // Fence rows stay one hidden marker span; the caret row reveals
+            // the complete source fence.
+            return vec![StyleSpan {
+                range: 0..text.len(),
+                bold: false,
+                italic: false,
+                strikethrough: false,
+                code: true,
+                link: false,
+                footnote: false,
+                footnote_number: None,
+                url: None,
+                marker: true,
+
+                image: None,
+            }]
+            .into_boxed_slice();
+        }
+        let prefix_len = if indented_code {
+            indented_code_prefix_len(text, container_prefix_len)
+        } else {
+            container_prefix_len
+        };
+        if prefix_len > 0 {
+            if prefix_len >= text.len() {
+                return vec![marker_span(0..text.len())].into_boxed_slice();
+            }
+            return vec![marker_span(0..prefix_len), code(prefix_len..text.len())]
+                .into_boxed_slice();
+        }
+        return vec![code(0..text.len())].into_boxed_slice();
     }
     if kind == RowKind::Rule {
         return vec![StyleSpan {
@@ -11754,13 +12006,15 @@ fn style_line(
         .into_boxed_slice();
     }
 
-    let prefix_end = block_prefix_end(text);
+    let prefix_end = container_prefix_len
+        + block_prefix_end(text.get(container_prefix_len..).unwrap_or_default());
     // The common inactive-line case is one parser run covering the whole
     // source line (plain prose, headings, list items). Building that span
     // directly avoids a per-character loop and a growing Vec for every line
     // in a large document.
     let line_end = line_start + text.len();
     if let [run] = runs
+        && container_prefix_len == 0
         && run.range.start <= line_start
         && run.range.end >= line_end
         && !run.code
@@ -11890,8 +12144,56 @@ fn style_line(
     let mut spans = split_inline_code_markers(spans, text, kind);
     unmark_trailing_whitespace_markers(&mut spans, text);
     unmark_empty_heading_markers(&mut spans, text, kind);
-    unmark_leading_indentation_markers(&mut spans, text, kind);
+    unmark_leading_indentation_markers(&mut spans, text, kind, container_prefix_len);
+    if matches!(kind, RowKind::Heading(_))
+        && container_prefix_len > 0
+        && let Some(heading) = continuation_heading_prefix(text, container_prefix_len)
+    {
+        split_marker_range(&mut spans, heading);
+    }
     spans.into_boxed_slice()
+}
+
+/// Opening ATX heading marker range after hidden list continuation indent.
+fn continuation_heading_prefix(text: &str, container_prefix_len: usize) -> Option<Range<usize>> {
+    let rest = text.get(container_prefix_len..)?;
+    let indent = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+    if indent > 3 {
+        return None;
+    }
+    let content = rest.get(indent..)?;
+    let (_, len) = parse_heading_prefix(content)?;
+    let start = container_prefix_len + indent;
+    (len > 0 && start > 0).then_some(start..start + len)
+}
+
+/// Split one marker span around the revealable heading marker so leading
+/// container/heading indentation stays hidden while `# ` can be shown alone.
+fn split_marker_range(spans: &mut Vec<StyleSpan>, marker: Range<usize>) {
+    if marker.start == 0 {
+        return;
+    }
+    let Some(index) = spans.iter().position(|span| {
+        span.marker && span.range.start <= marker.start && span.range.end >= marker.end
+    }) else {
+        return;
+    };
+    let span = spans[index].clone();
+    let mut replacement = Vec::with_capacity(3);
+    if span.range.start < marker.start {
+        let mut indent = span.clone();
+        indent.range.end = marker.start;
+        replacement.push(indent);
+    }
+    let mut heading = span.clone();
+    heading.range = marker.start..marker.end;
+    replacement.push(heading);
+    if span.range.end > marker.end {
+        let mut after = span;
+        after.range.start = marker.end;
+        replacement.push(after);
+    }
+    spans.splice(index..=index, replacement);
 }
 
 /// Spans for one link reference definition line.
@@ -12063,7 +12365,12 @@ fn unmark_empty_heading_markers(spans: &mut [StyleSpan], text: &str, kind: RowKi
 /// after the structural block prefix as an ordinary unstyled run so it occupies
 /// its source cells on inactive, active and read-only rows; the block prefix
 /// markers keep their normal hide/reveal behavior.
-fn unmark_leading_indentation_markers(spans: &mut Vec<StyleSpan>, text: &str, kind: RowKind) {
+fn unmark_leading_indentation_markers(
+    spans: &mut Vec<StyleSpan>,
+    text: &str,
+    kind: RowKind,
+    container_prefix_len: usize,
+) {
     if !matches!(
         kind,
         RowKind::Paragraph
@@ -12082,7 +12389,7 @@ fn unmark_leading_indentation_markers(spans: &mut Vec<StyleSpan>, text: &str, ki
     {
         return;
     }
-    let prefix_end = structural_prefix_end(text, kind);
+    let prefix_end = structural_prefix_end(text, kind, container_prefix_len);
     let Some(rest) = text.get(prefix_end..) else {
         return;
     };
@@ -16558,16 +16865,13 @@ code
 
     #[test]
     fn leading_spaces_stay_ordinary_text_at_block_start_and_after_blank() {
-        // CommonMark classifies a top-level 4-space indented line after a
-        // blank line (or at the document start) as an indented code block.
-        // Wysiwyg keeps ordinary text as ordinary text so Tab's leading spaces
-        // remain visible instead of turning the row into a code card.
-        for source in ["    first\n", "first\n\n    second\n"] {
+        // Up to three leading spaces stay ordinary paragraph text.
+        for (source, target) in [("   first\n", "first"), ("first\n\n   second\n", "second")] {
             let built = layout(source);
             let row = built
                 .rows
                 .iter()
-                .find(|row| row.text.contains("first") || row.text.contains("second"))
+                .find(|row| row.text.trim_start() == target)
                 .expect("ordinary text row");
             assert_eq!(row.kind, RowKind::Paragraph, "{}", row.text);
             assert!(
@@ -16575,15 +16879,65 @@ code
                 "leading indentation and text must stay visible: {:?}",
                 row.spans
             );
-            assert_eq!(row.display_columns_up_to(4, true), 4.0);
-            assert!(row.x_at_local_visible(4, &[]) > row.content_x + 3.0);
+            assert_eq!(row.display_columns_up_to(3, true), 3.0);
+            assert!(row.x_at_local_visible(3, &[]) > row.content_x + 2.0);
+        }
+
+        // Four or more leading spaces at a block start follow CommonMark and
+        // render as an indented code block card. The four-space syntax indent
+        // is hidden while extra content indentation stays visible.
+        for (source, target) in [
+            ("    first\n", "first"),
+            ("first\n\n    second\n", "second"),
+        ] {
+            let built = layout(source);
+            let row = built
+                .rows
+                .iter()
+                .find(|row| row.text.trim_start() == target)
+                .expect("indented code row");
+            assert_eq!(row.kind, RowKind::CodeBlock, "{}", row.text);
+            assert!(row.is_marker_at(0));
+            assert!(!row.is_marker_at(4));
+            assert!(
+                row.spans
+                    .iter()
+                    .any(|span| !span.marker && span.code && span.range.start == 4),
+                "the code content starts after the hidden four-space indent: {:?}",
+                row.spans
+            );
+            assert!(
+                (row.x_at_local_visible(4, &[]) - row.content_x).abs() < 0.01,
+                "hidden syntax indentation must not shift the code content"
+            );
+        }
+
+        // Seven spaces hide only the four-space syntax indent; the remaining
+        // three spaces are code content, so `# 1` stays literal code.
+        let indented = layout("       # 1\n       ABC\n");
+        for (index, expected) in ["   # 1", "   ABC"].into_iter().enumerate() {
+            let row = indented.row(index);
+            assert_eq!(row.kind, RowKind::CodeBlock);
+            assert!(row.is_marker_at(0));
+            assert!(!row.is_marker_at(4));
+            let code = row
+                .spans
+                .iter()
+                .find(|span| !span.marker && span.code)
+                .expect("code content span");
+            assert_eq!(code.range, 4..row.text.len());
+            assert_eq!(&row.text[code.range.clone()], expected);
+            let active = visible_markers_for_caret(&row, row.text.len());
+            assert!(
+                active.iter().any(|range| range == &(0..4)),
+                "the caret anywhere on the code row reveals the four-space syntax indent: {active:?}"
+            );
         }
 
         // Fenced code blocks still render as code cards with their own kind,
         // including up to three leading spaces allowed before the fence. A
         // four-space indented line that happens to start with ``` is an
-        // indented code block, so it stays ordinary text like other indented
-        // top-level lines.
+        // indented code block whose literal ``` stays visible as code content.
         let fenced = layout("```\n    code\n```\n");
         assert_eq!(fenced.row(0).kind, RowKind::CodeBlock);
         assert_eq!(fenced.row(1).kind, RowKind::CodeBlock);
@@ -16591,8 +16945,243 @@ code
         let spaced_fence = layout("   ```\ncode\n   ```\n");
         assert_eq!(spaced_fence.row(0).kind, RowKind::CodeBlock);
         let indented_fence = layout("    ```\n    code\n");
-        assert_eq!(indented_fence.row(0).kind, RowKind::Paragraph);
-        assert!(indented_fence.row(0).spans.iter().all(|span| !span.marker));
+        assert_eq!(indented_fence.row(0).kind, RowKind::CodeBlock);
+        assert!(indented_fence.row(0).is_marker_at(0));
+        assert!(!indented_fence.row(0).is_marker_at(4));
+        assert!(
+            indented_fence
+                .row(0)
+                .spans
+                .iter()
+                .any(|span| !span.marker && span.code && span.range == (4..7)),
+            "the backticks are literal indented-code content: {:?}",
+            indented_fence.row(0).spans
+        );
+    }
+
+    #[test]
+    fn list_continuation_indent_hides_and_heading_prefix_reveals() {
+        let source = "- 123\n    # 1\n    ABC\n";
+        let built = layout(source);
+        let item = built.row(0);
+        assert_eq!(item.kind, RowKind::List);
+        assert_eq!(item.list_depth, 1);
+
+        // The four spaces before `#` are the list container continuation
+        // indent plus the heading's own indentation. Inactive rows hide all of
+        // them together with `# ` so the heading text aligns with `123`.
+        let heading = built.row(1);
+        assert_eq!(heading.kind, RowKind::Heading(1));
+        assert_eq!(heading.text, "    # 1");
+        assert!(heading.is_marker_at(0));
+        assert!(heading.is_marker_at(4));
+        assert!(!heading.is_marker_at(6));
+        assert!(
+            (heading.x_at_local_visible(6, &[]) - item.x_at_local_visible(2, &[])).abs() < 0.01,
+            "inactive heading text aligns with the list item text"
+        );
+        let heading_markers = visible_markers_for_caret(&heading, 7);
+        assert!(
+            heading_markers.iter().any(|range| range == &(0..4))
+                && heading_markers.iter().any(|range| range == &(4..6)),
+            "the caret anywhere on the heading row reveals its indent and `# `: {heading_markers:?}"
+        );
+        assert!(
+            (heading.x_at_local_visible(0, &heading_markers) - heading.content_x).abs() < 0.01,
+            "the revealed heading prefix starts at the continuation content column"
+        );
+
+        // All four continuation indentation spaces stay hidden on every row,
+        // so `ABC` keeps the same left edge whether it is active or inactive.
+        let body = built.row(2);
+        assert_eq!(body.kind, RowKind::Paragraph);
+        assert_eq!(body.text, "    ABC");
+        assert!(body.is_marker_at(0));
+        assert!(body.is_marker_at(2));
+        assert!(!body.is_marker_at(4));
+        let body_markers = visible_markers_for_caret(&body, 7);
+        assert!(
+            body_markers.iter().any(|range| range == &(0..4)),
+            "the caret anywhere on the paragraph row reveals its indent: {body_markers:?}"
+        );
+        let boundary_markers = visible_markers_for_caret(&body, 4);
+        assert!(
+            boundary_markers.iter().any(|range| range == &(0..4)),
+            "caret at the content boundary reveals the hidden indent for editing: {boundary_markers:?}"
+        );
+        let inactive_text = body.x_at_local_visible(4, &[]);
+        assert!(
+            (inactive_text - body.content_x).abs() < 0.01,
+            "inactive paragraph text aligns with the list item text"
+        );
+        assert!(
+            (inactive_text - heading.x_at_local_visible(6, &[])).abs() < 0.01,
+            "heading and paragraph continuation text share the same left edge"
+        );
+        let active_text = body.x_at_local_visible(4, &body_markers);
+        assert!(
+            (active_text - (inactive_text + 4.0 * body.char_width())).abs() < 1.0,
+            "the active row shows its four-space continuation indent: {active_text}"
+        );
+    }
+
+    #[test]
+    fn list_continuation_heading_and_paragraph_share_line_start_x() {
+        let source = "- 123\n    # 1\n    ABC\n";
+        let built = layout(source);
+        let heading = built.row(1);
+        let body = built.row(2);
+        let heading_markers = visible_markers_for_caret(&heading, 0);
+        let body_markers = visible_markers_for_caret(&body, 0);
+        assert!(
+            heading_markers.iter().any(|range| range == &(0..4))
+                && heading_markers.iter().any(|range| range == &(4..6)),
+            "line start reveals the heading indent and marker: {heading_markers:?}"
+        );
+        assert!(
+            body_markers.iter().any(|range| range == &(0..4)),
+            "line start reveals the paragraph continuation indent: {body_markers:?}"
+        );
+        let heading_x = heading.x_at_local_visible(0, &heading_markers);
+        let body_x = body.x_at_local_visible(0, &body_markers);
+        assert!(
+            (heading_x - body_x).abs() < 0.01,
+            "heading line start {heading_x} and paragraph line start {body_x} must match"
+        );
+        assert!(
+            (heading_x - heading.content_x).abs() < 0.01,
+            "line start stays on the list content column"
+        );
+    }
+
+    #[test]
+    fn list_continuation_prefix_applies_to_nested_lists_quotes_and_code() {
+        let nested = layout("- a\n    - b\n");
+        let nested_item = nested.row(1);
+        assert_eq!(nested_item.kind, RowKind::List);
+        assert_eq!(nested_item.list_depth, 2);
+        assert!(nested_item.is_marker_at(0));
+        assert!(!nested_item.is_marker_at(6));
+        assert!(
+            (nested_item.x_at_local_visible(6, &[]) - nested_item.content_x).abs() < 0.01,
+            "the nested bullet row aligns with its own list level"
+        );
+        let nested_markers = visible_markers_for_caret(&nested_item, nested_item.text.len());
+        assert!(
+            nested_markers.iter().any(|range| range == &(0..6)),
+            "caret row reveals the indented list marker: {nested_markers:?}"
+        );
+
+        let quoted = layout("> - 列表项\n>   续行\n");
+        let quote_body = quoted.row(1);
+        assert!(quote_body.is_marker_at(0));
+        assert!(!quote_body.is_marker_at(4));
+        assert!(
+            visible_markers_for_caret(&quote_body, quote_body.text.len())
+                .iter()
+                .any(|range| range == &(0..4)),
+            "the quote marker and list continuation indent hide/reveal together"
+        );
+
+        let code = layout("- 123\n    ```\n    code\n    ```\n");
+        let code_body = code.row(2);
+        assert_eq!(code_body.kind, RowKind::CodeBlock);
+        assert!(code_body.is_marker_at(0));
+        assert!(!code_body.is_marker_at(2));
+        assert!(
+            code_body
+                .spans
+                .iter()
+                .any(|span| !span.marker && span.code && span.range == (2..8)),
+            "code content keeps its extra indentation: {:?}",
+            code_body.spans
+        );
+        assert!(
+            (code_body.x_at_local_visible(2, &[]) - code_body.content_x).abs() < 0.01,
+            "the required list indent no longer double-indents code"
+        );
+        let code_markers = visible_markers_for_caret(&code_body, code_body.text.len());
+        assert!(
+            code_markers.iter().any(|range| range == &(0..2)),
+            "the caret row reveals the code row's leading marker: {code_markers:?}"
+        );
+        let active_code = code_body.x_at_local_visible(2, &code_markers);
+        assert!(
+            active_code > code_body.content_x + code_body.char_width(),
+            "the revealed marker shifts the active code line right"
+        );
+    }
+
+    #[test]
+    fn removing_list_marker_keeps_four_space_hash_line_as_paragraph() {
+        let source = "123\n    # 1\n    ABC\n";
+        let built = layout(source);
+        let line = built.row(1);
+        assert_eq!(line.kind, RowKind::Paragraph);
+        assert_eq!(line.text, "    # 1");
+        assert!(
+            line.spans.iter().all(|span| !span.marker),
+            "the indented `# 1` stays ordinary paragraph text: {:?}",
+            line.spans
+        );
+
+        let mut incremental = layout("- 123\n    # 1\n    ABC\n");
+        let edit = incremental
+            .apply_local_edit(0..2, "")
+            .expect("removing the list marker stays editable");
+        assert_eq!(edit.byte_delta, -2);
+        let line = incremental.row(1);
+        assert_eq!(line.kind, RowKind::Paragraph);
+        assert_eq!(line.text, "    # 1");
+        assert!(line.spans.iter().all(|span| !span.marker));
+    }
+
+    #[test]
+    fn caret_touching_hidden_list_continuation_indent_reveals_it_for_backspace() {
+        let source = "1. item\n   123\n       # 1\n       ABC\n";
+        let mut built = layout(source);
+        let hash = source.find('#').unwrap();
+        let row_index = built.row_for_offset(hash);
+        let row = built.row(row_index);
+        let local = hash - row.source_start();
+        assert_eq!(local, 7);
+        let visible = visible_markers_for_caret(&row, local);
+        assert!(
+            visible.iter().any(|range| range == &(0..7)),
+            "caret before `#` reveals the hidden indentation: {visible:?}"
+        );
+        assert!(
+            visible_markers_for_caret(&row, row.text.len())
+                .iter()
+                .any(|range| range == &(0..7)),
+            "caret anywhere on the row reveals the hidden indentation"
+        );
+
+        // The same applies before `A` on the following continuation line.
+        let a = source.find('A').unwrap();
+        let row_index = built.row_for_offset(a);
+        let row = built.row(row_index);
+        let local = a - row.source_start();
+        assert_eq!(local, 7);
+        assert!(
+            visible_markers_for_caret(&row, local)
+                .iter()
+                .any(|range| range == &(0..7)),
+            "caret before `A` reveals the hidden indentation"
+        );
+
+        let edit = built
+            .apply_local_edit(hash - 1..hash, "")
+            .expect("Backspace removes the last indentation space");
+        assert_eq!(edit.byte_delta, -1);
+        let row_index = built.row_for_offset(hash - 1);
+        let row = built.row(row_index);
+        assert_eq!(row.text, "      # 1");
+        let visible = visible_markers_for_caret(&row, local - 1);
+        assert!(
+            visible.iter().any(|range| range == &(0..6)),
+            "the revealed indentation follows the caret after Backspace: {visible:?}"
+        );
     }
 
     #[test]
@@ -19055,7 +19644,7 @@ plain";
         let mut spans = split_inline_code_markers(spans, text, kind);
         unmark_trailing_whitespace_markers(&mut spans, text);
         unmark_empty_heading_markers(&mut spans, text, kind);
-        unmark_leading_indentation_markers(&mut spans, text, kind);
+        unmark_leading_indentation_markers(&mut spans, text, kind, 0);
         spans.into_boxed_slice()
     }
 
@@ -19094,8 +19683,15 @@ plain";
                     row.source_start(),
                     runs,
                 );
-                let actual =
-                    style_line(&row.text, row.kind, row.readonly, row.source_start(), runs);
+                let actual = style_line(
+                    &row.text,
+                    row.kind,
+                    row.readonly,
+                    row.source_start(),
+                    runs,
+                    0,
+                    false,
+                );
                 assert_eq!(
                     actual.as_ref(),
                     expected.as_ref(),
@@ -19175,7 +19771,7 @@ plain";
         for (text, line_start, mut runs) in cases {
             runs.sort_by_key(|run| run.range.start);
             let expected = reference_style_line(text, RowKind::Paragraph, false, line_start, &runs);
-            let actual = style_line(text, RowKind::Paragraph, false, line_start, &runs);
+            let actual = style_line(text, RowKind::Paragraph, false, line_start, &runs, 0, false);
             assert_eq!(
                 actual.as_ref(),
                 expected.as_ref(),

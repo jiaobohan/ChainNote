@@ -8155,7 +8155,12 @@ fn inline_images_for_line(
 /// Vertical guide positions for visible leading indentation on ordinary text
 /// rows and whitespace-only blank lines. Each complete indent unit gets one
 /// guide at the text edge it introduces.
-fn indent_guides_for_row(row: &LayoutRow, prefix_start: f32, indent_width: u8) -> Vec<f32> {
+fn indent_guides_for_row(
+    row: &LayoutRow,
+    prefix_start: f32,
+    indent_width: u8,
+    visible_markers: &[Range<usize>],
+) -> Vec<f32> {
     if row.plain || !matches!(row.kind, RowKind::Paragraph | RowKind::Blank) {
         return Vec::new();
     }
@@ -8166,13 +8171,36 @@ fn indent_guides_for_row(row: &LayoutRow, prefix_start: f32, indent_width: u8) -
     let Some(prefix) = row.text.get(..leading) else {
         return Vec::new();
     };
+    // Hidden structural indentation (for example the list container indent on
+    // a continuation paragraph) occupies no cells, so it must not add a guide.
+    // Whitespace-only blank rows still show guides for their Tab spaces even
+    // though those marker spans are hidden.
+    let visible_prefix = if row.kind == RowKind::Blank {
+        prefix.to_owned()
+    } else {
+        let mut visible = String::with_capacity(leading);
+        for offset in 0..leading {
+            let hidden = row.spans.iter().any(|span| {
+                span.marker
+                    && span.range.start <= offset
+                    && offset < span.range.end
+                    && !visible_markers
+                        .iter()
+                        .any(|range| range.start <= span.range.start && range.end >= span.range.end)
+            });
+            if !hidden && let Some(byte) = prefix.as_bytes().get(offset) {
+                visible.push(char::from(*byte));
+            }
+        }
+        visible
+    };
     let unit = if matches!(indent_width, 2 | 4) {
         f32::from(indent_width)
     } else {
         f32::from(app_settings::DEFAULT_INDENT_WIDTH)
     };
     let metrics = row.metrics();
-    let columns = wysiwyg::columns_of(prefix, &metrics);
+    let columns = wysiwyg::columns_of(&visible_prefix, &metrics);
     let levels = (columns / unit + 0.001).floor() as usize;
     if levels == 0 {
         return Vec::new();
@@ -8217,7 +8245,7 @@ fn build_row_with_preedit_with_syntax(
     // rows use the rich indent.
     let prefix_start = row.visible_text_start(&visible_markers, line_index);
     let indent_guides = if line_index == 0 {
-        indent_guides_for_row(&row, prefix_start, indent_width)
+        indent_guides_for_row(&row, prefix_start, indent_width, &visible_markers)
     } else {
         Vec::new()
     };
@@ -13312,29 +13340,74 @@ next
 
     #[test]
     fn indent_guides_mark_leading_spaces_and_whitespace_only_lines() {
-        let source = "    text\n\n    \n";
+        // Four spaces on a paragraph continuation line stay visible ordinary
+        // text; after a blank line four spaces would be an indented code block.
+        let source = "one\n    text\n\n    \n";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
-        let paragraph = layout.row(0);
-        let guides = indent_guides_for_row(&paragraph, paragraph.content_x, 4);
+        let paragraph = layout
+            .rows
+            .iter()
+            .find(|row| row.text == "    text")
+            .expect("indented paragraph continuation row");
+        assert_eq!(paragraph.kind, RowKind::Paragraph);
+        let guides = indent_guides_for_row(&paragraph, paragraph.content_x, 4, &[]);
         assert_eq!(guides.len(), 1);
         assert!(
             (guides[0] - (paragraph.content_x + 4.0 * paragraph.char_width())).abs() < 0.01,
             "four spaces produce one guide at the text edge: {guides:?}"
         );
-        let two_space_guides = indent_guides_for_row(&paragraph, paragraph.content_x, 2);
+        let two_space_guides = indent_guides_for_row(&paragraph, paragraph.content_x, 2, &[]);
         assert_eq!(two_space_guides.len(), 2);
         assert!(
             (two_space_guides[1] - (paragraph.content_x + 4.0 * paragraph.char_width())).abs()
                 < 0.01
         );
 
-        let blank = layout.row(2);
+        let blank = layout
+            .rows
+            .iter()
+            .find(|row| row.text == "    ")
+            .expect("whitespace-only blank row");
         assert_eq!(blank.kind, RowKind::Blank);
-        let blank_guides = indent_guides_for_row(&blank, blank.content_x, 4);
+        let blank_guides = indent_guides_for_row(&blank, blank.content_x, 4, &[]);
         assert_eq!(blank_guides.len(), 1);
         assert!(
             (blank_guides[0] - (blank.content_x + 4.0 * blank.char_width())).abs() < 0.01,
             "Tab spaces on an empty line still show an indent guide"
+        );
+    }
+
+    #[test]
+    fn indent_guides_skip_hidden_list_continuation_prefix() {
+        let source = "- 123\n    ABC\n";
+        let layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let row = layout.row(1);
+        assert_eq!(row.kind, RowKind::Paragraph);
+        // Inactive rows hide the full four-space continuation indent so the
+        // text aligns with the list item; no hidden space produces a guide.
+        let four_space = indent_guides_for_row(&row, row.content_x, 4, &[]);
+        assert!(
+            four_space.is_empty(),
+            "hidden continuation indent must not add a guide: {four_space:?}"
+        );
+        let two_space = indent_guides_for_row(&row, row.content_x, 2, &[]);
+        assert!(
+            two_space.is_empty(),
+            "hidden continuation indent must not add a guide: {two_space:?}"
+        );
+
+        // The caret anywhere on the row reveals the continuation indent, so
+        // its four visible spaces produce one guide at the text edge.
+        let visible = wysiwyg::visible_markers_for_caret(&row, row.text.len());
+        assert!(
+            visible.iter().any(|range| range == &(0..4)),
+            "caret row reveals the continuation indent: {visible:?}"
+        );
+        let active = indent_guides_for_row(&row, row.content_x, 4, &visible);
+        assert_eq!(active.len(), 1);
+        assert!(
+            (active[0] - (row.content_x + 4.0 * row.char_width())).abs() < 0.01,
+            "active row guide follows the revealed indent: {active:?}"
         );
     }
 }

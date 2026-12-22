@@ -10168,7 +10168,7 @@ mod tab_behavior_tests {
     }
 
     #[test]
-    fn tab_at_ordinary_line_start_inserts_visible_space_and_shows_guides() {
+    fn tab_at_a_normal_line_start_after_a_blank_line_creates_indented_code() {
         let (ui, shared) = setup("first\n\nsecond\n", "first\n\n".len());
         assert!(press_tab(&ui, &shared, false));
         assert_eq!(
@@ -10177,7 +10177,8 @@ mod tab_behavior_tests {
         );
         assert!(ui.get_status_hint().is_empty());
         let row = shared.wysiwyg.borrow().rows_model.row_data(2).unwrap();
-        assert_eq!(row.indent_guides.row_count(), 1);
+        assert_eq!(row.kind.as_str(), "code");
+        assert_eq!(row.indent_guides.row_count(), 0);
         assert!(press_tab(&ui, &shared, true));
         assert_eq!(
             shared.tabs.borrow().active().document().text(),

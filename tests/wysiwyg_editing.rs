@@ -46,7 +46,7 @@ fn paragraph_leading_spaces_stay_visible_after_tab_indent() {
 }
 
 #[test]
-fn tab_indentation_at_a_normal_line_start_stays_plain_text_after_a_blank_line() {
+fn tab_indentation_after_a_blank_line_follows_indented_code_block_rule() {
     use chainnote::core::wysiwyg::RowKind;
 
     let source = "first\n\nsecond\n";
@@ -58,14 +58,17 @@ fn tab_indentation_at_a_normal_line_start_stays_plain_text_after_a_blank_line() 
     let text = controller.document().text().to_owned();
     let layout = WysiwygLayout::build(&text, &markdown::parse(&text));
     let row = layout.row(2);
-    assert_eq!(row.kind, RowKind::Paragraph);
+    assert_eq!(row.kind, RowKind::CodeBlock);
+    assert!(row.is_marker_at(0));
+    assert!(!row.is_marker_at(4));
     assert!(
-        row.spans.iter().all(|span| !span.marker),
-        "the indented line must remain ordinary visible text: {:?}",
+        row.spans
+            .iter()
+            .any(|span| !span.marker && span.code && span.range == (4..10)),
+        "the four-space indent is code-block syntax: {:?}",
         row.spans
     );
-    assert_eq!(row.display_columns_up_to(4, true), 4.0);
-    assert!(row.x_at_local_visible(4, &[]) > row.content_x + 3.0);
+    assert!((row.x_at_local_visible(4, &[]) - row.content_x).abs() < 0.01);
     assert!(controller.undo());
     assert_eq!(controller.document().text(), source);
 }
