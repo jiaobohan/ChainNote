@@ -1,26 +1,27 @@
-//! Copy image files pasted from the OS file manager into `assets/`.
+//! Store inserted image files and clipboard bitmaps in `assets/`.
 //!
-//! P7 second stage (2026-11-22, scheme B): clipboard file formats are
-//! platform-specific, so `ui_bridge` only extracts the copied paths; this
-//! module owns validation, naming, the copy operation and Markdown escaping.
-//! There is exactly one implementation of the path → `![alt](assets/...)`
-//! mapping.
+//! Clipboard file formats are platform-specific, so `ui_bridge` only extracts
+//! the copied paths or the raw RGBA bitmap; this module owns validation,
+//! naming, PNG encoding, the create-new write/copy operation and Markdown
+//! escaping. There is exactly one implementation of the source →
+//! `![alt](assets/...)` mapping.
 //!
-//! Pasting never modifies the Markdown source here. All files are validated
-//! before the first copy and every asset created by a failed call is removed
+//! Pasting never modifies the Markdown source here. All sources are validated
+//! before the first write and every asset created by a failed call is removed
 //! again, so the caller only inserts text after a complete success.
 
 use std::ffi::OsStr;
 use std::fs;
-use std::io;
+use std::io::{self, Cursor};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 
 use crate::app::file_service::{self, FileError};
 use crate::app::i18n;
-use crate::app::image_service::{MAX_IMAGE_FILE_BYTES, is_image_path};
+use crate::app::image_service::{MAX_IMAGE_FILE_BYTES, MAX_IMAGE_PIXELS, is_image_path};
 use crate::app::local_path;
 
 /// Folder (relative to the Markdown file) that receives pasted images.
@@ -49,7 +50,17 @@ impl PastedImages {
     }
 }
 
-/// Why copied files could not be turned into Markdown images.
+/// One image source to store in `<document dir>/assets/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageSource {
+    /// An existing local image file, copied byte-for-byte.
+    File(PathBuf),
+    /// Already encoded image bytes (for example a PNG produced from a
+    /// clipboard bitmap) with their target file name.
+    Bytes { name: String, bytes: Vec<u8> },
+}
+
+/// Why copied files or clipboard images could not be turned into Markdown images.
 #[derive(Debug, Error)]
 pub enum ImagePasteError {
     #[error("Save the document before pasting an image")]
@@ -64,6 +75,18 @@ pub enum ImagePasteError {
     NotAFile(PathBuf),
     #[error("Image file exceeds the 16 MB limit: {0}")]
     TooLarge(PathBuf),
+    #[error("Image data exceeds the 16 MB limit: {name}")]
+    ImageDataTooLarge { name: String },
+    #[error("Invalid image file name: {name}")]
+    InvalidName { name: String },
+    #[error("Clipboard image dimensions are invalid")]
+    InvalidImageDimensions,
+    #[error("Clipboard image data is invalid")]
+    InvalidImageData,
+    #[error("Image exceeds the 32 MP pixel limit")]
+    TooManyPixels,
+    #[error("Could not encode clipboard image: {error}")]
+    EncodeImage { error: String },
     #[error("Image file name is not valid UTF-8: {0}")]
     NonUtf8Name(PathBuf),
     #[error("Image file name contains control characters: {0}")]
@@ -86,6 +109,12 @@ pub enum ImagePasteError {
     NoAvailableName { dir: PathBuf, name: String },
     #[error("Could not copy image to {path}: {source}")]
     Copy {
+        path: PathBuf,
+        #[source]
+        source: FileError,
+    },
+    #[error("Could not write image to {path}: {source}")]
+    Write {
         path: PathBuf,
         #[source]
         source: FileError,
@@ -115,6 +144,22 @@ impl ImagePasteError {
             Self::TooLarge(path_buf) => i18n::trf(
                 "Image file exceeds the 16 MB limit: {path}",
                 &[("path", path(path_buf))],
+            ),
+            Self::ImageDataTooLarge { name } => i18n::trf(
+                "Image data exceeds the 16 MB limit: {name}",
+                &[("name", name.clone())],
+            ),
+            Self::InvalidName { name } => {
+                i18n::trf("Invalid image file name: {name}", &[("name", name.clone())])
+            }
+            Self::InvalidImageDimensions => {
+                i18n::tr("Clipboard image dimensions are invalid").to_owned()
+            }
+            Self::InvalidImageData => i18n::tr("Clipboard image data is invalid").to_owned(),
+            Self::TooManyPixels => i18n::tr("Image exceeds the 32 MP pixel limit").to_owned(),
+            Self::EncodeImage { error } => i18n::trf(
+                "Could not encode clipboard image: {error}",
+                &[("error", error.clone())],
             ),
             Self::NonUtf8Name(path_buf) => i18n::trf(
                 "Image file name is not valid UTF-8: {path}",
@@ -153,6 +198,13 @@ impl ImagePasteError {
                 "Could not copy image to {path}: {source}",
                 &[("path", path(path_buf)), ("source", source.user_message())],
             ),
+            Self::Write {
+                path: path_buf,
+                source,
+            } => i18n::trf(
+                "Could not write image to {path}: {source}",
+                &[("path", path(path_buf)), ("source", source.user_message())],
+            ),
         }
     }
 }
@@ -181,6 +233,20 @@ pub fn paste_images(
     document_path: Option<&Path>,
     sources: &[PathBuf],
 ) -> Result<PastedImages, ImagePasteError> {
+    let sources: Vec<ImageSource> = sources.iter().cloned().map(ImageSource::File).collect();
+    paste_image_sources(document_path, &sources)
+}
+
+/// Store one or more image sources in `<document dir>/assets/`.
+///
+/// File sources are copied and byte sources are written with create-new, so
+/// existing assets are never overwritten. All sources are validated before the
+/// first filesystem mutation and every created asset is removed again when a
+/// later source fails.
+pub fn paste_image_sources(
+    document_path: Option<&Path>,
+    sources: &[ImageSource],
+) -> Result<PastedImages, ImagePasteError> {
     if sources.is_empty() {
         return Err(ImagePasteError::NoImages);
     }
@@ -190,9 +256,9 @@ pub fn paste_images(
 
     // Validate every source before the first write so an invalid selection
     // never leaves a partial `assets/` folder behind.
-    let mut names = Vec::with_capacity(sources.len());
+    let mut prepared = Vec::with_capacity(sources.len());
     for source in sources {
-        names.push(validate_source(source)?);
+        prepared.push(prepare_source(source)?);
     }
 
     let assets = directory.join(ASSETS_DIR);
@@ -220,34 +286,57 @@ pub fn paste_images(
     let assets_key = fs::canonicalize(&assets).ok();
 
     let mut copied = Vec::new();
-    let mut destinations = Vec::with_capacity(sources.len());
-    let mut blocks = Vec::with_capacity(sources.len());
-    for (source, name) in sources.iter().zip(names) {
-        let already_inside = source
-            .parent()
-            .and_then(|parent| fs::canonicalize(parent).ok())
-            .zip(assets_key.clone())
-            .is_some_and(|(parent, assets)| parent == assets);
-        let name = if already_inside {
-            name.to_owned()
-        } else {
-            let name = match unique_name(&assets, name) {
-                Ok(name) => name,
-                Err(error) => {
-                    rollback(&copied, &assets, created_assets_dir);
-                    return Err(error);
+    let mut destinations = Vec::with_capacity(prepared.len());
+    let mut blocks = Vec::with_capacity(prepared.len());
+    for source in prepared {
+        let name = match source {
+            PreparedImage::File { source, name } => {
+                let already_inside = source
+                    .parent()
+                    .and_then(|parent| fs::canonicalize(parent).ok())
+                    .zip(assets_key.clone())
+                    .is_some_and(|(parent, assets)| parent == assets);
+                if already_inside {
+                    name.to_owned()
+                } else {
+                    let name = match unique_name(&assets, name) {
+                        Ok(name) => name,
+                        Err(error) => {
+                            rollback(&copied, &assets, created_assets_dir);
+                            return Err(error);
+                        }
+                    };
+                    let target = assets.join(&name);
+                    if let Err(source_error) = file_service::copy_file_to_new(source, &target) {
+                        rollback(&copied, &assets, created_assets_dir);
+                        return Err(ImagePasteError::Copy {
+                            path: target,
+                            source: source_error,
+                        });
+                    }
+                    copied.push(target);
+                    name
                 }
-            };
-            let target = assets.join(&name);
-            if let Err(source_error) = file_service::copy_file_to_new(source, &target) {
-                rollback(&copied, &assets, created_assets_dir);
-                return Err(ImagePasteError::Copy {
-                    path: target,
-                    source: source_error,
-                });
             }
-            copied.push(target);
-            name
+            PreparedImage::Bytes { name, bytes } => {
+                let name = match unique_name(&assets, name) {
+                    Ok(name) => name,
+                    Err(error) => {
+                        rollback(&copied, &assets, created_assets_dir);
+                        return Err(error);
+                    }
+                };
+                let target = assets.join(&name);
+                if let Err(source_error) = file_service::write_bytes_to_new(&target, bytes) {
+                    rollback(&copied, &assets, created_assets_dir);
+                    return Err(ImagePasteError::Write {
+                        path: target,
+                        source: source_error,
+                    });
+                }
+                copied.push(target);
+                name
+            }
         };
 
         let destination = local_path::encode_destination(&format!("{ASSETS_DIR}/{name}"));
@@ -261,6 +350,84 @@ pub fn paste_images(
         destinations,
         copied,
     })
+}
+
+/// Encode an RGBA8 clipboard bitmap as PNG.
+///
+/// The decoded pixel count must stay within the same 32 MP limit used by image
+/// display; the encoded byte size is then checked against the shared 16 MB
+/// asset limit by [`paste_image_sources`].
+pub fn encode_png_rgba(
+    width: usize,
+    height: usize,
+    rgba: Vec<u8>,
+) -> Result<Vec<u8>, ImagePasteError> {
+    if width == 0 || height == 0 {
+        return Err(ImagePasteError::InvalidImageDimensions);
+    }
+    let pixels = (width as u64)
+        .checked_mul(height as u64)
+        .ok_or(ImagePasteError::InvalidImageDimensions)?;
+    if pixels > MAX_IMAGE_PIXELS {
+        return Err(ImagePasteError::TooManyPixels);
+    }
+    let expected = pixels
+        .checked_mul(4)
+        .and_then(|len| usize::try_from(len).ok())
+        .ok_or(ImagePasteError::InvalidImageDimensions)?;
+    if rgba.len() != expected {
+        return Err(ImagePasteError::InvalidImageData);
+    }
+    let width = u32::try_from(width).map_err(|_| ImagePasteError::InvalidImageDimensions)?;
+    let height = u32::try_from(height).map_err(|_| ImagePasteError::InvalidImageDimensions)?;
+    let image = image::RgbaImage::from_raw(width, height, rgba)
+        .ok_or(ImagePasteError::InvalidImageDimensions)?;
+    let mut bytes = Vec::new();
+    image::DynamicImage::ImageRgba8(image)
+        .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .map_err(|error| ImagePasteError::EncodeImage {
+            error: error.to_string(),
+        })?;
+    Ok(bytes)
+}
+
+/// File name for a clipboard bitmap inserted at `time` (UTC).
+///
+/// Collisions within the same second get the usual `-2`, `-3` suffix from
+/// [`paste_image_sources`].
+pub fn clipboard_image_name(time: SystemTime) -> String {
+    let seconds = time
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs());
+    let days = (seconds / 86_400) as i64;
+    let seconds_of_day = seconds % 86_400;
+    let (year, month, day) = civil_from_days(days);
+    let hour = seconds_of_day / 3_600;
+    let minute = (seconds_of_day % 3_600) / 60;
+    let second = seconds_of_day % 60;
+    format!("image-{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}.png")
+}
+
+/// Convert days since 1970-01-01 to a proleptic Gregorian (year, month, day).
+///
+/// Howard Hinnant's civil-from-days algorithm, kept local so the app does not
+/// need a time-zone or date dependency for screenshot file names.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let day_of_era = (z - era * 146_097) as u32;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = i64::from(year_of_era) + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_part = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_part + 2) / 5 + 1;
+    let month = if month_part < 10 {
+        month_part + 3
+    } else {
+        month_part - 9
+    };
+    (if month <= 2 { year + 1 } else { year }, month, day)
 }
 
 /// Wrap pasted image blocks in blank lines when the insertion point shares a
@@ -283,6 +450,51 @@ pub fn isolate_block(source: &str, range: &Range<usize>, block: &str) -> String 
         text.push_str("\n\n");
     }
     text
+}
+
+enum PreparedImage<'a> {
+    File { source: &'a Path, name: &'a str },
+    Bytes { name: &'a str, bytes: &'a [u8] },
+}
+
+fn prepare_source(source: &ImageSource) -> Result<PreparedImage<'_>, ImagePasteError> {
+    match source {
+        ImageSource::File(source) => {
+            let name = validate_source(source)?;
+            Ok(PreparedImage::File { source, name })
+        }
+        ImageSource::Bytes { name, bytes } => {
+            validate_byte_source(name, bytes)?;
+            Ok(PreparedImage::Bytes { name, bytes })
+        }
+    }
+}
+
+fn validate_byte_source(name: &str, bytes: &[u8]) -> Result<(), ImagePasteError> {
+    if name.is_empty()
+        || name.contains(['/', '\\', ':', '\0'])
+        || matches!(name, "." | "..")
+        || Path::new(name).components().count() != 1
+    {
+        return Err(ImagePasteError::InvalidName {
+            name: name.to_owned(),
+        });
+    }
+    if !has_image_extension(Path::new(name)) {
+        return Err(ImagePasteError::UnsupportedFormat(PathBuf::from(name)));
+    }
+    if name
+        .chars()
+        .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    {
+        return Err(ImagePasteError::ControlCharacter(PathBuf::from(name)));
+    }
+    if bytes.len() as u64 > MAX_IMAGE_FILE_BYTES {
+        return Err(ImagePasteError::ImageDataTooLarge {
+            name: name.to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// Check one clipboard path and return its UTF-8 file name.
@@ -421,6 +633,145 @@ mod tests {
                 .expect("resolve")
                 .path,
             crate::app::platform::paths::storage_path(&copied)
+        );
+    }
+
+    #[test]
+    fn byte_sources_write_image_data_and_generate_markdown() {
+        let (directory, document) = temp_document();
+        let source = ImageSource::Bytes {
+            name: "image-20240229-010203.png".to_owned(),
+            bytes: b"png bytes".to_vec(),
+        };
+
+        let pasted = paste_image_sources(Some(&document), std::slice::from_ref(&source))
+            .expect("paste bytes");
+
+        assert_eq!(
+            pasted.destinations,
+            vec!["assets/image-20240229-010203.png"]
+        );
+        assert_eq!(
+            pasted.markdown,
+            "![image-20240229-010203](assets/image-20240229-010203.png)"
+        );
+        let written = directory
+            .path()
+            .join("notes/assets/image-20240229-010203.png");
+        assert_eq!(pasted.copied, vec![written.clone()]);
+        assert_eq!(
+            fs::read(&written).expect("read written image"),
+            b"png bytes"
+        );
+    }
+
+    #[test]
+    fn byte_sources_use_collision_suffixes() {
+        let (directory, document) = temp_document();
+        let source = ImageSource::Bytes {
+            name: "clip.png".to_owned(),
+            bytes: b"one".to_vec(),
+        };
+
+        paste_image_sources(Some(&document), std::slice::from_ref(&source)).expect("first");
+        let second =
+            paste_image_sources(Some(&document), std::slice::from_ref(&source)).expect("second");
+
+        assert_eq!(second.destinations, vec!["assets/clip-2.png"]);
+        assert_eq!(
+            fs::read(directory.path().join("notes/assets/clip.png")).expect("first"),
+            b"one"
+        );
+        assert_eq!(
+            fs::read(directory.path().join("notes/assets/clip-2.png")).expect("second"),
+            b"one"
+        );
+    }
+
+    #[test]
+    fn byte_sources_validate_before_creating_assets() {
+        let (directory, document) = temp_document();
+        for (source, predicate) in [
+            (
+                ImageSource::Bytes {
+                    name: "../clip.png".to_owned(),
+                    bytes: b"png".to_vec(),
+                },
+                "invalid name",
+            ),
+            (
+                ImageSource::Bytes {
+                    name: "clip.txt".to_owned(),
+                    bytes: b"png".to_vec(),
+                },
+                "unsupported extension",
+            ),
+            (
+                ImageSource::Bytes {
+                    name: "clip\n.png".to_owned(),
+                    bytes: b"png".to_vec(),
+                },
+                "control character",
+            ),
+        ] {
+            assert!(
+                paste_image_sources(Some(&document), &[source]).is_err(),
+                "{predicate} must be rejected"
+            );
+        }
+        assert!(!directory.path().join("notes/assets").exists());
+
+        let huge = ImageSource::Bytes {
+            name: "huge.png".to_owned(),
+            bytes: vec![0; MAX_IMAGE_FILE_BYTES as usize + 1],
+        };
+        assert!(matches!(
+            paste_image_sources(Some(&document), &[huge]),
+            Err(ImagePasteError::ImageDataTooLarge { .. })
+        ));
+        assert!(!directory.path().join("notes/assets").exists());
+    }
+
+    #[test]
+    fn encode_png_rgba_round_trips_pixels() {
+        let rgba = vec![
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+        ];
+        let png = encode_png_rgba(2, 2, rgba.clone()).expect("encode PNG");
+        let decoded = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+            .expect("decode PNG")
+            .to_rgba8();
+        assert_eq!(decoded.dimensions(), (2, 2));
+        assert_eq!(decoded.into_raw(), rgba);
+    }
+
+    #[test]
+    fn encode_png_rgba_rejects_invalid_dimensions_and_pixel_limit() {
+        assert!(matches!(
+            encode_png_rgba(0, 2, Vec::new()),
+            Err(ImagePasteError::InvalidImageDimensions)
+        ));
+        assert!(matches!(
+            encode_png_rgba(2, 2, vec![0; 15]),
+            Err(ImagePasteError::InvalidImageData)
+        ));
+        assert!(matches!(
+            encode_png_rgba(8192, 4097, Vec::new()),
+            Err(ImagePasteError::TooManyPixels)
+        ));
+    }
+
+    #[test]
+    fn clipboard_image_name_formats_utc_timestamp() {
+        use std::time::Duration;
+
+        assert_eq!(
+            clipboard_image_name(UNIX_EPOCH),
+            "image-19700101-000000.png"
+        );
+        assert_eq!(
+            clipboard_image_name(UNIX_EPOCH + Duration::from_secs(1_709_168_523)),
+            "image-20240229-010203.png"
         );
     }
 

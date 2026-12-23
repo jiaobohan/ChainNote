@@ -201,6 +201,8 @@ fn zh_cn(source: &'static str) -> &'static str {
             "无法打开链接：仅支持 http、https 和 mailto 协议。"
         }
         "Child nodes" => "子节点",
+        "Clipboard image data is invalid" => "剪贴板图片数据无效",
+        "Clipboard image dimensions are invalid" => "剪贴板图片尺寸无效",
         "Clipboard is unavailable: {error}" => "剪贴板不可用：{error}",
         "Close" => "关闭",
         "Could not check whether the file changed on disk: {path}." => {
@@ -208,6 +210,7 @@ fn zh_cn(source: &'static str) -> &'static str {
         }
         "Could not compute a relative path." => "无法计算相对路径。",
         "Could not copy image to {path}: {source}" => "无法复制图片到 {path}：{source}",
+        "Could not encode clipboard image: {error}" => "无法编码剪贴板图片：{error}",
         "Could not copy to {path}: {error}" => "无法复制到 {path}：{error}",
         "Could not create image directory {path}: {source}" => "无法创建图片目录 {path}：{source}",
         "Could not create {path}: {source}" => "无法创建 {path}：{source}",
@@ -240,10 +243,12 @@ fn zh_cn(source: &'static str) -> &'static str {
         }
         "Could not read child nodes: {error}" => "无法读取子节点：{error}",
         "Could not read clipboard files: {error}" => "无法读取剪贴板文件：{error}",
+        "Could not read clipboard image: {error}" => "无法读取剪贴板图片：{error}",
         "Could not write clipboard files: {error}" => "无法写入剪贴板文件：{error}",
         "Could not read directory {path}: {source}" => "无法读取目录 {path}：{source}",
         "Could not read file type {path}: {source}" => "无法读取文件类型 {path}：{source}",
         "Could not read folder {path}: {source}" => "无法读取文件夹 {path}：{source}",
+        "Could not write image to {path}: {source}" => "无法写入图片 {path}：{source}",
         "Could not read image file {path}: {source}" => "无法读取图片文件 {path}：{source}",
         "Could not read image file: {error}" => "无法读取图片文件：{error}",
         "Could not read link target {path}: {source}" => "无法读取链接目标 {path}：{source}",
@@ -326,12 +331,17 @@ fn zh_cn(source: &'static str) -> &'static str {
         "Font size must be a number in {min}–{max}" => "字号必须是 {min}–{max} 的数字",
         "Font size must be between {min} and {max}" => "字号必须在 {min}–{max} 之间",
         "Front Matter · {lines} lines" => "Front Matter · {lines} 行",
+        "Image data exceeds the 16 MB limit: {name}" => "图片数据超过 16 MB 上限：{name}",
+        "Image exceeds the 32 MP pixel limit" => "图片超过 32 MP 像素上限",
         "Image file does not exist" => "图片文件不存在",
         "Image file does not exist: {path}" => "图片文件不存在：{path}",
         "Image file exceeds the 16 MB limit" => "图片文件超过 16 MB 上限",
         "Image file exceeds the 16 MB limit: {path}" => "图片文件超过 16 MB 上限：{path}",
         "Image file name contains control characters: {path}" => "图片文件名包含控制字符：{path}",
         "Image file name is not valid UTF-8: {path}" => "图片文件名不是合法 UTF-8：{path}",
+        "Images cannot be inserted into table cells" => "表格单元格内不能插入图片",
+        "Insert image" => "插入图片",
+        "Invalid image file name: {name}" => "无效的图片文件名：{name}",
         "Image tabs are read-only and cannot be saved: {path}" => {
             "图片页签为只读，不能保存：{path}"
         }

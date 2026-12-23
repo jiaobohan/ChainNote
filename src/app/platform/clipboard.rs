@@ -1,8 +1,10 @@
-//! Read file paths copied by the operating system file manager.
+//! Read file paths and bitmaps from the operating system clipboard.
 //!
 //! ChainNote supports copy-only paste from system file managers. The platform
 //! clipboard may expose a cut marker, but it is intentionally ignored: pasting
 //! always copies the files and never moves or deletes the source entries.
+//! Clipboard bitmaps are returned as raw RGBA8 pixels so PNG encoding and the
+//! 32 MP / 16 MB limits stay in `app::image_paste`.
 
 use std::path::PathBuf;
 
@@ -42,6 +44,100 @@ impl FileClipboardError {
             ),
         }
     }
+}
+
+/// Why a clipboard bitmap could not be read.
+#[derive(Debug, Error)]
+pub enum ImageClipboardError {
+    #[error("Clipboard is unavailable: {0}")]
+    Unavailable(String),
+    #[error("Could not read clipboard image: {0}")]
+    Read(String),
+    #[error("Clipboard image data is invalid")]
+    InvalidData,
+}
+
+impl ImageClipboardError {
+    /// User-facing message in the current UI language.
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::Unavailable(error) => i18n::trf(
+                "Clipboard is unavailable: {error}",
+                &[("error", error.clone())],
+            ),
+            Self::Read(error) => i18n::trf(
+                "Could not read clipboard image: {error}",
+                &[("error", error.clone())],
+            ),
+            Self::InvalidData => i18n::tr("Clipboard image data is invalid").to_owned(),
+        }
+    }
+}
+
+/// Raw RGBA8 bitmap read from the OS clipboard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardImage {
+    pub width: usize,
+    pub height: usize,
+    /// Row-major RGBA8 pixels (`width * height * 4` bytes).
+    pub rgba: Vec<u8>,
+}
+
+/// Read the clipboard bitmap, if any.
+///
+/// `Ok(None)` means the clipboard does not currently expose an image (for
+/// example it contains text or files only). Conversion/read failures stay
+/// typed so callers can report them when no text fallback is available.
+pub fn read_image() -> Result<Option<ClipboardImage>, ImageClipboardError> {
+    let mut clipboard = arboard::Clipboard::new()
+        .map_err(|error| ImageClipboardError::Unavailable(error.to_string()))?;
+    read_image_from(&mut clipboard)
+}
+
+/// Read the clipboard bitmap from an already opened clipboard handle.
+///
+/// `ui_bridge` reuses one handle for the file-list → bitmap → text paste order.
+pub fn read_image_from(
+    clipboard: &mut arboard::Clipboard,
+) -> Result<Option<ClipboardImage>, ImageClipboardError> {
+    match clipboard.get_image() {
+        Ok(data) => validate_image_data(data.width, data.height, data.bytes.into_owned()).map(Some),
+        Err(arboard::Error::ContentNotAvailable) => Ok(None),
+        Err(error) => Err(ImageClipboardError::Read(error.to_string())),
+    }
+}
+
+/// Testable variant with an injected RGBA reader.
+///
+pub fn read_image_with(
+    reader: impl FnOnce() -> Result<Option<(usize, usize, Vec<u8>)>, String>,
+) -> Result<Option<ClipboardImage>, ImageClipboardError> {
+    let Some((width, height, rgba)) = reader().map_err(ImageClipboardError::Read)? else {
+        return Ok(None);
+    };
+    validate_image_data(width, height, rgba).map(Some)
+}
+
+fn validate_image_data(
+    width: usize,
+    height: usize,
+    rgba: Vec<u8>,
+) -> Result<ClipboardImage, ImageClipboardError> {
+    if width == 0 || height == 0 {
+        return Err(ImageClipboardError::InvalidData);
+    }
+    let expected = width
+        .checked_mul(height)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or(ImageClipboardError::InvalidData)?;
+    if rgba.len() != expected {
+        return Err(ImageClipboardError::InvalidData);
+    }
+    Ok(ClipboardImage {
+        width,
+        height,
+        rgba,
+    })
 }
 
 /// Local paths currently listed as copied files in the system clipboard.
@@ -173,6 +269,32 @@ mod tests {
         assert!(matches!(
             write_file_list(&[PathBuf::new()]),
             Err(FileClipboardError::NoFiles)
+        ));
+    }
+
+    #[test]
+    fn injected_image_reader_validates_rgba_bytes() {
+        let image = read_image_with(|| Ok(Some((2, 1, vec![255; 8]))))
+            .unwrap()
+            .expect("image");
+        assert_eq!((image.width, image.height), (2, 1));
+        assert_eq!(image.rgba, vec![255; 8]);
+
+        assert!(
+            read_image_with(|| Ok(None)).unwrap().is_none(),
+            "a clipboard without an image is not an error"
+        );
+        assert!(matches!(
+            read_image_with(|| Ok(Some((2, 1, vec![0; 7])))),
+            Err(ImageClipboardError::InvalidData)
+        ));
+        assert!(matches!(
+            read_image_with(|| Ok(Some((0, 1, Vec::new())))),
+            Err(ImageClipboardError::InvalidData)
+        ));
+        assert!(matches!(
+            read_image_with(|| Err("conversion failed".into())),
+            Err(ImageClipboardError::Read(_))
         ));
     }
 }

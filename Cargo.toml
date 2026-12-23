@@ -8,7 +8,7 @@ license = "GPL-3.0-only"
 publish = false
 
 [dependencies]
-arboard = { version = "3.7", default-features = false }
+arboard = { version = "3.7", default-features = false, features = ["image-data"] }
 open = "5.4.5"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 regex = "1.13"
@@ -25,7 +25,7 @@ slint = { version = "1.18.1", features = ["raw-window-handle-06", "unstable-font
 # in the decoders used by standalone image tabs and pasted assets. Cargo merges
 # these features with Slint's own `image` dependency, so no second copy of the
 # decoder is linked.
-image = { version = "0.25.10", default-features = false, features = ["gif", "webp", "bmp", "ico"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "gif", "webp", "bmp", "ico"] }
 thiserror = "2.0.21"
 # Resolve the OS locale for the "follow system" UI language setting.
 sys-locale = "0.3"

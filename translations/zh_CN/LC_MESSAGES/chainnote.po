@@ -553,6 +553,10 @@ msgid "Link…"
 msgstr "链接…"
 
 #: ui/app-window.slint
+msgid "Image…"
+msgstr "图片…"
+
+#: ui/app-window.slint
 msgid "Table"
 msgstr "表格"
 
@@ -1023,3 +1027,43 @@ msgstr "已在表格最后一个单元格"
 #: src/ui_bridge/wysiwyg.rs
 msgid "Already at the first table cell"
 msgstr "已在表格第一个单元格"
+
+#: src/app/platform/file_dialog.rs
+msgid "Insert image"
+msgstr "插入图片"
+
+#: src/ui_bridge/wysiwyg.rs
+msgid "Images cannot be inserted into table cells"
+msgstr "表格单元格内不能插入图片"
+
+#: src/app/image_paste.rs
+msgid "Clipboard image data is invalid"
+msgstr "剪贴板图片数据无效"
+
+#: src/app/image_paste.rs
+msgid "Clipboard image dimensions are invalid"
+msgstr "剪贴板图片尺寸无效"
+
+#: src/app/image_paste.rs
+msgid "Image exceeds the 32 MP pixel limit"
+msgstr "图片超过 32 MP 像素上限"
+
+#: src/app/platform/clipboard.rs
+msgid "Could not read clipboard image: {error}"
+msgstr "无法读取剪贴板图片：{error}"
+
+#: src/app/image_paste.rs
+msgid "Could not encode clipboard image: {error}"
+msgstr "无法编码剪贴板图片：{error}"
+
+#: src/app/image_paste.rs
+msgid "Could not write image to {path}: {source}"
+msgstr "无法写入图片 {path}：{source}"
+
+#: src/app/image_paste.rs
+msgid "Image data exceeds the 16 MB limit: {name}"
+msgstr "图片数据超过 16 MB 上限：{name}"
+
+#: src/app/image_paste.rs
+msgid "Invalid image file name: {name}"
+msgstr "无效的图片文件名：{name}"

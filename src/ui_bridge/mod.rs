@@ -2289,6 +2289,16 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         }
     });
 
+    ui.on_context_insert_image_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                wysiwyg::insert_image_from_menu(&ui, &shared);
+            }
+        }
+    });
+
     ui.on_context_insert_table_requested({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -4357,12 +4367,53 @@ fn refresh_workspace_if_folder_note_presence_changed(
 }
 
 pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
+    let _ = save_as_current_with_picker(ui, shared, choose_save_path);
+}
+
+/// Ensure the active text document has a path before inserting an image.
+///
+/// An unsaved document reuses the normal Save As flow (including cancel and
+/// error handling); the image is inserted only after the document was saved
+/// successfully, so the relative `assets/` destination has a real directory.
+pub(crate) fn ensure_image_document_path(ui: &AppWindow, shared: &Shared) -> Option<PathBuf> {
+    ensure_image_document_path_with_picker(ui, shared, choose_save_path)
+}
+
+fn ensure_image_document_path_with_picker(
+    ui: &AppWindow,
+    shared: &Shared,
+    choose_path: impl FnOnce(&AppWindow, &Shared) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(path) = shared.tabs.borrow().path().map(Path::to_path_buf) {
+        return Some(path);
+    }
+    if shared.tabs.borrow().is_closing()
+        || external_prompt_active(shared)
+        || shared.tabs.borrow().active().is_image()
+    {
+        return None;
+    }
+    let active_id = shared.tabs.borrow().active_id();
+    let saved = save_as_current_with_picker(ui, shared, choose_path)?;
+    // A Save As side effect must never redirect the image into another tab.
+    (shared.tabs.borrow().active_id() == active_id).then_some(saved)
+}
+
+/// Shared Save As implementation with an injectable path picker.
+///
+/// Returns the saved path on success and `None` when the dialog was cancelled,
+/// another dialog is active, or saving/overwrite confirmation failed.
+fn save_as_current_with_picker(
+    ui: &AppWindow,
+    shared: &Shared,
+    choose_path: impl FnOnce(&AppWindow, &Shared) -> Option<PathBuf>,
+) -> Option<PathBuf> {
     if shared.tabs.borrow().is_closing()
         || external_prompt_active(shared)
         || shared.tabs.borrow().active().is_image()
     {
         ui.invoke_focus_editor();
-        return;
+        return None;
     }
     if shared.tabs.borrow().active().is_encoding_read_only() {
         // Reuse the typed save rejection so the visible message matches the
@@ -4370,13 +4421,13 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
         let _ = shared.tabs.borrow_mut().save_active();
         refresh_ui_status(ui, shared);
         ui.invoke_focus_editor();
-        return;
+        return None;
     }
     let id = shared.tabs.borrow().active_id();
     let mode_before = shared.tabs.borrow().view_mode();
-    let Some(path) = choose_save_path(ui, shared) else {
+    let Some(path) = choose_path(ui, shared) else {
         ui.invoke_focus_editor();
-        return;
+        return None;
     };
     let presence_before = folder_note_presence(shared, &path);
     let result = shared.tabs.borrow_mut().save_active_as(&path);
@@ -4385,7 +4436,7 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
         Err(SaveAsError::Save(SaveError::ExternalChange { .. }))
     ) {
         show_save_prompt(ui, shared, ExternalPromptMode::Save);
-        return;
+        return None;
     }
     if result.is_ok() {
         forget_recovery_for(shared, id);
@@ -4400,7 +4451,7 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
     refresh_children_panel(ui, shared);
     refresh_recent(shared);
     if result.is_err() {
-        return;
+        return None;
     }
     refresh_workspace_if_folder_note_presence_changed(ui, shared, &path, presence_before);
     // Save As changes the document path, so relative image destinations may
@@ -4420,6 +4471,7 @@ pub(crate) fn save_as_current(ui: &AppWindow, shared: &Shared) {
         ui.set_unsaved_visible(false);
         perform_action(ui, shared, action);
     }
+    Some(path)
 }
 
 fn choose_save_path(ui: &AppWindow, shared: &Shared) -> Option<PathBuf> {
@@ -10403,5 +10455,67 @@ mod tab_behavior_tests {
         assert_eq!(shared.tabs.borrow().active().document().text(), "plain\n");
         assert_eq!(shared.tabs.borrow().active().can_undo(), undo);
         assert!(!ui.get_status_hint().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod image_insert_path_tests {
+    use super::*;
+    use slint::ModelRc;
+
+    fn setup_ui(shared: &Shared) -> AppWindow {
+        let ui = AppWindow::new().expect("app window");
+        ui.set_wysiwyg_rows(ModelRc::new(shared.wysiwyg.borrow().rows_model.clone()));
+        ui.set_outline_items(ModelRc::new(shared.outline_model.clone()));
+        ui.set_link_headings(ModelRc::new(shared.link_heading_model.clone()));
+        ui.set_inline_link_entries(ModelRc::new(shared.inline_link_model.clone()));
+        ui.set_folder_items(ModelRc::new(shared.folder_model.clone()));
+        ui.set_children_items(ModelRc::new(shared.children_model.clone()));
+        ui.set_tab_items(ModelRc::new(shared.tab_model.clone()));
+        ui.set_pinned_tab_items(ModelRc::new(shared.pinned_tab_model.clone()));
+        ui.set_recent_folders(ModelRc::new(shared.recent_model.clone()));
+        ui
+    }
+
+    #[test]
+    fn unsaved_document_saves_as_before_image_insert_continues() {
+        i_slint_backend_testing::init_no_event_loop();
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("saved.md");
+        let mut manager = TabManager::new();
+        assert!(
+            manager
+                .active_mut()
+                .on_full_text_edited_with_cursor("hello\n".to_owned(), 6, 6)
+        );
+        let shared = Shared::new(manager, Settings::default(), FolderTree::default(), None);
+        let ui = setup_ui(&shared);
+
+        let saved =
+            ensure_image_document_path_with_picker(&ui, &shared, |_, _| Some(target.clone()));
+
+        assert_eq!(saved.as_deref(), Some(target.as_path()));
+        assert_eq!(shared.tabs.borrow().path(), Some(target.as_path()));
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "hello\n");
+        assert!(!shared.tabs.borrow().active().is_dirty());
+    }
+
+    #[test]
+    fn cancelled_save_as_aborts_image_insert_without_changes() {
+        i_slint_backend_testing::init_no_event_loop();
+        let mut manager = TabManager::new();
+        assert!(
+            manager
+                .active_mut()
+                .on_full_text_edited_with_cursor("draft\n".to_owned(), 6, 6)
+        );
+        let shared = Shared::new(manager, Settings::default(), FolderTree::default(), None);
+        let ui = setup_ui(&shared);
+
+        let saved = ensure_image_document_path_with_picker(&ui, &shared, |_, _| None);
+
+        assert!(saved.is_none());
+        assert!(shared.tabs.borrow().path().is_none());
+        assert_eq!(shared.tabs.borrow().active().document().text(), "draft\n");
     }
 }

@@ -12,6 +12,13 @@ use thiserror::Error;
 
 use crate::app::i18n;
 
+/// Native dialog filter shared by the open dialog and image insertion picker.
+const IMAGE_FILTER_LABEL: &str =
+    "Images (*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp;*.ico;*.svg;*.svgz)";
+const IMAGE_DIALOG_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg", "svgz",
+];
+
 #[derive(Debug, Error)]
 pub enum DialogError {
     #[error("file dialog is unavailable: {0}")]
@@ -100,15 +107,22 @@ pub fn open_file(parent: Option<&dyn DialogParent>) -> Result<Option<PathBuf>, D
             "Markdown (*.md;*.markdown;*.mdown)",
             &["md", "markdown", "mdown"],
         )
-        .add_filter(
-            "Images (*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp;*.ico;*.svg;*.svgz)",
-            &[
-                "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg", "svgz",
-            ],
-        )
+        .add_filter(IMAGE_FILTER_LABEL, IMAGE_DIALOG_EXTENSIONS)
         .add_filter("Text (*.txt)", &["txt"])
         .add_filter("All files (*.*)", &["*"])
         .pick_file())
+}
+
+/// Ask the user for one or more image files to insert into the active document.
+/// `None` means the dialog was cancelled or another native dialog is active.
+pub fn pick_images(parent: Option<&dyn DialogParent>) -> Result<Option<Vec<PathBuf>>, DialogError> {
+    let Some(_active) = active_dialog() else {
+        return Ok(None);
+    };
+    Ok(dialog(parent)
+        .set_title(i18n::tr("Insert image"))
+        .add_filter(IMAGE_FILTER_LABEL, IMAGE_DIALOG_EXTENSIONS)
+        .pick_files())
 }
 
 /// Ask the user for a folder to open as the workspace sidebar root.
@@ -145,7 +159,15 @@ pub fn save_file(
 
 #[cfg(test)]
 mod tests {
-    use super::DialogGate;
+    use super::{DialogGate, IMAGE_DIALOG_EXTENSIONS};
+
+    #[test]
+    fn image_dialog_filter_matches_the_supported_extensions() {
+        assert_eq!(
+            IMAGE_DIALOG_EXTENSIONS,
+            crate::app::image_service::IMAGE_EXTENSIONS
+        );
+    }
 
     #[test]
     fn only_one_native_dialog_can_be_active() {

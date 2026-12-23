@@ -651,6 +651,27 @@ pub fn copy_file_to_new(source: &Path, target: &Path) -> Result<(), FileError> {
     Ok(())
 }
 
+/// Write `bytes` to a `target` that must not exist yet.
+///
+/// Clipboard bitmaps are encoded to PNG in memory and then written with the
+/// same create-new guarantee as [`copy_file_to_new`]: an existing image is
+/// never overwritten and a failed write removes the partial target. This is
+/// the only file-creation implementation for pasted image bytes.
+pub fn write_bytes_to_new(target: &Path, bytes: &[u8]) -> Result<(), FileError> {
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)
+        .map_err(|error| FileError::from_io(target, error))?;
+    let result = output.write_all(bytes).and_then(|_| output.sync_all());
+    drop(output);
+    if let Err(error) = result {
+        let _ = fs::remove_file(target);
+        return Err(FileError::from_io(target, error));
+    }
+    Ok(())
+}
+
 /// Write a small UTF-8 auxiliary file (session/recovery JSON) atomically.
 ///
 /// Parent directories are created first. The file always uses LF and no BOM.
@@ -1003,6 +1024,23 @@ mod tests {
         assert_eq!(
             fs::read(&target).unwrap(),
             b"image bytes",
+            "an existing target keeps its bytes"
+        );
+    }
+
+    #[test]
+    fn write_bytes_to_new_writes_once_and_never_overwrites() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("assets/image.png");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+
+        write_bytes_to_new(&target, b"png bytes").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"png bytes");
+
+        assert!(write_bytes_to_new(&target, b"replacement").is_err());
+        assert_eq!(
+            fs::read(&target).unwrap(),
+            b"png bytes",
             "an existing target keeps its bytes"
         );
     }

@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use slint::{ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker, Timer, VecModel};
 
@@ -7908,36 +7908,50 @@ fn image_paste_target(shared: &Shared) -> ImagePasteTarget {
     }
 }
 
-/// Paste file-manager image copies as standalone Markdown image rows.
-///
-/// Scheme B (P7 second stage): every image is copied into `<doc>/assets/`
-/// before the source is inserted, so a failed copy never changes the document.
-fn paste_image_files(ui: &AppWindow, shared: &Shared, files: &[PathBuf], ignored: usize) {
-    let range = match image_paste_target(shared) {
-        ImagePasteTarget::Editable(range) => range,
+/// Report why an image block cannot land at the current caret.
+fn image_insert_target(ui: &AppWindow, shared: &Shared) -> Option<Range<usize>> {
+    match image_paste_target(shared) {
+        ImagePasteTarget::Editable(range) => Some(range),
         ImagePasteTarget::Table => {
             super::set_transient_error(
                 ui,
                 shared,
-                i18n::tr("Pasting images into table cells is not supported"),
+                i18n::tr("Images cannot be inserted into table cells"),
             );
             sync_caret(ui, shared);
-            return;
+            None
         }
         ImagePasteTarget::ReadOnly => {
             shared.tabs.borrow_mut().set_error(readonly_block_error());
             super::refresh_ui_status(ui, shared);
             sync_caret(ui, shared);
-            return;
+            None
         }
         ImagePasteTarget::NotReady => {
             sync_caret(ui, shared);
-            return;
+            None
         }
-    };
+    }
+}
 
-    let document_path = shared.tabs.borrow().path().map(Path::to_path_buf);
-    match image_paste::paste_images(document_path.as_deref(), files) {
+/// Insert image sources as standalone Markdown image rows at an already
+/// validated caret range.
+///
+/// Every image is copied or written into `<doc>/assets/` before the Markdown
+/// is inserted, so a failed write never changes the document. Unsaved documents
+/// run the normal Save As flow first and only continue after a successful save.
+fn insert_image_sources_at(
+    ui: &AppWindow,
+    shared: &Shared,
+    range: Range<usize>,
+    sources: &[image_paste::ImageSource],
+    ignored: usize,
+) {
+    let Some(document_path) = super::ensure_image_document_path(ui, shared) else {
+        sync_caret(ui, shared);
+        return;
+    };
+    match image_paste::paste_image_sources(Some(&document_path), sources) {
         Ok(pasted) => {
             // A pasted copy can fulfill a destination that is cached as
             // missing; drop old placeholders before the rebuild.
@@ -7966,6 +7980,78 @@ fn paste_image_files(ui: &AppWindow, shared: &Shared, files: &[PathBuf], ignored
     }
 }
 
+/// Insert image sources as standalone Markdown image rows.
+fn insert_image_sources(
+    ui: &AppWindow,
+    shared: &Shared,
+    sources: &[image_paste::ImageSource],
+    ignored: usize,
+) {
+    let Some(range) = image_insert_target(ui, shared) else {
+        return;
+    };
+    insert_image_sources_at(ui, shared, range, sources, ignored);
+}
+
+/// Insert file-manager image copies as standalone Markdown image rows.
+fn insert_image_files(ui: &AppWindow, shared: &Shared, files: &[PathBuf], ignored: usize) {
+    let sources: Vec<image_paste::ImageSource> = files
+        .iter()
+        .cloned()
+        .map(image_paste::ImageSource::File)
+        .collect();
+    insert_image_sources(ui, shared, &sources, ignored);
+}
+
+/// Encode a clipboard bitmap to PNG and insert it as a standalone image row.
+fn insert_clipboard_bitmap(
+    ui: &AppWindow,
+    shared: &Shared,
+    image: platform_clipboard::ClipboardImage,
+) {
+    let Some(range) = image_insert_target(ui, shared) else {
+        return;
+    };
+    let png = match image_paste::encode_png_rgba(image.width, image.height, image.rgba) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            super::set_transient_error(ui, shared, error.user_message());
+            sync_caret(ui, shared);
+            return;
+        }
+    };
+    let name = image_paste::clipboard_image_name(SystemTime::now());
+    let source = image_paste::ImageSource::Bytes { name, bytes: png };
+    insert_image_sources_at(ui, shared, range, std::slice::from_ref(&source), 0);
+}
+
+/// Context-menu “Insert → Image…” picker.
+pub(crate) fn insert_image_from_menu(ui: &AppWindow, shared: &Shared) {
+    close_context_menu(ui);
+    if shared.tabs.borrow().is_closing() {
+        ui.invoke_focus_hidden();
+        return;
+    }
+    // Reject read-only blocks and table cells before opening the native picker.
+    if image_insert_target(ui, shared).is_none() {
+        ui.invoke_focus_hidden();
+        return;
+    }
+    let window_handle = ui.window().window_handle();
+    match chainnote::app::platform::file_dialog::pick_images(Some(&window_handle)) {
+        Ok(Some(files)) if !files.is_empty() => {
+            insert_image_files(ui, shared, &files, 0);
+        }
+        Ok(_) => {
+            ui.invoke_focus_hidden();
+        }
+        Err(error) => {
+            super::set_transient_error(ui, shared, error.user_message());
+            ui.invoke_focus_hidden();
+        }
+    }
+}
+
 fn paste(ui: &AppWindow, shared: &Shared) {
     if shared.tabs.borrow().is_read_only() {
         sync_caret(ui, shared);
@@ -7978,13 +8064,30 @@ fn paste(ui: &AppWindow, shared: &Shared) {
         .unwrap_or_default();
     let (images, ignored) = image_paste::split_image_files(&files);
     if !images.is_empty() {
-        paste_image_files(ui, shared, &images, ignored.len());
+        insert_image_files(ui, shared, &images, ignored.len());
+        return;
+    }
+    let mut image_error = None;
+    let clipboard_image = clipboard.as_mut().and_then(|clipboard| {
+        match platform_clipboard::read_image_from(clipboard) {
+            Ok(image) => image,
+            Err(error) => {
+                image_error = Some(error);
+                None
+            }
+        }
+    });
+    if let Some(image) = clipboard_image {
+        insert_clipboard_bitmap(ui, shared, image);
         return;
     }
     let text = clipboard
         .and_then(|mut clipboard| clipboard.get_text().ok())
         .unwrap_or_default();
     if text.is_empty() {
+        if let Some(error) = image_error {
+            super::set_transient_error(ui, shared, error.user_message());
+        }
         sync_caret(ui, shared);
         return;
     }
@@ -13610,5 +13713,103 @@ next
             (active[0] - (row.content_x + 4.0 * row.char_width())).abs() < 0.01,
             "active row guide follows the revealed indent: {active:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod image_insert_tests {
+    use super::*;
+    use chainnote::app::folder_tree::FolderTree;
+    use chainnote::app::settings::Settings;
+    use chainnote::app::tab_manager::TabManager;
+    use slint::ModelRc;
+
+    fn setup_saved(text: &str, cursor: usize) -> (tempfile::TempDir, PathBuf, AppWindow, Shared) {
+        i_slint_backend_testing::init_no_event_loop();
+        let directory = tempfile::tempdir().expect("tempdir");
+        let document = directory.path().join("note.md");
+        std::fs::write(&document, text).expect("write document");
+        let mut manager = TabManager::new();
+        manager.open_in_new_tab(&document).expect("open document");
+        manager.active_mut().update_cursor(cursor, cursor);
+        let shared = Shared::new(manager, Settings::default(), FolderTree::default(), None);
+        let ui = AppWindow::new().expect("app window");
+        ui.set_wysiwyg_rows(ModelRc::new(shared.wysiwyg.borrow().rows_model.clone()));
+        ui.set_outline_items(ModelRc::new(shared.outline_model.clone()));
+        ui.set_link_headings(ModelRc::new(shared.link_heading_model.clone()));
+        ui.set_inline_link_entries(ModelRc::new(shared.inline_link_model.clone()));
+        ui.set_tab_items(ModelRc::new(shared.tab_model.clone()));
+        ui.set_pinned_tab_items(ModelRc::new(shared.pinned_tab_model.clone()));
+        rebuild(&ui, &shared);
+        (directory, document, ui, shared)
+    }
+
+    #[test]
+    fn inserting_image_file_copies_to_assets_and_is_one_undo() {
+        let (directory, document, ui, shared) = setup_saved("", 0);
+        let source = directory.path().join("photo.png");
+        std::fs::write(&source, b"png").expect("write source");
+
+        insert_image_files(&ui, &shared, std::slice::from_ref(&source), 0);
+
+        assert_eq!(
+            shared.tabs.borrow().document().text(),
+            "![photo](assets/photo.png)"
+        );
+        let asset = document.parent().expect("parent").join("assets/photo.png");
+        assert_eq!(std::fs::read(&asset).expect("read asset"), b"png");
+        assert!(shared.tabs.borrow().active().is_dirty());
+
+        undo(&ui, &shared);
+        assert_eq!(shared.tabs.borrow().document().text(), "");
+        assert!(
+            asset.exists(),
+            "undo only restores Markdown and keeps the copied asset"
+        );
+    }
+
+    #[test]
+    fn inserting_clipboard_bitmap_encodes_png_and_inserts_image_row() {
+        let (directory, document, ui, shared) = setup_saved("", 0);
+        let image = platform_clipboard::ClipboardImage {
+            width: 1,
+            height: 1,
+            rgba: vec![255, 0, 0, 255],
+        };
+
+        insert_clipboard_bitmap(&ui, &shared, image);
+
+        let text = shared.tabs.borrow().document().text().to_owned();
+        let destination = text
+            .strip_prefix("![")
+            .and_then(|rest| rest.split_once("]("))
+            .map(|(_, tail)| tail.strip_suffix(')').expect("closing paren"))
+            .expect("image markdown");
+        assert!(destination.starts_with("assets/image-"), "{destination}");
+        assert!(destination.ends_with(".png"), "{destination}");
+        let asset = document.parent().expect("parent").join(destination);
+        let bytes = std::fs::read(&asset).expect("read encoded asset");
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+            .expect("decode inserted PNG")
+            .to_rgba8();
+        assert_eq!(decoded.dimensions(), (1, 1));
+        assert_eq!(decoded.into_raw(), vec![255, 0, 0, 255]);
+        let _ = directory;
+    }
+
+    #[test]
+    fn inserting_image_file_into_a_table_cell_is_rejected_without_writing() {
+        let source = "| a | b |\n| - | - |\n| 1 | 2 |\n";
+        let cursor = source.find('1').expect("cell text");
+        let (directory, document, ui, shared) = setup_saved(source, cursor);
+        let source_image = directory.path().join("photo.png");
+        std::fs::write(&source_image, b"png").expect("write source");
+
+        insert_image_files(&ui, &shared, &[source_image], 0);
+
+        assert_eq!(shared.tabs.borrow().document().text(), source);
+        assert!(!document.parent().expect("parent").join("assets").exists());
+        assert!(ui.get_error_visible());
     }
 }

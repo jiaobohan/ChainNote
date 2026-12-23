@@ -1178,6 +1178,7 @@ export component AppWindow inherits Window {
     callback context-paste-requested();
     callback context-select-all-requested();
     callback context-find-selected-requested();
+    callback context-insert-image-requested();
     callback context-insert-table-requested();
     callback context-open-link-requested();
     callback context-refresh-image-requested();
@@ -5464,6 +5465,15 @@ export component AppWindow inherits Window {
                         root.context-menu-visible = false;
                         root.context-insert-menu-visible = false;
                         root.link-edit-requested();
+                    }
+                }
+                MenuItem {
+                    icon: Icons.image;
+                    text: @tr("Image…");
+                    clicked => {
+                        root.context-menu-visible = false;
+                        root.context-insert-menu-visible = false;
+                        root.context-insert-image-requested();
                     }
                 }
                 MenuItem {
