@@ -8,12 +8,13 @@
 //! follow link cycles. The folder's own reserved note is hidden by default;
 //! `show_folder_notes` can expose it for users who need the physical file.
 
-use std::cell::Cell;
-use std::collections::HashSet;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use thiserror::Error;
 
@@ -21,8 +22,9 @@ use crate::app::i18n;
 use crate::app::node_title;
 use crate::app::platform::paths;
 
-/// Upper bound for one directory listing, so a huge folder stays responsive.
-pub const MAX_DIRECTORY_ENTRIES: usize = 2_000;
+/// A directory with many unreadable entries must not build an unbounded
+/// warning list; the error strip only has room for a short summary.
+const MAX_SCAN_WARNINGS: usize = 5;
 
 /// Folder-tree failures. Errors never contain document text.
 #[derive(Debug, Error)]
@@ -85,6 +87,15 @@ pub enum FolderActivation {
     File(PathBuf),
 }
 
+/// Result of one non-blocking reveal step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RevealStep {
+    /// All ancestors are scanned and expanded.
+    Ready { changed: bool },
+    /// The given directory must be scanned before reveal can continue.
+    NeedsScan { directory: PathBuf, changed: bool },
+}
+
 /// Result of collapsing the directory that contains the active document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActiveDirectoryCollapse {
@@ -113,10 +124,22 @@ struct Node {
 }
 
 #[derive(Debug, Clone)]
-struct ScannedEntry {
+pub(crate) struct ScannedEntry {
     path: PathBuf,
     name: String,
     is_dir: bool,
+    /// Precomputed `has_children` probe for document mode; `None` means the
+    /// probe is not needed (tree mode) or the entry is a file.
+    has_children: Option<bool>,
+}
+
+/// One directory-level scan result. Produced on a background worker and
+/// applied to [`FolderTree`] on the UI thread, or built synchronously by app
+/// callers and tests.
+#[derive(Debug)]
+pub struct ScannedDirectory {
+    entries: Vec<ScannedEntry>,
+    warnings: Vec<String>,
 }
 
 /// Root folder plus every directory that has been scanned so far.
@@ -124,12 +147,29 @@ struct ScannedEntry {
 /// `expanded` keeps nested expansion state while a parent is collapsed. Paths
 /// in the tree always come from the same normalized root, so plain `PathBuf`
 /// equality is sufficient inside this module.
+type ResolvedChildren = Rc<Vec<(usize, String)>>;
+
 #[derive(Debug, Default)]
 pub struct FolderTree {
     root: Option<PathBuf>,
     root_name: String,
     nodes: Vec<Node>,
+    /// Exact-path index into `nodes`; keeps row/context lookups O(1) instead
+    /// of scanning every loaded node on each UI event.
+    node_index: HashMap<PathBuf, usize>,
+    /// Sorted visible children with resolved titles, keyed by parent node
+    /// index. Cleared whenever children, mode or folder-note visibility change.
+    sorted_children: RefCell<HashMap<usize, ResolvedChildren>>,
+    /// Cached flattened rows for the current expansion state. `rows()` is
+    /// called repeatedly by toolbar/event paths, and sorting the whole tree on
+    /// every call made large folders quadratic.
+    rows_cache: RefCell<Option<Rc<Vec<FolderRow>>>>,
     expanded: HashSet<PathBuf>,
+    /// Reusable node slots left behind by localized refreshes.
+    free_nodes: Vec<usize>,
+    /// Monotonic structural/expansion revision; background refresh jobs use it
+    /// to discard snapshots that a newer user action made stale.
+    revision: u64,
     warnings: Vec<String>,
     /// Document mode keeps the tree hierarchy but treats folders as documents.
     document_mode: bool,
@@ -146,14 +186,21 @@ impl FolderTree {
         let mut next = Self {
             document_mode,
             show_folder_notes,
+            revision: self.revision,
             ..Self::default()
         };
         next.load(path)?;
+        next.bump_revision();
         *self = next;
         Ok(())
     }
 
     fn load(&mut self, path: &Path) -> Result<(), FolderError> {
+        self.load_root(path)?;
+        self.ensure_children(0)
+    }
+
+    fn load_root(&mut self, path: &Path) -> Result<(), FolderError> {
         let absolute = paths::absolute_path(path);
         let root = paths::storage_path(&absolute);
         let metadata = fs::metadata(&root).map_err(|source| FolderError::Read {
@@ -170,6 +217,7 @@ impl FolderTree {
             .unwrap_or_else(|| root.display().to_string());
         self.root = Some(root.clone());
         self.root_name = root_name;
+        self.node_index.insert(root.clone(), 0);
         self.nodes.push(Node {
             path: root.clone(),
             name: String::new(),
@@ -178,7 +226,51 @@ impl FolderTree {
             has_children: Cell::new(None),
         });
         self.expanded.insert(root);
-        self.ensure_children(0)
+        Ok(())
+    }
+
+    /// Open a folder from a root directory scan done off the UI thread.
+    ///
+    /// The metadata check still happens here so a failed open keeps the
+    /// previous workspace, matching [`Self::open`]. The scan result is applied
+    /// only after that check succeeds.
+    pub fn open_with_scan(
+        &mut self,
+        path: &Path,
+        scanned: ScannedDirectory,
+    ) -> Result<(), FolderError> {
+        let document_mode = self.document_mode;
+        let show_folder_notes = self.show_folder_notes;
+        let mut next = Self {
+            document_mode,
+            show_folder_notes,
+            revision: self.revision,
+            ..Self::default()
+        };
+        next.load_root(path)?;
+        let root = next
+            .root
+            .clone()
+            .ok_or_else(|| FolderError::NotDirectory(path.to_path_buf()))?;
+        next.apply_directory_scan(&root, scanned)?;
+        next.bump_revision();
+        *self = next;
+        Ok(())
+    }
+
+    /// Open a folder with only a metadata check; the root directory listing is
+    /// filled later by [`Self::apply_directory_scan`] on the UI thread.
+    pub fn open_lazy(&mut self, path: &Path) -> Result<(), FolderError> {
+        let mut next = Self {
+            document_mode: self.document_mode,
+            show_folder_notes: self.show_folder_notes,
+            revision: self.revision,
+            ..Self::default()
+        };
+        next.load_root(path)?;
+        next.bump_revision();
+        *self = next;
+        Ok(())
     }
 
     /// Re-read the root and every directory that was expanded before. Missing
@@ -188,18 +280,58 @@ impl FolderTree {
         let Some(root) = self.root.clone() else {
             return Ok(());
         };
-        let mut expanded: Vec<PathBuf> = self.expanded.iter().cloned().collect();
-        // Parents must be scanned before nested expanded directories can be
-        // found in the rebuilt node list.
-        expanded.sort_by_key(|path| path.components().count());
+        let targets = self.refresh_targets();
+        let mut scans = Vec::with_capacity(targets.len().saturating_sub(1));
+        for path in targets.into_iter().skip(1) {
+            scans.push((
+                path.clone(),
+                scan_directory_entries(&path, self.show_folder_notes, self.document_mode),
+            ));
+        }
+        let root_scan = scan_root_directory(&root, self.show_folder_notes, self.document_mode)?;
+        self.refresh_with_scans(&root, root_scan, scans)?;
+        Ok(())
+    }
 
+    /// Directories whose scans are needed to rebuild the tree: the root first,
+    /// then every previously expanded directory ordered by depth.
+    pub fn refresh_targets(&self) -> Vec<PathBuf> {
+        let Some(root) = self.root.as_ref() else {
+            return Vec::new();
+        };
+        let mut expanded: Vec<PathBuf> = self
+            .expanded
+            .iter()
+            .filter(|path| *path != root)
+            .cloned()
+            .collect();
+        expanded.sort_by_key(|path| path.components().count());
+        let mut targets = Vec::with_capacity(expanded.len() + 1);
+        targets.push(root.clone());
+        targets.extend(expanded);
+        targets
+    }
+
+    /// Rebuild the tree from an off-thread refresh scan.
+    ///
+    /// `root_scan` replaces the root listing; each entry in `expanded_scans`
+    /// carries the scan result for one previously expanded directory. Missing
+    /// or failed subdirectories drop their expansion state with the same
+    /// warning as a synchronous refresh.
+    pub fn refresh_with_scans(
+        &mut self,
+        root: &Path,
+        root_scan: ScannedDirectory,
+        expanded_scans: Vec<(PathBuf, Result<ScannedDirectory, FolderError>)>,
+    ) -> Result<(), FolderError> {
         let mut next = Self {
             document_mode: self.document_mode,
             show_folder_notes: self.show_folder_notes,
+            revision: self.revision,
             ..Self::default()
         };
-        next.load(&root)?;
-        for path in expanded {
+        next.open_with_scan(root, root_scan)?;
+        for (path, result) in expanded_scans {
             if path == root {
                 continue;
             }
@@ -210,16 +342,193 @@ impl FolderTree {
                 continue;
             }
             next.expanded.insert(path.clone());
-            if let Err(error) = next.ensure_children(index) {
-                next.expanded.remove(&path);
-                next.warn(i18n::trf(
-                    "Could not refresh subfolder: {error}",
-                    &[("error", error.user_message())],
-                ));
+            match result {
+                Ok(scan) => {
+                    if let Err(error) = next.apply_directory_scan(&path, scan) {
+                        next.expanded.remove(&path);
+                        next.warn(i18n::trf(
+                            "Could not refresh subfolder: {error}",
+                            &[("error", error.user_message())],
+                        ));
+                    }
+                }
+                Err(error) => {
+                    next.expanded.remove(&path);
+                    next.warn(i18n::trf(
+                        "Could not refresh subfolder: {error}",
+                        &[("error", error.user_message())],
+                    ));
+                }
             }
         }
+        next.bump_revision();
         *self = next;
         Ok(())
+    }
+
+    /// Monotonic revision bumped by structural or expansion changes.
+    pub fn expansion_revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn bump_revision(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Rescan only the requested directories (usually file-operation parents)
+    /// and any newly created/recreated expanded directories below them.
+    ///
+    /// Existing scanned child subtrees are reused, so unrelated expanded
+    /// directories are not read from disk and keep their expansion state.
+    pub fn refresh_paths(&mut self, paths: &[PathBuf]) -> Result<(), FolderError> {
+        let Some(root) = self.root.clone() else {
+            return Ok(());
+        };
+        let mut queue = Vec::new();
+        for path in paths {
+            let path = paths::storage_path(&paths::absolute_path(path));
+            if !queue.contains(&path) {
+                queue.push(path);
+            }
+        }
+        if queue.is_empty() {
+            return Ok(());
+        }
+        queue.sort_by_key(|path| path.components().count());
+        let mut processed = 0usize;
+        let mut changed = false;
+        while processed < queue.len() {
+            let path = queue[processed].clone();
+            processed += 1;
+            let Some(index) = self.node_index_for_key(&path) else {
+                continue;
+            };
+            if !self.nodes[index].is_dir {
+                continue;
+            }
+            let scan = match scan_directory_entries(
+                &self.nodes[index].path,
+                self.show_folder_notes,
+                self.document_mode,
+            ) {
+                Ok(scan) => scan,
+                Err(error) => {
+                    if path == root {
+                        return Err(error);
+                    }
+                    if self.expanded.remove(&path) {
+                        self.bump_revision();
+                    }
+                    self.warn(i18n::trf(
+                        "Could not refresh subfolder: {error}",
+                        &[("error", error.user_message())],
+                    ));
+                    changed = true;
+                    continue;
+                }
+            };
+            let follow = self.replace_directory_children(index, scan);
+            changed = true;
+            for child in follow {
+                if !queue.contains(&child) {
+                    queue.push(child);
+                }
+            }
+            if processed < queue.len() {
+                queue[processed..].sort_by_key(|path| path.components().count());
+            }
+        }
+        if changed {
+            self.invalidate_all_caches();
+            self.bump_revision();
+        }
+        Ok(())
+    }
+
+    fn alloc_node(&mut self, node: Node) -> usize {
+        if let Some(index) = self.free_nodes.pop() {
+            self.nodes[index] = node;
+            index
+        } else {
+            let index = self.nodes.len();
+            self.nodes.push(node);
+            index
+        }
+    }
+
+    fn remove_subtree(&mut self, root_index: usize) {
+        let mut stack = vec![root_index];
+        while let Some(index) = stack.pop() {
+            let path = self.nodes[index].path.clone();
+            if self.node_index.get(&path) == Some(&index) {
+                self.node_index.remove(&path);
+            }
+            if self.root.as_ref() != Some(&path) {
+                self.expanded.remove(&path);
+            }
+            if let Some(children) = self.nodes[index].children.take() {
+                stack.extend(children);
+            }
+            self.nodes[index].has_children.set(None);
+            self.free_nodes.push(index);
+        }
+    }
+
+    /// Replace one directory node's children with a fresh scan while reusing
+    /// existing child subtrees whose path and type still match. Returns the
+    /// unscanned expanded child directories that should be scanned next.
+    fn replace_directory_children(&mut self, index: usize, scan: ScannedDirectory) -> Vec<PathBuf> {
+        for warning in scan.warnings {
+            self.warn(warning);
+        }
+        let old_indices = self.nodes[index].children.take().unwrap_or_default();
+        let mut old: HashMap<PathBuf, usize> = old_indices
+            .into_iter()
+            .map(|child| (self.nodes[child].path.clone(), child))
+            .collect();
+        let mut children = Vec::with_capacity(scan.entries.len());
+        let mut follow = Vec::new();
+        for entry in scan.entries {
+            if let Some(child_index) = old.remove(&entry.path) {
+                let existing = &self.nodes[child_index];
+                if existing.path == entry.path && existing.is_dir == entry.is_dir {
+                    self.nodes[child_index].name = entry.name;
+                    if entry.is_dir
+                        && self.nodes[child_index].children.is_none()
+                        && entry.has_children.is_some()
+                    {
+                        self.nodes[child_index].has_children.set(entry.has_children);
+                    }
+                    let needs_scan = self.nodes[child_index].is_dir
+                        && self.nodes[child_index].children.is_none()
+                        && self.expanded.contains(&entry.path);
+                    if needs_scan {
+                        follow.push(entry.path);
+                    }
+                    children.push(child_index);
+                    continue;
+                }
+                self.remove_subtree(child_index);
+            }
+            let node = Node {
+                path: entry.path.clone(),
+                name: entry.name,
+                is_dir: entry.is_dir,
+                children: None,
+                has_children: Cell::new(entry.has_children),
+            };
+            let child_index = self.alloc_node(node);
+            self.node_index.insert(entry.path.clone(), child_index);
+            if entry.is_dir && self.expanded.contains(&entry.path) {
+                follow.push(entry.path);
+            }
+            children.push(child_index);
+        }
+        for (_, stale_index) in old {
+            self.remove_subtree(stale_index);
+        }
+        self.nodes[index].children = Some(children);
+        follow
     }
 
     pub fn is_open(&self) -> bool {
@@ -256,6 +565,7 @@ impl FolderTree {
         for node in &mut self.nodes {
             node.has_children.set(None);
         }
+        self.invalidate_all_caches();
         true
     }
 
@@ -268,6 +578,7 @@ impl FolderTree {
             return false;
         }
         self.document_mode = document_mode;
+        self.invalidate_all_caches();
         true
     }
 
@@ -282,12 +593,51 @@ impl FolderTree {
     /// Flatten currently visible rows. Tree mode keeps directories first; in
     /// document mode nodes with visible children come first, then every node
     /// is sorted by title and each folder's note file is hidden.
-    pub fn rows(&self) -> Vec<FolderRow> {
-        let mut rows = Vec::new();
-        for (index, title) in self.titled_children(0) {
-            self.collect_rows(index, 0, title, &mut rows);
+    fn cached_rows(&self) -> Rc<Vec<FolderRow>> {
+        if let Some(cached) = self.rows_cache.borrow().as_ref() {
+            return cached.clone();
         }
-        rows
+        let mut rows = Vec::new();
+        for (index, title) in self.titled_children(0).iter() {
+            self.collect_rows(*index, 0, title.clone(), &mut rows);
+        }
+        let cached = Rc::new(rows);
+        *self.rows_cache.borrow_mut() = Some(cached.clone());
+        cached
+    }
+
+    pub fn rows(&self) -> Vec<FolderRow> {
+        (*self.cached_rows()).clone()
+    }
+
+    /// Number of currently visible rows without cloning the flattened list.
+    pub fn row_count(&self) -> usize {
+        self.cached_rows().len()
+    }
+
+    /// Slice of currently visible rows for paged UI model publication.
+    pub fn row_range(&self, start: usize, end: usize) -> Vec<FolderRow> {
+        let rows = self.cached_rows();
+        let end = end.min(rows.len());
+        if start >= end {
+            return Vec::new();
+        }
+        rows[start..end].to_vec()
+    }
+
+    /// Position of the first visible row matching `predicate`, without
+    /// cloning the flattened row list.
+    pub fn find_row_index(&self, predicate: impl FnMut(&FolderRow) -> bool) -> Option<usize> {
+        self.cached_rows().iter().position(predicate)
+    }
+
+    fn invalidate_all_caches(&self) {
+        self.sorted_children.borrow_mut().clear();
+        *self.rows_cache.borrow_mut() = None;
+    }
+
+    fn invalidate_row_cache(&self) {
+        *self.rows_cache.borrow_mut() = None;
     }
 
     /// Direct visible children of one folder, without recursing.
@@ -296,18 +646,100 @@ impl FolderTree {
     /// scans the folder once, applies the same reserved-note/symlink/limit
     /// rules as the tree, and never changes the folder's expanded state.
     pub fn children_of(&mut self, folder: &Path) -> Result<Vec<FolderRow>, FolderError> {
-        let Some(index) = self.node_index_for_key(folder) else {
-            return Err(FolderError::NotDirectory(folder.to_path_buf()));
+        let (rows, _) = self.children_of_range(folder, 0, usize::MAX)?;
+        Ok(rows)
+    }
+
+    /// A page of direct visible children plus the total child count.
+    pub fn children_of_range(
+        &mut self,
+        folder: &Path,
+        start: usize,
+        end: usize,
+    ) -> Result<(Vec<FolderRow>, usize), FolderError> {
+        let index = self.directory_index(folder)?;
+        self.ensure_children(index)?;
+        let sorted = self.titled_children(index);
+        let total = sorted.len();
+        let end = end.min(total);
+        let rows = if start < end {
+            sorted[start..end]
+                .iter()
+                .filter_map(|(child, title)| self.row_for_node(*child, 0, title.clone()))
+                .collect()
+        } else {
+            Vec::new()
         };
+        Ok((rows, total))
+    }
+
+    fn directory_index(&self, folder: &Path) -> Result<usize, FolderError> {
+        let index = self
+            .node_index_for_key(folder)
+            .ok_or_else(|| FolderError::NotDirectory(folder.to_path_buf()))?;
         if !self.nodes[index].is_dir {
             return Err(FolderError::NotDirectory(folder.to_path_buf()));
         }
-        self.ensure_children(index)?;
-        Ok(self
-            .titled_children(index)
-            .into_iter()
-            .filter_map(|(child, title)| self.row_for_node(child, 0, title))
-            .collect())
+        Ok(index)
+    }
+
+    /// Whether this folder node exists but has not been scanned yet.
+    pub fn children_scan_needed(&self, folder: &Path) -> Result<bool, FolderError> {
+        let index = self.directory_index(folder)?;
+        Ok(self.nodes[index].children.is_none())
+    }
+
+    /// Apply an off-thread directory scan to an unscanned folder node.
+    ///
+    /// Returns `false` when the node already has children or the scan no
+    /// longer matches the current tree; callers can ignore stale results.
+    pub fn apply_directory_scan(
+        &mut self,
+        folder: &Path,
+        scanned: ScannedDirectory,
+    ) -> Result<bool, FolderError> {
+        let index = self.directory_index(folder)?;
+        if self.nodes[index].children.is_some() {
+            return Ok(false);
+        }
+        for warning in scanned.warnings {
+            self.warn(warning);
+        }
+        let mut children = Vec::with_capacity(scanned.entries.len());
+        for entry in scanned.entries {
+            let child_index = self.nodes.len();
+            self.node_index.insert(entry.path.clone(), child_index);
+            self.nodes.push(Node {
+                path: entry.path,
+                name: entry.name,
+                is_dir: entry.is_dir,
+                children: None,
+                has_children: Cell::new(entry.has_children),
+            });
+            children.push(child_index);
+        }
+        self.nodes[index].children = Some(children);
+        self.invalidate_all_caches();
+        self.bump_revision();
+        Ok(true)
+    }
+
+    /// Mark a scanned folder node expanded without toggling it closed.
+    pub fn expand_path(&mut self, path: &Path) -> bool {
+        let Some(index) = self.node_index_for_key(path) else {
+            return false;
+        };
+        if !self.nodes[index].is_dir || self.nodes[index].children.is_none() {
+            return false;
+        }
+        let node_path = self.nodes[index].path.clone();
+        if self.expanded.insert(node_path) {
+            self.invalidate_row_cache();
+            self.bump_revision();
+            true
+        } else {
+            false
+        }
     }
 
     /// Whether `path` is a directory node currently present in this tree.
@@ -318,7 +750,10 @@ impl FolderTree {
 
     /// One currently visible row by flat index.
     pub fn row(&self, row_index: usize) -> Option<FolderRow> {
-        self.rows().into_iter().nth(row_index)
+        if let Some(cached) = self.rows_cache.borrow().as_ref() {
+            return cached.get(row_index).cloned();
+        }
+        self.rows().get(row_index).cloned()
     }
 
     /// Rebase stored expansion state after a directory rename. `refresh` then
@@ -331,6 +766,8 @@ impl FolderTree {
                 paths::rebase_path(path, old_root, new_root).unwrap_or_else(|| path.clone())
             })
             .collect();
+        self.invalidate_row_cache();
+        self.bump_revision();
     }
 
     /// Expand every ancestor directory of `path` that lies inside the
@@ -340,8 +777,44 @@ impl FolderTree {
     /// scan warnings instead of failing the open action. Returns whether the
     /// visible tree changed.
     pub fn reveal(&mut self, path: &Path) -> bool {
+        let mut changed = false;
+        loop {
+            match self.reveal_step(path) {
+                RevealStep::Ready {
+                    changed: step_changed,
+                } => {
+                    changed |= step_changed;
+                    break;
+                }
+                RevealStep::NeedsScan {
+                    directory,
+                    changed: step_changed,
+                } => {
+                    changed |= step_changed;
+                    let Some(index) = self.node_index_for_key(&directory) else {
+                        break;
+                    };
+                    if !self.nodes[index].is_dir {
+                        break;
+                    }
+                    if let Err(error) = self.ensure_children(index) {
+                        self.warn(i18n::trf(
+                            "Could not expand the active file's folder: {error}",
+                            &[("error", error.user_message())],
+                        ));
+                        break;
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    /// One non-blocking step of [`Self::reveal`]. Expands already-scanned
+    /// ancestors and either finishes or reports the next unscanned directory.
+    pub fn reveal_step(&mut self, path: &Path) -> RevealStep {
         let Some(root) = self.root.clone() else {
-            return false;
+            return RevealStep::Ready { changed: false };
         };
         let absolute = paths::storage_path(&paths::absolute_path(path));
         // In document mode the active document is a folder note; highlight its
@@ -364,40 +837,76 @@ impl FolderTree {
                 })
             });
         let Some(relative) = relative else {
-            return false;
+            return RevealStep::Ready { changed: false };
         };
         if relative.as_os_str().is_empty() {
-            return false;
+            return RevealStep::Ready { changed: false };
         }
-
+        let components = relative.components().collect::<Vec<_>>();
         let mut current = root;
         let mut changed = false;
-        let mut components = relative.components().peekable();
-        while let Some(component) = components.next() {
-            // The last component is the file itself; only its ancestors are
-            // expanded. A direct child therefore needs no tree change.
-            if components.peek().is_none() {
-                break;
-            }
-            current.push(component);
-            let Some(index) = self.node_index_for_key(&current) else {
-                return changed;
+        let mut step_result = RevealStep::Ready { changed: false };
+        'walk: {
+            let Some(root_index) = self.node_index_for_key(&current) else {
+                break 'walk;
             };
-            if !self.nodes[index].is_dir {
-                return changed;
+            if !self.nodes[root_index].is_dir {
+                break 'walk;
             }
-            if let Err(error) = self.ensure_children(index) {
-                self.warn(i18n::trf(
-                    "Could not expand the active file's folder: {error}",
-                    &[("error", error.user_message())],
-                ));
-                return changed;
+            if self.nodes[root_index].children.is_none() {
+                step_result = RevealStep::NeedsScan {
+                    directory: current,
+                    changed: false,
+                };
+                break 'walk;
             }
-            if self.expanded.insert(current.clone()) {
-                changed = true;
+            for component in components.iter().take(components.len().saturating_sub(1)) {
+                let Some(index) = self.node_index_for_key(&current) else {
+                    break 'walk;
+                };
+                if !self.nodes[index].is_dir {
+                    break 'walk;
+                }
+                if self.nodes[index].children.is_none() {
+                    step_result = RevealStep::NeedsScan {
+                        directory: current,
+                        changed,
+                    };
+                    break 'walk;
+                }
+                current.push(component.as_os_str());
+                let Some(child_index) = self.node_index_for_key(&current) else {
+                    break 'walk;
+                };
+                if !self.nodes[child_index].is_dir {
+                    break 'walk;
+                }
+                let node_path = self.nodes[child_index].path.clone();
+                if self.expanded.insert(node_path) {
+                    changed = true;
+                }
+                current = self.nodes[child_index].path.clone();
+            }
+            if components.len() > 1 {
+                let Some(index) = self.node_index_for_key(&current) else {
+                    break 'walk;
+                };
+                if self.nodes[index].is_dir && self.nodes[index].children.is_none() {
+                    step_result = RevealStep::NeedsScan {
+                        directory: current,
+                        changed,
+                    };
+                }
             }
         }
-        changed
+        if changed {
+            self.invalidate_row_cache();
+            self.bump_revision();
+        }
+        match step_result {
+            RevealStep::Ready { .. } => RevealStep::Ready { changed },
+            RevealStep::NeedsScan { directory, .. } => RevealStep::NeedsScan { directory, changed },
+        }
     }
 
     /// Collapse the closest expanded directory that contains `path`.
@@ -438,6 +947,8 @@ impl FolderTree {
                 && self.nodes[index].is_dir
                 && self.expanded.remove(directory)
             {
+                self.invalidate_row_cache();
+                self.bump_revision();
                 return ActiveDirectoryCollapse::Collapsed(directory.to_path_buf());
             }
             current = directory.parent();
@@ -468,14 +979,18 @@ impl FolderTree {
             return Ok(None);
         };
         if self.expanded.remove(&row.path) {
+            self.invalidate_row_cache();
+            self.bump_revision();
             return Ok(Some(FolderActivation::Collapsed));
         }
         self.ensure_children(index)?;
         self.expanded.insert(row.path);
+        self.invalidate_row_cache();
+        self.bump_revision();
         Ok(Some(FolderActivation::Expanded))
     }
 
-    /// Drain non-fatal scan warnings (unreadable entries, truncated folders).
+    /// Drain non-fatal scan warnings (unreadable entries and scan failures).
     pub fn take_warnings(&mut self) -> Vec<String> {
         std::mem::take(&mut self.warnings)
     }
@@ -489,8 +1004,8 @@ impl FolderTree {
         if !expanded {
             return;
         }
-        for (child, title) in self.titled_children(index) {
-            self.collect_rows(child, depth + 1, title, rows);
+        for (child, title) in self.titled_children(index).iter() {
+            self.collect_rows(*child, depth + 1, title.clone(), rows);
         }
     }
 
@@ -514,24 +1029,33 @@ impl FolderTree {
 
     /// Child indices visible in the current mode. Sorting and title collision
     /// resolution happen in [`Self::titled_children`].
-    fn visible_children(&self, index: usize) -> Vec<usize> {
-        let Some(node) = self.nodes.get(index) else {
-            return Vec::new();
-        };
-        let Some(children) = &node.children else {
-            return Vec::new();
-        };
-        children.to_vec()
-    }
-
     /// Visible children with resolved display titles, sorted for display.
     ///
     /// Tree mode keeps directories first. Document mode puts nodes that have a
     /// visible child row before leaves, so a folder never falls below the
     /// notes it contains. Titles are compared case-sensitively and physical
     /// names break ties so refresh order stays deterministic.
-    fn titled_children(&self, index: usize) -> Vec<(usize, String)> {
-        let children = self.visible_children(index);
+    ///
+    /// The result is cached per parent node: sorting and title collision
+    /// resolution no longer rerun for every `rows()`, `row()` or `children_of`
+    /// call. Mutating operations invalidate this cache.
+    fn titled_children(&self, index: usize) -> ResolvedChildren {
+        if let Some(cached) = self.sorted_children.borrow().get(&index) {
+            return cached.clone();
+        }
+        let Some(children) = self
+            .nodes
+            .get(index)
+            .and_then(|node| node.children.as_ref())
+            .filter(|children| !children.is_empty())
+        else {
+            let empty = Rc::new(Vec::new());
+            self.sorted_children
+                .borrow_mut()
+                .insert(index, empty.clone());
+            return empty;
+        };
+        let children = children.clone();
         let titles = node_title::resolve_titles(children.iter().map(|&child| {
             let node = &self.nodes[child];
             (node.name.as_str(), node.is_dir)
@@ -551,7 +1075,11 @@ impl FolderTree {
                 .then_with(|| left_title.cmp(right_title))
                 .then_with(|| left.name.cmp(&right.name))
         });
-        titled
+        let sorted = Rc::new(titled);
+        self.sorted_children
+            .borrow_mut()
+            .insert(index, sorted.clone());
+        sorted
     }
 
     /// Whether one node currently shows at least one child row.
@@ -583,38 +1111,7 @@ impl FolderTree {
     /// expanding the directory would show. Read errors count as "no
     /// children"; expansion reports the real error.
     fn directory_has_visible_child(&self, path: &Path) -> bool {
-        let Ok(reader) = fs::read_dir(path) else {
-            return false;
-        };
-        reader.flatten().any(|entry| {
-            entry
-                .file_type()
-                .ok()
-                .and_then(|file_type| self.visible_entry(path, file_type, &entry.file_name()))
-                .is_some()
-        })
-    }
-
-    /// Whether one directory entry becomes a tree row, and whether it is a
-    /// directory.
-    ///
-    /// Symlinks are skipped instead of followed so a link cycle cannot make
-    /// the lazily expanded tree recurse forever. Only the folder's own reserved
-    /// note (`.<folder-name>.md`) is hidden; other dot-prefixed files and
-    /// directories are ordinary nodes, so notes such as `.draft.md` stay
-    /// reachable. Shared by the scanner and the document-mode probe.
-    fn visible_entry(&self, folder: &Path, file_type: fs::FileType, name: &OsStr) -> Option<bool> {
-        if file_type.is_symlink() {
-            return None;
-        }
-        if file_type.is_file() && !self.show_folder_notes && is_folder_note_name(folder, name) {
-            return None;
-        }
-        if file_type.is_dir() {
-            Some(true)
-        } else {
-            file_type.is_file().then_some(false)
-        }
+        directory_has_visible_child(path, self.show_folder_notes)
     }
 
     fn ensure_children(&mut self, index: usize) -> Result<(), FolderError> {
@@ -626,93 +1123,31 @@ impl FolderTree {
             return Ok(());
         }
         let path = self.nodes[index].path.clone();
-        let scanned = self.scan_directory(&path)?;
-        let mut children = Vec::with_capacity(scanned.len());
-        for entry in scanned {
+        let scanned = scan_directory_entries(&path, self.show_folder_notes, self.document_mode)?;
+        for warning in scanned.warnings {
+            self.warn(warning);
+        }
+        let mut children = Vec::with_capacity(scanned.entries.len());
+        for entry in scanned.entries {
             let child_index = self.nodes.len();
+            self.node_index.insert(entry.path.clone(), child_index);
             self.nodes.push(Node {
                 path: entry.path,
                 name: entry.name,
                 is_dir: entry.is_dir,
                 children: None,
-                has_children: Cell::new(None),
+                has_children: Cell::new(entry.has_children),
             });
             children.push(child_index);
         }
         self.nodes[index].children = Some(children);
+        self.invalidate_all_caches();
+        self.bump_revision();
         Ok(())
     }
 
-    fn scan_directory(&mut self, path: &Path) -> Result<Vec<ScannedEntry>, FolderError> {
-        let reader = fs::read_dir(path).map_err(|source| FolderError::Read {
-            path: path.to_path_buf(),
-            source,
-        })?;
-        let mut entries = Vec::new();
-        let mut truncated = false;
-        for entry in reader {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(source) => {
-                    self.warn(i18n::trf(
-                        "Could not read an entry in the folder ({path}): {source}",
-                        &[
-                            ("path", path.display().to_string()),
-                            ("source", source.to_string()),
-                        ],
-                    ));
-                    continue;
-                }
-            };
-            let file_type = match entry.file_type() {
-                Ok(file_type) => file_type,
-                Err(source) => {
-                    self.warn(i18n::trf(
-                        "Could not read file type {path}: {source}",
-                        &[
-                            ("path", entry.path().display().to_string()),
-                            ("source", source.to_string()),
-                        ],
-                    ));
-                    continue;
-                }
-            };
-            // Symlinks are skipped instead of followed: a link cycle must not
-            // make the lazily expanded tree recurse forever. Only the folder's
-            // own reserved note (`.<folder-name>.md`) is hidden. Other
-            // dot-prefixed files and directories are ordinary nodes, so notes
-            // such as `.draft.md` stay reachable from the tree. Visibility is
-            // shared with the document-mode probe via `visible_entry`.
-            let file_name = entry.file_name();
-            let Some(is_dir) = self.visible_entry(path, file_type, &file_name) else {
-                continue;
-            };
-            entries.push(ScannedEntry {
-                path: entry.path(),
-                name: file_name.to_string_lossy().into_owned(),
-                is_dir,
-            });
-            if entries.len() >= MAX_DIRECTORY_ENTRIES {
-                truncated = true;
-                break;
-            }
-        }
-        if truncated {
-            self.warn(i18n::trf(
-                "Folder {path} has more than {max} visible entries; the list was truncated.",
-                &[
-                    ("path", path.display().to_string()),
-                    ("max", MAX_DIRECTORY_ENTRIES.to_string()),
-                ],
-            ));
-        }
-        // Ordering is applied by `titled_children`, so titles and collisions
-        // stay the single source of truth for display order.
-        Ok(entries)
-    }
-
     fn node_index_for_path(&self, path: &Path) -> Option<usize> {
-        self.nodes.iter().position(|node| node.path == path)
+        self.node_index.get(path).copied()
     }
 
     fn node_index_for_key(&self, path: &Path) -> Option<usize> {
@@ -728,9 +1163,223 @@ impl FolderTree {
     fn warn(&mut self, message: String) {
         // A folder with many unreadable entries must not build an unbounded
         // warning list; the error strip only has room for a short summary.
-        if self.warnings.len() < 5 {
+        if self.warnings.len() < MAX_SCAN_WARNINGS {
             self.warnings.push(message);
         }
+    }
+}
+
+/// Read one directory level with the tree's visibility rules.
+///
+/// Symlinks are skipped instead of followed so a link cycle cannot make the
+/// lazily expanded tree recurse forever. Only the folder's own reserved note
+/// (`.<folder-name>.md`) is hidden; other dot-prefixed files and directories
+/// are ordinary nodes, so notes such as `.draft.md` stay reachable.
+///
+/// This is the single directory scanner shared by synchronous app operations,
+/// tests and the UI background worker. No entry-count cap is applied; the UI
+/// publishes rows in pages so huge folders remain responsive without hiding
+/// files from the tree or child panel.
+pub fn scan_directory_entries(
+    path: &Path,
+    show_folder_notes: bool,
+    probe_children: bool,
+) -> Result<ScannedDirectory, FolderError> {
+    match scan_directory_entries_inner(path, show_folder_notes, probe_children, None)? {
+        Some(scan) => Ok(scan),
+        None => Ok(ScannedDirectory {
+            entries: Vec::new(),
+            warnings: Vec::new(),
+        }),
+    }
+}
+
+/// Cancellable variant used by the background worker. Returns `Ok(None)` when
+/// `cancel()` requested an early stop, so obsolete scans stop consuming disk
+/// and CPU instead of merely discarding their result later.
+pub fn scan_directory_entries_cancellable(
+    path: &Path,
+    show_folder_notes: bool,
+    probe_children: bool,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Option<ScannedDirectory>, FolderError> {
+    scan_directory_entries_inner(path, show_folder_notes, probe_children, Some(cancel))
+}
+
+fn scan_directory_entries_inner(
+    path: &Path,
+    show_folder_notes: bool,
+    probe_children: bool,
+    cancel: Option<&dyn Fn() -> bool>,
+) -> Result<Option<ScannedDirectory>, FolderError> {
+    if cancel.is_some_and(|cancel| cancel()) {
+        return Ok(None);
+    }
+    let reader = fs::read_dir(path).map_err(|source| FolderError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let mut entries = Vec::new();
+    let mut warnings = Vec::new();
+    for (visited, entry) in reader.enumerate() {
+        if visited.is_multiple_of(64) && cancel.is_some_and(|cancel| cancel()) {
+            return Ok(None);
+        }
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(source) => {
+                push_scan_warning(
+                    &mut warnings,
+                    i18n::trf(
+                        "Could not read an entry in the folder ({path}): {source}",
+                        &[
+                            ("path", path.display().to_string()),
+                            ("source", source.to_string()),
+                        ],
+                    ),
+                );
+                continue;
+            }
+        };
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(source) => {
+                push_scan_warning(
+                    &mut warnings,
+                    i18n::trf(
+                        "Could not read file type {path}: {source}",
+                        &[
+                            ("path", entry.path().display().to_string()),
+                            ("source", source.to_string()),
+                        ],
+                    ),
+                );
+                continue;
+            }
+        };
+        let file_name = entry.file_name();
+        let Some(is_dir) = visible_entry(path, show_folder_notes, file_type, &file_name) else {
+            continue;
+        };
+        let child_path = entry.path();
+        let has_children = if is_dir && probe_children {
+            match directory_has_visible_child_with_cancel(&child_path, show_folder_notes, cancel) {
+                Some(has) => Some(has),
+                None => return Ok(None),
+            }
+        } else {
+            None
+        };
+        entries.push(ScannedEntry {
+            path: child_path,
+            name: file_name.to_string_lossy().into_owned(),
+            is_dir,
+            has_children,
+        });
+    }
+    // Ordering is applied by `titled_children`, so titles and collisions stay
+    // the single source of truth for display order.
+    Ok(Some(ScannedDirectory { entries, warnings }))
+}
+
+/// Validate and scan a workspace root for asynchronous folder opening.
+pub fn scan_root_directory(
+    path: &Path,
+    show_folder_notes: bool,
+    probe_children: bool,
+) -> Result<ScannedDirectory, FolderError> {
+    match scan_root_directory_inner(path, show_folder_notes, probe_children, None)? {
+        Some(scan) => Ok(scan),
+        None => Ok(ScannedDirectory {
+            entries: Vec::new(),
+            warnings: Vec::new(),
+        }),
+    }
+}
+
+/// Cancellable root scan used by the background worker.
+pub fn scan_root_directory_cancellable(
+    path: &Path,
+    show_folder_notes: bool,
+    probe_children: bool,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Option<ScannedDirectory>, FolderError> {
+    scan_root_directory_inner(path, show_folder_notes, probe_children, Some(cancel))
+}
+
+fn scan_root_directory_inner(
+    path: &Path,
+    show_folder_notes: bool,
+    probe_children: bool,
+    cancel: Option<&dyn Fn() -> bool>,
+) -> Result<Option<ScannedDirectory>, FolderError> {
+    let metadata = fs::metadata(path).map_err(|source| FolderError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if !metadata.is_dir() {
+        return Err(FolderError::NotDirectory(path.to_path_buf()));
+    }
+    scan_directory_entries_inner(path, show_folder_notes, probe_children, cancel)
+}
+
+fn push_scan_warning(warnings: &mut Vec<String>, message: String) {
+    if warnings.len() < MAX_SCAN_WARNINGS {
+        warnings.push(message);
+    }
+}
+
+fn directory_has_visible_child(path: &Path, show_folder_notes: bool) -> bool {
+    directory_has_visible_child_with_cancel(path, show_folder_notes, None).unwrap_or(false)
+}
+
+fn directory_has_visible_child_with_cancel(
+    path: &Path,
+    show_folder_notes: bool,
+    cancel: Option<&dyn Fn() -> bool>,
+) -> Option<bool> {
+    if cancel.is_some_and(|cancel| cancel()) {
+        return None;
+    }
+    let Ok(reader) = fs::read_dir(path) else {
+        return Some(false);
+    };
+    for (visited, entry) in reader.flatten().enumerate() {
+        if visited.is_multiple_of(64) && cancel.is_some_and(|cancel| cancel()) {
+            return None;
+        }
+        if entry
+            .file_type()
+            .ok()
+            .and_then(|file_type| {
+                visible_entry(path, show_folder_notes, file_type, &entry.file_name())
+            })
+            .is_some()
+        {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// Whether one directory entry becomes a tree row, and whether it is a
+/// directory. Shared by the scanner and the document-mode probe.
+fn visible_entry(
+    folder: &Path,
+    show_folder_notes: bool,
+    file_type: fs::FileType,
+    name: &OsStr,
+) -> Option<bool> {
+    if file_type.is_symlink() {
+        return None;
+    }
+    if file_type.is_file() && !show_folder_notes && is_folder_note_name(folder, name) {
+        return None;
+    }
+    if file_type.is_dir() {
+        Some(true)
+    } else {
+        file_type.is_file().then_some(false)
     }
 }
 
@@ -1596,5 +2245,227 @@ mod tests {
         assert!(all.iter().any(|(path, is_dir)| {
             !is_dir && path.file_name().is_some_and(|name| name == "c.txt")
         }));
+    }
+    #[test]
+    fn directories_above_the_old_cap_are_not_truncated() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = opened_root(&directory);
+        for index in 0..2_001 {
+            fs::File::create(directory.path().join(format!("note-{index:04}.md"))).unwrap();
+        }
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        assert_eq!(tree.row_count(), 2_001);
+        assert_eq!(tree.rows().len(), 2_001);
+        assert!(tree.take_warnings().is_empty());
+        assert_eq!(tree.children_of(&root).unwrap().len(), 2_001);
+    }
+
+    #[test]
+    fn row_ranges_and_child_ranges_page_without_changing_order() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("notes");
+        write(&folder.join("alpha.md"));
+        write(&folder.join("beta.md"));
+        write(&folder.join("gamma.md"));
+        let root = opened_root(&directory);
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        assert_eq!(tree.toggle(0).unwrap(), Some(FolderActivation::Expanded));
+
+        let rows = tree.rows();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(tree.row_count(), rows.len());
+        assert_eq!(tree.row_range(0, 1), rows[0..1].to_vec());
+        assert_eq!(tree.row_range(1, 3), rows[1..3].to_vec());
+        assert!(tree.row_range(9, 12).is_empty());
+        assert_eq!(
+            tree.find_row_index(|row| row.path == folder),
+            rows.iter().position(|row| row.path == folder)
+        );
+
+        let children = tree.children_of(&folder).unwrap();
+        let (middle, total) = tree.children_of_range(&folder, 1, 3).unwrap();
+        assert_eq!(total, children.len());
+        assert_eq!(middle, children[1..3].to_vec());
+        let (tail, total) = tree.children_of_range(&folder, 3, 99).unwrap();
+        assert!(tail.is_empty());
+        assert_eq!(total, 3);
+        let _ = root;
+    }
+
+    #[test]
+    fn off_thread_scan_results_fill_a_lazy_root_and_expand_children() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = opened_root(&directory);
+        write(&directory.path().join("notes/one.md"));
+
+        let mut tree = FolderTree::default();
+        tree.open_lazy(directory.path()).unwrap();
+        assert_eq!(tree.row_count(), 0);
+        assert!(tree.children_scan_needed(&root).unwrap());
+        let scan = scan_root_directory(directory.path(), false, false).unwrap();
+        assert!(tree.apply_directory_scan(&root, scan).unwrap());
+        assert!(!tree.children_scan_needed(&root).unwrap());
+        assert_eq!(names(&tree), ["notes"]);
+
+        let folder = root.join("notes");
+        assert!(tree.children_scan_needed(&folder).unwrap());
+        let scan = scan_directory_entries(&folder, false, false).unwrap();
+        assert!(tree.apply_directory_scan(&folder, scan).unwrap());
+        assert!(tree.expand_path(&folder));
+        assert_eq!(names(&tree), ["notes", "one.md"]);
+
+        let scanned_root = scan_root_directory(directory.path(), false, false).unwrap();
+        let mut direct = FolderTree::default();
+        direct
+            .open_with_scan(directory.path(), scanned_root)
+            .unwrap();
+        assert_eq!(names(&direct), ["notes"]);
+    }
+
+    #[test]
+    fn refresh_with_scans_preserves_expansion_and_picks_up_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = opened_root(&directory);
+        write(&directory.path().join("chapter/one.md"));
+        write(&directory.path().join("other.md"));
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        tree.activate(0).unwrap();
+        assert_eq!(names(&tree), ["chapter", "one.md", "other.md"]);
+
+        write(&directory.path().join("chapter/two.md"));
+        let targets = tree.refresh_targets();
+        assert_eq!(targets, vec![root.clone(), root.join("chapter")]);
+        let root_scan = scan_root_directory(&root, false, false).unwrap();
+        let expanded = targets
+            .into_iter()
+            .skip(1)
+            .map(|path| {
+                let scan = scan_directory_entries(&path, false, false);
+                (path, scan)
+            })
+            .collect();
+        tree.refresh_with_scans(&root, root_scan, expanded).unwrap();
+        assert_eq!(names(&tree), ["chapter", "one.md", "two.md", "other.md"]);
+    }
+    #[test]
+    fn refresh_paths_rescans_one_directory_and_keeps_other_subtrees() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = opened_root(&directory);
+        write(&directory.path().join("alpha/one.md"));
+        write(&directory.path().join("beta/two.md"));
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        assert_eq!(tree.toggle(0).unwrap(), Some(FolderActivation::Expanded));
+        let rows = tree.rows();
+        let beta_index = rows.iter().position(|row| row.name == "beta").unwrap();
+        assert_eq!(
+            tree.toggle(beta_index).unwrap(),
+            Some(FolderActivation::Expanded)
+        );
+        assert_eq!(names(&tree), ["alpha", "one.md", "beta", "two.md"]);
+        let rows = tree.rows();
+        let beta_expanded_before = rows.iter().find(|row| row.name == "beta").unwrap();
+        assert!(beta_expanded_before.expanded);
+
+        write(&directory.path().join("alpha/three.md"));
+        tree.refresh_paths(&[root.join("alpha")]).unwrap();
+        assert_eq!(
+            names(&tree),
+            ["alpha", "one.md", "three.md", "beta", "two.md"]
+        );
+        let rows = tree.rows();
+        assert!(
+            rows.iter().find(|row| row.name == "beta").unwrap().expanded,
+            "unrelated expanded subtree keeps its state"
+        );
+
+        fs::remove_file(directory.path().join("beta/two.md")).unwrap();
+        tree.refresh_paths(&[root.join("beta")]).unwrap();
+        assert_eq!(names(&tree), ["alpha", "one.md", "three.md", "beta"]);
+        assert!(tree.take_warnings().is_empty());
+    }
+
+    #[test]
+    fn refresh_paths_scans_a_newly_created_expanded_folder_after_rename() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = opened_root(&directory);
+        write(&directory.path().join("notes/child.md"));
+        write(&directory.path().join("notes/deep/grand.md"));
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        tree.toggle(0).unwrap();
+        let child_index = names(&tree).iter().position(|name| name == "deep").unwrap();
+        tree.toggle(child_index).unwrap();
+        assert_eq!(names(&tree), ["notes", "deep", "grand.md", "child.md"]);
+
+        let old = root.join("notes");
+        let new = root.join("docs");
+        fs::rename(&old, &new).unwrap();
+        tree.rebase_expanded(&old, &new);
+        tree.refresh_paths(std::slice::from_ref(&root)).unwrap();
+        assert_eq!(
+            names(&tree),
+            ["docs", "deep", "grand.md", "child.md"],
+            "renamed expanded folder and its nested expansion are rescanned"
+        );
+    }
+
+    #[test]
+    fn reveal_step_reports_each_unscanned_ancestor_before_finishing() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = opened_root(&directory);
+        let note = root.join("chapter/note.md");
+        write(&note);
+        let mut tree = FolderTree::default();
+        tree.open_lazy(directory.path()).unwrap();
+
+        assert!(matches!(
+            tree.reveal_step(&note),
+            RevealStep::NeedsScan { directory, .. } if directory == root
+        ));
+        let scan = scan_directory_entries(&root, false, false).unwrap();
+        tree.apply_directory_scan(&root, scan).unwrap();
+        let chapter = root.join("chapter");
+        assert!(matches!(
+            tree.reveal_step(&note),
+            RevealStep::NeedsScan { directory, .. } if directory == chapter
+        ));
+        let scan = scan_directory_entries(&chapter, false, false).unwrap();
+        tree.apply_directory_scan(&chapter, scan).unwrap();
+        assert_eq!(
+            tree.reveal_step(&note),
+            RevealStep::Ready { changed: false }
+        );
+        assert_eq!(names(&tree), ["chapter", "note.md"]);
+    }
+    #[test]
+    fn cancellable_scan_stops_before_returning_partial_entries() {
+        let directory = tempfile::tempdir().unwrap();
+        write(&directory.path().join("one.md"));
+        let scan =
+            scan_directory_entries_cancellable(directory.path(), false, false, &|| true).unwrap();
+        assert!(scan.is_none());
+        let scan =
+            scan_directory_entries_cancellable(directory.path(), false, false, &|| false).unwrap();
+        assert_eq!(scan.unwrap().entries.len(), 1);
+    }
+    #[test]
+    fn expansion_revision_advances_on_toggle_and_refresh_paths() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = opened_root(&directory);
+        write(&directory.path().join("notes/one.md"));
+        let mut tree = FolderTree::default();
+        tree.open(directory.path()).unwrap();
+        let opened = tree.expansion_revision();
+        tree.toggle(0).unwrap();
+        let expanded = tree.expansion_revision();
+        assert!(expanded > opened);
+        write(&directory.path().join("notes/two.md"));
+        tree.refresh_paths(std::slice::from_ref(&root.join("notes")))
+            .unwrap();
+        assert!(tree.expansion_revision() > expanded);
     }
 }

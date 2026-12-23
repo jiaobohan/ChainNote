@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
@@ -23,8 +24,9 @@ use chainnote::app::editor_controller::{
 use chainnote::app::file_ops;
 use chainnote::app::file_service::{self, DiskVersion, FileError, SaveError};
 use chainnote::app::folder_tree::{
-    ActiveDirectoryCollapse, FolderActivation, FolderRow, FolderTree, folder_node_for_document,
-    folder_note_path,
+    ActiveDirectoryCollapse, FolderActivation, FolderError, FolderRow, FolderTree, RevealStep,
+    ScannedDirectory, folder_node_for_document, folder_note_path,
+    scan_directory_entries_cancellable, scan_root_directory_cancellable,
 };
 use chainnote::app::i18n::{self, Language};
 use chainnote::app::image_service;
@@ -63,6 +65,9 @@ mod wysiwyg;
 const WYSIWYG_RESIZE_DEBOUNCE_MS: u64 = 100;
 /// M7: outline and word statistics refresh after typing settles.
 const DOCUMENT_META_DEBOUNCE_MS: u64 = 200;
+/// Number of folder/child rows published into one Slint model page. Scrolling
+/// near the end requests the next page instead of freezing a huge model.
+const FOLDER_PAGE_ROWS: usize = 256;
 
 /// Visible fields that require replacing the tab model.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,6 +251,210 @@ fn clear_recovery_snapshots() {
     let _ = recovery::clear_all();
 }
 
+/// One asynchronous child-preview read.
+struct PreviewJob {
+    generation: u64,
+    path: PathBuf,
+}
+
+struct PreviewResult {
+    generation: u64,
+    path: PathBuf,
+    preview: Option<String>,
+}
+
+static PREVIEW_JOBS: OnceLock<mpsc::Sender<PreviewJob>> = OnceLock::new();
+static PREVIEW_RESULTS: OnceLock<Mutex<Vec<PreviewResult>>> = OnceLock::new();
+
+/// Lazily start the child-preview reader thread.
+///
+/// Previews are pure filesystem reads capped at a small prefix; moving them
+/// off the UI thread keeps a folder with many children from blocking tab
+/// switches and panel refreshes. Results are drained by a timer on the UI
+/// thread and matched by generation so stale reads are ignored.
+fn preview_jobs() -> &'static mpsc::Sender<PreviewJob> {
+    PREVIEW_JOBS.get_or_init(|| {
+        let results = PREVIEW_RESULTS.get_or_init(|| Mutex::new(Vec::new()));
+        let (sender, receiver) = mpsc::channel::<PreviewJob>();
+        let _ = std::thread::Builder::new()
+            .name("chainnote-preview".to_owned())
+            .spawn(move || {
+                while let Ok(job) = receiver.recv() {
+                    let preview = preview::load(&job.path);
+                    if let Ok(mut results) = results.lock() {
+                        results.push(PreviewResult {
+                            generation: job.generation,
+                            path: job.path,
+                            preview,
+                        });
+                    }
+                }
+            });
+        sender
+    })
+}
+
+/// What a background directory scan is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum FolderScanPurpose {
+    Open,
+    Restore,
+    Expand,
+    Reveal,
+    ChildrenPanel,
+    Refresh,
+}
+
+struct FolderScanJob {
+    generation: u64,
+    path: PathBuf,
+    purpose: FolderScanPurpose,
+    show_folder_notes: bool,
+    probe_children: bool,
+    /// Previously expanded directories to rescan for `Refresh`.
+    refresh_targets: Vec<PathBuf>,
+    /// Expansion/structural revision when the job was scheduled.
+    expected_revision: u64,
+}
+
+enum FolderScanOutcome {
+    Single(Result<ScannedDirectory, FolderError>),
+    Refresh {
+        root: Result<ScannedDirectory, FolderError>,
+        expanded: Vec<(PathBuf, Result<ScannedDirectory, FolderError>)>,
+    },
+    Cancelled,
+}
+
+static FOLDER_SCAN_ACTIVE_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+struct FolderScanResult {
+    generation: u64,
+    path: PathBuf,
+    purpose: FolderScanPurpose,
+    expected_revision: u64,
+    outcome: FolderScanOutcome,
+}
+
+static FOLDER_SCAN_JOBS: OnceLock<mpsc::Sender<FolderScanJob>> = OnceLock::new();
+static FOLDER_SCAN_RESULTS: OnceLock<Mutex<Vec<FolderScanResult>>> = OnceLock::new();
+
+fn run_folder_scan_job(job: FolderScanJob) -> FolderScanResult {
+    let generation = job.generation;
+    let cancel = || FOLDER_SCAN_ACTIVE_GENERATION.load(Ordering::Relaxed) != generation;
+    let outcome = match job.purpose {
+        FolderScanPurpose::Open | FolderScanPurpose::Restore => {
+            match scan_root_directory_cancellable(
+                &job.path,
+                job.show_folder_notes,
+                job.probe_children,
+                &cancel,
+            ) {
+                Ok(Some(scan)) => FolderScanOutcome::Single(Ok(scan)),
+                Ok(None) => FolderScanOutcome::Cancelled,
+                Err(error) => FolderScanOutcome::Single(Err(error)),
+            }
+        }
+        FolderScanPurpose::Expand
+        | FolderScanPurpose::Reveal
+        | FolderScanPurpose::ChildrenPanel => {
+            match scan_directory_entries_cancellable(
+                &job.path,
+                job.show_folder_notes,
+                job.probe_children,
+                &cancel,
+            ) {
+                Ok(Some(scan)) => FolderScanOutcome::Single(Ok(scan)),
+                Ok(None) => FolderScanOutcome::Cancelled,
+                Err(error) => FolderScanOutcome::Single(Err(error)),
+            }
+        }
+        FolderScanPurpose::Refresh => {
+            let root = match scan_root_directory_cancellable(
+                &job.path,
+                job.show_folder_notes,
+                job.probe_children,
+                &cancel,
+            ) {
+                Ok(Some(scan)) => Ok(scan),
+                Ok(None) => {
+                    return FolderScanResult {
+                        generation,
+                        path: job.path,
+                        purpose: job.purpose,
+                        expected_revision: job.expected_revision,
+                        outcome: FolderScanOutcome::Cancelled,
+                    };
+                }
+                Err(error) => Err(error),
+            };
+            let expanded = if root.is_ok() {
+                let mut scans = Vec::with_capacity(job.refresh_targets.len());
+                let mut cancelled = false;
+                for path in &job.refresh_targets {
+                    match scan_directory_entries_cancellable(
+                        path,
+                        job.show_folder_notes,
+                        job.probe_children,
+                        &cancel,
+                    ) {
+                        Ok(Some(scan)) => scans.push((path.clone(), Ok(scan))),
+                        Ok(None) => {
+                            cancelled = true;
+                            break;
+                        }
+                        Err(error) => scans.push((path.clone(), Err(error))),
+                    }
+                }
+                if cancelled {
+                    return FolderScanResult {
+                        generation,
+                        path: job.path,
+                        purpose: job.purpose,
+                        expected_revision: job.expected_revision,
+                        outcome: FolderScanOutcome::Cancelled,
+                    };
+                }
+                scans
+            } else {
+                Vec::new()
+            };
+            FolderScanOutcome::Refresh { root, expanded }
+        }
+    };
+    FolderScanResult {
+        generation,
+        path: job.path,
+        purpose: job.purpose,
+        expected_revision: job.expected_revision,
+        outcome,
+    }
+}
+
+/// Lazily start the directory-scan worker.
+///
+/// The filesystem walk and document-mode child probes run here so opening a
+/// workspace, expanding a folder and loading the child panel never block the
+/// UI thread. Results are drained by a timer and applied only when their
+/// generation still matches the current tree.
+fn folder_scan_jobs() -> &'static mpsc::Sender<FolderScanJob> {
+    FOLDER_SCAN_JOBS.get_or_init(|| {
+        let results = FOLDER_SCAN_RESULTS.get_or_init(|| Mutex::new(Vec::new()));
+        let (sender, receiver) = mpsc::channel::<FolderScanJob>();
+        let _ = std::thread::Builder::new()
+            .name("chainnote-folder-scan".to_owned())
+            .spawn(move || {
+                while let Ok(job) = receiver.recv() {
+                    let result = run_folder_scan_job(job);
+                    if let Ok(mut results) = results.lock() {
+                        results.push(result);
+                    }
+                }
+            });
+        sender
+    })
+}
+
 /// Analysis cache aligned with the document revision it was built from.
 pub(crate) struct AnalysisCacheState {
     key: (u64, u64),
@@ -289,6 +498,30 @@ pub(crate) struct Shared {
     /// Bounded child-file snippets keyed by content path. Cleared on folder
     /// refresh/save so external edits and newly created notes are re-read.
     preview_cache: Rc<RefCell<HashMap<PathBuf, Option<String>>>>,
+    /// Monotonic id for preview invalidations; background results from an
+    /// older generation are discarded instead of repopulating stale content.
+    preview_generation: Rc<Cell<u64>>,
+    /// Paths with a queued or in-flight preview read for the current panel.
+    preview_pending: Rc<RefCell<HashSet<PathBuf>>>,
+    preview_drain_scheduled: Rc<Cell<bool>>,
+    /// Generation and pending-path state for background directory scans.
+    folder_scan_generation: Rc<Cell<u64>>,
+    folder_scan_pending: Rc<RefCell<HashSet<(PathBuf, FolderScanPurpose)>>>,
+    folder_scan_drain_scheduled: Rc<Cell<bool>>,
+    /// Reveal targets waiting for a scan of the key directory to finish.
+    folder_reveal_waiters: Rc<RefCell<HashMap<PathBuf, Vec<PathBuf>>>>,
+    /// Whether the pending find-locate action still waits for reveal.
+    folder_locate_pending: Rc<Cell<bool>>,
+    /// True while an open/restore root scan is in flight; drives the tree
+    /// loading placeholder instead of the empty-folder message.
+    folder_loading: Rc<Cell<bool>>,
+    /// Number of folder rows currently allowed in the Slint model, plus the
+    /// workspace root it belongs to so opening another folder resets paging.
+    folder_row_limit: Rc<Cell<usize>>,
+    folder_published_root: Rc<RefCell<Option<PathBuf>>>,
+    /// Paging state for the right-side direct children panel.
+    children_row_limit: Rc<Cell<usize>>,
+    children_context_folder: Rc<RefCell<Option<PathBuf>>>,
     /// User preference for the right child nodes panel. The panel is only
     /// visible while this is true and the active document is a folder node.
     children_panel_enabled: Rc<Cell<bool>>,
@@ -491,6 +724,19 @@ impl Shared {
             children_model: Rc::new(VecModel::<ChildEntry>::default()),
             children_rows: Rc::new(RefCell::new(Vec::new())),
             preview_cache: Rc::new(RefCell::new(HashMap::new())),
+            preview_generation: Rc::new(Cell::new(0)),
+            preview_pending: Rc::new(RefCell::new(HashSet::new())),
+            preview_drain_scheduled: Rc::new(Cell::new(false)),
+            folder_scan_generation: Rc::new(Cell::new(0)),
+            folder_scan_pending: Rc::new(RefCell::new(HashSet::new())),
+            folder_scan_drain_scheduled: Rc::new(Cell::new(false)),
+            folder_reveal_waiters: Rc::new(RefCell::new(HashMap::new())),
+            folder_locate_pending: Rc::new(Cell::new(false)),
+            folder_loading: Rc::new(Cell::new(false)),
+            folder_row_limit: Rc::new(Cell::new(FOLDER_PAGE_ROWS)),
+            folder_published_root: Rc::new(RefCell::new(None)),
+            children_row_limit: Rc::new(Cell::new(FOLDER_PAGE_ROWS)),
+            children_context_folder: Rc::new(RefCell::new(None)),
             children_panel_enabled: Rc::new(Cell::new(false)),
             folder_active_key: Rc::new(RefCell::new(None)),
             folder_context_key: Rc::new(RefCell::new(None)),
@@ -715,18 +961,24 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     folder.set_document_mode(profile.workspace.folder_display == FolderDisplayMode::Document);
     folder.set_show_folder_notes(profile.workspace.show_folder_notes);
     let mut folder_restore_warning = None;
-    if let Some(path) = workspace_folder
-        && let Err(error) = folder.open(&path)
-    {
-        folder_restore_warning = Some(i18n::trf(
-            "Could not restore the folder sidebar ({path}): {error}",
-            &[
-                ("path", path.display().to_string()),
-                ("error", error.user_message()),
-            ],
-        ));
+    let mut folder_root_pending = None;
+    if let Some(path) = workspace_folder {
+        match folder.open_lazy(&path) {
+            Ok(()) => folder_root_pending = folder.root().map(Path::to_path_buf),
+            Err(error) => {
+                folder_restore_warning = Some(i18n::trf(
+                    "Could not restore the folder sidebar ({path}): {error}",
+                    &[
+                        ("path", path.display().to_string()),
+                        ("error", error.user_message()),
+                    ],
+                ));
+            }
+        }
     }
-    if let Some(path) = manager.active().path() {
+    if folder_root_pending.is_none()
+        && let Some(path) = manager.active().path()
+    {
         folder.reveal(path);
     }
     let last_folder = folder
@@ -781,6 +1033,9 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     install_close_handler(&ui, &shared);
     #[cfg(target_os = "linux")]
     install_linux_ime(&ui, &shared, &ime_timer);
+    if let Some(root) = folder_root_pending {
+        schedule_folder_scan(&ui, &shared, root, FolderScanPurpose::Restore);
+    }
 
     // The font measurement is evaluated after the first layout pass. Apply it
     // once so the initial Wysiwyg geometry uses the measured advances (the
@@ -981,6 +1236,13 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         }
     });
 
+    ui.on_folder_load_more_requested({
+        let shared = shared.clone();
+        move || {
+            load_more_folder_rows(&shared);
+        }
+    });
+
     ui.on_children_panel_toggle_requested({
         let weak = ui.as_weak();
         let shared = shared.clone();
@@ -1011,7 +1273,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
-                refresh_workspace_folder(&ui, &shared);
+                refresh_workspace_folder_async(&ui, &shared);
             }
         }
     });
@@ -1037,12 +1299,22 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         }
     });
 
+    ui.on_children_load_more_requested({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                load_more_children_rows(&ui, &shared);
+            }
+        }
+    });
+
     ui.on_folder_refresh_requested({
         let weak = ui.as_weak();
         let shared = shared.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
-                refresh_workspace_folder(&ui, &shared);
+                refresh_workspace_folder_async(&ui, &shared);
             }
         }
     });
@@ -1232,7 +1504,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
-                refresh_workspace_folder(&ui, &shared);
+                refresh_workspace_folder_async(&ui, &shared);
             }
         }
     });
@@ -3443,7 +3715,7 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
         refresh_recent(shared);
     }
     if folder_display_changed || folder_notes_changed {
-        refresh_folder(ui, shared);
+        schedule_workspace_refresh(ui, shared);
     }
     if !errors.is_empty() {
         shared
@@ -4001,7 +4273,7 @@ fn prepare_active_disk(shared: &Shared) -> Option<ExternalChange> {
                 Ok(_) => {
                     let id = shared.tabs.borrow().active_id();
                     forget_recovery_for(shared, id);
-                    shared.preview_cache.borrow_mut().clear();
+                    invalidate_preview_cache(shared);
                     None
                 }
                 Err(error) => {
@@ -4128,7 +4400,7 @@ fn reload_active_from_disk(ui: &AppWindow, shared: &Shared) {
     match result {
         Ok(_) => {
             forget_recovery_for(shared, id);
-            shared.preview_cache.borrow_mut().clear();
+            invalidate_preview_cache(shared);
             reload_active_tab_keep_layout(ui, shared);
         }
         Err(error) => {
@@ -4167,7 +4439,7 @@ fn save_active_force_with_ui(ui: &AppWindow, shared: &Shared) -> bool {
     match result {
         Ok(()) => {
             forget_recovery_for(shared, id);
-            shared.preview_cache.borrow_mut().clear();
+            invalidate_preview_cache(shared);
             ui.invoke_focus_editor();
             refresh_ui_status(ui, shared);
             refresh_recent(shared);
@@ -4209,7 +4481,7 @@ fn save_pending_as(ui: &AppWindow, shared: &Shared) {
     if result.is_ok() {
         let id = shared.tabs.borrow().active_id();
         forget_recovery_for(shared, id);
-        shared.preview_cache.borrow_mut().clear();
+        invalidate_preview_cache(shared);
         refresh_workspace_if_folder_note_presence_changed(ui, shared, &path, presence_before);
         let action = shared.tabs.borrow_mut().take_pending_action();
         if let Some(action) = action {
@@ -4323,7 +4595,7 @@ pub(crate) fn save_current(ui: &AppWindow, shared: &Shared) {
     }
     if result.is_ok() {
         forget_recovery_for(shared, id);
-        shared.preview_cache.borrow_mut().clear();
+        invalidate_preview_cache(shared);
     }
     ui.invoke_focus_editor();
     refresh_ui_status(ui, shared);
@@ -4362,7 +4634,9 @@ fn refresh_workspace_if_folder_note_presence_changed(
     present_before: Option<bool>,
 ) {
     if present_before.is_some_and(|present| present != path.is_file()) {
-        refresh_workspace_folder(ui, shared);
+        let mut dirs = Vec::new();
+        push_parent_dir(&mut dirs, path);
+        refresh_workspace_paths(ui, shared, &dirs);
     }
 }
 
@@ -4440,7 +4714,7 @@ fn save_as_current_with_picker(
     }
     if result.is_ok() {
         forget_recovery_for(shared, id);
-        shared.preview_cache.borrow_mut().clear();
+        invalidate_preview_cache(shared);
         reveal_active_file(shared);
     }
     ui.invoke_focus_editor();
@@ -5657,7 +5931,7 @@ fn apply_encoding_choice(ui: &AppWindow, shared: &Shared, option: i32) {
     };
     let serial_after = shared.tabs.borrow().active().document_serial();
     if serial_after != serial_before {
-        shared.preview_cache.borrow_mut().clear();
+        invalidate_preview_cache(shared);
         reload_active_tab_keep_layout(ui, shared);
     } else {
         refresh_ui_status(ui, shared);
@@ -5963,39 +6237,26 @@ fn open_workspace_folder(ui: &AppWindow, shared: &Shared, path: &Path) {
     if shared.folder.borrow().is_open() {
         refresh_folder_context(shared);
     }
-    let result = shared.folder.borrow_mut().open(path);
-    match result {
-        Ok(()) => {
-            shared
-                .folder
-                .borrow_mut()
-                .set_document_mode(folder_document_mode(shared));
-            // Opening an explicit folder always reveals the sidebar; a
-            // restored workspace keeps the visibility saved in the session.
-            *shared.last_folder.borrow_mut() = shared.folder.borrow().root().map(Path::to_path_buf);
-            if let Some(root) = shared.last_folder.borrow().clone() {
-                shared.tabs.borrow_mut().record_recent_folder(&root);
-            }
-            reveal_active_file(shared);
-            ui.set_folder_sidebar_visible(true);
-            refresh_folder(ui, shared);
-            refresh_recent(shared);
-            show_folder_warnings(ui, shared);
-        }
-        Err(error) => {
-            shared.tabs.borrow_mut().active_mut().set_error(i18n::trf(
-                "Could not open folder: {error}",
-                &[("error", error.user_message())],
-            ));
-            refresh_ui_status(ui, shared);
-        }
-    }
+    let root = paths::storage_path(&paths::absolute_path(path));
+    invalidate_folder_scans(shared);
+    schedule_folder_scan(ui, shared, root, FolderScanPurpose::Open);
     ui.invoke_focus_editor();
 }
 
-fn refresh_workspace_folder(ui: &AppWindow, shared: &Shared) {
-    let result = shared.folder.borrow_mut().refresh();
-    match result {
+/// Rescan only the affected directories after a file operation.
+fn refresh_workspace_paths_data(shared: &Shared, paths: &[PathBuf]) -> Result<(), FolderError> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    invalidate_folder_scans(shared);
+    shared.folder.borrow_mut().refresh_paths(paths)
+}
+
+fn refresh_workspace_paths(ui: &AppWindow, shared: &Shared, paths: &[PathBuf]) {
+    if paths.is_empty() {
+        return;
+    }
+    match refresh_workspace_paths_data(shared, paths) {
         Ok(()) => {
             refresh_folder(ui, shared);
             show_folder_warnings(ui, shared);
@@ -6008,6 +6269,39 @@ fn refresh_workspace_folder(ui: &AppWindow, shared: &Shared) {
             refresh_ui_status(ui, shared);
         }
     }
+}
+
+fn push_parent_dir(dirs: &mut Vec<PathBuf>, path: &Path) {
+    if let Some(parent) = path.parent() {
+        let parent = parent.to_path_buf();
+        if !dirs.contains(&parent) {
+            dirs.push(parent);
+        }
+    }
+}
+
+fn push_dir(dirs: &mut Vec<PathBuf>, path: &Path) {
+    let path = path.to_path_buf();
+    if !dirs.contains(&path) {
+        dirs.push(path);
+    }
+}
+
+/// Manual refresh: scan the root and expanded directories on the worker so a
+/// huge folder cannot block the UI thread.
+fn schedule_workspace_refresh(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let Some((root, targets)) = current_refresh_request(shared) else {
+        return;
+    };
+    invalidate_folder_scans(shared);
+    schedule_folder_refresh(ui, shared, root, targets);
+}
+
+fn refresh_workspace_folder_async(ui: &AppWindow, shared: &Shared) {
+    schedule_workspace_refresh(ui, shared);
     ui.invoke_focus_editor();
 }
 
@@ -6047,6 +6341,25 @@ fn activate_folder_row(ui: &AppWindow, shared: &Shared, index: i32) {
         open_node_path(ui, shared, &path, allow_missing);
         return;
     }
+    let pending_scan = {
+        let folder = shared.folder.borrow();
+        let Some(row) = folder.row(index) else {
+            return;
+        };
+        row.is_dir
+            .then(|| {
+                folder
+                    .children_scan_needed(&row.path)
+                    .unwrap_or(false)
+                    .then_some(row.path)
+            })
+            .flatten()
+    };
+    if let Some(path) = pending_scan {
+        schedule_folder_scan(ui, shared, path, FolderScanPurpose::Expand);
+        ui.invoke_focus_editor();
+        return;
+    }
     let result = shared.folder.borrow_mut().activate(index);
     match result {
         Ok(Some(FolderActivation::Expanded | FolderActivation::Collapsed)) => {
@@ -6072,6 +6385,18 @@ fn toggle_folder_row(ui: &AppWindow, shared: &Shared, index: i32) {
         return;
     };
     select_folder_row_target(shared, index);
+    let pending_scan = {
+        let folder = shared.folder.borrow();
+        folder.row(index).and_then(|row| {
+            (row.is_dir && folder.children_scan_needed(&row.path).unwrap_or(false))
+                .then_some(row.path)
+        })
+    };
+    if let Some(path) = pending_scan {
+        schedule_folder_scan(ui, shared, path, FolderScanPurpose::Expand);
+        ui.invoke_focus_editor();
+        return;
+    }
     let result = shared.folder.borrow_mut().toggle(index);
     match result {
         Ok(Some(FolderActivation::Expanded | FolderActivation::Collapsed)) => {
@@ -6187,7 +6512,7 @@ fn open_node_path_at(
                 .set_pending_anchor(id, fragment.to_owned());
         }
         reset_search_ui(ui, shared);
-        reveal_active_file(shared);
+        reveal_active_file_async(ui, shared);
         reload_active_tab_keep_layout(ui, shared);
         if let Some(change) = conflict {
             show_reload_prompt(ui, shared, change);
@@ -6219,7 +6544,7 @@ fn open_node_path_at(
                     .set_pending_anchor(id, fragment.to_owned());
             }
             reset_search_ui(ui, shared);
-            reveal_active_file(shared);
+            reveal_active_file_async(ui, shared);
             load_active_tab_keep_layout(ui, shared);
             if let Some(change) = conflict {
                 show_reload_prompt(ui, shared, change);
@@ -6782,7 +7107,11 @@ fn apply_copied_paths(ui: &AppWindow, shared: &Shared, paths: &[PathBuf]) {
     for path in paths {
         shared.folder.borrow_mut().reveal(path);
     }
-    refresh_workspace_folder(ui, shared);
+    let mut dirs = Vec::new();
+    for path in paths {
+        push_parent_dir(&mut dirs, path);
+    }
+    refresh_workspace_paths(ui, shared, &dirs);
     save_session(ui, shared);
     ui.invoke_focus_editor();
 }
@@ -6872,7 +7201,22 @@ fn apply_pasted_note_paths(
         }
         demoted = demote_source_parent_after_move(shared, source, &mut warning);
     }
-    refresh_workspace_folder(ui, shared);
+    let mut dirs = Vec::new();
+    push_parent_dir(&mut dirs, target_note);
+    if let Some(folder) = note.parent() {
+        push_dir(&mut dirs, folder);
+    }
+    for path in pasted_paths {
+        push_parent_dir(&mut dirs, path);
+    }
+    if let Some((source, destination, _)) = moved {
+        push_parent_dir(&mut dirs, source);
+        if let Some(grandparent) = source.parent().and_then(Path::parent) {
+            push_dir(&mut dirs, grandparent);
+        }
+        push_parent_dir(&mut dirs, destination);
+    }
+    refresh_workspace_paths(ui, shared, &dirs);
     // The folder may have been created or adopted by this promotion, so
     // expand and reveal pasted children after the tree has rescanned.
     for path in pasted_paths {
@@ -7247,7 +7591,9 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
         | FolderNameAction::CreateSibling
         | FolderNameAction::CreateFolder => {
             shared.folder.borrow_mut().reveal(&new_path);
-            refresh_workspace_folder(ui, shared);
+            let mut dirs = Vec::new();
+            push_parent_dir(&mut dirs, &new_path);
+            refresh_workspace_paths(ui, shared, &dirs);
             if matches!(
                 pending.action,
                 FolderNameAction::CreateFile | FolderNameAction::CreateSibling
@@ -7292,7 +7638,10 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
                     .borrow_mut()
                     .rebase_expanded(&old_path, &new_path);
             }
-            let refresh = shared.folder.borrow_mut().refresh();
+            let mut dirs = Vec::new();
+            push_parent_dir(&mut dirs, &old_path);
+            push_parent_dir(&mut dirs, &new_path);
+            let refresh = refresh_workspace_paths_data(shared, &dirs);
             shared.folder.borrow_mut().reveal(&new_path);
             match refresh {
                 Ok(()) => {
@@ -7345,7 +7694,7 @@ fn confirm_node_child(
         shared.pending_folder_name.borrow_mut().take();
         ui.set_folder_name_visible(false);
         shared.folder.borrow_mut().reveal(&new_path);
-        refresh_workspace_folder(ui, shared);
+        refresh_workspace_paths(ui, shared, std::slice::from_ref(&source));
         open_folder_file(ui, shared, &new_path);
         save_session(ui, shared);
         return;
@@ -7399,7 +7748,10 @@ fn confirm_node_child(
             target.is_root = false;
         }
     }
-    refresh_workspace_folder(ui, shared);
+    let mut dirs = Vec::new();
+    push_parent_dir(&mut dirs, &source);
+    push_dir(&mut dirs, &created.folder);
+    refresh_workspace_paths(ui, shared, &dirs);
     // The folder may have been created by this operation, so expand it only
     // after the tree has rescanned and the child row exists.
     shared.folder.borrow_mut().reveal(&created.child);
@@ -7542,7 +7894,14 @@ fn confirm_folder_delete(ui: &AppWindow, shared: &Shared) {
             clear_folder_keyboard_selection_within(shared, &path);
             ui.set_folder_delete_visible(false);
             ui.set_folder_delete_error("".into());
-            refresh_workspace_folder(ui, shared);
+            let mut dirs = Vec::new();
+            push_parent_dir(&mut dirs, &path);
+            if let Some(demoted) = &demoted
+                && let Some(parent) = demoted.folder.parent()
+            {
+                push_dir(&mut dirs, parent);
+            }
+            refresh_workspace_paths(ui, shared, &dirs);
             refresh_tabs(ui, shared);
             refresh_recent(shared);
             if removed.is_empty() && !active_restored {
@@ -7804,7 +8163,15 @@ fn apply_moved_entry(
     // Expand the destination before the rebuild. This keeps nested expansion
     // state inside a moved directory when the drop target was collapsed.
     shared.folder.borrow_mut().reveal(new_path);
-    let refresh = shared.folder.borrow_mut().refresh();
+    let mut dirs = Vec::new();
+    push_parent_dir(&mut dirs, old_path);
+    push_parent_dir(&mut dirs, new_path);
+    if let Some(demoted) = &demoted
+        && let Some(parent) = demoted.folder.parent()
+    {
+        push_dir(&mut dirs, parent);
+    }
+    let refresh = refresh_workspace_paths_data(shared, &dirs);
     match refresh {
         Ok(()) => {
             refresh_folder(ui, shared);
@@ -7939,6 +8306,489 @@ fn show_folder_warnings(ui: &AppWindow, shared: &Shared) {
     refresh_ui_status(ui, shared);
 }
 
+/// Drop pending directory scans after a synchronous tree mutation so stale
+/// worker results cannot overwrite the new tree.
+fn invalidate_folder_scans(shared: &Shared) {
+    let generation = shared.folder_scan_generation.get().wrapping_add(1);
+    shared.folder_scan_generation.set(generation);
+    FOLDER_SCAN_ACTIVE_GENERATION.store(generation, Ordering::Relaxed);
+    shared.folder_scan_pending.borrow_mut().clear();
+    shared.folder_reveal_waiters.borrow_mut().clear();
+    if let Some(results) = FOLDER_SCAN_RESULTS.get()
+        && let Ok(mut results) = results.lock()
+    {
+        results.clear();
+    }
+}
+
+fn schedule_folder_scan(
+    ui: &AppWindow,
+    shared: &Shared,
+    path: PathBuf,
+    purpose: FolderScanPurpose,
+) {
+    if !shared
+        .folder_scan_pending
+        .borrow_mut()
+        .insert((path.clone(), purpose))
+    {
+        return;
+    }
+    let generation = shared.folder_scan_generation.get();
+    let (show_folder_notes, probe_children) = {
+        let folder = shared.folder.borrow();
+        (folder.show_folder_notes(), folder.is_document_mode())
+    };
+    if matches!(
+        purpose,
+        FolderScanPurpose::Open | FolderScanPurpose::Restore
+    ) {
+        shared.folder_loading.set(true);
+    }
+    let job = FolderScanJob {
+        generation,
+        path,
+        purpose,
+        show_folder_notes,
+        probe_children,
+        refresh_targets: Vec::new(),
+        expected_revision: shared.folder.borrow().expansion_revision(),
+    };
+    submit_folder_scan_job(ui, shared, job);
+}
+
+fn schedule_folder_refresh(
+    ui: &AppWindow,
+    shared: &Shared,
+    root: PathBuf,
+    refresh_targets: Vec<PathBuf>,
+) {
+    if !shared
+        .folder_scan_pending
+        .borrow_mut()
+        .insert((root.clone(), FolderScanPurpose::Refresh))
+    {
+        return;
+    }
+    let generation = shared.folder_scan_generation.get();
+    let (show_folder_notes, probe_children) = {
+        let folder = shared.folder.borrow();
+        (folder.show_folder_notes(), folder.is_document_mode())
+    };
+    let job = FolderScanJob {
+        generation,
+        path: root,
+        purpose: FolderScanPurpose::Refresh,
+        show_folder_notes,
+        probe_children,
+        refresh_targets,
+        expected_revision: shared.folder.borrow().expansion_revision(),
+    };
+    submit_folder_scan_job(ui, shared, job);
+}
+
+fn schedule_folder_reveal(ui: &AppWindow, shared: &Shared, directory: PathBuf, target: PathBuf) {
+    {
+        let mut waiters = shared.folder_reveal_waiters.borrow_mut();
+        let targets = waiters.entry(directory.clone()).or_default();
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
+    }
+    let busy = shared
+        .folder_scan_pending
+        .borrow()
+        .iter()
+        .any(|(path, purpose)| *path == directory && *purpose != FolderScanPurpose::Refresh);
+    if busy {
+        return;
+    }
+    if !shared
+        .folder_scan_pending
+        .borrow_mut()
+        .insert((directory.clone(), FolderScanPurpose::Reveal))
+    {
+        return;
+    }
+    let generation = shared.folder_scan_generation.get();
+    let (show_folder_notes, probe_children) = {
+        let folder = shared.folder.borrow();
+        (folder.show_folder_notes(), folder.is_document_mode())
+    };
+    let job = FolderScanJob {
+        generation,
+        path: directory,
+        purpose: FolderScanPurpose::Reveal,
+        show_folder_notes,
+        probe_children,
+        refresh_targets: Vec::new(),
+        expected_revision: shared.folder.borrow().expansion_revision(),
+    };
+    submit_folder_scan_job(ui, shared, job);
+}
+
+fn reveal_path_async(ui: &AppWindow, shared: &Shared, path: PathBuf) {
+    let step = shared.folder.borrow_mut().reveal_step(&path);
+    match step {
+        RevealStep::Ready { changed } => {
+            if changed {
+                refresh_folder(ui, shared);
+                show_folder_warnings(ui, shared);
+            }
+            finish_pending_folder_locate(ui, shared);
+        }
+        RevealStep::NeedsScan { directory, .. } => {
+            schedule_folder_reveal(ui, shared, directory, path);
+        }
+    }
+}
+
+fn reveal_active_file_async(ui: &AppWindow, shared: &Shared) {
+    let active_path = shared.tabs.borrow().active().path().map(Path::to_path_buf);
+    if let Some(path) = active_path {
+        reveal_path_async(ui, shared, path);
+    }
+}
+
+fn continue_reveal_waiters(ui: &AppWindow, shared: &Shared, directory: &Path) {
+    let targets = shared.folder_reveal_waiters.borrow_mut().remove(directory);
+    let Some(targets) = targets else {
+        return;
+    };
+    for target in targets {
+        reveal_path_async(ui, shared, target);
+    }
+}
+
+fn finish_pending_folder_locate(ui: &AppWindow, shared: &Shared) {
+    if !shared.folder_locate_pending.replace(false) {
+        return;
+    }
+    match refresh_folder_active(shared, true) {
+        Some(row) => {
+            schedule_folder_scroll(ui, shared, row, false);
+            show_folder_warnings(ui, shared);
+        }
+        None => set_transient_error(ui, shared, FolderLocateError::NoVisibleRow.message()),
+    }
+}
+
+fn current_refresh_request(shared: &Shared) -> Option<(PathBuf, Vec<PathBuf>)> {
+    let folder = shared.folder.borrow();
+    let root = folder.root()?.to_path_buf();
+    let targets = folder
+        .refresh_targets()
+        .into_iter()
+        .filter(|path| *path != root)
+        .collect::<Vec<_>>();
+    Some((root, targets))
+}
+
+fn submit_folder_scan_job(ui: &AppWindow, shared: &Shared, job: FolderScanJob) {
+    if let Err(error) = folder_scan_jobs().send(job) {
+        // Worker unavailable: perform the same scan synchronously as a last
+        // resort instead of dropping the user action.
+        let result = run_folder_scan_job(error.0);
+        apply_folder_scan_result(ui, shared, result);
+        return;
+    }
+    schedule_folder_scan_drain(ui, shared);
+}
+
+fn schedule_folder_scan_drain(ui: &AppWindow, shared: &Shared) {
+    if shared.folder_scan_drain_scheduled.replace(true) {
+        return;
+    }
+    let weak = ui.as_weak();
+    let shared = shared.clone();
+    Timer::single_shot(Duration::from_millis(16), move || {
+        shared.folder_scan_drain_scheduled.set(false);
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        drain_folder_scan_results(&ui, &shared);
+        if !shared.folder_scan_pending.borrow().is_empty() {
+            schedule_folder_scan_drain(&ui, &shared);
+        }
+    });
+}
+
+fn drain_folder_scan_results(ui: &AppWindow, shared: &Shared) {
+    let Some(results) = FOLDER_SCAN_RESULTS.get() else {
+        return;
+    };
+    let drained: Vec<FolderScanResult> = {
+        let Ok(mut results) = results.lock() else {
+            return;
+        };
+        results.drain(..).collect()
+    };
+    for result in drained {
+        if result.generation != shared.folder_scan_generation.get() {
+            continue;
+        }
+        apply_folder_scan_result(ui, shared, result);
+    }
+}
+
+fn apply_folder_scan_result(ui: &AppWindow, shared: &Shared, result: FolderScanResult) {
+    if result.generation != shared.folder_scan_generation.get() {
+        return;
+    }
+    shared
+        .folder_scan_pending
+        .borrow_mut()
+        .remove(&(result.path.clone(), result.purpose));
+    if result.purpose == FolderScanPurpose::Refresh
+        && result.expected_revision != shared.folder.borrow().expansion_revision()
+    {
+        // A newer expand/collapse/reveal changed the tree while the refresh
+        // worker was running; restart from the current state instead of
+        // overwriting the user's action with an old snapshot.
+        if let Some((root, targets)) = current_refresh_request(shared) {
+            schedule_folder_refresh(ui, shared, root, targets);
+        }
+        return;
+    }
+    let error_message = |key: &str, error: &FolderError| match key {
+        "open" => i18n::trf(
+            "Could not open folder: {error}",
+            &[("error", error.user_message())],
+        ),
+        "expand" => i18n::trf(
+            "Could not expand folder: {error}",
+            &[("error", error.user_message())],
+        ),
+        "active" => i18n::trf(
+            "Could not expand the active file's folder: {error}",
+            &[("error", error.user_message())],
+        ),
+        "children" => i18n::trf(
+            "Could not read child nodes: {error}",
+            &[("error", error.user_message())],
+        ),
+        "refresh" => i18n::trf(
+            "Could not refresh folder: {error}",
+            &[("error", error.user_message())],
+        ),
+        _ => i18n::trf(
+            "Could not restore the folder sidebar ({path}): {error}",
+            &[
+                ("path", result.path.display().to_string()),
+                ("error", error.user_message()),
+            ],
+        ),
+    };
+    match (result.purpose, result.outcome) {
+        (FolderScanPurpose::Open, FolderScanOutcome::Single(Ok(scan))) => {
+            let opened = shared
+                .folder
+                .borrow_mut()
+                .open_with_scan(&result.path, scan);
+            shared.folder_loading.set(false);
+            match opened {
+                Ok(()) => finish_open_workspace(ui, shared),
+                Err(error) => {
+                    ui.set_folder_loading(false);
+                    shared
+                        .folder_reveal_waiters
+                        .borrow_mut()
+                        .remove(&result.path);
+                    let message = error_message("open", &error);
+                    set_folder_scan_error(ui, shared, message);
+                }
+            }
+        }
+        (FolderScanPurpose::Open, FolderScanOutcome::Single(Err(error))) => {
+            shared.folder_loading.set(false);
+            ui.set_folder_loading(false);
+            shared
+                .folder_reveal_waiters
+                .borrow_mut()
+                .remove(&result.path);
+            let message = error_message("open", &error);
+            set_folder_scan_error(ui, shared, message);
+        }
+        (FolderScanPurpose::Restore, FolderScanOutcome::Single(Ok(scan))) => {
+            let applied = shared
+                .folder
+                .borrow_mut()
+                .apply_directory_scan(&result.path, scan);
+            shared.folder_loading.set(false);
+            match applied {
+                Ok(_) => {
+                    refresh_folder(ui, shared);
+                    reveal_active_file_async(ui, shared);
+                    shared
+                        .folder_reveal_waiters
+                        .borrow_mut()
+                        .remove(&result.path);
+                    show_folder_warnings(ui, shared);
+                }
+                Err(error) => {
+                    ui.set_folder_loading(false);
+                    shared
+                        .folder_reveal_waiters
+                        .borrow_mut()
+                        .remove(&result.path);
+                    let message = error_message("restore", &error);
+                    set_folder_scan_error(ui, shared, message);
+                }
+            }
+        }
+        (FolderScanPurpose::Restore, FolderScanOutcome::Single(Err(error))) => {
+            shared.folder_loading.set(false);
+            ui.set_folder_loading(false);
+            shared
+                .folder_reveal_waiters
+                .borrow_mut()
+                .remove(&result.path);
+            let message = error_message("restore", &error);
+            set_folder_scan_error(ui, shared, message);
+        }
+        (FolderScanPurpose::Expand, FolderScanOutcome::Single(Ok(scan))) => {
+            let applied = shared
+                .folder
+                .borrow_mut()
+                .apply_directory_scan(&result.path, scan);
+            match applied {
+                Ok(_) => {
+                    // A concurrent child-panel scan may have filled the node
+                    // first; the user's expand click must still expand it.
+                    shared.folder.borrow_mut().expand_path(&result.path);
+                    refresh_folder(ui, shared);
+                    show_folder_warnings(ui, shared);
+                    continue_reveal_waiters(ui, shared, &result.path);
+                }
+                Err(error) => {
+                    shared
+                        .folder_reveal_waiters
+                        .borrow_mut()
+                        .remove(&result.path);
+                    let message = error_message("expand", &error);
+                    set_folder_scan_error(ui, shared, message);
+                }
+            }
+        }
+        (FolderScanPurpose::Expand, FolderScanOutcome::Single(Err(error))) => {
+            shared
+                .folder_reveal_waiters
+                .borrow_mut()
+                .remove(&result.path);
+            let message = error_message("expand", &error);
+            set_folder_scan_error(ui, shared, message);
+        }
+        (FolderScanPurpose::Reveal, FolderScanOutcome::Single(Ok(scan))) => {
+            let applied = shared
+                .folder
+                .borrow_mut()
+                .apply_directory_scan(&result.path, scan);
+            match applied {
+                Ok(_) => {
+                    shared.folder.borrow_mut().expand_path(&result.path);
+                    refresh_folder(ui, shared);
+                    show_folder_warnings(ui, shared);
+                    continue_reveal_waiters(ui, shared, &result.path);
+                }
+                Err(error) => {
+                    shared
+                        .folder_reveal_waiters
+                        .borrow_mut()
+                        .remove(&result.path);
+                    shared.folder_locate_pending.set(false);
+                    let message = error_message("active", &error);
+                    set_folder_scan_error(ui, shared, message);
+                }
+            }
+        }
+        (FolderScanPurpose::Reveal, FolderScanOutcome::Single(Err(error))) => {
+            shared
+                .folder_reveal_waiters
+                .borrow_mut()
+                .remove(&result.path);
+            shared.folder_locate_pending.set(false);
+            let message = error_message("active", &error);
+            set_folder_scan_error(ui, shared, message);
+        }
+        (FolderScanPurpose::ChildrenPanel, FolderScanOutcome::Single(Ok(scan))) => {
+            let applied = shared
+                .folder
+                .borrow_mut()
+                .apply_directory_scan(&result.path, scan);
+            match applied {
+                Ok(_) => {
+                    refresh_children_panel(ui, shared);
+                    show_folder_warnings(ui, shared);
+                    continue_reveal_waiters(ui, shared, &result.path);
+                }
+                Err(error) => {
+                    shared
+                        .folder_reveal_waiters
+                        .borrow_mut()
+                        .remove(&result.path);
+                    let message = error_message("children", &error);
+                    set_folder_scan_error(ui, shared, message);
+                }
+            }
+        }
+        (FolderScanPurpose::ChildrenPanel, FolderScanOutcome::Single(Err(error))) => {
+            shared
+                .folder_reveal_waiters
+                .borrow_mut()
+                .remove(&result.path);
+            let message = error_message("children", &error);
+            set_folder_scan_error(ui, shared, message);
+        }
+        (FolderScanPurpose::Refresh, FolderScanOutcome::Refresh { root, expanded }) => match root {
+            Ok(root_scan) => {
+                let refreshed = shared.folder.borrow_mut().refresh_with_scans(
+                    &result.path,
+                    root_scan,
+                    expanded,
+                );
+                match refreshed {
+                    Ok(()) => {
+                        refresh_folder(ui, shared);
+                        show_folder_warnings(ui, shared);
+                    }
+                    Err(error) => {
+                        let message = error_message("refresh", &error);
+                        set_folder_scan_error(ui, shared, message);
+                    }
+                }
+            }
+            Err(error) => {
+                let message = error_message("refresh", &error);
+                set_folder_scan_error(ui, shared, message);
+            }
+        },
+        _ => {}
+    }
+}
+
+fn set_folder_scan_error(ui: &AppWindow, shared: &Shared, message: String) {
+    shared.tabs.borrow_mut().active_mut().set_error(message);
+    refresh_ui_status(ui, shared);
+}
+
+fn finish_open_workspace(ui: &AppWindow, shared: &Shared) {
+    shared
+        .folder
+        .borrow_mut()
+        .set_document_mode(folder_document_mode(shared));
+    // Opening an explicit folder always reveals the sidebar; a restored
+    // workspace keeps the visibility saved in the session.
+    *shared.last_folder.borrow_mut() = shared.folder.borrow().root().map(Path::to_path_buf);
+    if let Some(root) = shared.last_folder.borrow().clone() {
+        shared.tabs.borrow_mut().record_recent_folder(&root);
+    }
+    ui.set_folder_sidebar_visible(true);
+    refresh_folder(ui, shared);
+    reveal_active_file_async(ui, shared);
+    refresh_recent(shared);
+    show_folder_warnings(ui, shared);
+}
+
 /// Context for the child nodes panel.
 ///
 /// Any active document with a path can display the panel. Folder nodes query
@@ -7961,24 +8811,189 @@ fn children_panel_context(shared: &Shared) -> Option<Option<PathBuf>> {
 /// bounded re-read instead of retaining every path ever shown.
 const PREVIEW_CACHE_ENTRIES: usize = 4_096;
 
-fn child_preview(shared: &Shared, path: &Path) -> Option<String> {
-    if let Some(cached) = shared.preview_cache.borrow().get(path) {
-        return cached.clone();
-    }
-    let preview = preview::load(path);
+/// Drop cached previews and invalidate in-flight reads after a file change or
+/// a full folder rebuild.
+fn invalidate_preview_cache(shared: &Shared) {
+    shared.preview_cache.borrow_mut().clear();
+    shared
+        .preview_generation
+        .set(shared.preview_generation.get().wrapping_add(1));
+    shared.preview_pending.borrow_mut().clear();
+}
+
+fn cache_preview(shared: &Shared, path: &Path, preview: Option<String>) {
     let mut cache = shared.preview_cache.borrow_mut();
-    if cache.len() >= PREVIEW_CACHE_ENTRIES {
+    if cache.len() >= PREVIEW_CACHE_ENTRIES && !cache.contains_key(path) {
         cache.clear();
     }
-    cache.insert(path.to_path_buf(), preview.clone());
-    preview
+    cache.insert(path.to_path_buf(), preview);
+}
+
+/// Queue reads for child rows that have no cached preview yet. The UI thread
+/// never reads child files directly; it renders placeholders until the worker
+/// reports back.
+fn request_child_previews(ui: &AppWindow, shared: &Shared, rows: &[FolderRow]) {
+    let generation = shared.preview_generation.get();
+    let mut queued = false;
+    for path in rows.iter().filter_map(|row| row.content_path.as_deref()) {
+        if shared.preview_cache.borrow().contains_key(path) {
+            continue;
+        }
+        if !shared
+            .preview_pending
+            .borrow_mut()
+            .insert(path.to_path_buf())
+        {
+            continue;
+        }
+        let job = PreviewJob {
+            generation,
+            path: path.to_path_buf(),
+        };
+        if preview_jobs().send(job).is_err() {
+            shared.preview_pending.borrow_mut().remove(path);
+            continue;
+        }
+        queued = true;
+    }
+    if queued {
+        schedule_preview_drain(ui, shared);
+    }
+}
+
+fn schedule_preview_drain(ui: &AppWindow, shared: &Shared) {
+    if shared.preview_drain_scheduled.replace(true) {
+        return;
+    }
+    let weak = ui.as_weak();
+    let shared = shared.clone();
+    Timer::single_shot(Duration::from_millis(16), move || {
+        shared.preview_drain_scheduled.set(false);
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        drain_preview_results(&shared);
+        if !shared.preview_pending.borrow().is_empty() {
+            schedule_preview_drain(&ui, &shared);
+        }
+    });
+}
+
+fn drain_preview_results(shared: &Shared) {
+    let Some(results) = PREVIEW_RESULTS.get() else {
+        return;
+    };
+    let drained: Vec<PreviewResult> = {
+        let Ok(mut results) = results.lock() else {
+            return;
+        };
+        results.drain(..).collect()
+    };
+    if drained.is_empty() {
+        return;
+    }
+    let current = shared.preview_generation.get();
+    let mut changed_paths = HashSet::new();
+    for result in drained {
+        if result.generation != current {
+            continue;
+        }
+        shared.preview_pending.borrow_mut().remove(&result.path);
+        cache_preview(shared, &result.path, result.preview);
+        changed_paths.insert(result.path);
+    }
+    if changed_paths.is_empty() {
+        return;
+    }
+    let rows = shared.children_rows.borrow();
+    if rows.len() != shared.children_model.row_count() {
+        return;
+    }
+    for (index, row) in rows.iter().enumerate() {
+        let Some(path) = row.content_path.as_deref() else {
+            continue;
+        };
+        if !changed_paths.contains(path) {
+            continue;
+        }
+        let preview = shared
+            .preview_cache
+            .borrow()
+            .get(path)
+            .cloned()
+            .flatten()
+            .unwrap_or_default();
+        if let Some(mut entry) = shared.children_model.row_data(index)
+            && entry.preview.as_str() != preview
+        {
+            entry.preview = preview.into();
+            shared.children_model.set_row_data(index, entry);
+        }
+    }
+}
+
+fn child_entries(shared: &Shared, rows: &[FolderRow]) -> Vec<ChildEntry> {
+    let cache = shared.preview_cache.borrow();
+    rows.iter()
+        .map(|row| ChildEntry {
+            name: row.title.as_str().into(),
+            file_name: row.name.as_str().into(),
+            preview: row
+                .content_path
+                .as_deref()
+                .and_then(|path| cache.get(path))
+                .cloned()
+                .flatten()
+                .unwrap_or_default()
+                .into(),
+        })
+        .collect()
+}
+
+/// Append the next page of child rows without resetting the panel scroll.
+fn load_more_children_rows(ui: &AppWindow, shared: &Shared) {
+    let Some(context) = children_panel_context(shared) else {
+        return;
+    };
+    if !shared.children_panel_enabled.get() {
+        return;
+    }
+    let Some(folder) = context else {
+        return;
+    };
+    let old = shared.children_model.row_count();
+    if old == 0 || shared.children_rows.borrow().len() != old {
+        return;
+    }
+    let end = old.saturating_add(FOLDER_PAGE_ROWS);
+    let Ok((rows, _total)) = shared
+        .folder
+        .borrow_mut()
+        .children_of_range(&folder, old, end)
+    else {
+        return;
+    };
+    if rows.is_empty() {
+        return;
+    }
+    let entries = child_entries(shared, &rows);
+    shared
+        .children_rows
+        .borrow_mut()
+        .extend(rows.iter().cloned());
+    shared.children_model.extend(entries);
+    shared
+        .children_row_limit
+        .set(old.saturating_add(rows.len()));
+    request_child_previews(ui, shared, &rows);
 }
 
 /// Rebuild the child nodes panel for the active document.
 ///
 /// Folder documents list their direct children; normal files (which have no
 /// children) keep the panel available and show the empty state. The query
-/// never writes document text.
+/// never writes document text. Unscanned folders are queued on the background
+/// worker; only the current page is published to the Slint model.
 fn refresh_children_panel(ui: &AppWindow, shared: &Shared) {
     let context = children_panel_context(shared);
     let enabled = shared.children_panel_enabled.get();
@@ -7989,10 +9004,48 @@ fn refresh_children_panel(ui: &AppWindow, shared: &Shared) {
         .as_ref()
         .map(|_| i18n::tr("Child nodes").to_owned())
         .unwrap_or_default();
+    let active_folder = context.as_ref().and_then(|folder| folder.clone());
+    {
+        let mut tracked = shared.children_context_folder.borrow_mut();
+        if *tracked != active_folder {
+            *tracked = active_folder.clone();
+            shared.children_row_limit.set(FOLDER_PAGE_ROWS);
+        }
+    }
     let mut rows = Vec::new();
-    if visible && let Some(folder) = context.as_ref().and_then(|folder| folder.as_deref()) {
-        match shared.folder.borrow_mut().children_of(folder) {
-            Ok(children) => rows = children,
+    let mut total_children = 0;
+    let mut loading = false;
+    if visible && let Some(folder) = active_folder.as_deref() {
+        let scan_needed = shared.folder.borrow().children_scan_needed(folder);
+        match scan_needed {
+            Ok(true) => {
+                loading = true;
+                schedule_folder_scan(
+                    ui,
+                    shared,
+                    folder.to_path_buf(),
+                    FolderScanPurpose::ChildrenPanel,
+                );
+            }
+            Ok(false) => {
+                match shared.folder.borrow_mut().children_of_range(
+                    folder,
+                    0,
+                    shared.children_row_limit.get(),
+                ) {
+                    Ok((children, total)) => {
+                        rows = children;
+                        total_children = total;
+                    }
+                    Err(error) => {
+                        shared.tabs.borrow_mut().active_mut().set_error(i18n::trf(
+                            "Could not read child nodes: {error}",
+                            &[("error", error.user_message())],
+                        ));
+                        refresh_ui_status(ui, shared);
+                    }
+                }
+            }
             Err(error) => {
                 shared.tabs.borrow_mut().active_mut().set_error(i18n::trf(
                     "Could not read child nodes: {error}",
@@ -8002,22 +9055,16 @@ fn refresh_children_panel(ui: &AppWindow, shared: &Shared) {
             }
         }
     }
-    let entries: Vec<ChildEntry> = rows
-        .iter()
-        .map(|row| ChildEntry {
-            name: row.title.as_str().into(),
-            file_name: row.name.as_str().into(),
-            preview: row
-                .content_path
-                .as_deref()
-                .and_then(|path| child_preview(shared, path))
-                .unwrap_or_default()
-                .into(),
-        })
-        .collect();
+    let entries = child_entries(shared, &rows);
     *shared.children_rows.borrow_mut() = rows;
     shared.children_model.set_vec(entries);
+    if visible {
+        let rows = shared.children_rows.borrow().clone();
+        request_child_previews(ui, shared, &rows);
+    }
     ui.set_children_panel_title(title.into());
+    ui.set_children_panel_total(i32::try_from(total_children).unwrap_or(i32::MAX));
+    ui.set_children_panel_loading(loading);
     ui.set_children_panel_available(available);
     ui.set_children_panel_can_create(can_create);
     ui.set_children_panel_visible(visible);
@@ -8044,32 +9091,44 @@ fn children_panel_can_create(shared: &Shared) -> bool {
 
 /// Rebuild the Slint folder rows from the app-level tree. The active file is
 /// compared by platform path identity so casing/separator differences do not
-/// hide the highlight.
+/// hide the highlight. Only the current page is published; scrolling near the
+/// end appends the next page without rebuilding the model.
 fn refresh_folder(ui: &AppWindow, shared: &Shared) {
     // A full folder rebuild follows refresh/open/file operations. Drop the
     // snippet cache so changed or newly created children are re-read.
-    shared.preview_cache.borrow_mut().clear();
+    invalidate_preview_cache(shared);
+    let root_key = {
+        let folder = shared.folder.borrow();
+        folder.root().map(Path::to_path_buf)
+    };
+    {
+        let mut published = shared.folder_published_root.borrow_mut();
+        if *published != root_key {
+            *published = root_key;
+            shared.folder_row_limit.set(FOLDER_PAGE_ROWS);
+        }
+    }
     let active_path = shared.tabs.borrow().active().path().map(Path::to_path_buf);
     let active_key = active_path.as_deref().map(paths::path_key);
     let context_path = shared.folder_context_key.borrow().clone();
     let (entries, root_name, open) = {
         let folder = shared.folder.borrow();
-        (
-            build_folder_entries(
-                &folder,
-                active_path.as_deref(),
-                active_key.as_ref(),
-                context_path.as_deref(),
-                folder.is_document_mode(),
-            ),
-            folder.root_name().to_owned(),
-            folder.is_open(),
-        )
+        let entries = build_folder_entries_range(
+            &folder,
+            0,
+            shared.folder_row_limit.get(),
+            active_path.as_deref(),
+            active_key.as_ref(),
+            context_path.as_deref(),
+            folder.is_document_mode(),
+        );
+        (entries, folder.root_name().to_owned(), folder.is_open())
     };
     *shared.folder_active_key.borrow_mut() = active_key;
     shared.folder_model.set_vec(entries);
     let last_folder = shared.last_folder.borrow().clone();
     ui.set_folder_visible(open);
+    ui.set_folder_loading(shared.folder_loading.get());
     ui.set_folder_root_name(root_name.into());
     ui.set_folder_can_reopen(!open && last_folder.is_some());
     ui.set_folder_last_path(
@@ -8084,29 +9143,60 @@ fn refresh_folder(ui: &AppWindow, shared: &Shared) {
     refresh_children_panel(ui, shared);
 }
 
-/// Build the Slint DTO rows. The active file is compared by platform path
-/// identity so casing/separator differences do not hide the highlight.
-fn build_folder_entries(
+/// Append the next folder-row page while preserving the current scroll.
+fn load_more_folder_rows(shared: &Shared) {
+    let active_path = shared.tabs.borrow().active().path().map(Path::to_path_buf);
+    let active_key = active_path.as_deref().map(paths::path_key);
+    let context_path = shared.folder_context_key.borrow().clone();
+    let old = shared.folder_model.row_count();
+    let entries = {
+        let folder = shared.folder.borrow();
+        let total = folder.row_count();
+        if old >= total {
+            return;
+        }
+        let end = old.saturating_add(FOLDER_PAGE_ROWS).min(total);
+        let entries = build_folder_entries_range(
+            &folder,
+            old,
+            end,
+            active_path.as_deref(),
+            active_key.as_ref(),
+            context_path.as_deref(),
+            folder.is_document_mode(),
+        );
+        shared.folder_row_limit.set(end.max(FOLDER_PAGE_ROWS));
+        entries
+    };
+    if entries.is_empty() {
+        return;
+    }
+    shared.folder_model.extend(entries);
+}
+
+/// Build the Slint DTO rows for a range of the flattened tree.
+fn build_folder_entries_range(
     folder: &FolderTree,
+    start: usize,
+    end: usize,
     active_path: Option<&Path>,
     active_key: Option<&PathBuf>,
     context_path: Option<&Path>,
     document_mode: bool,
 ) -> Vec<FolderEntry> {
     folder
-        .rows()
+        .row_range(start, end)
         .into_iter()
         .map(|row| folder_entry(row, active_path, active_key, context_path, document_mode))
         .collect()
 }
 
-fn folder_entry(
-    row: FolderRow,
+fn is_active_folder_row(
+    row: &FolderRow,
     active_path: Option<&Path>,
     active_key: Option<&PathBuf>,
-    context_path: Option<&Path>,
     document_mode: bool,
-) -> FolderEntry {
+) -> bool {
     // A folder document highlights the folder row in document mode. In tree
     // mode the folder's own reserved note is hidden from the tree, so it has no
     // row to highlight; files always compare by their own path.
@@ -8117,14 +9207,24 @@ fn folder_entry(
     } else {
         Some(row.path.as_path())
     };
-    let active = match (active_target, active_path, active_key) {
+    match (active_target, active_path, active_key) {
         (Some(target), Some(active_path), Some(active_key)) => {
             target == active_path
                 || (target.file_name() == active_path.file_name()
                     && paths::path_key(target) == *active_key)
         }
         _ => false,
-    };
+    }
+}
+
+fn folder_entry(
+    row: FolderRow,
+    active_path: Option<&Path>,
+    active_key: Option<&PathBuf>,
+    context_path: Option<&Path>,
+    document_mode: bool,
+) -> FolderEntry {
+    let active = is_active_folder_row(&row, active_path, active_key, document_mode);
     let context = context_path.is_some_and(|context| row.path == context);
     FolderEntry {
         name: row.title.into(),
@@ -8171,17 +9271,37 @@ fn refresh_folder_active(shared: &Shared, force: bool) -> Option<usize> {
         shared.folder.borrow_mut().reveal(path);
     }
     let context_path = shared.folder_context_key.borrow().clone();
-    let entries = {
+    let (active_row, entries) = {
         let folder = shared.folder.borrow();
-        build_folder_entries(
+        let document_mode = folder.is_document_mode();
+        let active_row = folder.find_row_index(|row| {
+            is_active_folder_row(
+                row,
+                active_path.as_deref(),
+                active_key.as_ref(),
+                document_mode,
+            )
+        });
+        if let Some(index) = active_row {
+            let limit = shared.folder_row_limit.get();
+            if index >= limit {
+                let pages = index / FOLDER_PAGE_ROWS + 1;
+                shared
+                    .folder_row_limit
+                    .set(pages.saturating_mul(FOLDER_PAGE_ROWS));
+            }
+        }
+        let entries = build_folder_entries_range(
             &folder,
+            0,
+            shared.folder_row_limit.get(),
             active_path.as_deref(),
             active_key.as_ref(),
             context_path.as_deref(),
-            folder.is_document_mode(),
-        )
+            document_mode,
+        );
+        (active_row.filter(|index| *index < entries.len()), entries)
     };
-    let active_row = entries.iter().position(|entry| entry.active);
     if shared.folder_model.row_count() == entries.len() {
         for (index, entry) in entries.into_iter().enumerate() {
             if shared
@@ -8272,7 +9392,7 @@ impl FolderLocateError {
 /// outside the workspace, and a target without a visible row all report a
 /// distinct error so the caller can show a useful notice instead of silently
 /// doing nothing.
-fn prepare_folder_locate(shared: &Shared) -> Result<usize, FolderLocateError> {
+fn folder_locate_target(shared: &Shared) -> Result<PathBuf, FolderLocateError> {
     let Some(path) = shared.tabs.borrow().active().path().map(Path::to_path_buf) else {
         return Err(FolderLocateError::Untitled);
     };
@@ -8291,6 +9411,12 @@ fn prepare_folder_locate(shared: &Shared) -> Result<usize, FolderLocateError> {
     if !paths::is_within(&target, &root) {
         return Err(FolderLocateError::OutsideWorkspace);
     }
+    Ok(target)
+}
+
+#[cfg(test)]
+fn prepare_folder_locate(shared: &Shared) -> Result<usize, FolderLocateError> {
+    folder_locate_target(shared)?;
     reveal_active_file(shared);
     refresh_folder_active(shared, true).ok_or(FolderLocateError::NoVisibleRow)
 }
@@ -8300,10 +9426,10 @@ fn locate_active_folder_node(ui: &AppWindow, shared: &Shared) {
     if shared.tabs.borrow().is_closing() {
         return;
     }
-    match prepare_folder_locate(shared) {
-        Ok(row) => {
-            schedule_folder_scroll(ui, shared, row, false);
-            show_folder_warnings(ui, shared);
+    match folder_locate_target(shared) {
+        Ok(target) => {
+            shared.folder_locate_pending.set(true);
+            reveal_path_async(ui, shared, target);
         }
         Err(error) => set_transient_error(ui, shared, error.message()),
     }
@@ -8380,8 +9506,10 @@ fn refresh_folder_context(shared: &Shared) {
     let context_path = shared.folder_context_key.borrow().clone();
     let entries = {
         let folder = shared.folder.borrow();
-        build_folder_entries(
+        build_folder_entries_range(
             &folder,
+            0,
+            shared.folder_row_limit.get(),
             active_path.as_deref(),
             active_key.as_ref(),
             context_path.as_deref(),
@@ -8718,7 +9846,7 @@ fn restore_recovery(ui: &AppWindow, shared: &Shared, index: i32) {
             }
             remove_recovery_entry(ui, shared, index);
             reset_search_ui(ui, shared);
-            reveal_active_file(shared);
+            reveal_active_file_async(ui, shared);
             load_active_tab_keep_layout(ui, shared);
             refresh_recent(shared);
             schedule_recovery(ui, shared);
@@ -9419,6 +10547,94 @@ mod tab_strip_tests {
 }
 
 #[cfg(test)]
+mod folder_async_tests {
+    use super::*;
+    use chainnote::app::folder_tree::scan_directory_entries;
+    use chainnote::app::settings::{FolderDisplayMode, WorkspaceSettings};
+
+    fn tree_mode_settings() -> Settings {
+        Settings {
+            workspace: WorkspaceSettings {
+                folder_display: FolderDisplayMode::Tree,
+                ..WorkspaceSettings::default()
+            },
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn reveal_scan_result_expands_ancestor_and_completes_waiters() {
+        i_slint_backend_testing::init_no_event_loop();
+        let directory = tempfile::tempdir().unwrap();
+        let root = paths::storage_path(&paths::absolute_path(directory.path()));
+        let chapter = root.join("chapter");
+        let note = chapter.join("note.md");
+        std::fs::create_dir_all(&chapter).unwrap();
+        std::fs::write(&note, "# Note\n").unwrap();
+        let mut tree = FolderTree::default();
+        tree.open(&root).unwrap();
+        let mut manager = TabManager::new();
+        manager.open_in_new_tab(&note).unwrap();
+        let shared = Shared::new(manager, tree_mode_settings(), tree, None);
+        shared
+            .folder_reveal_waiters
+            .borrow_mut()
+            .insert(chapter.clone(), vec![note.clone()]);
+        let scan = scan_directory_entries(&chapter, false, false).unwrap();
+        let result = FolderScanResult {
+            generation: shared.folder_scan_generation.get(),
+            path: chapter,
+            purpose: FolderScanPurpose::Reveal,
+            expected_revision: shared.folder.borrow().expansion_revision(),
+            outcome: FolderScanOutcome::Single(Ok(scan)),
+        };
+        let ui = AppWindow::new().unwrap();
+        apply_folder_scan_result(&ui, &shared, result);
+
+        let rows = shared.folder.borrow().rows();
+        assert!(
+            rows.iter()
+                .find(|row| row.name == "chapter")
+                .unwrap()
+                .expanded,
+            "reveal scan result must expand the scanned ancestor"
+        );
+        assert!(rows.iter().any(|row| row.name == "note.md"));
+        assert!(shared.folder_reveal_waiters.borrow().is_empty());
+    }
+
+    #[test]
+    fn localized_refresh_updates_changed_parent_and_keeps_other_expansion() {
+        i_slint_backend_testing::init_no_event_loop();
+        let directory = tempfile::tempdir().unwrap();
+        let root = paths::storage_path(&paths::absolute_path(directory.path()));
+        std::fs::create_dir_all(root.join("alpha")).unwrap();
+        std::fs::create_dir_all(root.join("beta")).unwrap();
+        std::fs::write(root.join("alpha/one.md"), "# One\n").unwrap();
+        std::fs::write(root.join("beta/two.md"), "# Two\n").unwrap();
+        let mut tree = FolderTree::default();
+        tree.open(&root).unwrap();
+        tree.toggle(0).unwrap();
+        let rows = tree.rows();
+        let beta_index = rows.iter().position(|row| row.name == "beta").unwrap();
+        tree.toggle(beta_index).unwrap();
+        let shared = Shared::new(TabManager::new(), tree_mode_settings(), tree, None);
+        let ui = AppWindow::new().unwrap();
+        refresh_folder(&ui, &shared);
+        assert_eq!(shared.folder_model.row_count(), 4);
+
+        std::fs::write(root.join("alpha/three.md"), "# Three\n").unwrap();
+        refresh_workspace_paths(&ui, &shared, &[root.join("alpha")]);
+        let names: Vec<String> = (0..shared.folder_model.row_count())
+            .filter_map(|index| shared.folder_model.row_data(index))
+            .map(|row| row.name.to_string())
+            .collect();
+        assert_eq!(names, ["alpha", "one", "three", "beta", "two"]);
+        assert!(shared.folder.borrow_mut().take_warnings().is_empty());
+    }
+}
+
+#[cfg(test)]
 mod children_panel_tests {
     use super::*;
     use chainnote::app::folder_tree::root_note_path;
@@ -9501,6 +10717,65 @@ mod children_panel_tests {
     }
 
     #[test]
+    fn invalidation_drops_cached_previews_and_pending_scans() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("note.md");
+        std::fs::write(&file, "# Note\n").unwrap();
+        let shared = shared(TabManager::new(), open_tree(directory.path()));
+        shared
+            .preview_cache
+            .borrow_mut()
+            .insert(file.clone(), Some("cached".to_owned()));
+        shared.preview_pending.borrow_mut().insert(file.clone());
+        let preview_generation = shared.preview_generation.get();
+        invalidate_preview_cache(&shared);
+        assert!(shared.preview_cache.borrow().is_empty());
+        assert!(shared.preview_pending.borrow().is_empty());
+        assert_eq!(
+            shared.preview_generation.get(),
+            preview_generation.wrapping_add(1)
+        );
+
+        shared
+            .folder_scan_pending
+            .borrow_mut()
+            .insert((file, FolderScanPurpose::ChildrenPanel));
+        let scan_generation = shared.folder_scan_generation.get();
+        invalidate_folder_scans(&shared);
+        assert!(shared.folder_scan_pending.borrow().is_empty());
+        assert_eq!(
+            shared.folder_scan_generation.get(),
+            scan_generation.wrapping_add(1)
+        );
+    }
+
+    #[test]
+    fn children_panel_refresh_reuses_scanned_folder_without_borrow_conflict() {
+        i_slint_backend_testing::init_no_event_loop();
+        let directory = tempfile::tempdir().unwrap();
+        let root = paths::storage_path(&paths::absolute_path(directory.path()));
+        let folder = root.join("notes");
+        std::fs::create_dir_all(&folder).unwrap();
+        let note = folder.join(".notes.md");
+        std::fs::write(&note, "# Notes\n").unwrap();
+        std::fs::write(folder.join("child.md"), "# Child\n").unwrap();
+
+        let mut tree = FolderTree::default();
+        tree.open(&root).unwrap();
+        tree.set_document_mode(true);
+        assert_eq!(tree.children_of(&folder).unwrap().len(), 1);
+        let mut manager = TabManager::new();
+        manager.open_node_in_new_tab(&note, true).unwrap();
+        let shared = shared(manager, tree);
+        shared.children_panel_enabled.set(true);
+        let ui = AppWindow::new().unwrap();
+        ui.set_children_items(ModelRc::new(shared.children_model.clone()));
+
+        refresh_children_panel(&ui, &shared);
+        assert_eq!(shared.children_model.row_count(), 1);
+    }
+
+    #[test]
     fn untitled_document_has_no_panel_context() {
         let directory = tempfile::tempdir().unwrap();
         let shared = shared(TabManager::new(), open_tree(directory.path()));
@@ -9549,8 +10824,10 @@ mod folder_active_refresh_tests {
 
         let shared = shared_with_settings(manager, tree);
         let root_key = paths::path_key(&root_file);
-        let entries = build_folder_entries(
+        let entries = build_folder_entries_range(
             &shared.folder.borrow(),
+            0,
+            usize::MAX,
             Some(root_file.as_path()),
             Some(&root_key),
             None,

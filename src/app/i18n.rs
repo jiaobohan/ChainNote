@@ -325,9 +325,6 @@ fn zh_cn(source: &'static str) -> &'static str {
         "File or folder does not exist: {path}" => "文件或文件夹不存在：{path}",
         "File read/write failed: {path} ({source})" => "文件读写失败：{path}（{source}）",
         "Folder name" => "文件夹名",
-        "Folder {path} has more than {max} visible entries; the list was truncated." => {
-            "文件夹 {path} 超过 {max} 个可显示项，已截断显示。"
-        }
         "Font size must be a number in {min}–{max}" => "字号必须是 {min}–{max} 的数字",
         "Font size must be between {min} and {max}" => "字号必须在 {min}–{max} 之间",
         "Front Matter · {lines} lines" => "Front Matter · {lines} 行",

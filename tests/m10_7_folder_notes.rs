@@ -242,6 +242,9 @@ fn folder_note_ui_hooks_are_wired() {
         "children-panel-create-requested",
         "children-panel-can-create",
         "children-panel-row-clicked",
+        "children-panel-total",
+        "callback children-load-more-requested();",
+        "root.children-load-more-requested();",
         "preview: string",
         "entry.preview",
         "title-text := Text",
@@ -257,7 +260,9 @@ fn folder_note_ui_hooks_are_wired() {
         "label: @tr(\"Node mode\");",
         "checked <=> root.settings-node-mode;",
         "settings-show-folder-notes",
-        "text: @tr(\"This file has no child nodes\");",
+        "@tr(\"This file has no child nodes\")",
+        "children-panel-loading",
+        "@tr(\"Loading…\")",
         "icon: Icons.child-nodes;",
     ] {
         assert!(

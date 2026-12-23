@@ -401,6 +401,10 @@ msgid "This file has no child nodes"
 msgstr "当前文件没有子节点"
 
 #: ui/app-window.slint
+msgid "Loading…"
+msgstr "加载中…"
+
+#: ui/app-window.slint
 msgid "Read-only"
 msgstr "只读"
 

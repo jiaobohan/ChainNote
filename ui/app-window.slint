@@ -805,6 +805,7 @@ export component AppWindow inherits Window {
     // `folder-sidebar-visible` lets the user hide it without closing it.
     in-out property <[FolderEntry]> folder-items;
     in-out property <bool> folder-visible: false;
+    in-out property <bool> folder-loading: false;
     in-out property <bool> folder-sidebar-visible: false;
     in-out property <bool> folder-can-reopen: false;
     in-out property <length> folder-width: 240px;
@@ -822,6 +823,8 @@ export component AppWindow inherits Window {
     in-out property <bool> children-panel-available: false;
     in-out property <bool> children-panel-can-create: false;
     in-out property <string> children-panel-title: "";
+    in-out property <int> children-panel-total: 0;
+    in-out property <bool> children-panel-loading: false;
     // 0 means the panel shares the right sidebar evenly with the outline.
     // Dragging the horizontal split stores a fixed height; double-click
     // restores the even split. When the outline is hidden the child panel
@@ -1059,11 +1062,13 @@ export component AppWindow inherits Window {
     callback folder-locate-requested();
     callback folder-collapse-requested();
     callback folder-refresh-requested();
+    callback folder-load-more-requested();
     callback children-panel-toggle-requested();
     callback children-panel-close-requested();
     callback children-panel-refresh-requested();
     callback children-panel-row-clicked(int);
     callback children-panel-create-requested();
+    callback children-load-more-requested();
     // M10.5: file-tree context menu and file-operation dialogs.
     callback folder-row-context-menu-requested(int, length, length);
     callback folder-empty-context-menu-requested(length, length);
@@ -4189,7 +4194,9 @@ export component AppWindow inherits Window {
                     x: 12px;
                     y: 12px;
                     width: max(20px, parent.width - 24px);
-                    text: @tr("The folder is empty or contains only hidden items/symlinks");
+                    text: root.folder-loading
+                        ? @tr("Loading…")
+                        : @tr("The folder is empty or contains only hidden items/symlinks");
                     color: Theme.color.text-subtle;
                     font-size: Theme.font.caption-size;
                     horizontal-alignment: left;
@@ -4205,6 +4212,13 @@ export component AppWindow inherits Window {
                 folder-view := ListView {
                     width: parent.width;
                     height: parent.height;
+                    changed content-y => {
+                        if (root.folder-items.length > 0
+                            && folder-view.content-y + folder-view.visible-height
+                                >= folder-view.content-height - 64px) {
+                            root.folder-load-more-requested();
+                        }
+                    }
                     for entry[index] in root.folder-items : Rectangle {
                         x: 6px;
                         width: max(0px, folder-view.visible-width - 12px);
@@ -4566,7 +4580,7 @@ export component AppWindow inherits Window {
 
                     // A narrow shared sidebar gives the title more room.
                     if root.outline-width >= 260px : Text {
-                        text: @tr("{} items", root.children-items.length);
+                        text: @tr("{} items", root.children-panel-total);
                         color: Theme.color.text-subtle;
                         font-size: Theme.font.status-size;
                         vertical-alignment: center;
@@ -4605,7 +4619,9 @@ export component AppWindow inherits Window {
                     x: 12px;
                     y: 12px;
                     width: max(20px, parent.width - 24px);
-                    text: @tr("This file has no child nodes");
+                    text: root.children-panel-loading
+                        ? @tr("Loading…")
+                        : @tr("This file has no child nodes");
                     color: Theme.color.text-subtle;
                     font-size: Theme.font.caption-size;
                     horizontal-alignment: left;
@@ -4631,6 +4647,13 @@ export component AppWindow inherits Window {
                 children-view := ListView {
                     width: parent.width;
                     height: parent.height;
+                    changed content-y => {
+                        if (root.children-items.length > 0
+                            && children-view.content-y + children-view.visible-height
+                                >= children-view.content-height - 64px) {
+                            root.children-load-more-requested();
+                        }
+                    }
                     for entry[index] in root.children-items : Rectangle {
                         x: 6px;
                         width: max(0px, children-view.visible-width - 12px);
