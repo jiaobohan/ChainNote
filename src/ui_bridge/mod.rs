@@ -531,11 +531,9 @@ pub(crate) struct Shared {
     /// Row highlighted by the folder context menu; independent of `active`.
     folder_context_key: Rc<RefCell<Option<PathBuf>>>,
     folder_menu_target: Rc<RefCell<Option<FolderMenuTarget>>>,
-    /// Last file-tree node selected for keyboard Copy/Cut/Paste/Delete shortcuts.
-    folder_keyboard_target: Rc<RefCell<Option<FolderMenuTarget>>>,
-    /// True while tree selection owns Ctrl+C/X/V or Delete instead of text
-    /// editing; cleared by editor clicks/typing or other navigation.
-    folder_keyboard_active: Rc<Cell<bool>>,
+    /// File-tree node selected by the focused tree. Shortcut keys are only
+    /// delivered to the tree FocusScope; this state records their target.
+    folder_selection: Rc<RefCell<Option<FolderMenuTarget>>>,
     /// In-process file-tree clipboard shared by Copy/Cut/Paste menu actions.
     /// Only paths and the cut/copy intent are stored; the source is revalidated
     /// when pasting and nothing is persisted to session or settings.
@@ -741,8 +739,7 @@ impl Shared {
             folder_active_key: Rc::new(RefCell::new(None)),
             folder_context_key: Rc::new(RefCell::new(None)),
             folder_menu_target: Rc::new(RefCell::new(None)),
-            folder_keyboard_target: Rc::new(RefCell::new(None)),
-            folder_keyboard_active: Rc::new(Cell::new(false)),
+            folder_selection: Rc::new(RefCell::new(None)),
             file_clipboard: Rc::new(RefCell::new(None)),
             os_file_clipboard_snapshot: Rc::new(RefCell::new(None)),
             pending_folder_name: Rc::new(RefCell::new(None)),
@@ -1182,6 +1179,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move |index| {
             if let Some(ui) = weak.upgrade() {
                 activate_folder_row(&ui, &shared, index);
+                focus_folder_tree_if_visible(&ui);
             }
         }
     });
@@ -1192,6 +1190,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move |index| {
             if let Some(ui) = weak.upgrade() {
                 toggle_folder_row(&ui, &shared, index);
+                focus_folder_tree_if_visible(&ui);
             }
         }
     });
@@ -1202,6 +1201,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 open_root_folder_note(&ui, &shared);
+                focus_folder_tree_if_visible(&ui);
             }
         }
     });
@@ -1211,7 +1211,8 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
-                select_folder_empty_root(&ui, &shared);
+                select_folder_empty_root(&shared);
+                focus_folder_tree_if_visible(&ui);
             }
         }
     });
@@ -1283,7 +1284,8 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move |index| {
             if let Some(ui) = weak.upgrade() {
-                clear_folder_keyboard_selection(&shared);
+                clear_folder_selection(&shared);
+                ui.invoke_focus_editor();
                 open_children_panel_row(&ui, &shared, index);
             }
         }
@@ -1644,7 +1646,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move |index| {
             if let Some(ui) = weak.upgrade() {
-                clear_folder_keyboard_selection(&shared);
+                clear_folder_selection(&shared);
                 select_tab(&ui, &shared, index);
             }
         }
@@ -2246,7 +2248,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move |index| {
             if let Some(ui) = weak.upgrade() {
-                clear_folder_keyboard_selection(&shared);
+                clear_folder_selection(&shared);
                 jump_to_outline(&ui, &shared, index);
             }
         }
@@ -2369,7 +2371,8 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move |row, x, y, shift, control| {
             if let Some(ui) = weak.upgrade() {
-                clear_folder_keyboard_selection(&shared);
+                clear_folder_selection(&shared);
+                ui.invoke_focus_editor();
                 wysiwyg::handle_row_pointer(&ui, &shared, row, x, y, shift, control);
             }
         }
@@ -2380,7 +2383,8 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move |y, shift, control| {
             if let Some(ui) = weak.upgrade() {
-                clear_folder_keyboard_selection(&shared);
+                clear_folder_selection(&shared);
+                ui.invoke_focus_editor();
                 wysiwyg::handle_pane_pointer(&ui, &shared, y, shift, control);
             }
         }
@@ -2391,7 +2395,8 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move |row| {
             if let Some(ui) = weak.upgrade() {
-                clear_folder_keyboard_selection(&shared);
+                clear_folder_selection(&shared);
+                ui.invoke_focus_editor();
                 wysiwyg::toggle_task_at_visual(&ui, &shared, row);
             }
         }
@@ -2402,7 +2407,8 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move |visual| {
             if let Some(ui) = weak.upgrade() {
-                clear_folder_keyboard_selection(&shared);
+                clear_folder_selection(&shared);
+                ui.invoke_focus_editor();
                 wysiwyg::footnote_definition_clicked(&ui, &shared, visual);
             }
         }
@@ -2736,29 +2742,30 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         let ime_timer = ime_timer.clone();
         move |text, control, shift, alt| {
-            // A client-side IME commit is inserted by dispatching a synthetic
-            // key event; let the hidden input handle it without running the
-            // editor shortcuts or feeding the text back to fcitx5.
-            #[cfg(target_os = "linux")]
-            if shared.ime.emitting_commit.get() {
-                return false;
-            }
             let Some(ui) = weak.upgrade() else {
                 return false;
             };
-            if shared.tabs.borrow().is_closing() {
-                return true;
-            }
-            if handle_folder_tree_shortcut(&ui, &shared, text.as_str(), control, shift, alt) {
-                return true;
-            }
-            #[cfg(target_os = "linux")]
-            if linux_ime_process_key(&ui, &shared, &ime_timer, text.as_str(), control, shift, alt) {
-                return true;
-            }
-            #[cfg(not(target_os = "linux"))]
-            let _ = &ime_timer;
-            wysiwyg::handle_key(&ui, &shared, text.as_str(), control, shift, alt)
+            handle_editor_key_event(&ui, &shared, &ime_timer, text.as_str(), control, shift, alt)
+        }
+    });
+
+    ui.on_folder_key_pressed({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        let ime_timer = ime_timer.clone();
+        move |text, control, shift, alt| {
+            let Some(ui) = weak.upgrade() else {
+                return false;
+            };
+            handle_folder_tree_key_event(
+                &ui,
+                &shared,
+                &ime_timer,
+                text.as_str(),
+                control,
+                shift,
+                alt,
+            )
         }
     });
 
@@ -5800,7 +5807,7 @@ pub(crate) fn handle_shortcut(
 }
 
 pub(crate) fn after_edit(ui: &AppWindow, shared: &Shared) {
-    clear_folder_keyboard_selection(shared);
+    clear_folder_selection(shared);
     wysiwyg::after_document_change(ui, shared);
     schedule_recovery(ui, shared);
 }
@@ -5817,7 +5824,7 @@ pub(crate) fn after_edit_with_scroll_edit(
     range: std::ops::Range<usize>,
     replacement_len: usize,
 ) {
-    clear_folder_keyboard_selection(shared);
+    clear_folder_selection(shared);
     wysiwyg::after_document_change_edited(ui, shared, range, replacement_len);
     schedule_recovery(ui, shared);
 }
@@ -6232,7 +6239,7 @@ fn open_workspace_folder(ui: &AppWindow, shared: &Shared, path: &Path) {
     }
     shared.folder_menu_target.borrow_mut().take();
     shared.folder_context_key.borrow_mut().take();
-    clear_folder_keyboard_selection(shared);
+    clear_folder_selection(shared);
     ui.set_folder_menu_visible(false);
     if shared.folder.borrow().is_open() {
         refresh_folder_context(shared);
@@ -6357,7 +6364,6 @@ fn activate_folder_row(ui: &AppWindow, shared: &Shared, index: i32) {
     };
     if let Some(path) = pending_scan {
         schedule_folder_scan(ui, shared, path, FolderScanPurpose::Expand);
-        ui.invoke_focus_editor();
         return;
     }
     let result = shared.folder.borrow_mut().activate(index);
@@ -6365,7 +6371,6 @@ fn activate_folder_row(ui: &AppWindow, shared: &Shared, index: i32) {
         Ok(Some(FolderActivation::Expanded | FolderActivation::Collapsed)) => {
             refresh_folder(ui, shared);
             show_folder_warnings(ui, shared);
-            ui.invoke_focus_editor();
         }
         Ok(Some(FolderActivation::File(path))) => open_folder_file(ui, shared, &path),
         Ok(None) => {}
@@ -6375,7 +6380,6 @@ fn activate_folder_row(ui: &AppWindow, shared: &Shared, index: i32) {
                 &[("error", error.user_message())],
             ));
             refresh_ui_status(ui, shared);
-            ui.invoke_focus_editor();
         }
     }
 }
@@ -6394,7 +6398,6 @@ fn toggle_folder_row(ui: &AppWindow, shared: &Shared, index: i32) {
     };
     if let Some(path) = pending_scan {
         schedule_folder_scan(ui, shared, path, FolderScanPurpose::Expand);
-        ui.invoke_focus_editor();
         return;
     }
     let result = shared.folder.borrow_mut().toggle(index);
@@ -6402,7 +6405,6 @@ fn toggle_folder_row(ui: &AppWindow, shared: &Shared, index: i32) {
         Ok(Some(FolderActivation::Expanded | FolderActivation::Collapsed)) => {
             refresh_folder(ui, shared);
             show_folder_warnings(ui, shared);
-            ui.invoke_focus_editor();
         }
         Ok(Some(FolderActivation::File(_)) | None) => {}
         Err(error) => {
@@ -6411,7 +6413,6 @@ fn toggle_folder_row(ui: &AppWindow, shared: &Shared, index: i32) {
                 &[("error", error.user_message())],
             ));
             refresh_ui_status(ui, shared);
-            ui.invoke_focus_editor();
         }
     }
 }
@@ -6420,7 +6421,7 @@ fn select_folder_root_target(shared: &Shared) -> bool {
     let Some(root) = shared.folder.borrow().root().map(Path::to_path_buf) else {
         return false;
     };
-    set_folder_keyboard_target(
+    set_folder_selection(
         shared,
         FolderMenuTarget {
             path: root,
@@ -6431,14 +6432,13 @@ fn select_folder_root_target(shared: &Shared) -> bool {
     true
 }
 
-fn select_folder_empty_root(ui: &AppWindow, shared: &Shared) {
+fn select_folder_empty_root(shared: &Shared) {
     if shared.tabs.borrow().is_closing() || !select_folder_root_target(shared) {
         return;
     }
     if shared.folder_context_key.borrow_mut().take().is_some() {
         refresh_folder_context(shared);
     }
-    ui.invoke_focus_editor();
 }
 
 fn open_root_folder_note(ui: &AppWindow, shared: &Shared) {
@@ -6609,7 +6609,7 @@ fn show_folder_row_menu(ui: &AppWindow, shared: &Shared, index: i32, x: f32, y: 
         is_dir: row.is_dir,
         is_root: false,
     };
-    set_folder_keyboard_target(shared, menu_target.clone());
+    set_folder_selection(shared, menu_target.clone());
     *shared.folder_menu_target.borrow_mut() = Some(menu_target);
     *shared.folder_context_key.borrow_mut() = Some(row.path);
     ui.set_folder_menu_on_file(!row.is_dir);
@@ -6642,7 +6642,7 @@ fn show_folder_empty_menu(ui: &AppWindow, shared: &Shared, x: f32, y: f32) {
         is_dir: true,
         is_root: true,
     };
-    set_folder_keyboard_target(shared, menu_target.clone());
+    set_folder_selection(shared, menu_target.clone());
     *shared.folder_menu_target.borrow_mut() = Some(menu_target);
     shared.folder_context_key.borrow_mut().take();
     ui.set_folder_menu_on_file(false);
@@ -6665,7 +6665,7 @@ pub(crate) fn dismiss_folder_menu(ui: &AppWindow, shared: &Shared) {
         || shared.folder_menu_target.borrow().is_some()
         || shared.folder_context_key.borrow().is_some();
     shared.folder_menu_target.borrow_mut().take();
-    clear_folder_keyboard_selection(shared);
+    clear_folder_selection(shared);
     ui.set_folder_menu_visible(false);
     if shared.folder_context_key.borrow_mut().take().is_some() {
         refresh_folder_context(shared);
@@ -6687,21 +6687,19 @@ fn take_folder_target(ui: &AppWindow, shared: &Shared) -> Option<FolderMenuTarge
     target
 }
 
-fn set_folder_keyboard_target(shared: &Shared, target: FolderMenuTarget) {
-    *shared.folder_keyboard_target.borrow_mut() = Some(target);
-    shared.folder_keyboard_active.set(true);
+fn set_folder_selection(shared: &Shared, target: FolderMenuTarget) {
+    *shared.folder_selection.borrow_mut() = Some(target);
 }
 
-fn clear_folder_keyboard_selection(shared: &Shared) {
-    shared.folder_keyboard_active.set(false);
-    shared.folder_keyboard_target.borrow_mut().take();
+fn clear_folder_selection(shared: &Shared) {
+    shared.folder_selection.borrow_mut().take();
 }
 
 fn select_folder_row_target(shared: &Shared, index: usize) {
     let Some(row) = shared.folder.borrow().row(index) else {
         return;
     };
-    set_folder_keyboard_target(
+    set_folder_selection(
         shared,
         FolderMenuTarget {
             path: row.path,
@@ -6711,15 +6709,15 @@ fn select_folder_row_target(shared: &Shared, index: usize) {
     );
 }
 
-fn rebase_folder_keyboard_target(shared: &Shared, old_root: &Path, new_root: &Path) {
+fn rebase_folder_selection(shared: &Shared, old_root: &Path, new_root: &Path) {
     let rebased = {
-        let target = shared.folder_keyboard_target.borrow();
+        let target = shared.folder_selection.borrow();
         target.as_ref().and_then(|target| {
             paths::rebase_path(&target.path, old_root, new_root).map(|path| (path, target.is_dir))
         })
     };
     if let Some((path, is_dir)) = rebased {
-        *shared.folder_keyboard_target.borrow_mut() = Some(FolderMenuTarget {
+        *shared.folder_selection.borrow_mut() = Some(FolderMenuTarget {
             path,
             is_dir,
             is_root: false,
@@ -6727,14 +6725,24 @@ fn rebase_folder_keyboard_target(shared: &Shared, old_root: &Path, new_root: &Pa
     }
 }
 
-fn clear_folder_keyboard_selection_within(shared: &Shared, root: &Path) {
+fn clear_folder_selection_within(shared: &Shared, root: &Path) {
     let within = shared
-        .folder_keyboard_target
+        .folder_selection
         .borrow()
         .as_ref()
         .is_some_and(|target| paths::is_within(&target.path, root));
     if within {
-        clear_folder_keyboard_selection(shared);
+        clear_folder_selection(shared);
+    }
+}
+
+/// Keep keyboard focus in the tree after a tree-origin action so repeated
+/// shortcuts work without clicking the row again.
+fn focus_folder_tree_if_visible(ui: &AppWindow) {
+    if ui.get_folder_visible() && ui.get_folder_sidebar_visible() {
+        ui.invoke_focus_folder_tree();
+    } else {
+        ui.invoke_focus_editor();
     }
 }
 
@@ -6766,12 +6774,10 @@ fn folder_shortcut_action(
     }
 }
 
-/// Route Ctrl+C/X/V and Delete to the selected file-tree node while that
-/// selection owns the keyboard. Any other key clears the tree selection and
-/// resumes normal editor handling, so typing after clicking a tree row is
-/// never swallowed. Slint reports modifier key presses as private control
-/// characters before the actual chord key (for example Control `\u{11}` then
-/// `v`). Those events must not clear the pending file-tree shortcut selection.
+/// Route Ctrl+C/X/V and Delete to the selected file-tree node while the tree
+/// FocusScope owns the keyboard. Slint reports modifier key presses as private
+/// control characters before the actual chord key (for example Control
+/// `\u{11}` then `v`); those events must not leave the tree focus.
 fn is_modifier_key(text: &str) -> bool {
     matches!(
         text,
@@ -6787,9 +6793,68 @@ fn is_modifier_key(text: &str) -> bool {
     )
 }
 
-fn handle_folder_tree_shortcut(
+/// Shared editor key handling used by both the focused hidden input and keys
+/// transferred out of the file tree, so shortcuts and editing never diverge.
+fn handle_editor_key_event(
     ui: &AppWindow,
     shared: &Shared,
+    ime_timer: &Rc<Timer>,
+    text: &str,
+    control: bool,
+    shift: bool,
+    alt: bool,
+) -> bool {
+    // A client-side IME commit is inserted by dispatching a synthetic key
+    // event; let the hidden input handle it without running the editor
+    // shortcuts or feeding the text back to fcitx5.
+    #[cfg(target_os = "linux")]
+    if shared.ime.emitting_commit.get() {
+        return false;
+    }
+    if shared.tabs.borrow().is_closing() {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    if linux_ime_process_key(ui, shared, ime_timer, text, control, shift, alt) {
+        return true;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = ime_timer;
+    wysiwyg::handle_key(ui, shared, text, control, shift, alt)
+}
+
+/// Any key other than the file-tree shortcuts leaves tree focus and is
+/// replayed through the normal editor path, preserving both typing after a
+/// tree click and the existing window shortcuts.
+fn forward_folder_tree_key_to_editor(
+    ui: &AppWindow,
+    shared: &Shared,
+    ime_timer: &Rc<Timer>,
+    text: &str,
+    control: bool,
+    shift: bool,
+    alt: bool,
+) -> bool {
+    clear_folder_selection(shared);
+    ui.invoke_focus_editor();
+    let handled = handle_editor_key_event(ui, shared, ime_timer, text, control, shift, alt);
+    if !handled && !control && !alt {
+        // Let the focused hidden TextInput apply the key natively (printable
+        // text, native line editing) now that it owns focus again.
+        #[cfg(target_os = "linux")]
+        let previous = shared.ime.emitting_commit.replace(true);
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.into() });
+        #[cfg(target_os = "linux")]
+        shared.ime.emitting_commit.set(previous);
+    }
+    true
+}
+
+fn handle_folder_tree_key_event(
+    ui: &AppWindow,
+    shared: &Shared,
+    ime_timer: &Rc<Timer>,
     text: &str,
     control: bool,
     shift: bool,
@@ -6798,28 +6863,33 @@ fn handle_folder_tree_shortcut(
     if text.is_empty() || is_modifier_key(text) {
         return false;
     }
+    if shared.tabs.borrow().is_closing() {
+        return true;
+    }
     let Some(action) = folder_shortcut_action(text, control, shift, alt) else {
-        if shared.folder_keyboard_active.get() {
-            clear_folder_keyboard_selection(shared);
-        }
-        return false;
+        return forward_folder_tree_key_to_editor(ui, shared, ime_timer, text, control, shift, alt);
     };
-    let Some(target) = shared.folder_keyboard_target.borrow().clone() else {
-        clear_folder_keyboard_selection(shared);
-        return false;
+    let Some(target) = shared.folder_selection.borrow().clone() else {
+        return forward_folder_tree_key_to_editor(ui, shared, ime_timer, text, control, shift, alt);
     };
     match action {
         FolderShortcutAction::Copy => {
-            perform_folder_clipboard(ui, shared, target, file_ops::ClipboardAction::Copy)
+            perform_folder_clipboard(ui, shared, target, file_ops::ClipboardAction::Copy);
         }
         FolderShortcutAction::Cut => {
-            perform_folder_clipboard(ui, shared, target, file_ops::ClipboardAction::Cut)
+            perform_folder_clipboard(ui, shared, target, file_ops::ClipboardAction::Cut);
         }
         FolderShortcutAction::Paste => perform_folder_paste(ui, shared, target),
         // Reuse the context-menu delete flow so dirty checks, the trash
         // confirmation dialog, tab closing and parent demotion stay in one path.
-        FolderShortcutAction::Delete => request_folder_delete(ui, shared, target),
+        FolderShortcutAction::Delete => {
+            request_folder_delete(ui, shared, target);
+            if ui.get_folder_delete_visible() {
+                return true;
+            }
+        }
     }
+    focus_folder_tree_if_visible(ui);
     true
 }
 
@@ -7174,7 +7244,7 @@ fn apply_pasted_note_paths(
     moved: Option<(&Path, &Path, bool)>,
 ) {
     if let Some(folder) = note.parent() {
-        set_folder_keyboard_target(
+        set_folder_selection(
             shared,
             FolderMenuTarget {
                 path: folder.to_path_buf(),
@@ -7611,7 +7681,7 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
             };
             let mode_before = shared.tabs.borrow().view_mode();
             shared.tabs.borrow_mut().rename_paths(&old_path, &new_path);
-            rebase_folder_keyboard_target(shared, &old_path, &new_path);
+            rebase_folder_selection(shared, &old_path, &new_path);
             // A folder note's filename also changes with the folder name.
             // The first rebase moved `<old>/.<old>.md` to `<new>/.<old>.md`;
             // move the tab/recent entry to the convention-correct note path.
@@ -7739,7 +7809,7 @@ fn confirm_node_child(
         .borrow_mut()
         .sync_node_move_references(&source, &created.note);
     {
-        let mut target = shared.folder_keyboard_target.borrow_mut();
+        let mut target = shared.folder_selection.borrow_mut();
         if let Some(target) = target.as_mut()
             && paths::path_key(&target.path) == paths::path_key(&source)
         {
@@ -7891,7 +7961,7 @@ fn confirm_folder_delete(ui: &AppWindow, shared: &Shared) {
                     })
                 });
             shared.pending_folder_delete.borrow_mut().take();
-            clear_folder_keyboard_selection_within(shared, &path);
+            clear_folder_selection_within(shared, &path);
             ui.set_folder_delete_visible(false);
             ui.set_folder_delete_error("".into());
             let mut dirs = Vec::new();
@@ -7958,7 +8028,7 @@ fn sync_demoted_folder_after_child_delete(
         .borrow_mut()
         .sync_node_move_references(&demoted.note, &demoted.restored);
     {
-        let mut target = shared.folder_keyboard_target.borrow_mut();
+        let mut target = shared.folder_selection.borrow_mut();
         if let Some(target) = target.as_mut() {
             let key = paths::path_key(&target.path);
             if key == paths::path_key(&demoted.folder) || key == paths::path_key(&demoted.note) {
@@ -8147,7 +8217,7 @@ fn apply_moved_entry(
 ) {
     let mode_before = shared.tabs.borrow().view_mode();
     shared.tabs.borrow_mut().rename_paths(old_path, new_path);
-    rebase_folder_keyboard_target(shared, old_path, new_path);
+    rebase_folder_selection(shared, old_path, new_path);
     let active_path = shared.tabs.borrow().path().map(Path::to_path_buf);
     let active_changed = active_path
         .as_deref()
@@ -11285,7 +11355,7 @@ mod folder_clipboard_tests {
     }
 
     #[test]
-    fn folder_keyboard_target_rebases_and_clears_within_paths() {
+    fn folder_selection_rebases_and_clears_within_paths() {
         let directory = tempfile::tempdir().unwrap();
         let root = paths::storage_path(&paths::absolute_path(directory.path()));
         let shared = Shared::new(
@@ -11295,7 +11365,7 @@ mod folder_clipboard_tests {
             None,
         );
         let source = root.join("drafts/note.md");
-        set_folder_keyboard_target(
+        set_folder_selection(
             &shared,
             FolderMenuTarget {
                 path: source,
@@ -11303,22 +11373,15 @@ mod folder_clipboard_tests {
                 is_root: false,
             },
         );
-        assert!(shared.folder_keyboard_active.get());
-        rebase_folder_keyboard_target(&shared, &root.join("drafts"), &root.join("archive"));
+        rebase_folder_selection(&shared, &root.join("drafts"), &root.join("archive"));
         assert_eq!(
-            shared
-                .folder_keyboard_target
-                .borrow()
-                .as_ref()
-                .unwrap()
-                .path,
+            shared.folder_selection.borrow().as_ref().unwrap().path,
             root.join("archive/note.md")
         );
-        clear_folder_keyboard_selection_within(&shared, &root.join("drafts"));
-        assert!(shared.folder_keyboard_active.get());
-        clear_folder_keyboard_selection_within(&shared, &root.join("archive"));
-        assert!(!shared.folder_keyboard_active.get());
-        assert!(shared.folder_keyboard_target.borrow().is_none());
+        clear_folder_selection_within(&shared, &root.join("drafts"));
+        assert!(shared.folder_selection.borrow().is_some());
+        clear_folder_selection_within(&shared, &root.join("archive"));
+        assert!(shared.folder_selection.borrow().is_none());
     }
 
     #[test]
@@ -11329,11 +11392,56 @@ mod folder_clipboard_tests {
         tree.open(&root).unwrap();
         let shared = Shared::new(TabManager::new(), Settings::default(), tree, None);
         assert!(select_folder_root_target(&shared));
-        assert!(shared.folder_keyboard_active.get());
-        let target = shared.folder_keyboard_target.borrow().clone().unwrap();
+        let target = shared.folder_selection.borrow().clone().unwrap();
         assert_eq!(target.path, root);
         assert!(target.is_dir);
         assert!(target.is_root);
+    }
+
+    #[test]
+    fn folder_tree_focus_scope_owns_keyboard_focus_until_editor_takes_it_back() {
+        i_slint_backend_testing::init_no_event_loop();
+        use slint::ModelRc;
+
+        let directory = tempfile::tempdir().unwrap();
+        let root = paths::storage_path(&paths::absolute_path(directory.path()));
+        let mut tree = FolderTree::default();
+        tree.open(&root).unwrap();
+        let shared = Shared::new(TabManager::new(), Settings::default(), tree, Some(root));
+        let ui = AppWindow::new().unwrap();
+        ui.set_wysiwyg_rows(ModelRc::new(shared.wysiwyg.borrow().rows_model.clone()));
+        ui.set_folder_items(ModelRc::new(shared.folder_model.clone()));
+        ui.set_tab_items(ModelRc::new(shared.tab_model.clone()));
+        let ime_timer = Rc::new(Timer::default());
+        install_callbacks(&ui, &shared, &ime_timer);
+        refresh_folder(&ui, &shared);
+        load_active_tab(&ui, &shared);
+        ui.set_folder_sidebar_visible(true);
+        ui.show().unwrap();
+
+        assert!(ui.get_folder_visible());
+        assert!(ui.get_hidden_focused());
+        ui.invoke_focus_folder_tree();
+        assert!(ui.get_folder_tree_focused());
+        assert!(!ui.get_hidden_focused());
+        ui.invoke_focus_editor();
+        assert!(!ui.get_folder_tree_focused());
+        assert!(ui.get_hidden_focused());
+
+        assert!(select_folder_root_target(&shared));
+        ui.invoke_focus_folder_tree();
+        ui.window().dispatch_event(WindowEvent::KeyPressed {
+            text: "\u{7f}".into(),
+        });
+        assert!(ui.get_folder_tree_focused());
+        assert!(shared.folder_selection.borrow().is_some());
+
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: "a".into() });
+        assert!(!ui.get_folder_tree_focused());
+        assert!(ui.get_hidden_focused());
+        assert!(shared.folder_selection.borrow().is_none());
+        assert_eq!(shared.tabs.borrow().document().text(), "a");
     }
 
     #[test]
@@ -11355,7 +11463,7 @@ mod folder_clipboard_tests {
         tree.set_document_mode(true);
         tree.refresh().unwrap();
         let shared = Shared::new(manager, Settings::default(), tree, None);
-        set_folder_keyboard_target(
+        set_folder_selection(
             &shared,
             FolderMenuTarget {
                 path: created.folder.clone(),
@@ -11377,7 +11485,7 @@ mod folder_clipboard_tests {
             "[other](other.md)\n"
         );
         assert_eq!(shared.tabs.borrow().path(), Some(source.as_path()));
-        let target = shared.folder_keyboard_target.borrow().clone().unwrap();
+        let target = shared.folder_selection.borrow().clone().unwrap();
         assert_eq!(target.path, source);
         assert!(!target.is_dir);
         assert!(!target.is_root);

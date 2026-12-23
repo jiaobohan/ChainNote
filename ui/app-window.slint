@@ -777,6 +777,7 @@ export component AppWindow inherits Window {
     out property <int> hidden-cursor: hidden.cursor-position-byte-offset;
     out property <int> hidden-anchor: hidden.anchor-position-byte-offset;
     out property <bool> hidden-focused: hidden.has-focus;
+    out property <bool> folder-tree-focused: folder-tree-focus.has-focus;
     in-out property <bool> table-delete-row-enabled: false;
     in-out property <bool> table-delete-column-enabled: false;
     private property <int> table-column-hover-table: -1;
@@ -1059,6 +1060,7 @@ export component AppWindow inherits Window {
     callback folder-row-toggle-requested(int);
     callback folder-root-open-requested();
     callback folder-empty-clicked();
+    callback folder-key-pressed(string, bool, bool, bool) -> bool;
     callback folder-locate-requested();
     callback folder-collapse-requested();
     callback folder-refresh-requested();
@@ -1470,6 +1472,7 @@ export component AppWindow inherits Window {
     // Bridge -> UI helpers. Keeping these as callbacks avoids exposing the
     // internal TextInput element to Rust.
     callback focus-editor();
+    callback focus-folder-tree();
     callback focus-search();
     callback focus-search-input();
     callback focus-unsaved();
@@ -4072,6 +4075,30 @@ export component AppWindow inherits Window {
         border-color: Theme.color.border;
         border-width: Theme.border.width;
         clip: true;
+
+        // Keyboard focus owner for the file tree. Only the container is
+        // focusable so the virtualized row list keeps its Tab order and
+        // per-row allocation.
+        folder-tree-focus := FocusScope {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            focus-on-tab-navigation: false;
+
+            key-pressed(event) => {
+                if (root.folder-key-pressed(
+                    event.text,
+                    event.modifiers.control,
+                    event.modifiers.shift,
+                    event.modifiers.alt
+                )) {
+                    accept
+                } else {
+                    reject
+                }
+            }
+        }
 
         // Right-clicking blank space targets the workspace root. Rows
         // and the header sit above this touch area and keep their own
@@ -8032,6 +8059,9 @@ export component AppWindow inherits Window {
     }
     focus-editor => {
         hidden.focus();
+    }
+    focus-folder-tree => {
+        folder-tree-focus.focus();
     }
     focus-hidden => {
         hidden.focus();

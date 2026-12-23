@@ -32,40 +32,100 @@ fn folder_menu_shows_copy_cut_paste_shortcut_labels() {
 }
 
 #[test]
-fn file_tree_shortcuts_are_wired_before_ime_and_cleared_by_editor_input() {
+fn file_tree_shortcuts_are_routed_by_the_focus_scope() {
     for needle in [
-        "folder_keyboard_target",
-        "folder_keyboard_active",
-        "fn set_folder_keyboard_target(",
-        "fn clear_folder_keyboard_selection(",
+        "callback folder-key-pressed(string, bool, bool, bool) -> bool;",
+        "callback focus-folder-tree();",
+        "out property <bool> folder-tree-focused: folder-tree-focus.has-focus;",
+        "folder-tree-focus := FocusScope {",
+        "focus-on-tab-navigation: false;",
+        "if (root.folder-key-pressed(",
+        "focus-folder-tree => {\n        folder-tree-focus.focus();\n    }",
+    ] {
+        assert!(WINDOW.contains(needle), "app-window misses {needle}");
+    }
+
+    for needle in [
+        "folder_selection",
+        "fn set_folder_selection(",
+        "fn clear_folder_selection(",
         "fn select_folder_row_target(",
-        "fn rebase_folder_keyboard_target(",
-        "fn handle_folder_tree_shortcut(",
+        "fn rebase_folder_selection(",
+        "fn handle_folder_tree_key_event(",
+        "fn forward_folder_tree_key_to_editor(",
+        "fn handle_editor_key_event(",
         "fn folder_shortcut_action(",
         "fn perform_folder_clipboard(",
         "fn perform_folder_paste(",
-        "FolderShortcutAction::Delete => request_folder_delete(ui, shared, target),",
+        "request_folder_delete(ui, shared, target);",
         "fn request_folder_delete(",
         "fn folder_context_delete(",
-        "if handle_folder_tree_shortcut(",
-        "set_folder_keyboard_target(shared, menu_target.clone());",
+        "ui.on_folder_key_pressed(",
         "ui.on_folder_empty_clicked(",
         "fn select_folder_empty_root(",
         "fn select_folder_root_target(",
         "fn is_modifier_key(",
+        "fn focus_folder_tree_if_visible(",
     ] {
         assert!(BRIDGE.contains(needle), "ui_bridge misses {needle}");
     }
-    let shortcut_pos = BRIDGE
-        .find("if handle_folder_tree_shortcut(")
-        .expect("shortcut call");
-    let ime_pos = BRIDGE
-        .find("if linux_ime_process_key(&ui, &shared, &ime_timer")
-        .expect("IME call");
     assert!(
-        shortcut_pos < ime_pos,
-        "file-tree shortcuts must run before IME composition handling"
+        !BRIDGE.contains("folder_keyboard_active"),
+        "the implicit tree shortcut flag must stay removed"
     );
+    assert!(
+        !BRIDGE.contains("handle_folder_tree_shortcut"),
+        "folder shortcuts must not be intercepted by the editor key handler"
+    );
+
+    let editor_start = BRIDGE
+        .find("ui.on_editor_key({")
+        .expect("editor key wiring");
+    let folder_key_start = BRIDGE
+        .find("ui.on_folder_key_pressed({")
+        .expect("folder key wiring");
+    assert!(editor_start < folder_key_start);
+    let editor_handler = &BRIDGE[editor_start..folder_key_start];
+    assert!(editor_handler.contains("handle_editor_key_event("));
+    assert!(!editor_handler.contains("folder_shortcut"));
+    assert!(!editor_handler.contains("folder_selection"));
+
+    let folder_handler_start = BRIDGE
+        .find("fn handle_folder_tree_key_event(")
+        .expect("folder key handler");
+    let folder_handler_end = folder_handler_start
+        + BRIDGE[folder_handler_start..]
+            .find("\n}\n")
+            .expect("end of folder key handler");
+    let folder_handler = &BRIDGE[folder_handler_start..folder_handler_end];
+    assert!(folder_handler.contains("folder_shortcut_action("));
+    assert!(folder_handler.contains("forward_folder_tree_key_to_editor("));
+    assert!(folder_handler.contains("focus_folder_tree_if_visible(ui);"));
+    for needle in [
+        "ui.on_folder_row_clicked({",
+        "ui.on_folder_row_toggle_requested({",
+        "ui.on_folder_root_open_requested({",
+        "ui.on_folder_empty_clicked({",
+    ] {
+        let start = BRIDGE.find(needle).expect(needle);
+        let end = start + BRIDGE[start..].find("    });").expect("callback end");
+        assert!(
+            BRIDGE[start..end].contains("focus_folder_tree_if_visible(&ui);"),
+            "{needle} must put focus back on the tree"
+        );
+    }
+    let forward_start = BRIDGE
+        .find("fn forward_folder_tree_key_to_editor(")
+        .expect("key transfer helper");
+    let forward_end = forward_start
+        + BRIDGE[forward_start..]
+            .find("\n}\n")
+            .expect("end of key transfer helper");
+    let forward = &BRIDGE[forward_start..forward_end];
+    assert!(forward.contains("clear_folder_selection(shared);"));
+    assert!(forward.contains("ui.invoke_focus_editor();"));
+    assert!(forward.contains("handle_editor_key_event("));
+    assert!(forward.contains("dispatch_event(WindowEvent::KeyPressed"));
 }
 
 #[test]
