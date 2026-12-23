@@ -1,6 +1,6 @@
 # ChainNote 已知限制
 
-> 本文汇总当前实现的已知行为边界。逐项状态与验证记录见 `doc/roadmap.md`；操作说明见 [user-guide.md](user-guide.md)。新增限制时修改本文，不要在 README 和路标文档中重复维护。
+> 本文汇总当前实现的已知行为边界。路标状态见 `doc/roadmap.md`；操作说明见 [user-guide.md](user-guide.md)。新增限制时修改本文，不要在 README 和路标文档中重复维护。
 
 ## 1. 文本与编码
 
@@ -21,7 +21,7 @@
 
 > 中文界面把 `Source`/`Wysiwyg` 显示为「源码」/「渲染」；本节沿用源码中的模式名。
 
-- **精确光标/选区要求等宽（网格兼容）字体。** Source 与 Wysiwyg 共用同一套 `FontMetrics` 几何：软换行、选区高亮、鼠标点击/拖选仍按 ASCII cell 与 CJK/emoji 分类宽度估算。光标 x（包括表格活动单元格的原始 Markdown 前缀）使用可见/绘制前缀的 Slint 实测宽度，居中/右对齐表格列还使用整格实测宽度；Latin advance 不一致，或 space/narrow 与 cell 不一致时，点击/选区端点仍可能沿长行累计漂移，偏离实测光标数个字符。比例字体仍可显示和编辑，但不保证这些交互位置；完整比例字体排版（统一布局源，ADR-0008 第 6 节）列入 P5，已暂缓（见 `doc/roadmap.md` 第 8 节）。
+- **精确光标/选区要求等宽（网格兼容）字体。** Source 与 Wysiwyg 共用同一套 `FontMetrics` 几何：软换行、选区高亮、鼠标点击/拖选仍按 ASCII cell 与 CJK/emoji 分类宽度估算。光标 x（包括表格活动单元格的原始 Markdown 前缀）使用可见/绘制前缀的 Slint 实测宽度，居中/右对齐表格列还使用整格实测宽度；Latin advance 不一致，或 space/narrow 与 cell 不一致时，点击/选区端点仍可能沿长行累计漂移，偏离实测光标数个字符。比例字体仍可显示和编辑，但不保证这些交互位置；完整比例字体排版（统一布局源，ADR-0008）列入 P5，已暂缓（见 `doc/roadmap.md` 第 8 节）。
 - 软换行按实测 glyph class（ASCII/space/CJK/emoji/ZWJ/flag/VS16）宽度计算；粗体/斜体与任意 ZWJ 变体仍是近似。
 - CJK 回退字体在部分字号（尤其默认 16 px）受渲染器 hinting/整像素取整影响，同样式不同汉字的可见墨迹高度可能相差 1–3 px（例如 `没` 比 `有` 矮、`做` 偏上），但布局 advance 与行盒一致，不影响光标/选区。
 - 光标高度、行内文本顶部和 Source/Wysiwyg 的行高按实测的编辑器行盒推导（主字体 natural line height，1.2 em 下限），换字体或换平台时跟随行盒。Slint 1.18 对回退字体的 run 仍套用请求字体的行高比例，因此 CJK 回退的可见墨迹仍可能超出行盒；本项只保证光标/文本顶部与行盒、基线一致，回退墨迹边界属于 P5（已暂缓，见 `doc/roadmap.md` 第 8 节）。

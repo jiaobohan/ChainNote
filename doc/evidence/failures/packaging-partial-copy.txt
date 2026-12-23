@@ -1,6 +1,0 @@
-场景：把包复制到 <temp>/partial 并删掉 share/，模拟未完成的拷贝/解压
-
-$ HOME=<temp> bash <temp>/partial/install-desktop.sh
-missing desktop integration files under <temp>/partial/share
-this folder looks like a partial copy; rebuild it with scripts/package-linux.sh
-exit=1

@@ -7,24 +7,26 @@ ChainNote 仓库的 AI/自动化代理与贡献者约定。本文件只写可执
 ## 0. 开工顺序
 
 1. `doc/README.md`：产品范围、架构与平台支持矩阵。
-2. `doc/roadmap.md`：当前路标、状态与验证记录。
+2. `doc/roadmap.md`：当前路标、状态与后续候选。
 3. `doc/verification.md`：门禁、测试分层与性能口径。
-4. `doc/roadmap.md` 指向的当前里程碑文档；已交付路标见 `doc/history/delivered.md`。
+4. `doc/decisions/README.md`：架构决策记录。
 5. `doc/user-guide.md` 与 `doc/known-limitations.md`：用户可见行为。
 
 ## 单一事实来源
 
 | 内容 | 唯一来源 |
 | --- | --- |
-| 路标状态与验证记录 | `doc/roadmap.md` |
+| 路标状态与后续候选 | `doc/roadmap.md` |
+| 架构决策 | `doc/decisions/README.md` |
+| 文档准入与生命周期 | `AGENTS.md` 第 6 节 |
 | 产品范围与非目标 | `doc/README.md` 第 2–3 节 |
 | 功能、快捷键、用户操作 | `doc/user-guide.md` |
 | 已知限制与行为边界 | `doc/known-limitations.md` |
-| 门禁、测试分层、性能口径 | `doc/verification.md` |
+| 门禁、测试分层、性能口径与基线 | `doc/verification.md` |
 | 构建环境与仓库结构 | `doc/development.md` |
 | 打包、图标与发布流程 | `doc/release.md` |
 | CI/CD 工作流 | `.github/workflows/` |
-| 平台支持矩阵 | `doc/README.md` 3.5（ADR-0017 为决策记录） |
+| 平台支持矩阵 | `doc/README.md` 3.5（ADR-0017 见架构决策记录） |
 | 生成物：第三方声明、图标 | `scripts/gen-notices.ps1`、`packaging/icons/sizes.txt` |
 | 包内文档清单 | `packaging/docs.txt` |
 | 界面文案 | `translations/zh_CN/LC_MESSAGES/chainnote.po`（英文源） |
@@ -37,7 +39,7 @@ ChainNote 仓库的 AI/自动化代理与贡献者约定。本文件只写可执
 ChainNote 是本地优先的 Markdown 桌面编辑器：直接编辑 UTF-8 源文件，可识别的非 UTF-8 文本以 Source 只读显示；单窗口多标签，每个标签可在 `Wysiwyg`/`Source` 间切换。
 
 - 本地优先：不依赖云服务，不上传文档，不采集遥测，不发起后台网络请求。
-- 禁止 WebView、远程图片与 HTML 脚本执行：WYSIWYG 使用自定义富文本，预览与编辑优先用 Slint 原生元素（ADR-0006）。
+- 禁止 WebView、远程图片与 HTML 脚本执行：WYSIWYG 使用自定义富文本，预览与编辑优先用 Slint 原生元素（ADR-0006，见 `doc/decisions/README.md`）。
 - 目标平台：Windows 11 amd64 与 Debian 13 amd64（KDE Plasma 6 / Wayland）；其他平台与架构不产出发布包（ADR-0017、`doc/README.md` 3.5）。
 - 技术栈：Rust（edition 2024）、Slint、thiserror、windows-sys；版本以清单文件为准。
 
@@ -135,18 +137,22 @@ src/core/（文档模型、编辑历史、搜索、Markdown 解析、纯算法�
 - 文档默认中文；`README.md` 为中文入口，`README.en.md` 为英文参考。
 - 只引用项目内文档与仓库相对路径；禁止外部托管文档链接（许可证文本与项目自身的 GitHub Releases 链接除外）、仓库外文件与本机绝对路径。
 - 文档只引用仓库内路径；逐字捕获的命令输出可保留原始路径，但不得新增指向仓库外的说明性引用。
-- 路标与功能文档的验收项只引用自动化测试、质量门禁或性能命令，并写明对应的测试文件、测试名或命令。无法自动化的行为记入 `doc/known-limitations.md` 或先补自动化测试。
+- 长期文档只有：`README.md`、`README.en.md`、`CHANGELOG.md`、`AGENTS.md`、`doc/README.md`、`doc/roadmap.md`、`doc/verification.md`、`doc/development.md`、`doc/release.md`、`doc/user-guide.md`、`doc/known-limitations.md`、`doc/decisions/README.md` 与 `doc/design/`。
+- 过程产物不进入仓库：里程碑文档、证据日志、性能原始输出、验收记录与已交付索引由 Git 历史、GitHub Releases 与 CI 产物保留；性能口径与最近基线只写 `doc/verification.md`。
+- 新建文档准入：只有不可逆、跨层、依赖许可或平台支持等长期约束才在 `doc/decisions/README.md` 追加一条决策记录，不新建 ADR 文件；多阶段且跨版本的大型进行中工作可建临时 `doc/milestones/<ID>.md`，交付时把长期有效的行为并入 `doc/user-guide.md` / `doc/known-limitations.md`、把架构结论并入决策记录后删除该文件。其余情况不新建文档。
+- 提交粒度：普通修复与内部重构不改文档；用户可见行为变化只改 `doc/user-guide.md` 与 `doc/known-limitations.md`（按需）以及 `CHANGELOG.md` 的 `## [Unreleased]`；路标状态在里程碑完成时一次性更新 `doc/roadmap.md`；发布时收口 `CHANGELOG.md` 与版本号。不要求每个提交同步全部文档。
+- 验收项只存在于测试代码与（进行中的）里程碑文档：进行中的里程碑文档每个验收项只引用自动化测试、质量门禁或性能命令，并写明测试文件、测试名或命令；测试即文档，长期文档不复制测试名清单。无法自动化的行为记入 `doc/known-limitations.md` 或先补自动化测试。
 - 一个段落或列表项占一行，禁止在连续文本中间手动换行；表格、代码块与逐字记录保持原样。
 - 生成物禁止手改：`THIRD_PARTY_NOTICES.md` 由 `scripts/gen-notices.ps1` 生成；图标由 `packaging/icons/sizes.txt` 驱动 `scripts/gen-icon.*` 生成。
 - 包内文档清单 `packaging/docs.txt` 是打包脚本与测试共用的唯一清单；增删包内文档只改这一处。
 - 用户可见字符串走 `translations/zh_CN/LC_MESSAGES/chainnote.po`（英文源 + 中文翻译），改文案时同步更新，并由 `tests/i18n_catalog.rs` 覆盖。
-- 同一易变事实只维护在“单一事实来源”表列出的位置；其他文档只引用或链接，不复制具体版本号、工具链号、CI 参数、性能数字、平台矩阵、包内文档或图标尺寸清单。
+- 同一易变事实只维护在“单一事实来源”表列出的位置；其他文档只引用或链接，不复制具体版本号、工具链号、CI 参数、性能数字、平台矩阵、包内文档或图标尺寸清单；不维护重复的状态清单、里程碑名单或“更新日期”字段。
 
 ## 7. 修改流程与完成定义
 
 修改前：
 
-1. 确认对应路标与验收标准；不提前实现后续路标。
+1. 确认对应路标（`doc/roadmap.md`；进行中的大型工作见 `doc/milestones/`）与验收标准；不提前实现后续路标。
 2. 搜索是否已有相同算法、类型或 DTO。
 3. 确认数据属于 core 实体、app 状态还是对外 DTO。
 
@@ -164,7 +170,7 @@ src/core/（文档模型、编辑历史、搜索、Markdown 解析、纯算法�
 
 2. 检查是否引入前一路标回归。
 3. 用户可见行为变化同步 `doc/user-guide.md` 与 `doc/known-limitations.md`。
-4. 检查第 6 节已满足：文档引用、生成物与界面文案均已同步，新增或修改的路标/功能文档的验收项均绑定具体自动化测试、质量门禁或性能命令。
+4. 检查第 6 节已满足：文档引用、生成物与界面文案均已同步；仅按准入与提交粒度规则更新长期文档，过程产物不入库。
 
 
 如需求与上述约束冲突，先更新文档并说明范围变化，再改代码。

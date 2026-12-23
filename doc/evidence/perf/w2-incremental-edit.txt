@@ -1,9 +1,0 @@
-$ cargo test --release --test wysiwyg_performance -- --ignored --nocapture edit_1mb_incremental
-     Running tests\wysiwyg_performance.rs (target\release\deps\wysiwyg_performance-931bd56487b717f0.exe)
-wysiwyg_edit_1mb_incremental: samples=16 median_ms=0.034 p95_ms=0.076 rows=55291
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.05s
-
-$ cargo test --release --test wysiwyg_performance -- --ignored --nocapture edit_10mb_incremental
-     Running tests\wysiwyg_performance.rs (target\release\deps\wysiwyg_performance-931bd56487b717f0.exe)
-wysiwyg_edit_10mb_incremental: samples=8 median_ms=1.875 p95_ms=3.709 rows=482637
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.63s

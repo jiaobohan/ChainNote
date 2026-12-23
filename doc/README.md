@@ -1,6 +1,6 @@
-# ChainNote 路标文档
+# ChainNote 产品范围与文档总览
 
-> 状态与更新日期以 [roadmap.md](roadmap.md) 的状态表和第 7 节为准。
+> 路标状态以 [roadmap.md](roadmap.md) 的状态表和第 7 节为准。
 
 目标平台见 3.5；技术栈：Rust + Slint。
 
@@ -40,7 +40,7 @@
 
 - WYSIWYG 是主要目标，Source 为每页可切换模式；v1.0 是首个发布切片。
 - UTF-8 文件正常编辑；可识别的非 UTF-8 文本固定以 Source 只读显示，可在状态栏手动切换显示编码（仅显示，不改写源字节或转存，切换标签/重开/重载恢复自动识别编码）。
-- 正式支持 Windows 11 amd64 与 Debian 13 amd64；功能文档的验收项只引用自动化测试、质量门禁与性能命令（ADR-0017）。
+- 正式支持 Windows 11 amd64 与 Debian 13 amd64；验收项只引用自动化测试、质量门禁与性能命令（ADR-0017，见 `doc/decisions/README.md`）。
 - 禁止 WebView；WYSIWYG 使用自定义富文本编辑器。
 - 不实现协同编辑、插件系统、云同步。
 - 平台差异集中在 `app::platform`；CI 工作流定义见 `.github/workflows/`，发布流程见 `doc/release.md`。
@@ -72,7 +72,7 @@ v1.0 是首个发布版本，M0–M10.9 的能力全部并入。功能与操作�
 
 ### 3.5 跨平台支持策略
 
-**当前支持状态（2026-11-30，[ADR-0017](decisions/ADR-0017-supported-platforms.md)）**
+**当前支持状态（2026-11-30，ADR-0017 见 [决策记录](decisions/README.md)）**
 
 | 平台 | 版本/架构 | 状态 | 说明 |
 | --- | --- | --- | --- |
@@ -105,7 +105,7 @@ v1.0 是首个发布版本，M0–M10.9 的能力全部并入。功能与操作�
 
 ## 5. 路标索引
 
-完整路标列表、状态、依赖、发布切片与执行顺序见 [roadmap.md](roadmap.md)；已交付路标见 [history/delivered.md](history/delivered.md)，架构决策见 [decisions/README.md](decisions/README.md)；功能与里程碑文档见 `milestones/`（含已完成的 W5、M9、P7（刷新与行内图片）、P8、P11–P13（含 P21）、P14、P15、P16、P17–P20、P22、P23 与 P24）。
+完整路标列表、状态、依赖、发布切片与执行顺序见 [roadmap.md](roadmap.md)；架构决策记录见 [decisions/README.md](decisions/README.md)；WYSIWYG 增量布局设计见 [design/wysiwyg-incremental.md](design/wysiwyg-incremental.md)；功能与已知限制分别见 [user-guide.md](user-guide.md) 与 [known-limitations.md](known-limitations.md)。
 
 ## 6. 路标依赖关系
 
@@ -117,7 +117,7 @@ v1.0 是首个发布版本，M0–M10.9 的能力全部并入。功能与操作�
 
 ## 8. 主要风险
 
-风险与缓解记录随路标维护，见 [`roadmap.md`](roadmap.md) 与 [`history/delivered.md`](history/delivered.md)；本文件不再重复维护风险表。
+性能与内存风险由 `doc/verification.md` 的基线与门禁跟踪，架构取舍见 `doc/decisions/README.md`；本文件不再重复维护风险表。
 
 ## 9. 下一步
 
@@ -125,4 +125,4 @@ v1.0 是首个发布版本，M0–M10.9 的能力全部并入。功能与操作�
 
 ## 10. 文档维护
 
-文档所有权与更新规则以 [`AGENTS.md`](../AGENTS.md) 的“单一事实来源”表为准；同一易变事实只在对应唯一来源维护，其他文档只链接或引用。
+文档所有权、准入与更新规则以 [`AGENTS.md`](../AGENTS.md) 的“单一事实来源”表与第 6 节为准；同一易变事实只在对应唯一来源维护，其他文档只链接或引用；不新增重复的状态清单、里程碑名单或“更新日期”字段。

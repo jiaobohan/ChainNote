@@ -70,7 +70,7 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 ./scripts/check.sh        # Windows: .\scripts\check.ps1
 ```
 
-功能文档的验收项只引用自动化测试、质量门禁或性能命令，并写明对应测试或命令；自动化测试与质量门禁必须执行并保留结果。测试分层与性能口径见 [verification.md](verification.md)。
+验收项只引用自动化测试、质量门禁或性能命令，并写明对应测试或命令；测试代码是验收标准的唯一载体，长期文档不复制测试名清单。自动化测试与质量门禁必须执行并保留结果；测试分层与性能口径见 [verification.md](verification.md)。
 
 ### CI 工作流
 
@@ -101,17 +101,20 @@ src/ui_bridge/            Slint 桥接、WYSIWYG 布局与输入处理
 tests/                    核心、控制器、文件、性能与 UI 接线测试
 fixtures/                 字节精确文件与 Markdown 夹具
 examples/、spikes/        原型与调试入口（spikes 不进入正式构建）
-doc/                      路标、验证规范、ADR 与用户文档
+doc/                      路标、验证规范、决策记录、设计与用户文档
 ```
 
 分层、数据归属与算法唯一实现等强制规则见 [AGENTS.md](../AGENTS.md)。
 
 ## 5. 相关文档
 
-- [验证规范](verification.md)
-- [发布说明](release.md)
+- [产品范围与平台矩阵](README.md)
 - [路标总表](roadmap.md)
-- [已交付路标索引](history/delivered.md)
+- [验证规范](verification.md)
+- [决策记录](decisions/README.md)
+- [发布说明](release.md)
 - [使用指南](user-guide.md)
 - [已知限制](known-limitations.md)
-- [WYSIWYG 增量方案（P8/P14 已完成）](design/wysiwyg-incremental.md)
+- [WYSIWYG 增量布局设计](design/wysiwyg-incremental.md)
+
+文档准入与生命周期规则见 [AGENTS.md](../AGENTS.md) 第 6 节。

@@ -212,7 +212,7 @@ try {
     Copy-Item $builtExe (Join-Path $stageDir "chainnote.exe")
     # Ship exactly the user-facing documents listed in packaging/docs.txt, the
     # manifest shared with the Linux packager and tests/m9_package_docs.rs.
-    # Developer docs (AGENTS.md, roadmap, ADRs, evidence, milestones) stay in the
+    # Developer docs (AGENTS.md, roadmap, decisions, design) stay in the
     # repository on purpose.
     $docsManifest = Join-Path $repoRoot "packaging/docs.txt"
     if (-not (Test-Path $docsManifest)) {

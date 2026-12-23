@@ -1,6 +1,6 @@
 # ChainNote 使用指南
 
-> 本文面向用户，说明当前实现的界面与操作。功能状态与验证记录见 `doc/roadmap.md`，已知限制见 [known-limitations.md](known-limitations.md)。
+> 本文面向用户，说明当前实现的界面与操作。功能状态见 `doc/roadmap.md`，已知限制见 [known-limitations.md](known-limitations.md)。
 
 ## 1. 打开、保存与关闭
 

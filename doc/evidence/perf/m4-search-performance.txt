@@ -1,9 +1,0 @@
-    Finished `release` profile [optimized] target(s) in 0.30s
-     Running tests\search_performance.rs (target\release\deps\search_performance-9d2750f73753c8d5.exe)
-
-running 1 test
-search_1mb: bytes=1000016 lines=29739 matches=29739 elapsed_ms=0.750
-test search_1mb_under_200ms ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-

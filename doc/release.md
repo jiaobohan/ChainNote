@@ -84,7 +84,7 @@ ChainNote 以 **GPL-3.0-only** 发布（见 `LICENSE`）。分发二进制时必
 
 包内文档的唯一清单是 `packaging/docs.txt`（两个打包脚本与 `tests/m9_package_docs.rs` 共用）；清单内文件与数量以该文件为准，此处不再枚举。README 与 README.en.md 的相对链接只指向清单内的包内文档，因此可以离线打开；完整 `doc/` 树不随包分发。
 
-`AGENTS.md`、`doc/README.md`、`doc/roadmap.md`、`doc/verification.md`、`doc/development.md`、`doc/decisions/`、`doc/milestones/` 与 `doc/history/` 属于开发者文档，不随包分发；包内 README 与 README.en.md 只用纯文本路径说明它们在源码仓库，不使用外部链接。打包脚本在归档自检时拒绝清单之外的 `doc/` 文件与 `AGENTS.md`，避免新增开发者文档被静默打进包里。
+`AGENTS.md`、`doc/README.md`、`doc/roadmap.md`、`doc/verification.md`、`doc/development.md`、`doc/decisions/README.md` 与 `doc/design/` 属于开发者文档，不随包分发；包内 README 与 README.en.md 只用纯文本路径说明它们在源码仓库，不使用外部链接。打包脚本在归档自检时拒绝清单之外的 `doc/` 文件与 `AGENTS.md`，避免新增开发者文档被静默打进包里。
 
 Debian 13 包另带 `install-desktop.sh`、`uninstall-desktop.sh`、`desktop-integration.sh`、`share/applications/chainnote.desktop` 与 `packaging/icons/sizes.txt` 列出的 hicolor 图标；Windows 的图标与版本资源嵌在 exe 内。AppImage 保持精简，只带桌面集成，不附文档。包内二进制来自 release 配置（`strip = true`，无符号表）。启动方式、数据位置与平台差异以包内 README 为准。
 

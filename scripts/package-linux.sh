@@ -192,7 +192,7 @@ install -m 0755 packaging/linux/uninstall-desktop.sh "$stage/uninstall-desktop.s
 install -m 0644 packaging/linux/desktop-integration.sh "$stage/desktop-integration.sh"
 # Ship exactly the user-facing documents listed in `packaging/docs.txt`, so the
 # package cannot drift from the set `tests/m9_package_docs.rs` checks README
-# links against. Developer docs (AGENTS.md, roadmap, ADRs, evidence, milestones)
+# links against. Developer docs (AGENTS.md, roadmap, decisions, design)
 # stay out of the package on purpose.
 docs_manifest=packaging/docs.txt
 if [ ! -f "$docs_manifest" ]; then
