@@ -1296,7 +1296,7 @@ fn highlighting_preserves_source_geometry_selection_and_ime_splits() {
     let window = include_str!("../ui/app-window.slint");
     for needle in [
         "syntax::language_for_path(path)",
-        "syntax::highlight_line_with_state(language, &row_view.text, &mut state)",
+        "syntax::highlight_line_with_state(target.language, content, &mut state)",
         "struct SourceSyntaxScan",
         "const SYNTAX_CHECKPOINT_STRIDE: usize = 64;",
         "state_before_row",
@@ -1311,6 +1311,10 @@ fn highlighting_preserves_source_geometry_selection_and_ime_splits() {
         "syntax_code(segment.kind)",
         "SyntaxKind::CommentLine => 6",
         "SyntaxKind::FunctionDeclaration => 23",
+        "row_view.code_highlight()",
+        ".code_content_start()",
+        "syntax_row_for(layout, scan_row, document_language)",
+        "if target.first {",
     ] {
         assert!(
             bridge.contains(needle),

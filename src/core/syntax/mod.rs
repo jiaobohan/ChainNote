@@ -77,6 +77,34 @@ impl Language {
         }
     }
 
+    /// Look up a language by its dense index in [`LANGUAGES`].
+    pub(crate) fn from_index(index: usize) -> Option<Self> {
+        LANGUAGES.get(index).copied()
+    }
+
+    /// Detect a language from a fenced code block info string.
+    ///
+    /// Only the first whitespace-separated token is considered. Common full
+    /// language names (for example `rust`, `python`, `javascript`, `bash` or
+    /// `c++`) map to the same [`Language`] as their source-file extension; a
+    /// token that is itself a supported extension also works. Unknown tags,
+    /// empty strings and Markdown-only labels return `None`.
+    pub fn from_fence_info(info: &str) -> Option<Self> {
+        let tag = info.split_whitespace().next()?;
+        let lower = tag.to_ascii_lowercase();
+        let extension = match lower.as_str() {
+            "rust" => "rs",
+            "python" | "py3" => "py",
+            "javascript" | "node" => "js",
+            "typescript" => "ts",
+            "shell" | "zsh" => "sh",
+            "c++" | "cxx" => "cpp",
+            "golang" => "go",
+            _ => lower.as_str(),
+        };
+        Self::from_extension(extension)
+    }
+
     /// Detect a language from a bare extension or dotted file extension.
     ///
     /// Markdown extensions and unknown extensions return `None`; detection
@@ -288,6 +316,40 @@ mod tests {
             Some(Language::Rust)
         );
         assert_eq!(language_for_path(Some(Path::new("NOTE.MD"))), None);
+    }
+
+    #[test]
+    fn fence_info_detection_maps_names_and_aliases() {
+        let expected = [
+            ("rust", Language::Rust),
+            ("Rust extra info", Language::Rust),
+            ("rs", Language::Rust),
+            ("python", Language::Python),
+            ("py3", Language::Python),
+            ("javascript", Language::JavaScript),
+            ("jsx", Language::JavaScript),
+            ("typescript", Language::TypeScript),
+            ("tsx", Language::TypeScript),
+            ("jsonc", Language::Jsonc),
+            ("toml", Language::Toml),
+            ("yaml", Language::Yaml),
+            ("bash", Language::Shell),
+            ("shell", Language::Shell),
+            ("zsh", Language::Shell),
+            ("c", Language::C),
+            ("c++", Language::Cpp),
+            ("cxx", Language::Cpp),
+            ("golang", Language::Go),
+            ("java", Language::Java),
+            ("sql", Language::Sql),
+            ("css", Language::Css),
+        ];
+        for (info, language) in expected {
+            assert_eq!(Language::from_fence_info(info), Some(language), "{info}");
+        }
+        for info in ["", "   ", "unknown", "markdown", "md", "html", "text"] {
+            assert_eq!(Language::from_fence_info(info), None, "{info}");
+        }
     }
 
     #[test]

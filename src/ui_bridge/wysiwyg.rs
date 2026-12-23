@@ -487,10 +487,10 @@ impl SourceSyntaxScan {
         self.cursor_state = SyntaxState::default();
     }
 
-    fn ensure_loaded(&mut self, language: Language) {
-        if self.language != Some(language) || self.checkpoints.is_empty() {
+    fn ensure_loaded(&mut self, language: Option<Language>) {
+        if self.language != language || self.checkpoints.is_empty() {
             self.reset();
-            self.language = Some(language);
+            self.language = language;
         }
     }
 
@@ -519,9 +519,9 @@ impl SourceSyntaxScan {
         &mut self,
         layout: &WysiwygLayout,
         row: usize,
-        language: Language,
+        document_language: Option<Language>,
     ) -> SyntaxState {
-        self.ensure_loaded(language);
+        self.ensure_loaded(document_language);
         if self.cursor_row == row {
             return self.cursor_state;
         }
@@ -534,8 +534,17 @@ impl SourceSyntaxScan {
             .copied()
             .unwrap_or_default();
         while scan_row < row {
-            let row_view = layout.row(scan_row);
-            let _ = syntax::highlight_line_with_state(language, &row_view.text, &mut state);
+            if let Some(target) = syntax_row_for(layout, scan_row, document_language) {
+                if target.first {
+                    state = SyntaxState::default();
+                }
+                let row_view = layout.row(scan_row);
+                let content = row_view
+                    .text
+                    .get(target.content_start..)
+                    .unwrap_or_default();
+                let _ = syntax::highlight_line_with_state(target.language, content, &mut state);
+            }
             scan_row += 1;
             if scan_row.is_multiple_of(SYNTAX_CHECKPOINT_STRIDE) {
                 let index = scan_row / SYNTAX_CHECKPOINT_STRIDE;
@@ -566,10 +575,53 @@ impl SourceSyntaxScan {
     }
 }
 
-/// Ensure the single-row syntax cache holds the segments for one plain Source
+/// Highlight target for one row.
+#[derive(Clone, Copy)]
+struct SyntaxRow {
+    language: Language,
+    /// Whether this row opens a new fenced code block (reset cross-line state).
+    first: bool,
+    /// Row-local byte offset where highlighted content starts.
+    content_start: usize,
+}
+
+/// Resolve the syntax target for one row.
+///
+/// Plain Source rows use the document path language; Wysiwyg fenced code rows
+/// use the fence language carried by the layout row. Markdown prose, fence
+/// delimiter rows, indented code and unknown fence tags return `None`.
+fn syntax_row_for(
+    layout: &WysiwygLayout,
+    row: usize,
+    document_language: Option<Language>,
+) -> Option<SyntaxRow> {
+    let row_view = layout.row(row);
+    if row_view.plain {
+        return Some(SyntaxRow {
+            language: document_language?,
+            first: false,
+            content_start: 0,
+        });
+    }
+    let (language, first) = row_view.code_highlight()?;
+    let content_start = row_view
+        .code_content_start()
+        .min(row_view.text.len())
+        .min(row_view.source_end() - row_view.source_start());
+    if !row_view.text.is_char_boundary(content_start) {
+        return None;
+    }
+    Some(SyntaxRow {
+        language,
+        first,
+        content_start,
+    })
+}
+
+/// Ensure the single-row syntax cache holds the segments for one highlighted
 /// row. Both the rendered row DTOs and caret-prefix measurement call this
 /// helper so painted spans and measured prefix spans split at the same syntax
-/// boundaries.
+/// boundaries. Returns whether the cache holds segments for this row.
 fn ensure_source_syntax(
     layout: &WysiwygLayout,
     row: usize,
@@ -577,16 +629,16 @@ fn ensure_source_syntax(
     language: Option<Language>,
     syntax_cache: &mut Option<SourceSyntaxCache>,
     syntax_scan: &mut SourceSyntaxScan,
-) {
+) -> bool {
     if !syntax_highlighting {
         *syntax_cache = None;
-        return;
+        return false;
     }
-    let row_view = layout.row(row);
-    let Some(language) = language.filter(|_| row_view.plain) else {
+    let Some(target) = syntax_row_for(layout, row, language) else {
         *syntax_cache = None;
-        return;
+        return false;
     };
+    let row_view = layout.row(row);
     let source_start = row_view.source_start();
     let text_len = row_view.text.len();
     let stale = syntax_cache.as_ref().is_none_or(|cache| {
@@ -594,7 +646,20 @@ fn ensure_source_syntax(
     });
     if stale {
         let mut state = syntax_scan.state_before_row(layout, row, language);
-        let segments = syntax::highlight_line_with_state(language, &row_view.text, &mut state);
+        if target.first {
+            state = SyntaxState::default();
+        }
+        let content = row_view
+            .text
+            .get(target.content_start..)
+            .unwrap_or_default();
+        let mut segments = syntax::highlight_line_with_state(target.language, content, &mut state);
+        if target.content_start > 0 {
+            for segment in &mut segments {
+                segment.range.start += target.content_start;
+                segment.range.end += target.content_start;
+            }
+        }
         syntax_scan.record_row(row, state);
         *syntax_cache = Some(SourceSyntaxCache {
             row,
@@ -603,6 +668,7 @@ fn ensure_source_syntax(
             segments,
         });
     }
+    true
 }
 
 /// Layout/selection/caret shared with the lazy Slint row model.
@@ -758,7 +824,7 @@ impl WysiwygRowsModel {
             syntax_scan,
             ..
         } = &mut *data;
-        ensure_source_syntax(
+        let highlighted = ensure_source_syntax(
             layout,
             row,
             *syntax_highlighting,
@@ -766,7 +832,7 @@ impl WysiwygRowsModel {
             syntax_cache,
             syntax_scan,
         );
-        if *syntax_highlighting && layout.row(row).plain && language.is_some() {
+        if highlighted {
             syntax_cache
                 .as_ref()
                 .map_or_else(Vec::new, |cache| cache.segments.clone())
@@ -1258,7 +1324,6 @@ impl Model for WysiwygRowsModel {
             return (index < data.tail.rows).then(|| tail_row(index, data.tail));
         }
         let (row, line) = layout.row_for_visual(visual)?;
-        let row_view = layout.row(row);
         let RowModelData {
             images,
             language,
@@ -1268,7 +1333,7 @@ impl Model for WysiwygRowsModel {
             syntax_scan,
             ..
         } = &mut *data;
-        ensure_source_syntax(
+        let highlighted = ensure_source_syntax(
             &layout,
             row,
             *syntax_highlighting,
@@ -1276,7 +1341,7 @@ impl Model for WysiwygRowsModel {
             syntax_cache,
             syntax_scan,
         );
-        let segments = if *syntax_highlighting && row_view.plain && language.is_some() {
+        let segments = if highlighted {
             syntax_cache
                 .as_ref()
                 .map_or(&[][..], |cache| cache.segments.as_slice())
@@ -9172,29 +9237,59 @@ fn ui_spans_for_range_with_syntax(
         if start >= end {
             continue;
         }
-        if syntax_segments.is_empty() {
+        if syntax_segments.is_empty() || span.marker {
             let Some(text) = row.text.get(start..end) else {
                 continue;
             };
             spans.push(rich_span_for_text(row, span, text, footnote_prefix_span, 0));
             continue;
         }
+        // Split the painted span at syntax boundaries while keeping any
+        // uncovered gap (for example a container prefix that shares the span
+        // in a nested code block) in the span's base style.
+        let mut cursor = start;
         for segment in syntax_segments {
             let segment_start = segment.range.start.max(start);
             let segment_end = segment.range.end.min(end);
             if segment_start >= segment_end {
                 continue;
             }
-            let Some(text) = row.text.get(segment_start..segment_end) else {
-                continue;
-            };
-            spans.push(rich_span_for_text(
-                row,
-                span,
-                text,
-                footnote_prefix_span,
-                syntax_code(segment.kind),
-            ));
+            if segment_start >= cursor {
+                if segment_start > cursor
+                    && let Some(text) = row.text.get(cursor..segment_start)
+                {
+                    spans.push(rich_span_for_text(row, span, text, footnote_prefix_span, 0));
+                }
+                if let Some(text) = row.text.get(segment_start..segment_end) {
+                    spans.push(rich_span_for_text(
+                        row,
+                        span,
+                        text,
+                        footnote_prefix_span,
+                        syntax_code(segment.kind),
+                    ));
+                }
+                cursor = segment_end;
+            } else if segment_end > cursor {
+                if let Some(text) = row.text.get(cursor..segment_end) {
+                    spans.push(rich_span_for_text(
+                        row,
+                        span,
+                        text,
+                        footnote_prefix_span,
+                        syntax_code(segment.kind),
+                    ));
+                }
+                cursor = segment_end;
+            }
+            if cursor >= end {
+                break;
+            }
+        }
+        if cursor < end
+            && let Some(text) = row.text.get(cursor..end)
+        {
+            spans.push(rich_span_for_text(row, span, text, footnote_prefix_span, 0));
         }
     }
     spans
@@ -10549,6 +10644,271 @@ second
                 .any(|span| span.syntax == syntax_code(SyntaxKind::KeywordDeclaration))
         );
         assert!(!model.syntax_segments_for_row(&layout, 0).is_empty());
+    }
+
+    fn rich_code_model(source: &str) -> (Rc<WysiwygLayout>, WysiwygRowsModel) {
+        let layout = Rc::new(WysiwygLayout::build(source, &markdown::parse(source)));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.reset(layout.clone(), 0..0, (0, 0));
+        (layout, model)
+    }
+
+    fn row_styled_text(row: &RichRow) -> Vec<(String, i32)> {
+        row.spans
+            .iter()
+            .map(|span| (span.text.to_string(), span.syntax))
+            .collect()
+    }
+
+    #[test]
+    fn wysiwyg_fenced_code_blocks_highlight_content_by_fence_language() {
+        let source = "```rust\nfn main() { let ok = true; let n = 42; }\n```\n";
+        let (_layout, model) = rich_code_model(source);
+        let keyword_decl = syntax_code(SyntaxKind::KeywordDeclaration);
+        let constant = syntax_code(SyntaxKind::Constant);
+        let number = syntax_code(SyntaxKind::Number);
+
+        let opening = model.row_data(0).expect("opening fence");
+        assert!(
+            opening.spans.iter().all(|span| span.syntax == 0),
+            "fence delimiter rows stay uncolored: {:?}",
+            row_styled_text(&opening)
+        );
+        let content = model.row_data(1).expect("code content");
+        let styled = row_styled_text(&content);
+        assert!(
+            styled.contains(&("fn".to_owned(), keyword_decl)),
+            "{styled:?}"
+        );
+        assert!(
+            styled.contains(&("let".to_owned(), keyword_decl)),
+            "{styled:?}"
+        );
+        assert!(
+            styled.contains(&("true".to_owned(), constant)),
+            "{styled:?}"
+        );
+        assert!(styled.contains(&("42".to_owned(), number)), "{styled:?}");
+        let visible: String = content
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(visible, "fn main() { let ok = true; let n = 42; }");
+        let closing = model.row_data(2).expect("closing fence");
+        assert!(closing.spans.iter().all(|span| span.syntax == 0));
+
+        // Unknown/missing fence tags and indented code stay plain even in
+        // Wysiwyg.
+        let plain_source =
+            "```unknown\nfn main() {}\n```\n\n```\nlet x = 1;\n```\n\n    fn indented() {}\n";
+        let (_layout, plain_model) = rich_code_model(plain_source);
+        for row in 0..6 {
+            let built = plain_model.row_data(row).expect("plain row");
+            assert!(
+                built.spans.iter().all(|span| span.syntax == 0),
+                "row {row} must stay plain: {:?}",
+                row_styled_text(&built)
+            );
+        }
+    }
+
+    #[test]
+    fn wysiwyg_fenced_code_highlight_keeps_container_prefix_uncolored() {
+        let quoted = "> ```python\n> def run(x):\n>     return 42  # note\n> ```\n";
+        let (_layout, model) = rich_code_model(quoted);
+        let def = model.row_data(1).expect("quoted def row");
+        let styled = row_styled_text(&def);
+        assert!(
+            styled
+                .iter()
+                .any(|(text, syntax)| text == "> " && *syntax == 0),
+            "quote marker must stay plain: {styled:?}"
+        );
+        assert!(
+            styled.contains(&(
+                "def".to_owned(),
+                syntax_code(SyntaxKind::KeywordDeclaration)
+            )),
+            "{styled:?}"
+        );
+        assert!(
+            styled.contains(&(
+                "run".to_owned(),
+                syntax_code(SyntaxKind::FunctionDeclaration)
+            )),
+            "{styled:?}"
+        );
+        let ret = model.row_data(2).expect("quoted return row");
+        let styled = row_styled_text(&ret);
+        assert!(
+            styled
+                .iter()
+                .any(|(text, syntax)| text == "> " && *syntax == 0),
+            "{styled:?}"
+        );
+        assert!(
+            styled.contains(&("return".to_owned(), syntax_code(SyntaxKind::KeywordControl))),
+            "{styled:?}"
+        );
+        assert!(
+            styled.contains(&("42".to_owned(), syntax_code(SyntaxKind::Number))),
+            "{styled:?}"
+        );
+        assert!(
+            styled.contains(&("  # note".to_owned(), syntax_code(SyntaxKind::CommentLine)))
+                || styled.contains(&("# note".to_owned(), syntax_code(SyntaxKind::CommentLine))),
+            "{styled:?}"
+        );
+        let visible: String = def.spans.iter().map(|span| span.text.to_string()).collect();
+        assert_eq!(visible, "> def run(x):");
+
+        let listed = "-   ```rust\n    fn list() {}\n    ```\n";
+        let (_layout, list_model) = rich_code_model(listed);
+        let body = list_model.row_data(1).expect("listed code row");
+        let styled = row_styled_text(&body);
+        assert!(
+            styled.contains(&("fn".to_owned(), syntax_code(SyntaxKind::KeywordDeclaration))),
+            "{styled:?}"
+        );
+        let visible: String = body
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(visible, "  fn list() {}");
+    }
+
+    #[test]
+    fn wysiwyg_fenced_code_highlight_carries_multiline_state_and_resets_blocks() {
+        let mut source = String::from("```rust\n/* open\n");
+        for _ in 0..70 {
+            source.push_str("still comment\n");
+        }
+        source.push_str("*/\nlet x = 1;\n```\n\n```python\n# note\nx = 2\n```\n");
+        let (_layout, model) = rich_code_model(&source);
+        let comment_block = syntax_code(SyntaxKind::CommentBlock);
+
+        // Row 70 lies past the 64-row checkpoint inside the block comment.
+        let deep = model.row_data(70).expect("deep comment row");
+        assert!(
+            deep.spans.iter().all(|span| span.syntax == comment_block),
+            "checkpoint jump must keep block-comment state: {:?}",
+            row_styled_text(&deep)
+        );
+        let close = model.row_data(72).expect("closing comment line");
+        assert!(
+            close.spans.iter().all(|span| span.syntax == comment_block),
+            "{:?}",
+            row_styled_text(&close)
+        );
+        let after = model.row_data(73).expect("after block comment");
+        let styled = row_styled_text(&after);
+        assert!(
+            styled.contains(&(
+                "let".to_owned(),
+                syntax_code(SyntaxKind::KeywordDeclaration)
+            )),
+            "{styled:?}"
+        );
+        assert!(
+            styled.contains(&("1".to_owned(), syntax_code(SyntaxKind::Number))),
+            "{styled:?}"
+        );
+
+        // The Python block starts fresh: its comment is a line comment, not
+        // the previous Rust block comment state.
+        let python = model.row_data(77).expect("python comment row");
+        let styled = row_styled_text(&python);
+        assert!(
+            styled.contains(&("# note".to_owned(), syntax_code(SyntaxKind::CommentLine))),
+            "{styled:?}"
+        );
+        assert!(
+            styled.iter().all(|(_, syntax)| *syntax != comment_block),
+            "{styled:?}"
+        );
+    }
+
+    #[test]
+    fn wysiwyg_fenced_code_highlight_honors_setting_and_ime_split() {
+        let source = "```rust\nlet ok = \"hello\";\n```\n";
+        let layout = Rc::new(WysiwygLayout::build(source, &markdown::parse(source)));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        let keyword_decl = syntax_code(SyntaxKind::KeywordDeclaration);
+
+        model.set_syntax_highlighting(false);
+        model.reset(layout.clone(), 0..0, (0, 0));
+        let plain = model.row_data(1).expect("plain code row");
+        assert!(plain.spans.iter().all(|span| span.syntax == 0));
+        let visible: String = plain
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(visible, "let ok = \"hello\";");
+
+        model.set_syntax_highlighting(true);
+        let lit = model.row_data(1).expect("highlighted code row");
+        assert!(row_styled_text(&lit).contains(&("let".to_owned(), keyword_decl)));
+        assert!(!model.syntax_segments_for_row(&layout, 1).is_empty());
+        assert!(model.syntax_segments_for_row(&layout, 0).is_empty());
+
+        let hello = layout.row(1).text.find("hello").unwrap();
+        let hello_global = layout.row(1).source_start() + hello;
+        model.reset(layout.clone(), 0..0, (1, hello));
+        model.set_ime_selection(Some(hello_global..hello_global + "hello".len()));
+        let composing = model.row_data(1).expect("IME code row");
+        assert!(
+            composing
+                .prefix_spans
+                .iter()
+                .any(|span| span.text.as_str() == "let" && span.syntax == keyword_decl),
+            "{:?}",
+            composing
+                .prefix_spans
+                .iter()
+                .map(|span| (span.text.to_string(), span.syntax))
+                .collect::<Vec<_>>()
+        );
+        let suffix: String = composing
+            .suffix_spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(suffix, "\";");
+    }
+
+    #[test]
+    fn wysiwyg_code_caret_spans_and_geometry_match_painted_syntax() {
+        let source = "```rust\nlet value = \"hi\"; // note\n```\n";
+        let layout = Rc::new(WysiwygLayout::build(source, &markdown::parse(source)));
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        let text = layout.row(1).text.clone();
+        model.reset(layout.clone(), 0..0, (0, text.len()));
+
+        let painted = model.row_data(1).expect("painted code row");
+        let syntax_segments = model.syntax_segments_for_row(&layout, 1);
+        assert!(syntax_segments.len() > 1);
+        let measured: Vec<(String, i32)> =
+            ui_spans_for_range_with_syntax(&layout.row(1), 0..text.len(), &[], &syntax_segments)
+                .into_iter()
+                .map(|span| (span.text.to_string(), span.syntax))
+                .collect();
+        let painted_spans: Vec<(String, i32)> = row_styled_text(&painted);
+        assert_eq!(measured, painted_spans);
+        let row = layout.row(1);
+        for local in 0..=text.len() {
+            if !text.is_char_boundary(local) {
+                continue;
+            }
+            let x = row.x_at_local_in_line_visible_with_syntax(local, 0, &[], &syntax_segments);
+            let hit = row.local_at_x_in_line_visible_with_syntax(x, 0, &[], &syntax_segments);
+            assert_eq!(hit, local, "round-trip at byte {local}");
+        }
     }
 
     #[test]

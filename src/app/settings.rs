@@ -152,8 +152,9 @@ pub struct EditorSettings {
     /// This is a default for future opens and auto modes whose path changes
     /// between Markdown and non-Markdown; it never switches an open tab.
     pub source_for_non_markdown: bool,
-    /// Enable syntax highlighting for non-Markdown code files in Source mode.
-    /// On by default; toggling it only affects the display-layer spans.
+    /// Enable syntax highlighting for non-Markdown code files in Source mode
+    /// and fenced code block content in Wysiwyg. On by default; toggling it
+    /// only affects display-layer spans.
     pub syntax_highlighting: bool,
     /// Number of spaces inserted by one Tab indent level (2 or 4).
     pub indent_width: u8,

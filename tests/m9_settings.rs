@@ -285,7 +285,7 @@ fn syntax_highlighting_setting_is_wired_through_ui_and_bridge() {
     for needle in [
         "in-out property <bool> settings-syntax-highlighting: true;",
         "label: @tr(\"Syntax highlighting\");",
-        "hint: @tr(\"Code files in Source mode\");",
+        "hint: @tr(\"Code files and fenced code blocks\");",
         "label: @tr(\"Enable syntax highlighting\");",
         "checked <=> root.settings-syntax-highlighting;",
     ] {
@@ -313,7 +313,7 @@ fn syntax_highlighting_setting_is_wired_through_ui_and_bridge() {
     }
     for (msgid, msgstr) in [
         ("Syntax highlighting", "语法高亮"),
-        ("Code files in Source mode", "Source 模式下的代码文件"),
+        ("Code files and fenced code blocks", "代码文件与围栏代码块"),
         ("Enable syntax highlighting", "启用语法高亮"),
     ] {
         let entry = format!("msgid \"{msgid}\"\nmsgstr \"{msgstr}\"");

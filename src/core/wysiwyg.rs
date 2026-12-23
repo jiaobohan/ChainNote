@@ -23,7 +23,7 @@ use super::markdown::{
     Block, FootnoteRef, LinkTarget, MarkdownDoc, ReferenceDefinition, StyledRun, TableAlignment,
     TableCellInfo, TableGrid, TableRowKind,
 };
-use super::syntax::SyntaxSegment;
+use super::syntax::{Language, SyntaxSegment};
 
 /// Horizontal padding inside the editor content area.
 pub const PADDING_X: f32 = 18.0;
@@ -33,6 +33,19 @@ pub const PADDING_X: f32 = 18.0;
 /// headless callers keep it so layout stays deterministic. It was calibrated
 /// against Cascadia Mono on Windows (the measured value is close to 0.586 em).
 pub const CHAR_WIDTH_RATIO: f32 = 7.0 / 12.0;
+
+/// High bit of [`Row::code_syntax`] marking the first content row of a block.
+const CODE_SYNTAX_FIRST: u8 = 0x80;
+
+/// [`Row::code_syntax`] sentinel for an opening/closing fence delimiter row.
+const CODE_SYNTAX_FENCE: u8 = 0x40;
+
+/// Encode a fenced code block's recognized language and block-start flag.
+fn encode_code_syntax(language: Language, first: bool) -> u8 {
+    let index = (language.index() + 1) as u8;
+    debug_assert!(index <= !CODE_SYNTAX_FIRST);
+    index | if first { CODE_SYNTAX_FIRST } else { 0 }
+}
 /// Extra left indent per block quote level.
 ///
 /// The reference layout places the first quote bar on the writing column's
@@ -602,6 +615,11 @@ pub struct Row {
     pub char_width: f32,
     pub kind: RowKind,
     pub level: u8,
+    /// Compact syntax metadata for a fenced code block content row.
+    ///
+    /// Zero means no code highlighting; otherwise it encodes the recognized
+    /// fence language and whether this is the block's first content row.
+    code_syntax: u8,
     pub quote_depth: usize,
     pub list_depth: usize,
     pub readonly: bool,
@@ -662,6 +680,51 @@ impl Row {
     /// Font advances used for this row's CJK/emoji/space geometry.
     pub fn metrics(&self) -> FontMetrics {
         self.metrics
+    }
+
+    /// Fence language and block-start flag for a highlighted fenced code row.
+    ///
+    /// Returns `None` for prose rows, fence delimiter rows, indented code
+    /// blocks and fences with an unsupported or missing info string.
+    pub fn code_highlight(&self) -> Option<(Language, bool)> {
+        let raw = self.code_syntax;
+        if raw == 0 || raw == CODE_SYNTAX_FENCE {
+            return None;
+        }
+        let first = raw & CODE_SYNTAX_FIRST != 0;
+        let index = (raw & !(CODE_SYNTAX_FIRST | CODE_SYNTAX_FENCE)).checked_sub(1)? as usize;
+        Some((Language::from_index(index)?, first))
+    }
+
+    /// Whether this row is an opening or closing fence delimiter.
+    fn is_code_fence(&self) -> bool {
+        self.code_syntax == CODE_SYNTAX_FENCE
+    }
+
+    /// Row-local byte offset where fenced code content starts.
+    ///
+    /// Hides container prefixes (quote markers and list continuation indent)
+    /// while keeping spaces that belong to the code content itself. Only used
+    /// for rows carrying [`Self::code_highlight`] metadata.
+    pub fn code_content_start(&self) -> usize {
+        let len = self.text.len();
+        let base = self
+            .spans
+            .iter()
+            .find(|span| !span.marker)
+            .map_or(0, |span| span.range.start)
+            .min(len);
+        let quote_prefix = if base == 0 && self.quote_depth > 0 {
+            leading_quote_prefix_end(&self.text).unwrap_or(0)
+        } else {
+            0
+        };
+        let start = base.max(quote_prefix).min(len);
+        if self.text.is_char_boundary(start) {
+            start
+        } else {
+            0
+        }
     }
 
     fn table_grid_row(&self) -> Option<&super::markdown::TableRow> {
@@ -1928,13 +1991,13 @@ impl Row {
     }
 
     /// Horizontal display position inside a visual line using the painted
-    /// syntax segments for a plain Source row.
+    /// syntax segments.
     ///
-    /// Each synthesized Source `Text` span is rounded up to a whole logical
-    /// pixel by Slint, so geometry must iterate the same syntax segments and
-    /// apply the same ceiling instead of measuring the whole source line as
-    /// one span. Non-plain rows, or an empty segment list, fall back to
-    /// [`Self::x_at_local_in_line_visible`].
+    /// Each synthesized `Text` span (Source syntax spans and Wysiwyg fenced
+    /// code spans) is rounded up to a whole logical pixel by Slint, so geometry
+    /// must iterate the same syntax segments and apply the same ceiling instead
+    /// of measuring the whole source line as one span. An empty segment list
+    /// falls back to [`Self::x_at_local_in_line_visible`].
     pub fn x_at_local_in_line_visible_with_syntax(
         &self,
         local: usize,
@@ -1942,23 +2005,134 @@ impl Row {
         visible_markers: &[Range<usize>],
         syntax_segments: &[SyntaxSegment],
     ) -> f32 {
-        if !self.plain || syntax_segments.is_empty() {
+        if syntax_segments.is_empty() {
             return self.x_at_local_in_line_visible(local, line, visible_markers);
+        }
+        if self.plain {
+            let visual = self.visual_line(line);
+            let local = local.clamp(visual.start, visual.end);
+            let mut x = self.visible_text_start(visible_markers, line);
+            for segment in syntax_segments {
+                let start = segment.range.start.max(visual.start);
+                let end = segment.range.end.min(visual.end);
+                if start >= end {
+                    continue;
+                }
+                if start >= local {
+                    break;
+                }
+                let upto = end.min(local);
+                x += self.width_px_range(start, upto).ceil();
+            }
+            return x;
         }
         let visual = self.visual_line(line);
         let local = local.clamp(visual.start, visual.end);
         let mut x = self.visible_text_start(visible_markers, line);
-        for segment in syntax_segments {
-            let start = segment.range.start.max(visual.start);
-            let end = segment.range.end.min(visual.end);
+        'spans: for span in &self.spans {
+            if span.range.end <= visual.start {
+                continue;
+            }
+            if span.range.start >= visual.end {
+                break;
+            }
+            let start = span.range.start.max(visual.start);
+            let end = span.range.end.min(visual.end);
             if start >= end {
+                continue;
+            }
+            if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
+                if let Some(width) = self.hidden_inline_image_width(span, visible_markers) {
+                    if start >= local {
+                        break;
+                    }
+                    if local >= span.range.end {
+                        x += width;
+                    }
+                    continue;
+                }
+                if let Some(chip) = self.footnote_chip_width(span) {
+                    if start >= local {
+                        break;
+                    }
+                    if local >= span.range.end {
+                        x += chip;
+                    }
+                }
                 continue;
             }
             if start >= local {
                 break;
             }
-            let upto = end.min(local);
-            x += self.width_px_range(start, upto).ceil();
+            if span.marker {
+                let upto = end.min(local);
+                x += if upto == end {
+                    self.span_display_width_range(start, end)
+                } else {
+                    self.width_px_range(start, upto)
+                };
+                continue;
+            }
+            let has_segment = syntax_segments
+                .iter()
+                .any(|segment| segment.range.start < end && segment.range.end > start);
+            if !has_segment {
+                let upto = end.min(local);
+                x += if upto == end {
+                    self.span_display_width_range(start, end)
+                } else {
+                    self.width_px_range(start, upto)
+                };
+                continue;
+            }
+            let mut cursor = start;
+            for segment in syntax_segments {
+                if segment.range.end <= cursor {
+                    continue;
+                }
+                if segment.range.start >= end {
+                    break;
+                }
+                let seg_start = segment.range.start.max(start);
+                let seg_end = segment.range.end.min(end);
+                if seg_start >= seg_end {
+                    continue;
+                }
+                if seg_start > cursor {
+                    if cursor >= local {
+                        break 'spans;
+                    }
+                    let gap_end = seg_start.min(local);
+                    if gap_end > cursor {
+                        x += self.width_px_range(cursor, gap_end).ceil();
+                    }
+                    cursor = seg_start;
+                    if cursor >= local {
+                        break 'spans;
+                    }
+                }
+                let piece_start = cursor.max(seg_start);
+                let upto = seg_end.min(local);
+                if upto > piece_start {
+                    x += if upto == seg_end {
+                        self.width_px_range(piece_start, seg_end).ceil()
+                    } else {
+                        self.width_px_range(piece_start, upto).ceil()
+                    };
+                }
+                cursor = seg_end;
+                if cursor >= local {
+                    break 'spans;
+                }
+            }
+            if cursor < end && cursor < local {
+                let upto = end.min(local);
+                x += if upto == end {
+                    self.width_px_range(cursor, end).ceil()
+                } else {
+                    self.width_px_range(cursor, upto).ceil()
+                };
+            }
         }
         x
     }
@@ -2022,24 +2196,114 @@ impl Row {
         visible_markers: &[Range<usize>],
         syntax_segments: &[SyntaxSegment],
     ) -> usize {
-        if !self.plain || syntax_segments.is_empty() {
+        if syntax_segments.is_empty() {
             return self.local_at_x_in_line_visible(target_x, line, visible_markers);
+        }
+        if self.plain {
+            let visual = self.visual_line(line);
+            let mut x = self.visible_text_start(visible_markers, line);
+            for segment in syntax_segments {
+                let start = segment.range.start.max(visual.start);
+                let end = segment.range.end.min(visual.end);
+                if start >= end {
+                    continue;
+                }
+                let width = self.width_px_range(start, end).ceil();
+                if target_x < x + width {
+                    let column = ((target_x - x).max(0.0) / self.char_width()).max(0.0);
+                    let text = self.text.get(start..end).unwrap_or_default();
+                    return start + local_at_column(text, column, &self.metrics);
+                }
+                x += width;
+            }
+            return visual.end;
         }
         let visual = self.visual_line(line);
         let mut x = self.visible_text_start(visible_markers, line);
-        for segment in syntax_segments {
-            let start = segment.range.start.max(visual.start);
-            let end = segment.range.end.min(visual.end);
+        for span in &self.spans {
+            if span.range.end <= visual.start {
+                continue;
+            }
+            if span.range.start >= visual.end {
+                break;
+            }
+            let start = span.range.start.max(visual.start);
+            let end = span.range.end.min(visual.end);
             if start >= end {
                 continue;
             }
-            let width = self.width_px_range(start, end).ceil();
-            if target_x < x + width {
-                let column = ((target_x - x).max(0.0) / self.char_width()).max(0.0);
-                let text = self.text.get(start..end).unwrap_or_default();
-                return start + local_at_column(text, column, &self.metrics);
+            if span.marker && self.is_hidden_marker_at(span.range.start, visible_markers) {
+                if let Some(width) = self.hidden_inline_image_width(span, visible_markers) {
+                    if target_x < x + width {
+                        return span.range.start;
+                    }
+                    x += width;
+                    continue;
+                }
+                if let Some(chip) = self.footnote_chip_width(span) {
+                    if target_x < x + chip {
+                        return span.range.start;
+                    }
+                    x += chip;
+                }
+                continue;
             }
-            x += width;
+            let has_segment = !span.marker
+                && syntax_segments
+                    .iter()
+                    .any(|segment| segment.range.start < end && segment.range.end > start);
+            if !has_segment {
+                let width = self.span_display_width_range(start, end);
+                if target_x < x + width {
+                    let column = ((target_x - x).max(0.0) / self.char_width()).max(0.0);
+                    let text = self.text.get(start..end).unwrap_or_default();
+                    return start + local_at_column(text, column, &self.metrics);
+                }
+                x += width;
+                continue;
+            }
+            let mut cursor = start;
+            for segment in syntax_segments {
+                if segment.range.end <= cursor {
+                    continue;
+                }
+                if segment.range.start >= end {
+                    break;
+                }
+                let seg_start = segment.range.start.max(start);
+                let seg_end = segment.range.end.min(end);
+                if seg_start >= seg_end {
+                    continue;
+                }
+                if seg_start > cursor {
+                    let width = self.width_px_range(cursor, seg_start).ceil();
+                    if target_x < x + width {
+                        let column = ((target_x - x).max(0.0) / self.char_width()).max(0.0);
+                        let text = self.text.get(cursor..seg_start).unwrap_or_default();
+                        return cursor + local_at_column(text, column, &self.metrics);
+                    }
+                    x += width;
+                    cursor = seg_start;
+                }
+                let piece_start = cursor.max(seg_start);
+                let width = self.width_px_range(piece_start, seg_end).ceil();
+                if target_x < x + width {
+                    let column = ((target_x - x).max(0.0) / self.char_width()).max(0.0);
+                    let text = self.text.get(piece_start..seg_end).unwrap_or_default();
+                    return piece_start + local_at_column(text, column, &self.metrics);
+                }
+                x += width;
+                cursor = seg_end;
+            }
+            if cursor < end {
+                let width = self.width_px_range(cursor, end).ceil();
+                if target_x < x + width {
+                    let column = ((target_x - x).max(0.0) / self.char_width()).max(0.0);
+                    let text = self.text.get(cursor..end).unwrap_or_default();
+                    return cursor + local_at_column(text, column, &self.metrics);
+                }
+                x += width;
+            }
         }
         visual.end
     }
@@ -3555,6 +3819,7 @@ impl WysiwygLayout {
                 footnote: None,
                 footnote_body: false,
                 plain: true,
+                code_syntax: 0,
                 font_size,
                 font_scale,
                 char_width,
@@ -3735,6 +4000,7 @@ impl WysiwygLayout {
                     list: 0,
                     readonly: false,
                     indented_code: false,
+                    code: None,
                     table: None,
                     image: None,
                     runs: None,
@@ -4181,6 +4447,19 @@ impl WysiwygLayout {
             {
                 spans = mark_footnote_continuation_prefix(spans, prefix.len());
             }
+            let code_syntax = context
+                .code
+                .as_ref()
+                .filter(|_| kind == RowKind::CodeBlock)
+                .map_or(0, |info| {
+                    if info.content.start <= start && start < info.content.end {
+                        info.language.map_or(0, |language| {
+                            encode_code_syntax(language, start == info.content.start)
+                        })
+                    } else {
+                        CODE_SYNTAX_FENCE
+                    }
+                });
             let raw_columns = columns_of(&text, &metrics);
             let mut row = Row {
                 text,
@@ -4189,6 +4468,7 @@ impl WysiwygLayout {
                     RowKind::Heading(level) => level,
                     _ => 0,
                 },
+                code_syntax,
                 quote_depth,
                 list_depth,
                 readonly,
@@ -4847,6 +5127,13 @@ impl WysiwygLayout {
                 plan_definition_marker_edit(&row.spans, marker_local.clone(), replacement.len())
             })
             .flatten();
+        // Fence delimiter edits can add, remove or change a block's info string;
+        // let the block reparse path refresh content-row syntax metadata instead
+        // of keeping stale language flags on a fast local edit. Temporary IME
+        // placeholder previews (for example typing inside `~~~~`) stay inline.
+        if row.is_code_fence() && empty_marker_spans.is_none() {
+            return None;
+        }
         // Rich rows treat Markdown markers as structural. Plain Source rows
         // accept every printable character so typing `#`, `*` or `|` stays on
         // the incremental path instead of rebuilding a large document.
@@ -4913,6 +5200,12 @@ impl WysiwygLayout {
 
         let mut new_text = row.text.clone();
         new_text.replace_range(local.clone(), replacement);
+        if !preedit
+            && row.kind == RowKind::CodeBlock
+            && (fence_opening_line(&row.text).is_some() || fence_opening_line(&new_text).is_some())
+        {
+            return None;
+        }
         // An empty ATX heading reveals its `#` markers (see
         // `unmark_empty_heading_markers`). Adding or removing all visible
         // content flips that marker visibility, so let the full parser rebuild
@@ -10647,12 +10940,72 @@ struct BlockSpan {
     /// Top-level non-fenced indented code block whose four-space syntax
     /// indentation is hidden on inactive rows.
     indented_code: bool,
+    /// Recognized fenced code block language and highlightable content range.
+    code: Option<CodeBlockSyntax>,
     table: Option<Arc<TableGrid>>,
     image: Option<Arc<ImageInfo>>,
     /// Inline runs owned by this leaf block. Container spans keep `None`;
     /// `from_parts` takes the innermost covering leaf and drops its runs as
     /// soon as the block ends, instead of holding every run in one global Vec.
     runs: Option<Arc<[LayoutInline]>>,
+}
+
+/// Fenced code block syntax metadata used while building rows.
+#[derive(Debug, Clone)]
+struct CodeBlockSyntax {
+    language: Option<Language>,
+    /// Source byte range covering only the content lines (fences excluded).
+    content: Range<usize>,
+}
+
+/// Derive fence/content rows for a fenced code block.
+///
+/// The opening fence line may carry quote/list prefixes; the closing fence is
+/// recognized only on the final line the parser assigned to the block, and an
+/// unclosed block keeps every following line as content. The language is
+/// `None` for missing or unsupported info strings, but the fence/content
+/// split is still kept so delimiter rows stay distinguishable from content.
+fn fenced_code_syntax(
+    source: &str,
+    language: Option<&str>,
+    range: &Range<usize>,
+) -> Option<CodeBlockSyntax> {
+    let block_start = range.start.min(source.len());
+    let block_end = range.end.min(source.len());
+    if block_start >= block_end {
+        return None;
+    }
+    let opening_line_start = source[..block_start]
+        .rfind('\n')
+        .map_or(0, |index| index + 1);
+    let opening_line_end = source[opening_line_start..]
+        .find('\n')
+        .map_or(source.len(), |index| opening_line_start + index);
+    let opening_line = source.get(opening_line_start..opening_line_end)?;
+    let (_, marker, marker_len) = fence_opening_line(opening_line)?;
+    let language = language.and_then(Language::from_fence_info);
+    let quote_depth = scan_block_prefix(opening_line).quote_depth;
+    let content_start = opening_line_end.saturating_add(1).min(block_end);
+    let mut content_end = block_end;
+    if content_start < block_end {
+        let rest = source.get(content_start..block_end)?;
+        let trimmed = rest.trim_end_matches('\n');
+        if !trimmed.is_empty() {
+            let last_line = trimmed.rsplit('\n').next().unwrap_or_default();
+            if !last_line.is_empty()
+                && closing_fence_line(last_line, quote_depth, marker, marker_len)
+            {
+                content_end = content_start + trimmed.len() - last_line.len();
+            }
+        }
+    } else {
+        content_end = content_start;
+    }
+    let content_start = content_start.min(content_end);
+    (content_start < content_end).then_some(CodeBlockSyntax {
+        language,
+        content: content_start..content_end,
+    })
 }
 
 fn collect_block_spans(
@@ -10670,6 +11023,7 @@ fn collect_block_spans(
             list,
             readonly: false,
             indented_code: false,
+            code: None,
             table: None,
             image: None,
             runs: block_inline_runs(block),
@@ -10681,16 +11035,20 @@ fn collect_block_spans(
             list,
             readonly: false,
             indented_code: false,
+            code: None,
             table: None,
             image: None,
             runs: block_inline_runs(block),
         }),
-        Block::CodeBlock { range, .. } => {
+        Block::CodeBlock {
+            language, range, ..
+        } => {
             // CommonMark keeps top-level 4+ space indentation as an indented
             // code block. Its four-space syntax indentation is hidden in the
             // code card while any extra content indentation stays visible.
             let indented_code =
                 quote == 0 && list == 0 && !is_fenced_code_block_source(source, range);
+            let code = fenced_code_syntax(source, language.as_deref(), range);
             parts.block_spans.push(BlockSpan {
                 range: range.clone(),
                 kind: RowKind::CodeBlock,
@@ -10698,6 +11056,7 @@ fn collect_block_spans(
                 list,
                 readonly: false,
                 indented_code,
+                code,
                 table: None,
                 image: None,
                 runs: None,
@@ -10711,6 +11070,7 @@ fn collect_block_spans(
                 list,
                 readonly: false,
                 indented_code: false,
+                code: None,
                 table: None,
                 image: None,
                 runs: None,
@@ -10727,6 +11087,7 @@ fn collect_block_spans(
                 list,
                 readonly: false,
                 indented_code: false,
+                code: None,
                 table: None,
                 image: None,
                 runs: None,
@@ -10739,6 +11100,7 @@ fn collect_block_spans(
                     list: list + 1,
                     readonly: false,
                     indented_code: false,
+                    code: None,
                     table: None,
                     image: None,
                     runs: None,
@@ -10755,6 +11117,7 @@ fn collect_block_spans(
             list,
             readonly: true,
             indented_code: false,
+            code: None,
             table: TableGrid::from_block(source, block).map(Arc::new),
             image: None,
             runs: block_inline_runs(block),
@@ -10766,6 +11129,7 @@ fn collect_block_spans(
             list,
             readonly: false,
             indented_code: false,
+            code: None,
             table: None,
             image: None,
             runs: None,
@@ -10778,6 +11142,7 @@ fn collect_block_spans(
             // HTML is literal text: visible and editable, never executed.
             readonly: false,
             indented_code: false,
+            code: None,
             table: None,
             image: None,
             runs: None,
@@ -10797,6 +11162,7 @@ fn collect_block_spans(
             // the source as an ordinary editable line.
             readonly: false,
             indented_code: false,
+            code: None,
             table: None,
             image: Some(Arc::new(ImageInfo {
                 alt: alt.clone(),
@@ -13895,6 +14261,76 @@ mod tests {
                 .any(|row| row.kind == RowKind::Table && row.readonly)
         );
         assert!(layout.rows.last().unwrap().text.is_empty());
+    }
+
+    #[test]
+    fn fenced_code_rows_carry_language_and_content_start() {
+        let top = layout("```rust\nfn main() {}\n```\n");
+        assert_eq!(top.row(0).code_highlight(), None);
+        assert!(top.row(0).is_code_fence());
+        assert_eq!(top.row(1).code_highlight(), Some((Language::Rust, true)));
+        assert_eq!(top.row(1).code_content_start(), 0);
+        assert_eq!(top.row(2).code_highlight(), None);
+        assert!(top.row(2).is_code_fence());
+        assert_eq!(top.row(3).code_highlight(), None);
+
+        let multiline = layout("```py\nx = 1\ny = 2\n```\n");
+        assert_eq!(
+            multiline.row(1).code_highlight(),
+            Some((Language::Python, true))
+        );
+        assert_eq!(
+            multiline.row(2).code_highlight(),
+            Some((Language::Python, false))
+        );
+
+        let quoted = layout("> ```rust\n> fn main() {}\n> ```\n");
+        assert_eq!(quoted.row(1).code_highlight(), Some((Language::Rust, true)));
+        assert_eq!(quoted.row(1).code_content_start(), 2);
+        assert_eq!(&quoted.row(1).text[2..], "fn main() {}");
+
+        let listed = layout("-   ```rust\n    fn main() {}\n    ```\n");
+        assert_eq!(listed.row(1).code_highlight(), Some((Language::Rust, true)));
+        let start = listed.row(1).code_content_start();
+        assert_eq!(start, 2);
+        assert_eq!(&listed.row(1).text[start..], "  fn main() {}");
+
+        // Unknown/missing info strings still mark fence rows but never content.
+        for source in ["```\nx\n```\n", "```unknown\nx\n```\n"] {
+            let layout = layout(source);
+            assert!(layout.row(0).is_code_fence());
+            assert_eq!(layout.row(1).code_highlight(), None);
+            assert!(layout.row(2).is_code_fence());
+        }
+        // Indented code blocks have no fenced language or fence sentinel.
+        let indented = layout("    code\n");
+        assert_eq!(indented.row(0).code_highlight(), None);
+        assert!(!indented.row(0).is_code_fence());
+        // Blank content lines still carry the language and block-start flag.
+        let blank = layout("```rust\n\nlet x = 1;\n```\n");
+        assert_eq!(blank.row(1).code_highlight(), Some((Language::Rust, true)));
+        assert_eq!(blank.row(2).code_highlight(), Some((Language::Rust, false)));
+
+        // Editing the opening fence info string reparses the block and updates
+        // the content-row language instead of leaving stale metadata.
+        let edited_source = "```py\nfn main() {}\n```\n";
+        let mut editing = layout("```rust\nfn main() {}\n```\n");
+        assert!(editing.apply_local_edit(3..7, "py").is_some());
+        assert_eq!(
+            editing.row(1).code_highlight(),
+            Some((Language::Python, true))
+        );
+        assert_layout_matches(&editing, &layout(edited_source));
+
+        // Adding an info string to a bare opening fence follows the same path.
+        let inserted_source = "```rust\nfn main() {}\n```\n";
+        let mut inserted = layout("```\nfn main() {}\n```\n");
+        assert!(inserted.apply_local_edit(3..3, "rust").is_some());
+        assert_eq!(
+            inserted.row(1).code_highlight(),
+            Some((Language::Rust, true))
+        );
+        assert_layout_matches(&inserted, &layout(inserted_source));
     }
 
     #[test]
@@ -18755,6 +19191,16 @@ plain";
             assert_eq!(left.source_end(), right.source_end(), "row {index} end");
             assert_eq!(left.kind, right.kind, "row {index} kind");
             assert_eq!(left.level, right.level, "row {index} level");
+            assert_eq!(
+                left.code_highlight(),
+                right.code_highlight(),
+                "row {index} code highlight"
+            );
+            assert_eq!(
+                left.code_content_start(),
+                right.code_content_start(),
+                "row {index} code content start"
+            );
             assert_eq!(left.quote_depth, right.quote_depth, "row {index} quote");
             assert_eq!(left.list_depth, right.list_depth, "row {index} list");
             assert_eq!(left.readonly, right.readonly, "row {index} readonly");

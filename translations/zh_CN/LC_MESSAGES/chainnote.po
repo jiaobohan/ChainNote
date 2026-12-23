@@ -821,8 +821,8 @@ msgid "Syntax highlighting"
 msgstr "语法高亮"
 
 #: ui/app-window.slint
-msgid "Code files in Source mode"
-msgstr "Source 模式下的代码文件"
+msgid "Code files and fenced code blocks"
+msgstr "代码文件与围栏代码块"
 
 #: ui/app-window.slint
 msgid "Enable syntax highlighting"
