@@ -164,6 +164,8 @@ P24 选区标记显隐只在可编辑 Wysiwyg 显示层按选区相交范围计�
 
 P24 长行选区几何修复（Windows 11 amd64，release，同机）：2.3 MB 单行软换行约 20,061 可视行，选区几何全行分段单次 1.810 ms，连续 64 个可视行单行查询 0.263 ms；旧实现在约 20,250 可视行的近似同规模夹具上约 37.6 s，已消除平方级退化。基准命令：`cargo test --release --test wysiwyg_performance -- --ignored --nocapture --test-threads=1 selection_geometry_on_long_wrapped_row_stays_bounded`；正确性由 `core::wysiwyg::tests::single_line_selection_segment_matches_full_row_segments` 覆盖。
 
+P24 行 DTO 文本内存修复：`RichRow.text` 由整行源文本改为当前可视行源码切片。对 2.3 MB 单行、约 20,250 可视行的段落，旧实现每个可视行物化时分配 `len + 1 = 2,306,973` 字节（视口几十行约数十至上百 MB，全部可视行理论上界约 46.7 GB），新实现每行仅分配该可视行切片（平均约百字节，视口几十行数 KB，全部可视行合计约 2.3 MB）；修复全选复制后新建文档粘贴的内存耗尽卡死与异常退出。验收命令：`cargo test --bin chainnote ui_bridge::wysiwyg::tests::wrapped_row_dto_text_is_bounded_to_the_visual_line`。
+
 ## 8. 回归策略
 
 - 每个路标结束时，运行之前所有路标的自动化测试；

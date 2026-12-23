@@ -8678,7 +8678,11 @@ fn build_row_with_preedit_with_syntax(
             (table_id, true, -anchor_top, total_height)
         });
     RichRow {
-        text: row.text.as_str().into(),
+        text: row
+            .text
+            .get(visual.start..visual.end)
+            .unwrap_or_default()
+            .into(),
         spans: ModelRc::new(VecModel::from(spans)),
         prefix_spans: ModelRc::new(VecModel::from(prefix_spans)),
         suffix_spans: ModelRc::new(VecModel::from(suffix_spans)),
@@ -11866,6 +11870,37 @@ second
         assert!(selected.sel_x2 > selected.sel_x1);
         assert!(!model.row_data(0).expect("earlier row").sel_visible);
         assert!(!model.row_data(2).expect("later row").sel_visible);
+    }
+
+    #[test]
+    fn wrapped_row_dto_text_is_bounded_to_the_visual_line() {
+        let text = "word ".repeat(20_000);
+        let source = format!("{text}\n");
+        let doc = markdown::parse(&source);
+        let layout = WysiwygLayout::build_with_font_wrap(
+            &source,
+            &doc,
+            1.0,
+            FontMetrics::default(),
+            Some(120.0),
+        );
+        let row = layout.row(0);
+        assert!(row.line_count() > 10);
+        let mut cache = ImageCache::default();
+        for line in [0usize, row.line_count() / 2, row.line_count() - 1] {
+            let built = build_row(&layout, 0, line, &(0..0), 1, 0, None, &mut cache);
+            let visual = row.visual_line(line);
+            let expected = row
+                .text
+                .get(visual.start..visual.end)
+                .expect("visual line slice");
+            assert_eq!(
+                built.text.as_str(),
+                expected,
+                "RichRow.text must carry only the requested visual line"
+            );
+            assert!(built.text.len() < row.text.len());
+        }
     }
 
     #[test]

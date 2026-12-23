@@ -18,7 +18,7 @@ Wysiwyg 中光标附近的 Markdown 标记原本只在活动行显隐；用户�
 - `core::wysiwyg::visible_markers_for_selection` 按选区与行内范围的相交关系返回完整 Markdown 元素标记；块前缀、任务框、引用/脚注/链接定义、图片、脚注引用与内联样式沿用既有标记配对规则；
 - `WysiwygLayout` 记录选区并新增 `set_marker_selection` / `set_marker_focus` / `marker_selection`，只重排可见标记集合发生变化的行，保留 `set_active_caret` 现有调用；`rewrap` 与局部编辑后的选择状态保持/回退规则同步；
 - 布局仅对受影响行重排通过既有增量 `ListView` 通知更新，不重置整表；选区落在编辑行之外时局部编辑回退全量重建，避免留下过期标记换行；
-- `ui_bridge::wysiwyg` 渲染、点击/命中测试、光标与测量前缀几何统一使用“光标 + 选区”的可见标记；选区覆盖独立图片行时显示源码，只读预览仍显示缩略图/占位；选区状态在重建、光标同步与选区更新路径接入；
+- `ui_bridge::wysiwyg` 渲染、点击/命中测试、光标与测量前缀几何统一使用“光标 + 选区”的可见标记；选区覆盖独立图片行时显示源码，只读预览仍显示缩略图/占位；选区状态在重建、光标同步与选区更新路径接入；行 DTO 的 `text` 仅携带当前可视行源码切片，不复制整行长文本；
 - 用户指南、已知限制、roadmap、ADR、CHANGELOG 与验证记录同步。
 
 不包含：
@@ -41,6 +41,7 @@ Wysiwyg 中光标附近的 Markdown 标记原本只在活动行显隐；用户�
 | P24-AC5 | 跨多段选区端到端显示各段 Markdown 标记且不修改文档字节，收拢选区后恢复渲染文本 | `cargo test --bin chainnote ui_bridge::tab_behavior_tests::selecting_multiple_paragraphs_reveals_markdown_markers_without_editing` |
 | P24-AC6 | 既有 Wysiwyg/Source/表格/图片/IME/只读、设置与全量测试不回归；通用门禁通过；1 MB 局部编辑/换行基准在回归阈值内 | `cargo test --all-targets`；`scripts/check.sh` / `scripts/check.ps1`；`cargo test --release --test wysiwyg_performance -- --ignored --nocapture --test-threads=1 edit_1mb_incremental_layout rewrap_1mb local_selection_replace_1mb`（数据见 `doc/verification.md` 7.2） |
 | P24-AC7 | 超长单行/长段落软换行大量可视行的选区几何不再退化为平方级；单行查询只计算请求的可视行并与全行分段一致 | `cargo test --lib core::wysiwyg::tests::single_line_selection_segment_matches_full_row_segments`；`cargo test --release --test wysiwyg_performance -- --ignored --nocapture --test-threads=1 selection_geometry_on_long_wrapped_row_stays_bounded` |
+| P24-AC8 | 行 DTO 文本仅为当前可视行切片，超长单行段落的每个可视行不再复制整行源文本，避免复制粘贴/重建时内存耗尽崩溃 | `cargo test --bin chainnote ui_bridge::wysiwyg::tests::wrapped_row_dto_text_is_bounded_to_the_visual_line` |
 
 ## 4. 验证命令
 
@@ -54,6 +55,7 @@ cargo test --lib core::wysiwyg::tests::single_line_selection_segment_matches_ful
 cargo test --bin chainnote ui_bridge::wysiwyg::tests::selection_reveals_markers_on_non_caret_rows_only_when_touched
 cargo test --bin chainnote ui_bridge::wysiwyg::tests::selecting_a_standalone_image_row_shows_its_source_unless_read_only
 cargo test --bin chainnote ui_bridge::wysiwyg::tests::selection_marker_wrap_change_notifies_multiple_rows_without_reset
+cargo test --bin chainnote ui_bridge::wysiwyg::tests::wrapped_row_dto_text_is_bounded_to_the_visual_line
 cargo test --bin chainnote ui_bridge::tab_behavior_tests::selecting_multiple_paragraphs_reveals_markdown_markers_without_editing
 cargo test --release --test wysiwyg_performance -- --ignored --nocapture --test-threads=1 selection_geometry_on_long_wrapped_row_stays_bounded
 cargo test --all-targets

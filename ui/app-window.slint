@@ -109,6 +109,8 @@ export struct RichTableCell {
 }
 
 export struct RichRow {
+    // Source slice of this visual line only; the full row text stays in Rust
+    // so one long paragraph cannot duplicate its whole source per wrapped line.
     text: string,
     spans: [RichSpan],
     prefix-spans: [RichSpan],
