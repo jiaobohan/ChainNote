@@ -10372,6 +10372,41 @@ mod tab_behavior_tests {
     }
 
     #[test]
+    fn selecting_multiple_paragraphs_reveals_markdown_markers_without_editing() {
+        let source = "first\n\n# 标题\n\n**粗体** 结尾\n";
+        let (ui, shared) = setup(source, 0);
+        let before = shared.tabs.borrow().document().text().to_owned();
+        let heading = source.find("标题").unwrap();
+        let bold_text = source.find("粗体").unwrap();
+        shared
+            .tabs
+            .borrow_mut()
+            .active_mut()
+            .update_cursor(bold_text + "粗体".len(), heading);
+        wysiwyg::update_selection(&shared);
+        wysiwyg::sync_caret(&ui, &shared);
+
+        let rows = shared.wysiwyg.borrow().rows_model.clone();
+        let visible = |index: usize| -> String {
+            rows.row_data(index)
+                .expect("row")
+                .spans
+                .iter()
+                .map(|span| span.text.to_string())
+                .collect()
+        };
+        assert_eq!(visible(2), "# 标题");
+        assert_eq!(visible(4), "**粗体** 结尾");
+        assert_eq!(shared.tabs.borrow().document().text(), before);
+
+        shared.tabs.borrow_mut().active_mut().update_cursor(0, 0);
+        wysiwyg::update_selection(&shared);
+        wysiwyg::sync_caret(&ui, &shared);
+        assert_eq!(visible(2), "标题");
+        assert_eq!(visible(4), "粗体 结尾");
+    }
+
+    #[test]
     fn tab_at_a_normal_line_start_after_a_blank_line_creates_indented_code() {
         let (ui, shared) = setup("first\n\nsecond\n", "first\n\n".len());
         assert!(press_tab(&ui, &shared, false));

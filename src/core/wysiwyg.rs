@@ -1500,10 +1500,10 @@ impl Row {
 
     /// Width in pixels between two row-local byte offsets.
     fn width_px_range(&self, start: usize, end: usize) -> f32 {
-        let start = start.min(self.text.len());
-        let end = end.min(self.text.len()).max(start);
-        let columns = columns_up_to(&self.text, end, &self.metrics)
-            - columns_up_to(&self.text, start, &self.metrics);
+        let len = self.text.len();
+        let start = clamp_to_char_boundary(&self.text, start.min(len));
+        let end = clamp_to_char_boundary(&self.text, end.min(len)).max(start);
+        let columns = columns_of(&self.text[start..end], &self.metrics);
         columns * self.char_width
     }
 
@@ -1666,13 +1666,6 @@ impl Row {
         merge_ranges(&mut mask.atomic);
         merge_ranges(&mut mask.break_anywhere);
         mask
-    }
-
-    /// Whether this row's wrap points depend on marker visibility.
-    fn wrap_tracks_markers(&self) -> bool {
-        !self.readonly
-            && !self.setext_underline
-            && !matches!(self.kind, RowKind::Table | RowKind::Image | RowKind::Rule)
     }
 
     /// Recompute visual lines for a wrap width (`None` disables wrapping).
@@ -2349,6 +2342,83 @@ struct ActiveCaret {
     local: usize,
 }
 
+/// Add the rows in `left` that are not covered by `right` to `candidates`.
+fn add_selection_row_difference(
+    candidates: &mut Vec<usize>,
+    left: Option<(usize, usize)>,
+    right: Option<(usize, usize)>,
+) {
+    let Some((left_start, left_end)) = left else {
+        return;
+    };
+    let push_range = |candidates: &mut Vec<usize>, range: RangeInclusive<usize>| {
+        candidates.extend(*range.start()..=*range.end());
+    };
+    let Some((right_start, right_end)) = right else {
+        push_range(candidates, left_start..=left_end);
+        return;
+    };
+    if left_end < right_start || left_start > right_end {
+        push_range(candidates, left_start..=left_end);
+        return;
+    }
+    if left_start < right_start {
+        push_range(candidates, left_start..=right_start - 1);
+    }
+    if left_end > right_end {
+        push_range(candidates, right_end + 1..=left_end);
+    }
+}
+
+/// Marker ranges revealed for one row by the layout's caret/selection state.
+///
+/// Used for wrapping and width geometry; rendering uses the same rule through
+/// [`visible_markers_for_caret`] and [`visible_markers_for_selection`]. A row
+/// with no revealed marker keeps hidden markers zero-width.
+fn marker_ranges_for_row_state(
+    row: &Row,
+    source_start: usize,
+    row_index: usize,
+    active: Option<ActiveCaret>,
+    selection: &Range<usize>,
+    read_only: bool,
+) -> Vec<Range<usize>> {
+    if read_only || row.readonly || (active.is_none() && selection.start >= selection.end) {
+        return Vec::new();
+    }
+    if !row.spans.iter().any(|span| span.marker) {
+        return Vec::new();
+    }
+    let mut visible = Vec::new();
+    if let Some(active) = active
+        && active.row == row_index
+    {
+        visible.extend(visible_markers_for_caret(
+            row,
+            active.local.min(row.text.len()),
+        ));
+    }
+    if selection.start < selection.end {
+        let row_end = source_start.saturating_add(row.text.len());
+        if selection.start < row_end && selection.end > source_start {
+            let start = selection
+                .start
+                .saturating_sub(source_start)
+                .min(row.text.len());
+            let end = selection
+                .end
+                .saturating_sub(source_start)
+                .min(row.text.len());
+            if start < end {
+                visible.extend(visible_markers_for_selection(row, start..end));
+            }
+        }
+    }
+    visible.sort_by(|left, right| left.start.cmp(&right.start).then(left.end.cmp(&right.end)));
+    visible.dedup();
+    visible
+}
+
 /// Height of the front-matter card header row in design pixels.
 ///
 /// The header is the panel title row; metadata body lines keep the compact
@@ -2793,6 +2863,28 @@ impl RowStore {
                 break;
             }
             cursor = next;
+        }
+    }
+
+    /// Recompute block totals and prefix indexes for the blocks owning sorted
+    /// row indices.
+    fn touch_row_indices(&mut self, rows: &[usize]) {
+        if self.len == 0 || rows.is_empty() {
+            return;
+        }
+        let mut previous_block = None;
+        for &index in rows {
+            if index >= self.len {
+                continue;
+            }
+            let (block_index, _) = self.locate_row(index);
+            if previous_block == Some(block_index) {
+                continue;
+            }
+            previous_block = Some(block_index);
+            let old = self.blocks[block_index].totals();
+            self.blocks[block_index].recompute_totals();
+            self.update_block_trees(block_index, old);
         }
     }
 
@@ -3291,6 +3383,10 @@ pub struct WysiwygLayout {
     /// Inactive rows treat hidden markers as zero-width; the active row counts
     /// the markers it paints, so clicking a link can reflow that row.
     active: Option<ActiveCaret>,
+    /// Non-empty selection whose touched elements reveal their Markdown
+    /// markers. Stored in document offsets and mapped to row-local ranges so
+    /// selected rows wrap with the same source text the renderer paints.
+    marker_selection: Range<usize>,
     /// Read-only snapshots suppress every active-row marker reveal so clicking
     /// Markdown syntax never switches the rendered text back to source.
     read_only: bool,
@@ -3493,6 +3589,7 @@ impl WysiwygLayout {
             table_count: 0,
             source_len: source.len(),
             active: None,
+            marker_selection: 0..0,
             read_only: false,
             metadata: None,
             has_global_definitions: false,
@@ -4174,6 +4271,7 @@ impl WysiwygLayout {
             table_count: table_indices.len(),
             source_len: source.len(),
             active: None,
+            marker_selection: 0..0,
             read_only: false,
             metadata,
             has_global_definitions,
@@ -4259,6 +4357,11 @@ impl WysiwygLayout {
         self.active.map(|active| (active.row, active.local))
     }
 
+    /// Selection currently revealing Markdown markers in this layout.
+    pub fn marker_selection(&self) -> Range<usize> {
+        self.marker_selection.clone()
+    }
+
     /// Whether this snapshot suppresses active-row marker reveal.
     pub fn is_read_only(&self) -> bool {
         self.read_only
@@ -4266,119 +4369,168 @@ impl WysiwygLayout {
 
     /// Mark the snapshot read-only (or restore editable marker reveal).
     ///
-    /// Entering read-only mode always clears the active caret and re-wraps the
-    /// formerly active row with hidden markers. Callers that rebuild a layout
-    /// can set this before installing the row model; callers that only move the
-    /// caret apply [`Self::set_read_only`] directly.
+    /// Entering read-only mode always clears the active caret and selection
+    /// and re-wraps the rows whose markers had been revealed. Callers that
+    /// rebuild a layout can set this before installing the row model; callers
+    /// that only move the caret apply [`Self::set_read_only`] directly.
     pub fn set_read_only(&mut self, read_only: bool) -> bool {
         if self.read_only == read_only {
             return false;
         }
-        self.read_only = read_only;
         if read_only {
-            self.clear_active_caret()
+            let changed = !self.set_marker_focus(None, 0..0).is_empty();
+            self.read_only = true;
+            changed
         } else {
+            self.read_only = false;
             false
         }
     }
 
-    /// Clear the active caret and hide the markers it had revealed.
-    fn clear_active_caret(&mut self) -> bool {
-        let Some(previous) = self.active.take() else {
-            return false;
-        };
-        let Some(width) = self.wrap_width else {
-            return false;
-        };
-        let row = self.rows.view_at(previous.row);
-        if !row.wrap_tracks_markers() {
-            return false;
-        }
-        let old_local = previous.local.min(row.text.len());
-        let old_visible = visible_markers_for_caret(&row, old_local);
-        if old_visible.is_empty() {
-            return false;
-        }
-        self.rows
-            .row_mut(previous.row)
-            .apply_wrap(Some(width), self.right_padding, &[]);
-        self.rows.touch_rows(previous.row..previous.row + 1);
-        self.total_height = self.rows.total_height();
-        true
-    }
-
-    /// Apply a new caret to marker-visibility wrapping.
+    /// Apply the active caret (or its read-only absence) to marker wrapping.
     ///
     /// Only rows whose revealed marker set changed are re-wrapped. Returns
-    /// `true` when visual lines or row heights changed and the row model must
-    /// be refreshed.
+    /// `true` when any row's marker visibility or geometry changed and the row
+    /// model must be refreshed.
     pub fn set_active_caret(&mut self, row: usize, local: usize) -> bool {
         if self.read_only {
-            return self.clear_active_caret();
-        }
-        if self.rows.is_empty() {
-            self.active = None;
             return false;
         }
-        let row = row.min(self.rows.len() - 1);
-        let local = local.min(self.rows.view_at(row).text.len());
-        let next = ActiveCaret { row, local };
-        if self.active == Some(next) {
+        let selection = self.marker_selection.clone();
+        !self
+            .set_marker_focus(Some((row, local)), selection)
+            .is_empty()
+    }
+
+    /// Apply the selection whose touched elements reveal Markdown markers.
+    ///
+    /// Only rows whose revealed marker set changed are re-wrapped. Returns
+    /// `true` when any row's marker visibility or geometry changed.
+    pub fn set_marker_selection(&mut self, selection: Range<usize>) -> bool {
+        if self.read_only {
             return false;
         }
-        let previous = self.active;
-        self.active = Some(next);
-        let Some(width) = self.wrap_width else {
-            return false;
+        let active = self.active.map(|active| (active.row, active.local));
+        !self.set_marker_focus(active, selection).is_empty()
+    }
+
+    /// Apply both the active caret and selection marker reveal.
+    ///
+    /// Returns `(source_row, old_visual_line_count)` for every row whose
+    /// revealed marker set changed, sorted by row. Even when the visual line
+    /// count stays the same the caller must repaint the returned rows; Slint
+    /// uses the same list to emit incremental row insert/remove notifications
+    /// without resetting the whole model.
+    pub fn set_marker_focus(
+        &mut self,
+        caret: Option<(usize, usize)>,
+        selection: Range<usize>,
+    ) -> Vec<(usize, usize)> {
+        let new_active = if self.read_only || self.rows.is_empty() {
+            None
+        } else {
+            caret.map(|(row, local)| {
+                let row = row.min(self.rows.len() - 1);
+                let local = local.min(self.rows.view_at(row).text.len());
+                ActiveCaret { row, local }
+            })
         };
-        let current = self.rows.view_at(row);
-        let new_visible = visible_markers_for_caret(&current, local);
-        let mut targets: Vec<(usize, Vec<Range<usize>>)> = Vec::new();
-        match previous {
-            Some(previous) if previous.row == row => {
-                if !current.wrap_tracks_markers() {
-                    return false;
-                }
-                let old_local = previous.local.min(current.text.len());
-                let old_visible = visible_markers_for_caret(&current, old_local);
-                if old_visible == new_visible {
-                    return false;
-                }
-                targets.push((row, new_visible));
-            }
-            Some(previous) => {
-                let previous_row = self.rows.view_at(previous.row);
-                if previous_row.wrap_tracks_markers() {
-                    let old_local = previous.local.min(previous_row.text.len());
-                    let old_visible = visible_markers_for_caret(&previous_row, old_local);
-                    if !old_visible.is_empty() {
-                        targets.push((previous.row, Vec::new()));
-                    }
-                }
-                if current.wrap_tracks_markers() && !new_visible.is_empty() {
-                    targets.push((row, new_visible));
-                }
-            }
-            None => {
-                if current.wrap_tracks_markers() && !new_visible.is_empty() {
-                    targets.push((row, new_visible));
-                }
-            }
+        let new_selection = if self.read_only || self.rows.is_empty() {
+            0..0
+        } else {
+            let first = selection.start.min(self.source_len);
+            let last = selection.end.min(self.source_len);
+            let (start, end) = if first <= last {
+                (first, last)
+            } else {
+                (last, first)
+            };
+            start..end
+        };
+        if self.active == new_active && self.marker_selection == new_selection {
+            return Vec::new();
         }
-        if targets.is_empty() {
-            return false;
+        let old_active = self.active;
+        let old_selection = std::mem::replace(&mut self.marker_selection, new_selection.clone());
+        self.active = new_active;
+        let Some(_) = self.wrap_width else {
+            return Vec::new();
+        };
+
+        let old_bounds = self.selection_row_bounds(&old_selection);
+        let new_bounds = self.selection_row_bounds(&new_selection);
+        let mut candidates = Vec::new();
+        if let Some(active) = old_active {
+            candidates.push(active.row);
         }
-        targets.sort_by_key(|(row, _)| *row);
-        let first = targets[0].0;
-        let last = targets[targets.len() - 1].0;
-        for (row, visible) in targets {
-            self.rows
-                .row_mut(row)
-                .apply_wrap(Some(width), self.right_padding, &visible);
+        if let Some(active) = new_active {
+            candidates.push(active.row);
         }
-        self.rows.touch_rows(first..last + 1);
-        self.total_height = self.rows.total_height();
-        true
+        if old_selection != new_selection {
+            for bounds in [old_bounds, new_bounds].into_iter().flatten() {
+                candidates.push(bounds.0);
+                candidates.push(bounds.1);
+            }
+            add_selection_row_difference(&mut candidates, old_bounds, new_bounds);
+            add_selection_row_difference(&mut candidates, new_bounds, old_bounds);
+        }
+        candidates.retain(|&row| row < self.rows.len());
+        candidates.sort_unstable();
+        candidates.dedup();
+
+        let mut changed = Vec::new();
+        for row_index in candidates {
+            let (old_visible, new_visible, old_line_count) = {
+                let row = self.rows.view_at(row_index);
+                let source_start = row.source_start();
+                let old_visible = marker_ranges_for_row_state(
+                    &row,
+                    source_start,
+                    row_index,
+                    old_active,
+                    &old_selection,
+                    self.read_only,
+                );
+                let new_visible = marker_ranges_for_row_state(
+                    &row,
+                    source_start,
+                    row_index,
+                    new_active,
+                    &new_selection,
+                    self.read_only,
+                );
+                (old_visible, new_visible, row.line_count())
+            };
+            if old_visible == new_visible {
+                continue;
+            }
+            self.rows.row_mut(row_index).apply_wrap(
+                self.wrap_width,
+                self.right_padding,
+                &new_visible,
+            );
+            changed.push((row_index, old_line_count));
+        }
+        if !changed.is_empty() {
+            let rows: Vec<usize> = changed.iter().map(|(row, _)| *row).collect();
+            self.rows.touch_row_indices(&rows);
+            self.total_height = self.rows.total_height();
+        }
+        changed
+    }
+
+    fn selection_row_bounds(&self, selection: &Range<usize>) -> Option<(usize, usize)> {
+        if self.rows.is_empty() || selection.start >= selection.end {
+            return None;
+        }
+        let start = selection.start.min(self.source_len);
+        let end = selection.end.min(self.source_len);
+        if start >= end {
+            return None;
+        }
+        let first = self.rows.row_for_offset(start);
+        let last = self.rows.row_for_offset(end - 1);
+        Some((first, last.max(first)))
     }
 
     /// Shrink `content_width` after the edited row stopped being a maximum.
@@ -4456,18 +4608,22 @@ impl WysiwygLayout {
         }
         self.wrap_width = wrap_width;
         let active = self.active;
+        let selection = self.marker_selection.clone();
         let read_only = self.read_only;
         let mut index = 0usize;
+        let mut source_start = 0usize;
         for block in &mut self.rows.blocks {
             for row in &mut block.rows {
-                let visible = match active {
-                    Some(active) if !read_only && active.row == index => {
-                        let local = active.local.min(row.text.len());
-                        visible_markers_for_caret(row, local)
-                    }
-                    _ => Vec::new(),
-                };
+                let visible = marker_ranges_for_row_state(
+                    row,
+                    source_start,
+                    index,
+                    active,
+                    &selection,
+                    read_only,
+                );
                 row.apply_wrap(wrap_width, self.right_padding, &visible);
+                source_start += row.text.len() + 1;
                 index += 1;
             }
             block.recompute_totals();
@@ -4588,13 +4744,44 @@ impl WysiwygLayout {
         {
             return None;
         }
-        if let Some(edit) = self.apply_local_fast_edit(range.clone(), replacement, preedit) {
-            return Some(edit);
+        // A fast edit can rebuild one row or a bounded block window. An
+        // existing marker selection is only safe to drop here when every
+        // selected byte stays in the edited row; otherwise fall back to the
+        // full rebuild so other selected rows never keep stale marker wrap.
+        let previous_selection = if self.marker_selection.start < self.marker_selection.end {
+            if self.rows.is_empty() {
+                0..0
+            } else {
+                let edit_row = self.rows.row_for_offset(range.start.min(self.source_len));
+                let first = self
+                    .rows
+                    .row_for_offset(self.marker_selection.start.min(self.source_len));
+                let last = self.rows.row_for_offset(
+                    self.marker_selection
+                        .end
+                        .saturating_sub(1)
+                        .min(self.source_len),
+                );
+                if first != edit_row || last != edit_row {
+                    return None;
+                }
+                std::mem::replace(&mut self.marker_selection, 0..0)
+            }
+        } else {
+            0..0
+        };
+        let edit =
+            if let Some(edit) = self.apply_local_fast_edit(range.clone(), replacement, preedit) {
+                Some(edit)
+            } else if preedit {
+                None
+            } else {
+                self.apply_block_reparse_edit(range, replacement)
+            };
+        if edit.is_none() {
+            self.marker_selection = previous_selection;
         }
-        if preedit {
-            return None;
-        }
-        self.apply_block_reparse_edit(range, replacement)
+        edit
     }
 
     fn apply_local_fast_edit(
@@ -6135,6 +6322,52 @@ impl WysiwygLayout {
         (x2 > x1).then_some((x1, x2))
     }
 
+    /// Selection segment for one visual line of a source row.
+    ///
+    /// The UI requests one visual line at a time from the lazy row model, so
+    /// wrapped rows with many thousands of visual lines must not recompute the
+    /// whole row's segments for every visible line.
+    pub fn selection_segment_for_line_visible_with_syntax(
+        &self,
+        row: usize,
+        line: usize,
+        selection: &Range<usize>,
+        visible_markers: &[Range<usize>],
+        syntax_segments: &[SyntaxSegment],
+    ) -> Option<SelectionSegment> {
+        let info = self.rows.get(row)?;
+        if selection.is_empty() {
+            return None;
+        }
+        let start = selection
+            .start
+            .clamp(info.source_start(), info.source_end())
+            - info.source_start();
+        let end = selection.end.clamp(info.source_start(), info.source_end()) - info.source_start();
+        if start >= end {
+            return None;
+        }
+        let visual = info.visual_line(line);
+        let line_start = start.max(visual.start);
+        let line_end = end.min(visual.end);
+        if line_start >= line_end {
+            return None;
+        }
+        let x1 = info.x_at_local_in_line_visible_with_syntax(
+            line_start,
+            line,
+            visible_markers,
+            syntax_segments,
+        );
+        let x2 = info.x_at_local_in_line_visible_with_syntax(
+            line_end,
+            line,
+            visible_markers,
+            syntax_segments,
+        );
+        (x2 > x1).then_some(SelectionSegment { line, x1, x2 })
+    }
+
     /// Selection segments on each visual line of a source row.
     pub fn selection_segments_for_row_visible(
         &self,
@@ -7048,6 +7281,100 @@ pub fn visible_markers_for_caret(row: &Row, caret_local: usize) -> Vec<Range<usi
             visible.push(span.range.clone());
         }
         add_link_source_markers(row, index, block_prefix, &mut visible);
+    }
+
+    visible.sort_by(|left, right| left.start.cmp(&right.start).then(left.end.cmp(&right.end)));
+    visible.dedup();
+    visible
+}
+
+/// Marker ranges revealed because a non-empty selection covers part of this
+/// row.
+///
+/// `selection` is a row-local byte range. Like [`visible_markers_for_caret`],
+/// the selection reveals complete constructs: selecting styled text shows its
+/// surrounding `**`/`~~`/link markers, selecting a link or footnote shows its
+/// source, and a selected block row shows its structural prefix. Constructs
+/// the selection does not touch stay hidden.
+pub fn visible_markers_for_selection(row: &Row, selection: Range<usize>) -> Vec<Range<usize>> {
+    let len = row.text.len();
+    let start = selection.start.min(len);
+    let end = selection.end.min(len);
+    if start >= end || !row.spans.iter().any(|span| span.marker) {
+        return Vec::new();
+    }
+    let intersects = |range: &Range<usize>| range.start < end && range.end > start;
+    let block_prefix = block_prefix_span_index(row);
+    let mut visible = Vec::new();
+
+    if row.kind == RowKind::ReferenceDefinition {
+        visible.extend(
+            row.spans
+                .iter()
+                .filter(|span| span.marker)
+                .map(|span| span.range.clone()),
+        );
+    }
+
+    if let Some(index) = block_prefix {
+        let span = &row.spans[index];
+        let prefix_text = row.text.get(span.range.clone()).unwrap_or_default();
+        let task_prefix = prefix_text.contains("[ ]")
+            || prefix_text.contains("[x]")
+            || prefix_text.contains("[X]");
+        if row.kind == RowKind::FootnoteDefinition || !task_prefix || intersects(&span.range) {
+            visible.push(span.range.clone());
+        }
+    }
+
+    if !matches!(
+        row.kind,
+        RowKind::Blank | RowKind::FrontMatter | RowKind::Table
+    ) {
+        for span in &row.spans {
+            if !span.marker || span.image.is_some() {
+                break;
+            }
+            let whitespace = row.text.get(span.range.clone()).is_some_and(|text| {
+                !text.is_empty()
+                    && text
+                        .chars()
+                        .all(|character| matches!(character, ' ' | '\t'))
+            });
+            if whitespace {
+                visible.push(span.range.clone());
+            } else {
+                break;
+            }
+        }
+    }
+
+    for (index, span) in row.spans.iter().enumerate() {
+        if !intersects(&span.range) {
+            continue;
+        }
+        if span.image.is_some() {
+            visible.push(span.range.clone());
+            continue;
+        }
+        if !span.marker {
+            if row.kind != RowKind::CodeBlock {
+                add_style_marker_pair(row, index, block_prefix, &mut visible);
+            }
+            add_link_source_markers(row, index, block_prefix, &mut visible);
+        } else if Some(index) == block_prefix {
+            // The structural prefix is handled above; adjacent inline markers
+            // belong to their own touched runs.
+        } else {
+            if let Some(text) = next_non_marker_span(row, index, block_prefix) {
+                add_style_marker_pair(row, text, block_prefix, &mut visible);
+            }
+            if let Some(text) = previous_non_marker_span(row, index, block_prefix) {
+                add_style_marker_pair(row, text, block_prefix, &mut visible);
+            }
+            visible.push(span.range.clone());
+            add_link_source_markers(row, index, block_prefix, &mut visible);
+        }
     }
 
     visible.sort_by(|left, right| left.start.cmp(&right.start).then(left.end.cmp(&right.end)));
@@ -14122,6 +14449,37 @@ mod tests {
     }
 
     #[test]
+    fn single_line_selection_segment_matches_full_row_segments() {
+        let source =
+            "one two three four five six seven eight nine ten eleven twelve thirteen fourteen";
+        let layout = wrapped(source, width_for_columns(10.0));
+        let row = layout.row(0);
+        assert!(row.line_count() > 3);
+        let start = source.find("three").unwrap() + 1;
+        let end = source.find("twelve").unwrap() + 2;
+        let selection = start..end;
+        let segments =
+            layout.selection_segments_for_row_visible_with_syntax(0, &selection, &[], &[]);
+        for line in 0..row.line_count() {
+            let expected = segments
+                .iter()
+                .find(|segment| segment.line == line)
+                .copied();
+            assert_eq!(
+                layout.selection_segment_for_line_visible_with_syntax(
+                    0,
+                    line,
+                    &selection,
+                    &[],
+                    &[],
+                ),
+                expected,
+                "line {line}"
+            );
+        }
+    }
+
+    #[test]
     fn selection_segments_are_row_local_for_later_rows_and_wrapped_lines() {
         let source = "first\none two three four five six seven eight\nlast";
         let layout = wrapped(source, width_for_columns(10.0));
@@ -17811,6 +18169,158 @@ Sub
 
         assert!(layout.set_active_caret(0, source.len()));
         assert_eq!(visual_texts(&layout.row(0)), vec![source]);
+    }
+
+    fn visible_selection_marker_text(row: &Row, visible: &[Range<usize>]) -> String {
+        row.spans
+            .iter()
+            .filter(|span| {
+                span.marker
+                    && visible
+                        .iter()
+                        .any(|range| range.start <= span.range.start && range.end >= span.range.end)
+            })
+            .map(|span| row.text.get(span.range.clone()).unwrap_or_default())
+            .collect()
+    }
+
+    #[test]
+    fn selection_reveals_markers_of_touched_constructs_only() {
+        let source = "# 标题 **粗体** [链接](https://example.com) 结尾";
+        let layout = layout(source);
+        let row = layout.row(0);
+        let reveal = |needle: &str| {
+            let start = source.find(needle).unwrap();
+            let visible = visible_markers_for_selection(&row, start..start + needle.len());
+            visible_selection_marker_text(&row, &visible)
+        };
+
+        let heading = reveal("标题");
+        assert!(
+            heading.contains('#'),
+            "heading prefix must show: {heading:?}"
+        );
+        assert!(
+            !heading.contains("**"),
+            "untouched bold must stay hidden: {heading:?}"
+        );
+        assert!(
+            !heading.contains('['),
+            "untouched link must stay hidden: {heading:?}"
+        );
+
+        let bold = reveal("粗体");
+        assert!(bold.contains('#'), "row prefix must show: {bold:?}");
+        assert_eq!(
+            bold.matches("**").count(),
+            2,
+            "touched bold pair must show: {bold:?}"
+        );
+        assert!(
+            !bold.contains('['),
+            "untouched link must stay hidden: {bold:?}"
+        );
+
+        let link = reveal("链接");
+        assert!(link.contains('#'), "row prefix must show: {link:?}");
+        assert!(
+            link.contains('[') && link.contains("](https://example.com)"),
+            "full link source must show: {link:?}"
+        );
+        assert!(
+            !link.contains("**"),
+            "untouched bold must stay hidden: {link:?}"
+        );
+
+        let tail = reveal("结尾");
+        assert!(tail.contains('#'), "row prefix must show: {tail:?}");
+        assert!(
+            !tail.contains("**") && !tail.contains('['),
+            "tail must reveal no inline marker: {tail:?}"
+        );
+
+        assert!(visible_markers_for_selection(&row, 2..2).is_empty());
+        assert!(visible_markers_for_selection(&row, 0..0).is_empty());
+    }
+
+    #[test]
+    fn selection_reveals_footnote_and_reference_definition_prefixes() {
+        let source = "[ref]: https://example.com\n\n[^a]: note\n\nsee[^a]\n";
+        let layout = layout(source);
+        let reference = layout.row(0);
+        let visible = visible_markers_for_selection(&reference, 1..4);
+        let markers = visible_selection_marker_text(&reference, &visible);
+        assert!(
+            markers.contains("]: https://example.com"),
+            "reference definition source must show: {markers:?}"
+        );
+
+        let definition = layout.row(2);
+        let visible = visible_markers_for_selection(&definition, 8..12);
+        let markers = visible_selection_marker_text(&definition, &visible);
+        assert!(
+            markers.contains("[^a]:"),
+            "footnote definition prefix must show: {markers:?}"
+        );
+
+        let citation_row = layout.row(4);
+        let citation = source.find("see[^a]").unwrap() + 3;
+        let local = citation - citation_row.source_start();
+        let visible = visible_markers_for_selection(&citation_row, local..local + 5);
+        assert!(
+            visible.iter().any(|range| citation_row
+                .text
+                .get(range.clone())
+                .is_some_and(|text| text == "[^a]")),
+            "selected footnote citation must reveal its source: {visible:?}"
+        );
+    }
+
+    #[test]
+    fn selection_markers_rewrap_selected_rows_and_clear_when_collapsed() {
+        let source =
+            "plain\n\n[长链接文字](https://example.com/very/long/path/without/spaces)\n\n# 标题\n";
+        let mut layout = wrapped(source, width_for_columns(20.0));
+        assert_eq!(layout.row(2).line_count(), 1, "hidden link fits one line");
+        let before_heading: String = {
+            let row = layout.row(4);
+            visual_texts(&row).concat()
+        };
+        let link_label = source.find("长链接文字").unwrap();
+
+        assert!(layout.set_marker_selection(link_label..link_label + "长链接文字".len()));
+        assert!(
+            layout.row(2).line_count() > 1,
+            "revealed link source must wrap"
+        );
+        let after_heading: String = {
+            let row = layout.row(4);
+            visual_texts(&row).concat()
+        };
+        assert_eq!(after_heading, before_heading);
+
+        assert!(layout.rewrap(Some(width_for_columns(15.0))));
+        let wrapped_with_selection: Vec<String> = {
+            let row = layout.row(2);
+            visual_texts(&row).into_iter().map(str::to_owned).collect()
+        };
+        assert!(
+            wrapped_with_selection.concat() == source.lines().nth(2).expect("selected link row"),
+            "rewrap must keep the selected row's revealed markers: {wrapped_with_selection:?}"
+        );
+        assert!(
+            wrapped_with_selection
+                .iter()
+                .any(|line| line.contains("](htt")),
+            "the URL source must stay visible and wrapped: {wrapped_with_selection:?}"
+        );
+
+        assert!(layout.set_marker_selection(0..0));
+        assert_eq!(
+            layout.row(2).line_count(),
+            1,
+            "collapsing the selection restores hidden-marker wrapping"
+        );
     }
 
     #[test]

@@ -1840,8 +1840,11 @@ fn rebuild_inner(ui: &AppWindow, shared: &Shared, scroll: RebuildScroll, reveal_
     // Read-only pages deliberately leave the active caret unset, so no marker
     // becomes visible after a click.
     layout.set_read_only(read_only);
-    if !read_only && let Some(position) = layout.caret_position(cursor) {
-        layout.set_active_caret(position.row, position.local);
+    if !read_only {
+        let caret = layout
+            .caret_position(cursor)
+            .map(|position| (position.row, position.local));
+        layout.set_marker_focus(caret, selection.clone());
     }
     let layout = Rc::new(layout);
     // Preserve one horizontal offset per table across the row-model reset.
@@ -2658,7 +2661,7 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
             controller.is_read_only(),
         )
     };
-    let (row, local, needs_update) = {
+    let (caret, needs_update) = {
         let state = shared.wysiwyg.borrow();
         // Replacing the row model would drop an active IME replacement mirror
         // or the inline composition range; leave the wrap state stable until
@@ -2670,20 +2673,23 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
         let Some(layout) = state.layout.as_ref() else {
             return false;
         };
-        let Some(position) = layout.caret_position(cursor) else {
-            return false;
-        };
-        (
-            position.row,
-            position.local,
-            if read_only {
-                // Read-only layouts never keep an active caret; clear any
-                // stale one without revealing markers for the new caret.
-                layout.active_caret().is_some()
-            } else {
+        if read_only {
+            // Read-only layouts never keep an active caret or marker
+            // selection; clear any stale state without revealing markers.
+            (
+                None,
+                layout.active_caret().is_some() || !layout.marker_selection().is_empty(),
+            )
+        } else {
+            let Some(position) = layout.caret_position(cursor) else {
+                return false;
+            };
+            (
+                Some((position.row, position.local)),
                 layout.active_caret() != Some((position.row, position.local))
-            },
-        )
+                    || layout.marker_selection() != selection,
+            )
+        }
     };
     if !needs_update {
         return false;
@@ -2693,29 +2699,16 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
         let Some(mut layout) = state.layout.take() else {
             return false;
         };
-        // Only the old and new active source rows can change wrapping. Snapshot
-        // their outgoing visual ranges so the model can emit incremental
-        // insert/remove notifications instead of a full reset.
-        let mut affected_rows = vec![row];
-        if let Some((previous, _)) = layout.active_caret() {
-            affected_rows.push(previous);
-        }
-        affected_rows.sort_unstable();
-        affected_rows.dedup();
-        let affected: Vec<(usize, usize)> = affected_rows
-            .into_iter()
-            .filter_map(|source_row| {
-                let info = layout.rows.get(source_row)?;
-                Some((source_row, info.line_count()))
-            })
-            .collect();
         state.rows_model.detach_layout();
-        let changed = Rc::make_mut(&mut layout).set_active_caret(row, local);
+        let affected = Rc::make_mut(&mut layout)
+            .set_marker_focus(caret, if read_only { 0..0 } else { selection.clone() });
         let caret_position = layout
             .caret_position(cursor)
             .map_or((0, 0), |position| (position.row, position.local));
         let content_width = layout.ui_content_width();
-        if changed {
+        if affected.is_empty() {
+            state.rows_model.update_layout_keep_syntax(layout.clone());
+        } else {
             let tail_padding = tail_padding_for(ui, &layout);
             state.rows_model.notify_active_wrap_change(
                 layout.clone(),
@@ -2724,11 +2717,9 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
                 &affected,
                 tail_padding,
             );
-        } else {
-            state.rows_model.update_layout_keep_syntax(layout.clone());
         }
         state.layout = Some(layout);
-        (changed, content_width)
+        (!affected.is_empty(), content_width)
     };
     publish_layout_geometry(ui, shared, content_width);
     changed
@@ -2988,7 +2979,14 @@ fn sync_caret_inner(ui: &AppWindow, shared: &Shared, mode: CaretSyncMode) {
                         .map_or(0, |preview| preview.text.len()),
                 )
                 .min(row.text.len());
-            let visible = visible_markers_at_caret(layout, &row, marker_local);
+            let visible = visible_markers_for_row(
+                layout,
+                row,
+                caret_row,
+                caret_row,
+                marker_local,
+                &selection,
+            );
             let syntax_segments = state.rows_model.syntax_segments_for_row(layout, caret_row);
             let caret_x = row.x_at_local_in_line_visible_with_syntax(
                 local_cursor,
@@ -3073,7 +3071,7 @@ fn sync_caret_inner(ui: &AppWindow, shared: &Shared, mode: CaretSyncMode) {
         .wysiwyg
         .borrow()
         .rows_model
-        .update(selection, model_caret, &[]);
+        .update(selection.clone(), model_caret, &[]);
 
     let measure = {
         let state = shared.wysiwyg.borrow();
@@ -3110,7 +3108,14 @@ fn sync_caret_inner(ui: &AppWindow, shared: &Shared, mode: CaretSyncMode) {
                         .map_or(0, |preview| preview.text.len()),
                 )
                 .min(row.text.len());
-            let visible = visible_markers_at_caret(layout, &row, marker_local);
+            let visible = visible_markers_for_row(
+                layout,
+                row,
+                caret_row,
+                caret_row,
+                marker_local,
+                &selection,
+            );
             let visual = row.visual_line(line);
             let syntax_segments = state.rows_model.syntax_segments_for_row(layout, caret_row);
             CaretMeasure {
@@ -6184,7 +6189,7 @@ fn row_offset_at(shared: &Shared, visual: usize, x: f32) -> Option<(usize, bool)
     let position = layout.caret_position(cursor)?;
     let selection = tabs.selection();
     let visible =
-        visible_markers_for_row(layout, &info, row, position.row, position.local, &selection);
+        visible_markers_for_row(layout, info, row, position.row, position.local, &selection);
     let syntax_segments = state.rows_model.syntax_segments_for_row(layout, row);
     Some((
         layout.offset_for_line_visible_x_with_syntax(row, line, x, &visible, &syntax_segments),
@@ -7545,8 +7550,11 @@ fn try_apply_local_edit(
     let mut caret_position = layout
         .caret_position(caret)
         .map_or((0, 0), |position| (position.row, position.local));
-    let wrap_changed =
-        Rc::make_mut(&mut layout).set_active_caret(caret_position.0, caret_position.1);
+    let affected = Rc::make_mut(&mut layout).set_marker_focus(
+        Some((caret_position.0, caret_position.1)),
+        selection.clone(),
+    );
+    let wrap_changed = !affected.is_empty();
     if wrap_changed {
         caret_position = layout
             .caret_position(caret)
@@ -8421,7 +8429,7 @@ fn build_row_with_preedit_with_syntax(
             || !layout.row(index + 1).footnote_body
             || layout.row(index + 1).footnote.is_some());
     let visible_markers =
-        visible_markers_for_row(layout, &row, index, caret_row, caret_local, selection);
+        visible_markers_for_row(layout, row, index, caret_row, caret_local, selection);
     let visual = row.visual_line(line_index);
     // The active heading/list/quote prefix starts on the plain-text column on
     // visual line 0; wrapped continuation lines start after it, and inactive
@@ -8498,15 +8506,13 @@ fn build_row_with_preedit_with_syntax(
     } else {
         (Vec::new(), Vec::new())
     };
-    let geometry = layout
-        .selection_segments_for_row_visible_with_syntax(
-            index,
-            selection,
-            &visible_markers,
-            syntax_segments,
-        )
-        .into_iter()
-        .find(|segment| segment.line == line_index);
+    let geometry = layout.selection_segment_for_line_visible_with_syntax(
+        index,
+        line_index,
+        selection,
+        &visible_markers,
+        syntax_segments,
+    );
     let quote_bars = quote_bars_for_row(&row, &visible_markers);
     let first_line = line_index == 0;
     let metadata = layout
@@ -8541,7 +8547,11 @@ fn build_row_with_preedit_with_syntax(
         (spans, prefix_spans, suffix_spans)
     };
     let image_info = row.image.as_ref().filter(|_| first_line);
-    let image_active = image_info.is_some() && caret_on_line && !read_only;
+    let image_selected = image_info.is_some()
+        && !selection.is_empty()
+        && selection.start < row.source_end()
+        && selection.end > row.source_start();
+    let image_active = image_info.is_some() && (caret_on_line || image_selected) && !read_only;
     let (image_handle, image_error, image_alt) = match image_info {
         Some(info) if !image_active => {
             let cached = images.get(info);
@@ -8980,27 +8990,48 @@ fn rich_spans_from_runs(runs: &[markdown::StyledRun]) -> Vec<RichSpan> {
 
 fn visible_markers_for_row(
     layout: &WysiwygLayout,
-    row: &LayoutRow,
+    row: wysiwyg::RowView<'_>,
     index: usize,
     caret_row: usize,
     caret_local: usize,
     selection: &Range<usize>,
 ) -> Vec<Range<usize>> {
     if row.readonly {
-        return all_marker_ranges(row);
+        return all_marker_ranges(row.row());
     }
     // Read-only mode is a rendered preview: no row may reveal Markdown source
     // markers, even when the caret or a selection moves onto it.
     if layout.is_read_only() {
         return Vec::new();
     }
+    let mut visible = Vec::new();
     if index != caret_row {
         if row.setext_underline && setext_underline_is_active(layout, index, caret_row, selection) {
-            return all_marker_ranges(row);
+            return all_marker_ranges(row.row());
         }
-        return Vec::new();
+    } else {
+        visible = visible_markers_at_caret(layout, row.row(), caret_local);
     }
-    visible_markers_at_caret(layout, row, caret_local)
+    if !selection.is_empty() {
+        let row_start = row.source_start();
+        let row_end = row.source_end();
+        if selection.start < row_end && selection.end > row_start {
+            let start = selection
+                .start
+                .saturating_sub(row_start)
+                .min(row.text.len());
+            let end = selection.end.saturating_sub(row_start).min(row.text.len());
+            if start < end {
+                visible.extend(wysiwyg::visible_markers_for_selection(
+                    row.row(),
+                    start..end,
+                ));
+            }
+        }
+    }
+    visible.sort_by(|left, right| left.start.cmp(&right.start).then(left.end.cmp(&right.end)));
+    visible.dedup();
+    visible
 }
 
 /// Marker ranges for the caret row, honoring the layout's read-only preview.
@@ -11371,6 +11402,97 @@ second
     }
 
     #[test]
+    fn selection_reveals_markers_on_non_caret_rows_only_when_touched() {
+        let source = "plain\n\n# 标题\n\n**粗体** 尾部\n\n未选 **保留**\n";
+        let mut layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let mut cache = ImageCache::default();
+        let heading = source.find("标题").unwrap();
+        let bold_text = source.find("粗体").unwrap();
+        let selection = heading..bold_text + "粗体".len();
+
+        let selected_heading = build_row(&layout, 2, 0, &selection, 0, 0, None, &mut cache);
+        let visible: String = selected_heading
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(visible, "# 标题");
+
+        let selected_bold = build_row(&layout, 4, 0, &selection, 0, 0, None, &mut cache);
+        let visible: String = selected_bold
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(visible, "**粗体** 尾部");
+
+        let untouched = build_row(&layout, 6, 0, &selection, 0, 0, None, &mut cache);
+        let visible: String = untouched
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(visible, "未选 保留");
+
+        let tail = source.find("尾部").unwrap();
+        let plain_tail = build_row(
+            &layout,
+            4,
+            0,
+            &(tail..tail + "尾部".len()),
+            0,
+            0,
+            None,
+            &mut cache,
+        );
+        let visible: String = plain_tail
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(
+            visible, "粗体 尾部",
+            "a selection touching only plain text must not reveal untouched inline markers"
+        );
+
+        layout.set_read_only(true);
+        let preview = build_row(&layout, 4, 0, &selection, 0, 0, None, &mut cache);
+        let visible: String = preview
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(
+            visible, "粗体 尾部",
+            "read-only preview keeps markers hidden"
+        );
+    }
+
+    #[test]
+    fn selecting_a_standalone_image_row_shows_its_source_unless_read_only() {
+        let source = "first\n\n![图](missing.png)\n\nlast\n";
+        let mut layout = WysiwygLayout::build(source, &markdown::parse(source));
+        let mut cache = ImageCache::default();
+        let start = source.find("first").unwrap();
+        let end = source.find("last").unwrap();
+        let selected = build_row(&layout, 2, 0, &(start..end), 0, 0, None, &mut cache);
+        assert!(selected.image_source);
+        assert!(!selected.show_image);
+        assert!(!selected.show_image_placeholder);
+        let visible: String = selected
+            .spans
+            .iter()
+            .map(|span| span.text.to_string())
+            .collect();
+        assert_eq!(visible, "![图](missing.png)");
+
+        layout.set_read_only(true);
+        let preview = build_row(&layout, 2, 0, &(start..end), 0, 0, None, &mut cache);
+        assert!(!preview.image_source);
+        assert!(preview.show_image_placeholder);
+    }
+
+    #[test]
     fn footnote_citations_render_as_superscript_chips_away_from_the_caret() {
         let source = "text[^a] and [^b]\n\n[^a]: note\n\n[^b]: other\n";
         let layout = WysiwygLayout::build(source, &markdown::parse(source));
@@ -11888,6 +12010,74 @@ plain
             model.row_data(1).expect("second line").prefix_start,
             content_x
         );
+    }
+
+    #[test]
+    fn selection_marker_wrap_change_notifies_multiple_rows_without_reset() {
+        let source = "one [alpha](https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa) tail\n\nplain\n\ntwo [beta](https://example.com/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb) tail\n";
+        let doc = markdown::parse(source);
+        let layout = WysiwygLayout::build_with_font_wrap(
+            source,
+            &doc,
+            1.0,
+            FontMetrics::default(),
+            Some(220.0),
+        );
+        let alpha = source.find("alpha").unwrap();
+        let beta_end = source.find("beta").unwrap() + "beta".len();
+        let selection = alpha..beta_end;
+        let old: Vec<(usize, usize)> = [0usize, 4usize]
+            .into_iter()
+            .map(|row| (row, layout.row(row).line_count()))
+            .collect();
+        assert!(
+            old.iter().all(|&(_, lines)| lines == 1),
+            "hidden link labels must fit on one line: {old:?}"
+        );
+        let layout = Rc::new(layout);
+        let data = Rc::new(RefCell::new(RowModelData::default()));
+        let model = WysiwygRowsModel::new(data);
+        model.reset(layout.clone(), 0..0, (0, 0));
+        assert_eq!(model.resets.get(), 1);
+
+        let mut next = layout;
+        model.detach_layout();
+        let affected = Rc::make_mut(&mut next).set_marker_focus(None, selection.clone());
+        assert_eq!(
+            affected.iter().map(|(row, _)| *row).collect::<Vec<_>>(),
+            vec![0, 4],
+            "both selected rows must rewrap: {affected:?}"
+        );
+        assert!(
+            (0..3).any(|row| next.row(row).line_count() > 1),
+            "revealed link sources must wrap"
+        );
+        let tail = TailPadding::default();
+        model.notify_active_wrap_change(next.clone(), selection, (0, 0), &affected, tail);
+
+        assert_eq!(
+            model.resets.get(),
+            1,
+            "multi-row selection marker wraps must not reset the ListView model"
+        );
+        assert_eq!(model.row_count(), next.visual_line_count());
+        for (source_row, first_visual) in [(0usize, 0usize), (4, next.row(4).visual_start())] {
+            let visible: String = (0..next.row(source_row).line_count())
+                .flat_map(|line| {
+                    model
+                        .row_data(first_visual + line)
+                        .expect("selected row")
+                        .spans
+                        .iter()
+                        .map(|span| span.text.to_string())
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            assert!(
+                visible.contains("https://example.com/"),
+                "source row {source_row} must expose its revealed link: {visible:?}"
+            );
+        }
     }
 
     #[test]

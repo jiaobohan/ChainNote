@@ -35,6 +35,7 @@
 | M10.9 | [文件节点与子节点创建](history/delivered.md#m109) | 文件首次创建子节点时提升为文件夹节点（`foo.md` → `foo/.foo.md` + `foo/bar.md`）；文件/文件夹及空白区共用节点右键菜单，支持新建同级节点；附件保持叶子（ADR-0013） | M10.7 | v1.0 | 已完成（2026-11-22） |
 | P4 | [代码文件源码模式语法高亮（VS Code 默认基础高亮扩展）](milestones/P4-code-syntax-highlighting.md) | 基础五类行内高亮已交付（ADR-0030，2026-12-20）；VS Code 默认基础高亮扩展已交付（ADR-0031，2026-12-20）：声明式规则/跨行状态、更细 scope 类别（类型/类、函数、方法、属性、字段、装饰器/属性/注解、运算符/标点、SQL/CSS 等）与 40 个明暗主题 token，保持 Markdown/Wysiwyg/Untitled 边界、只读约束与 10 MB 性能预算 | W1, S1, P9, P14 | 后续版本 | 已完成（2026-12-20；基础行内高亮与 VS Code 默认基础高亮扩展） |
 | P23 | [图片插入入口与位图剪贴板](milestones/P23-image-insert.md) | 右键“插入 → 图片…”多选本地图片复用统一 `assets/` 写入管线；未保存文档先走另存为再继续插入；`Ctrl+V` 识别截图/位图剪贴板并编码 PNG 写入 `assets/`，按图片文件 → 位图 → 文本优先；只读块与表格单元格拒绝；不包含拖放与可配置资产目录 | P7, P11, P22 | 后续版本 | 已完成（2026-12-23） |
+| P24 | [选区显示 Markdown 标记](milestones/P24-selection-markers.md) | 非空选区覆盖的 Markdown 元素显示完整语法（块前缀、成对行内标记、链接/图片源码、脚注/引用定义前缀），未接触元素保持隐藏；只读预览与 Source 不变；布局仅重排受影响行并走增量行通知，文档/历史/剪贴板不变 | W1, W2, W4 | 后续版本 | 已完成（2026-12-23） |
 
 > M6 源码高亮已取消；P4 基础行内语法高亮（ADR-0030）与 VS Code 默认基础高亮扩展（ADR-0031）均已完成（2026-12-20）；支持矩阵见 `doc/README.md` 3.5，门禁与性能口径见 `doc/verification.md`，CI 工作流见 `.github/workflows/`。验收项由自动化测试、质量门禁与性能命令覆盖；内存目标与基线以 `doc/verification.md` 7.1/7.2 为准。各阶段历史实现与验证见 `doc/history/delivered.md`、`doc/decisions/`、`doc/evidence/` 与 Git 历史。
 
@@ -59,7 +60,7 @@ v1.0 是首个发布切片：M0–M10.9 的全部能力并入 v1.0（2026-11-27 
 
 ## 5. 执行顺序
 
-M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13（含 P21 移动还原）、W5、P8（P8.1–P8.4）、P14、P15（非 UTF-8 文本只读显示）、P16（非 UTF-8 文本手动切换显示编码）、P17–P20（文件结构剪贴板、系统剪贴板互通与快捷键）、P22（工具栏刷新当前文档）与 P23（图片插入入口与位图剪贴板，阶段 1–2）均已完成，历史分步任务可从 Git 历史取回；原 P8.0 已由 P14 交付。验收项由自动化测试、质量门禁与性能命令覆盖；M9 已完成（2026-12-18），v1.0 已发布，版本、发布说明与实际发布产物分别以 `Cargo.toml`、`CHANGELOG.md` 与 GitHub Releases 为准。发布步骤如下，供后续版本复用：
+M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13（含 P21 移动还原）、W5、P8（P8.1–P8.4）、P14、P15（非 UTF-8 文本只读显示）、P16（非 UTF-8 文本手动切换显示编码）、P17–P20（文件结构剪贴板、系统剪贴板互通与快捷键）、P22（工具栏刷新当前文档）、P23（图片插入入口与位图剪贴板，阶段 1–2）与 P24（选区显示 Markdown 标记）均已完成，历史分步任务可从 Git 历史取回；原 P8.0 已由 P14 交付。验收项由自动化测试、质量门禁与性能命令覆盖；M9 已完成（2026-12-18），v1.0 已发布，版本、发布说明与实际发布产物分别以 `Cargo.toml`、`CHANGELOG.md` 与 GitHub Releases 为准。发布步骤如下，供后续版本复用：
 
 1. 在 `CHANGELOG.md` 的 `## [Unreleased]` 小节写入本次发布说明，再运行 `scripts/bump-version.ps1 <version>`（脚本同步 `Cargo.toml`/`Cargo.lock` 并把 `## [Unreleased]` 合并为 `## [<version>] — YYYY-MM-DD`）；
 2. 提交 release commit 并在本地跑门禁（`scripts/check.sh` / `scripts/check.ps1`），可选再本地跑打包脚本预检归档自检与可复现性（本地 `dist/` 不是发布源）；
@@ -83,6 +84,10 @@ M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13（含 P21 移�
 ### 变更记录
 
 > 只记录范围、决策、平台与里程碑状态迁移；逐条版本历史与发布说明见 `CHANGELOG.md`，实际发布产物见 GitHub Releases。2026-12-07 之前的逐日过程记录可从 Git 历史与对应提交取回。
+
+- 2026-12-23：**修复长段落全选卡顿**（用户请求）。根因是选区高亮几何对每个可视行调用 `columns_up_to` 从整行开头重算前缀列宽，且懒行模型为单个可视行重算整行所有可视行分段：含 2.3 MB 单行段落（约 2 万可视行）的文档全选时选区几何耗时约 37.6 s。`width_px_range` 改为按切片 `columns_of` 计算，新增 `selection_segment_for_line_visible_with_syntax` 单行查询并让构建 DTO 只计算请求的可视行；同规模 2.3 MB 单行夹具选区几何降至 1.81 ms（64 个单行查询 0.263 ms），行为与全行分段逐行一致。验收见 `core::wysiwyg::tests::single_line_selection_segment_matches_full_row_segments` 与 `wysiwyg_performance::selection_geometry_on_long_wrapped_row_stays_bounded`（数据见 `doc/verification.md` 7.2）。
+
+- 2026-12-23：**P24 完成（选区显示 Markdown 标记）**（用户请求）。Wysiwyg 中非空选区覆盖到的 Markdown 元素显示完整语法：块前缀/块级结构前缀、粗体/删除线/行内代码成对标记、完整链接/图片源码、脚注与引用定义前缀，未接触元素保持隐藏；只读预览与 Source、表格单元格保持原有规则，独立图片行选中时显示源码（只读仍为缩略图/占位）。`core::wysiwyg::visible_markers_for_selection` 作为唯一相交规则，布局新增 `marker_selection`/`set_marker_focus` 仅重排可见标记变化的行并保留选区 rewrap；局部编辑选区跨行时退回全量重建；桥接渲染、点击命中与光标几何共用选区+光标标记，选区变化按受影响行增量通知不重置 `ListView`。只改显示与软换行，不修改文档、历史、保存或剪贴板输出；拖选软换行/行高延迟到松开后重排。同机 release 1 MB 基准：`edit_1mb_incremental_layout` 中位数 0.003 ms / p95 0.003 ms，`local_selection_replace_1mb` 0.011 / 0.016 ms，`rewrap_1mb` 中位数 2.762 ms / p95 3.445 ms（基线 p95 3.12 ms，+10.4%，未超过 20% 阈值）；验收见 `doc/milestones/P24-selection-markers.md`，决策见 [ADR-0033](decisions/ADR-0033-selection-markers.md)。
 
 - 2026-12-23：**P23 完成（图片插入入口与位图剪贴板，阶段 1–2）**（用户请求）。右键“插入”新增“图片…”项（`Icons.image`、多选图片文件对话框、共享图片过滤器）复用统一图片写入管线 `app::image_paste::ImageSource`/`paste_image_sources`；文件复制与剪贴板位图编码 PNG 写入共用 `assets/` 命名、16 MB/32 MP 限制、回滚与 Markdown 插入，来源均为本地内存/文件，不新增远程或后台 I/O；未保存文档插入/粘贴图片先复用正常另存为流程，保存成功继续、取消或失败不写入资产；`Ctrl+V` 读取系统剪贴板 RGBA 位图并编码为 `image-YYYYMMDD-HHMMSS.png`（UTC），优先级为图片文件 → 位图 → 文本，读取失败无文本时提示；只读块与表格单元格继续拒绝。决策见 [ADR-0032](decisions/ADR-0032-image-insertion.md)，验收见 [P23 图片插入入口与位图剪贴板](milestones/P23-image-insert.md)。
 
@@ -185,17 +190,17 @@ M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13（含 P21 移�
 
 ## 7. 当前状态
 
-- 规划文档：完成（含 P4、P17–P23）；P4 基础行内高亮与 VS Code 默认基础高亮扩展均已完成（ADR-0030、ADR-0031）；P23 图片插入入口与位图剪贴板（阶段 1–2）已完成（ADR-0032）；
-- 代码：M0–M10.9（含 M8.5、W1–W5、S1、P7、P9、P10 与全部 UI follow-up）、P1/P2、P4（基础行内高亮与 VS Code 默认基础高亮扩展）均已实现并按已完成记录；M6 已取消；v1.0 功能范围无未完成项；
+- 规划文档：完成（含 P4、P17–P24）；P4 基础行内高亮与 VS Code 默认基础高亮扩展均已完成（ADR-0030、ADR-0031）；P23 图片插入入口与位图剪贴板（阶段 1–2）已完成（ADR-0032）；P24 选区显示 Markdown 标记已完成（ADR-0033）；
+- 代码：M0–M10.9（含 M8.5、W1–W5、S1、P7、P9、P10 与全部 UI follow-up）、P1/P2、P4（基础行内高亮与 VS Code 默认基础高亮扩展）、P24（选区显示 Markdown 标记）均已实现并按已完成记录；M6 已取消；v1.0 功能范围无未完成项；
 - 验证策略：功能文档的每个验收项只引用自动化测试、质量门禁或性能命令，并写明对应测试或命令；自动化测试、质量门禁与性能数据必须执行并保留结果；
 - 支持范围：平台矩阵见 `doc/README.md` 3.5（ADR-0017）；
 
 - 发布：M9 已完成（2026-12-18），v1.0 已发布；当前版本号见 `Cargo.toml`，发布历史与发布说明见 `CHANGELOG.md`，实际发布产物与状态见 GitHub Releases；打包、门禁与校验流程见 `doc/release.md`；安装包/签名暂缓（见 M9 第 8 节）；
-- v1.0 后：按第 8 节评估 P4–P6；P4 基础行内语法高亮与 VS Code 默认基础高亮扩展均已完成（2026-12-20，见 [P4 代码文件源码模式语法高亮](milestones/P4-code-syntax-highlighting.md)、[ADR-0030](decisions/ADR-0030-code-syntax-highlighting.md) 与 [ADR-0031](decisions/ADR-0031-code-syntax-highlighting-grammar.md)）；P5/P6 已暂缓（2026-12-19，见第 8 节 P5/P6 暂缓说明）；P7 图片刷新与行内图片均已完成（2026-12-18，见 [P7 图片刷新](milestones/P7-image-refresh.md)、[P7 行内图片](milestones/P7-inline-images.md)），P7 无剩余候选，自然尺寸已移出候选；P11 图片查看页签、P12 节点提升引用同步/回退解析与 P13（含 P21 移动还原）删除或移出最后子节点还原文件节点均已提交并标记完成（2026-12-16）；P8 已完成（P8.1–P8.4，2026-12-19，见 [P8 块级增量重解析](milestones/P8-incremental-wysiwyg.md)）；P14 已完成（2026-12-19，见 [P14 分块行存储与块相对坐标](milestones/P14-chunked-row-storage.md)），原 P8.0 的块相对坐标/分块行存储已交付，普通段落回车 10 MB p95 约 0.1 ms（目标 <3 ms 达成），记录见 `doc/verification.md` 7.2；P15 非 UTF-8 文本只读显示已完成（2026-12-19，见 [P15 非 UTF-8 文本只读显示](milestones/P15-non-utf8-readonly.md) 与 [ADR-0027](decisions/ADR-0027-non-utf8-readonly-display.md)）；P16 非 UTF-8 文本手动切换显示编码已完成（2026-12-19，见 [P16 非 UTF-8 文本手动切换显示编码](milestones/P16-encoding-switch.md) 与 [ADR-0028](decisions/ADR-0028-manual-display-encoding.md)）；P17–P20 文件结构剪贴板、系统剪贴板互通与快捷键已完成（2026-12-20，见 [P17–P20 文件结构剪贴板、系统剪贴板互通与快捷键](milestones/P17-folder-clipboard.md) 与 [ADR-0029](decisions/ADR-0029-folder-clipboard.md)）；P21 移动最后子节点时还原文件节点已完成（2026-12-20，见 [P13/P21 删除或移出最后子节点时还原文件节点](milestones/P13-folder-demotion.md) 与 [ADR-0021](decisions/ADR-0021-folder-demotion.md)）；P22 工具栏刷新当前文档已完成（2026-12-20，见 [P22 工具栏刷新当前文档](milestones/P22-refresh-document.md)）；P23 图片插入入口与位图剪贴板（阶段 1–2：插入菜单/未保存另存为/位图剪贴板）已完成（2026-12-23，见 [P23 图片插入入口与位图剪贴板](milestones/P23-image-insert.md)）。
+- v1.0 后：按第 8 节评估 P4–P6；P4 基础行内语法高亮与 VS Code 默认基础高亮扩展均已完成（2026-12-20，见 [P4 代码文件源码模式语法高亮](milestones/P4-code-syntax-highlighting.md)、[ADR-0030](decisions/ADR-0030-code-syntax-highlighting.md) 与 [ADR-0031](decisions/ADR-0031-code-syntax-highlighting-grammar.md)）；P5/P6 已暂缓（2026-12-19，见第 8 节 P5/P6 暂缓说明）；P7 图片刷新与行内图片均已完成（2026-12-18，见 [P7 图片刷新](milestones/P7-image-refresh.md)、[P7 行内图片](milestones/P7-inline-images.md)），P7 无剩余候选，自然尺寸已移出候选；P11 图片查看页签、P12 节点提升引用同步/回退解析与 P13（含 P21 移动还原）删除或移出最后子节点还原文件节点均已提交并标记完成（2026-12-16）；P8 已完成（P8.1–P8.4，2026-12-19，见 [P8 块级增量重解析](milestones/P8-incremental-wysiwyg.md)）；P14 已完成（2026-12-19，见 [P14 分块行存储与块相对坐标](milestones/P14-chunked-row-storage.md)），原 P8.0 的块相对坐标/分块行存储已交付，普通段落回车 10 MB p95 约 0.1 ms（目标 <3 ms 达成），记录见 `doc/verification.md` 7.2；P15 非 UTF-8 文本只读显示已完成（2026-12-19，见 [P15 非 UTF-8 文本只读显示](milestones/P15-non-utf8-readonly.md) 与 [ADR-0027](decisions/ADR-0027-non-utf8-readonly-display.md)）；P16 非 UTF-8 文本手动切换显示编码已完成（2026-12-19，见 [P16 非 UTF-8 文本手动切换显示编码](milestones/P16-encoding-switch.md) 与 [ADR-0028](decisions/ADR-0028-manual-display-encoding.md)）；P17–P20 文件结构剪贴板、系统剪贴板互通与快捷键已完成（2026-12-20，见 [P17–P20 文件结构剪贴板、系统剪贴板互通与快捷键](milestones/P17-folder-clipboard.md) 与 [ADR-0029](decisions/ADR-0029-folder-clipboard.md)）；P21 移动最后子节点时还原文件节点已完成（2026-12-20，见 [P13/P21 删除或移出最后子节点时还原文件节点](milestones/P13-folder-demotion.md) 与 [ADR-0021](decisions/ADR-0021-folder-demotion.md)）；P22 工具栏刷新当前文档已完成（2026-12-20，见 [P22 工具栏刷新当前文档](milestones/P22-refresh-document.md)）；P23 图片插入入口与位图剪贴板（阶段 1–2：插入菜单/未保存另存为/位图剪贴板）已完成（2026-12-23，见 [P23 图片插入入口与位图剪贴板](milestones/P23-image-insert.md)）；P24 选区显示 Markdown 标记已完成（2026-12-23，见 [P24 选区显示 Markdown 标记](milestones/P24-selection-markers.md) 与 [ADR-0033](decisions/ADR-0033-selection-markers.md)）。
 
 ## 8. 后续候选需求（未排期）
 
-> 已关闭：P1（本地链接）、P2（标题锚点）2026-11-30 完成；P3 已提升为主线；P9（非 Markdown 默认 Source）、P10（i18n）已完成；P7 第一/二阶段、图片刷新与行内图片均已完成。P8 已完成（P8.1–P8.4）；P14（由 P8.0 拆分）已完成（2026-12-19）；P15 非 UTF-8 文本只读显示已完成（2026-12-19）；P16 非 UTF-8 文本手动切换显示编码已完成（2026-12-19）；P17–P20 文件结构剪贴板、系统剪贴板互通与快捷键已完成（2026-12-20）；P21 移动最后子节点还原文件节点已完成（并入 P13，2026-12-20）；P22 工具栏刷新当前文档已完成（2026-12-20）；P23 图片插入入口与位图剪贴板（阶段 1–2）已完成（2026-12-23）；P4 基础行内语法高亮与 VS Code 默认基础高亮扩展均已完成（2026-12-20）；P5/P6 已暂缓（2026-12-19，见下文）；进入实现前必须补里程碑/ADR 和验证范围，并经项目所有者确认。
+> 已关闭：P1（本地链接）、P2（标题锚点）2026-11-30 完成；P3 已提升为主线；P9（非 Markdown 默认 Source）、P10（i18n）已完成；P7 第一/二阶段、图片刷新与行内图片均已完成。P8 已完成（P8.1–P8.4）；P14（由 P8.0 拆分）已完成（2026-12-19）；P15 非 UTF-8 文本只读显示已完成（2026-12-19）；P16 非 UTF-8 文本手动切换显示编码已完成（2026-12-19）；P17–P20 文件结构剪贴板、系统剪贴板互通与快捷键已完成（2026-12-20）；P21 移动最后子节点还原文件节点已完成（并入 P13，2026-12-20）；P22 工具栏刷新当前文档已完成（2026-12-20）；P23 图片插入入口与位图剪贴板（阶段 1–2）已完成（2026-12-23）；P24 选区显示 Markdown 标记已完成（2026-12-23）；P4 基础行内语法高亮与 VS Code 默认基础高亮扩展均已完成（2026-12-20）；P5/P6 已暂缓（2026-12-19，见下文）；进入实现前必须补里程碑/ADR 和验证范围，并经项目所有者确认。
 
 | 编号 | 候选需求 | 前置条件 | 状态 |
 | --- | --- | --- | --- |
@@ -213,6 +218,7 @@ M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13（含 P21 移�
 | P17–P20 | [文件结构剪贴板、系统剪贴板互通与快捷键](milestones/P17-folder-clipboard.md) | 文件夹/文件节点右键复制/剪切/粘贴、Markdown 文件节点子节点提升与回滚、系统文件管理器↔应用双向仅复制文件剪贴板与内部来源快照优先级；文件结构 Ctrl+C/X/V 复用菜单动作，Delete 复用右键删除确认流程并保留编辑器文本快捷键 | 已完成（2026-12-20；Delete 扩展 2026-12-20） |
 | P22 | [工具栏刷新当前文档](milestones/P22-refresh-document.md) | 保存按钮旁刷新按钮重新读取当前已保存文本标签磁盘内容；干净文档保持视口重载，脏文档复用未保存修改对话框与外部修改保护，未保存/图片禁用，读取失败保留缓冲区 | 已完成（2026-12-20） |
 | P23 | [图片插入入口与位图剪贴板](milestones/P23-image-insert.md) | 插入菜单多选图片、未保存文档先另存为、剪贴板位图编码 PNG 写入 `assets/`、粘贴优先级与限制；不包含拖放、可配置资产目录与撤销清理 | 已完成（2026-12-23，阶段 1–2） |
+| P24 | [选区显示 Markdown 标记](milestones/P24-selection-markers.md) | 非空选区覆盖的 Markdown 元素显示完整语法（块前缀、成对行内标记、链接/图片源码、脚注/引用定义前缀），未接触元素与只读预览/Source 保持隐藏；布局仅重排受影响行并走增量行通知，独立图片行选中显示源码；不改文档/历史/剪贴板 | 已完成（2026-12-23） |
 
 规则：
 
@@ -221,6 +227,7 @@ M0–M10.9、P1/P2、P7（含刷新与行内图片）、P11–P13（含 P21 移�
 - 新增语言必须先通过 `tests/i18n_catalog.rs` 覆盖检查；
 - P8 增量路径不得绕过唯一解析实现：窗口重解析结果必须与全量重建逐行/逐 span 一致（差分测试），原始 HTML、定义/front matter、未闭合容器与无法保证一致的边界继续回退全量重建；分析缓存必须与全文 `analyze_source` 一致，无法证明一致的窗口丢弃缓存并回退全文分析（ADR-0024、ADR-0025）。
 - P14 分块行存储保持唯一实现：全局行坐标经 `RowStore` 块内数据与 Fenwick 前缀索引计算，调用方通过 `RowView`/布局访问器读取；新增/修改编辑路径必须保持与全量重建逐行一致，块拆分不得留下空块或超过上限的块，表格网格仍使用文档绝对坐标并在局部编辑时平移（ADR-0026）。
+- P24 选区标记显隐只改变显示与软换行：`visible_markers_for_selection` 是选区相交规则唯一实现，布局只重排可见标记变化的行；只读预览、Source、表格单元格保持原规则，不修改文档/历史/剪贴板，选择变化不得触发整表模型重置（ADR-0033）。
 
 ### P14：块相对坐标与分块行存储（P8.0 拆分，已完成）
 

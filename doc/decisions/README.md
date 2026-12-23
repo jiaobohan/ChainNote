@@ -34,5 +34,6 @@
 | [ADR-0030](ADR-0030-code-syntax-highlighting.md) | 代码文件 Source 模式行内语法高亮（P4） |
 | [ADR-0031](ADR-0031-code-syntax-highlighting-grammar.md) | 代码文件 Source 模式 VS Code 默认基础高亮（P4 扩展） |
 | [ADR-0032](ADR-0032-image-insertion.md) | 图片插入入口与位图剪贴板（P23） |
+| [ADR-0033](ADR-0033-selection-markers.md) | 选区 Markdown 标记显隐与布局重排（P24） |
 
 各 ADR 的状态（accepted / superseded 等）以对应 ADR 文首为准；本索引只维护链接与标题。

@@ -796,3 +796,61 @@ fn structural_table_edit_10mb() {
         "10 MB table structure edit p95 exceeded 10 ms: {p95:.3} ms"
     );
 }
+
+/// One very long paragraph without spaces long enough to wrap into 20k+ lines.
+fn long_wrapped_paragraph(target_bytes: usize) -> String {
+    let mut source = String::with_capacity(target_bytes + 8);
+    while source.len() < target_bytes {
+        source.push_str("word ");
+    }
+    source
+}
+
+#[test]
+#[ignore = "manual release benchmark; not part of the default gate"]
+fn selection_geometry_on_long_wrapped_row_stays_bounded() {
+    let source = long_wrapped_paragraph(2_306_972);
+    let doc = markdown::parse(&source);
+    let layout = WysiwygLayout::build_with_font_wrap(
+        &source,
+        &doc,
+        1.0,
+        FontMetrics::default(),
+        Some(1000.0),
+    );
+    let row = layout.row(0);
+    let line_count = row.line_count();
+    assert!(line_count > 10_000, "expected a wrapped row: {line_count}");
+    let selection = 0..source.len();
+
+    let started = Instant::now();
+    let segments = layout.selection_segments_for_row_visible_with_syntax(0, &selection, &[], &[]);
+    let full_ms = started.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(segments.len(), line_count);
+
+    let started = Instant::now();
+    for line in 0..64usize {
+        let line = line_count - 1 - line;
+        let expected = segments
+            .iter()
+            .find(|segment| segment.line == line)
+            .copied();
+        assert_eq!(
+            layout.selection_segment_for_line_visible_with_syntax(0, line, &selection, &[], &[],),
+            expected,
+            "line {line}"
+        );
+    }
+    let lines_ms = started.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "wysiwyg_selection_geometry_long_row: lines={line_count} full_ms={full_ms:.3} 64_lines_ms={lines_ms:.3}"
+    );
+    assert!(
+        full_ms < 500.0,
+        "long-row selection geometry must not be quadratic: {full_ms:.3} ms"
+    );
+    assert!(
+        lines_ms < 25.0,
+        "single-line selection geometry must stay local: {lines_ms:.3} ms"
+    );
+}

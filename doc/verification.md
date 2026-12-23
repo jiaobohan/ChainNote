@@ -160,6 +160,10 @@ P15 非 UTF-8 只读显示的 UTF-8 快路径基准（Windows 11 amd64，release
 
 P4 代码文件语法高亮只在显示层按需构建可见行 DTO 时调用声明式规则/跨行状态引擎，`WysiwygLayout::build_source` 不建立全文 token 或样式缓存，不改变行模型/编辑/保存热路径；跨行状态使用固定 8 帧有界状态栈（`SyntaxState` 136 B）与每 64 个源码行一个紧凑起始状态检查点，按可见 Source 行懒填充并在本地编辑行/路径/重载等变化时失效。Windows 11 amd64、release、约 10 MB Rust 代码夹具实测：Source 布局构建约 55.2 ms（98,415 行），视口可见 42 行顺序高亮 210 次样本中位数约 0.0122 ms、p95 约 0.0204 ms；98,415 行全部检查点状态理论上界约 209 KB（1539 × 136 B），不建立全文 token/样式缓存；同机复核 M9/P14 基线仍达标（10 MB Markdown 打开约 617 ms、工作集峰值约 268.6 MB，20k 行布局约 15.9 ms）。基准命令：`cargo test --release --test p4_syntax_highlighting -- --ignored --nocapture visible_row_highlight_cost_stays_bounded`。
 
+P24 选区标记显隐只在可编辑 Wysiwyg 显示层按选区相交范围计算，布局只重排可见标记变化的行并通过增量行通知更新，不改变文档/历史/保存热路径；Windows 11 amd64、release、同机 1 MB 基准：`edit_1mb_incremental_layout` 中位数 0.003 ms / p95 0.003 ms，`local_selection_replace_1mb` 0.011 / 0.016 ms，`rewrap_1mb` 中位数 2.762 ms / p95 3.445 ms（7.2 基线 p95 3.12 ms，+10.4%，未超过 20% 回归阈值）。基准命令：`cargo test --release --test wysiwyg_performance -- --ignored --nocapture --test-threads=1 edit_1mb_incremental_layout rewrap_1mb local_selection_replace_1mb`。
+
+P24 长行选区几何修复（Windows 11 amd64，release，同机）：2.3 MB 单行软换行约 20,061 可视行，选区几何全行分段单次 1.810 ms，连续 64 个可视行单行查询 0.263 ms；旧实现在约 20,250 可视行的近似同规模夹具上约 37.6 s，已消除平方级退化。基准命令：`cargo test --release --test wysiwyg_performance -- --ignored --nocapture --test-threads=1 selection_geometry_on_long_wrapped_row_stays_bounded`；正确性由 `core::wysiwyg::tests::single_line_selection_segment_matches_full_row_segments` 覆盖。
+
 ## 8. 回归策略
 
 - 每个路标结束时，运行之前所有路标的自动化测试；

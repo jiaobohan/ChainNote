@@ -105,7 +105,7 @@ v1.0 是首个发布版本，M0–M10.9 的能力全部并入。功能与操作�
 
 ## 5. 路标索引
 
-完整路标列表、状态、依赖、发布切片与执行顺序见 [roadmap.md](roadmap.md)；已交付路标见 [history/delivered.md](history/delivered.md)，架构决策见 [decisions/README.md](decisions/README.md)；功能与里程碑文档见 `milestones/`（含已完成的 W5、M9、P7（刷新与行内图片）、P8、P11–P13（含 P21）、P14、P15、P16、P17–P20、P22 与 P23）。
+完整路标列表、状态、依赖、发布切片与执行顺序见 [roadmap.md](roadmap.md)；已交付路标见 [history/delivered.md](history/delivered.md)，架构决策见 [decisions/README.md](decisions/README.md)；功能与里程碑文档见 `milestones/`（含已完成的 W5、M9、P7（刷新与行内图片）、P8、P11–P13（含 P21）、P14、P15、P16、P17–P20、P22、P23 与 P24）。
 
 ## 6. 路标依赖关系
 
