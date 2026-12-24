@@ -35,7 +35,8 @@ use chainnote::core::wysiwyg::{
 };
 
 use crate::{
-    AppWindow, LinkHeadingEntry, RichInlineImage, RichRow, RichSpan, RichStrike, RichTableCell,
+    AppWindow, DiagramLabel, DiagramPaletteFill, LinkHeadingEntry, RichInlineImage, RichRow,
+    RichSpan, RichStrike, RichTableCell,
 };
 
 use super::{Shared, set_clipboard_text};
@@ -958,6 +959,12 @@ impl WysiwygRowsModel {
         #[cfg(test)]
         self.resets.set(self.resets.get() + 1);
         self.notify.reset();
+    }
+
+    /// Test-only reset counter used by viewport regression tests.
+    #[cfg(test)]
+    pub(crate) fn reset_count(&self) -> usize {
+        self.resets.get()
     }
 
     /// Hide `selection` behind the active IME composition.
@@ -2726,7 +2733,7 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
             controller.is_read_only(),
         )
     };
-    let (caret, needs_update) = {
+    let (caret, needs_update, diagram_change) = {
         let state = shared.wysiwyg.borrow();
         // Replacing the row model would drop an active IME replacement mirror
         // or the inline composition range; leave the wrap state stable until
@@ -2741,18 +2748,26 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
         if read_only {
             // Read-only layouts never keep an active caret or marker
             // selection; clear any stale state without revealing markers.
+            let diagram_change = layout.diagram_focus_would_change(None, &(0..0));
             (
                 None,
-                layout.active_caret().is_some() || !layout.marker_selection().is_empty(),
+                layout.active_caret().is_some()
+                    || !layout.marker_selection().is_empty()
+                    || diagram_change,
+                diagram_change,
             )
         } else {
             let Some(position) = layout.caret_position(cursor) else {
                 return false;
             };
+            let caret = Some((position.row, position.local));
+            let diagram_change = layout.diagram_focus_would_change(caret, &selection);
             (
-                Some((position.row, position.local)),
-                layout.active_caret() != Some((position.row, position.local))
-                    || layout.marker_selection() != selection,
+                caret,
+                layout.active_caret() != caret
+                    || layout.marker_selection() != selection
+                    || diagram_change,
+                diagram_change,
             )
         }
     };
@@ -2774,6 +2789,13 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
         if affected.is_empty() {
             state.rows_model.update_layout_keep_syntax(layout.clone());
         } else {
+            // Diagram card toggles change row heights and hide/show body rows
+            // just like active-row marker wrapping. Notify the affected rows
+            // incrementally instead of resetting the ListView model: a reset
+            // clears every visible instance while keeping Slint's cached
+            // average height and offset, which can trigger a wrong random seek
+            // and jump the viewport/scrollbar when a tall diagram card is
+            // partially scrolled above the viewport.
             let tail_padding = tail_padding_for(ui, &layout);
             state.rows_model.notify_active_wrap_change(
                 layout.clone(),
@@ -2784,7 +2806,7 @@ fn refresh_active_wrap(ui: &AppWindow, shared: &Shared) -> bool {
             );
         }
         state.layout = Some(layout);
-        (!affected.is_empty(), content_width)
+        (!affected.is_empty() || diagram_change, content_width)
     };
     publish_layout_geometry(ui, shared, content_width);
     changed
@@ -8483,6 +8505,9 @@ fn build_row_with_preedit_with_syntax(
 ) -> RichRow {
     let row = layout.row(index);
     let read_only = layout.is_read_only();
+    let diagram_display = layout.diagram_display(index);
+    let diagram_hidden = layout.diagram_hidden_member(index);
+    let suppress_diagram = diagram_display.is_some() || diagram_hidden;
     let footnote_body = row.footnote_body;
     // Adjacent definitions share the body flag; a row that carries its own
     // `footnote` metadata starts a new card even when the previous row is also
@@ -8742,6 +8767,138 @@ fn build_row_with_preedit_with_syntax(
             }
             (table_id, true, -anchor_top, total_height)
         });
+    let preedit_visible = preedit_on_line.is_some()
+        && table.is_none()
+        && (image_info.is_none() || image_active)
+        && !suppress_diagram;
+    let (
+        spans,
+        prefix_spans,
+        suffix_spans,
+        strike_segments,
+        link_segments,
+        indent_guides,
+        quote_bars,
+        bullet,
+        inline_images,
+        row_selection,
+        preedit_visible,
+    ) = if suppress_diagram {
+        (
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            String::new(),
+            Vec::new(),
+            None,
+            false,
+        )
+    } else {
+        (
+            spans,
+            prefix_spans,
+            suffix_spans,
+            strike_segments,
+            link_segments,
+            indent_guides,
+            quote_bars,
+            bullet,
+            inline_images,
+            row_selection,
+            preedit_visible,
+        )
+    };
+    let (
+        diagram_card,
+        diagram_card_x,
+        diagram_card_y,
+        diagram_card_width,
+        diagram_card_height,
+        diagram_x,
+        diagram_y,
+        diagram_width,
+        diagram_height,
+        diagram_viewbox_width,
+        diagram_viewbox_height,
+        diagram_node_commands,
+        diagram_palette_fills,
+        diagram_node_detail_commands,
+        diagram_edge_commands,
+        diagram_thick_edge_commands,
+        diagram_edge_fill_commands,
+        diagram_labels,
+    ) = if let Some(display) = diagram_display.as_ref() {
+        let geometry = display.geometry;
+        let scale = geometry.scale;
+        let labels: Vec<DiagramLabel> = display
+            .scene
+            .labels
+            .iter()
+            .map(|label| DiagramLabel {
+                x: geometry.diagram_x + label.x * scale,
+                y: geometry.diagram_y + label.y * scale,
+                width: label.width * scale,
+                height: label.height * scale,
+                text: label.text.as_str().into(),
+                font_size: label.font_size * scale,
+                edge_label: label.edge_label,
+            })
+            .collect();
+        let palette_fills: Vec<DiagramPaletteFill> = display
+            .scene
+            .palette_fills
+            .iter()
+            .map(|fill| DiagramPaletteFill {
+                commands: fill.commands.as_str().into(),
+                palette_index: i32::from(fill.palette_index),
+            })
+            .collect();
+        (
+            true,
+            geometry.card_x,
+            geometry.card_y,
+            geometry.card_width,
+            geometry.card_height,
+            geometry.diagram_x,
+            geometry.diagram_y,
+            geometry.diagram_width,
+            geometry.diagram_height,
+            display.scene.width,
+            display.scene.height,
+            slint::SharedString::from(display.scene.node_commands.as_str()),
+            palette_fills,
+            slint::SharedString::from(display.scene.node_detail_commands.as_str()),
+            slint::SharedString::from(display.scene.edge_commands.as_str()),
+            slint::SharedString::from(display.scene.edge_thick_commands.as_str()),
+            slint::SharedString::from(display.scene.edge_fill_commands.as_str()),
+            labels,
+        )
+    } else {
+        (
+            false,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            slint::SharedString::from(""),
+            Vec::new(),
+            slint::SharedString::from(""),
+            slint::SharedString::from(""),
+            slint::SharedString::from(""),
+            slint::SharedString::from(""),
+            Vec::new(),
+        )
+    };
     RichRow {
         text: row
             .text
@@ -8778,7 +8935,7 @@ fn build_row_with_preedit_with_syntax(
         metadata_collapsed,
         metadata_collapsible,
         metadata_label: metadata_label.as_str().into(),
-        code_block: row.kind == RowKind::CodeBlock,
+        code_block: row.kind == RowKind::CodeBlock && !suppress_diagram,
         bullet: bullet.into(),
         footnote_link: row
             .footnote
@@ -8796,9 +8953,7 @@ fn build_row_with_preedit_with_syntax(
         sel_visible: row_selection.is_some(),
         preedit_x1,
         preedit_x2,
-        preedit_visible: preedit_on_line.is_some()
-            && table.is_none()
-            && (image_info.is_none() || image_active),
+        preedit_visible,
         source_start: row.source_start() as i32,
         table: table.is_some(),
         table_header: table.is_some_and(|info| info.kind() == markdown::TableRowKind::Header),
@@ -8825,6 +8980,24 @@ fn build_row_with_preedit_with_syntax(
         image_source: image_active,
         image_alt: image_alt.into(),
         image_error: image_error.into(),
+        diagram_card,
+        diagram_card_x,
+        diagram_card_y,
+        diagram_card_width,
+        diagram_card_height,
+        diagram_x,
+        diagram_y,
+        diagram_width,
+        diagram_height,
+        diagram_viewbox_width,
+        diagram_viewbox_height,
+        diagram_node_commands,
+        diagram_palette_fills: ModelRc::new(VecModel::from(diagram_palette_fills)),
+        diagram_node_detail_commands,
+        diagram_edge_commands,
+        diagram_thick_edge_commands,
+        diagram_edge_fill_commands,
+        diagram_labels: ModelRc::new(VecModel::from(diagram_labels)),
     }
 }
 
@@ -14396,5 +14569,163 @@ mod image_insert_tests {
         assert_eq!(shared.tabs.borrow().document().text(), source);
         assert!(!document.parent().expect("parent").join("assets").exists());
         assert!(ui.get_error_visible());
+    }
+}
+
+#[cfg(test)]
+mod diagram_row_tests {
+    use super::*;
+
+    const DIAGRAM: &str =
+        "```mermaid\nflowchart LR\n    A[开始] --> B{判断}\n    B --> C[结束]\n```\n";
+
+    fn layout(source: &str) -> WysiwygLayout {
+        WysiwygLayout::build(source, &markdown::parse(source))
+    }
+
+    fn row_text(row: &RichRow) -> String {
+        row.spans.iter().map(|span| span.text.to_string()).collect()
+    }
+
+    #[test]
+    fn inactive_mermaid_block_builds_a_diagram_card_and_zero_height_body_rows() {
+        let source = DIAGRAM;
+        let layout = layout(source);
+        let mut cache = ImageCache::default();
+        let card = build_row(&layout, 0, 0, &(0..0), 99, 0, None, &mut cache);
+        assert!(card.diagram_card);
+        assert!(!card.code_block);
+        assert_eq!(row_text(&card), "");
+        assert_eq!(card.height, layout.row(0).line_height);
+        assert!(card.diagram_card_height > 40.0);
+        assert!(!card.diagram_node_commands.is_empty());
+        assert!(!card.diagram_edge_commands.is_empty());
+        assert!(!card.diagram_edge_fill_commands.is_empty());
+        assert!(card.diagram_labels.iter().count() >= 3);
+        assert!(card.diagram_viewbox_width > 0.0);
+        for index in 1..=3 {
+            let hidden = build_row(&layout, index, 0, &(0..0), 99, 0, None, &mut cache);
+            assert_eq!(hidden.height, 0.0, "row {index}");
+            assert!(!hidden.diagram_card);
+            assert_eq!(row_text(&hidden), "");
+        }
+    }
+
+    #[test]
+    fn caret_inside_mermaid_block_reveals_the_fenced_source_rows() {
+        let source = DIAGRAM;
+        let mut layout = layout(source);
+        let inside = source.find("A[").unwrap();
+        let position = layout.caret_position(inside).unwrap();
+        layout.set_active_caret(position.row, position.local);
+        let mut cache = ImageCache::default();
+        let opening = build_row(
+            &layout,
+            0,
+            0,
+            &(inside..inside),
+            position.row,
+            position.local,
+            None,
+            &mut cache,
+        );
+        assert!(!opening.diagram_card);
+        assert!(opening.code_block);
+        assert_eq!(opening.height, layout.row(0).line_height);
+        assert!(opening.height < 40.0);
+        let body = build_row(
+            &layout,
+            1,
+            0,
+            &(inside..inside),
+            position.row,
+            position.local,
+            None,
+            &mut cache,
+        );
+        assert!(!body.diagram_card);
+        assert!(body.height > 0.0);
+        assert!(row_text(&body).contains("flowchart LR"));
+    }
+
+    #[test]
+    fn non_flowchart_mermaid_diagrams_build_cards_with_labels() {
+        let sources = [
+            (
+                "```mermaid\npie title 占比\n    \"A\" : 60\n    \"B\" : 40\n```\n",
+                4usize,
+            ),
+            (
+                "```mermaid\ngitGraph\n    commit\n    branch test\n    checkout test\n    commit\n    checkout main\n    merge test\n```\n",
+                0,
+            ),
+        ];
+        for (source, palette_fills) in sources {
+            let layout = layout(source);
+            let mut cache = ImageCache::default();
+            let card = build_row(&layout, 0, 0, &(0..0), 99, 0, None, &mut cache);
+            assert!(card.diagram_card, "must render card: {source:?}");
+            assert_eq!(card.diagram_palette_fills.iter().count(), palette_fills);
+            if palette_fills == 0 {
+                assert!(!card.diagram_node_commands.is_empty());
+            } else {
+                assert!(card.diagram_node_commands.is_empty());
+            }
+            assert!(card.diagram_labels.iter().count() >= 2);
+            let body = build_row(&layout, 1, 0, &(0..0), 99, 0, None, &mut cache);
+            assert_eq!(body.height, 0.0);
+        }
+    }
+
+    #[test]
+    fn read_only_preview_keeps_the_diagram_card_rendered() {
+        let source = DIAGRAM;
+        let mut layout = layout(source);
+        let inside = source.find("A[").unwrap();
+        let position = layout.caret_position(inside).unwrap();
+        layout.set_active_caret(position.row, position.local);
+        layout.set_read_only(true);
+        let mut cache = ImageCache::default();
+        let card = build_row(
+            &layout,
+            0,
+            0,
+            &(inside..inside),
+            position.row,
+            position.local,
+            None,
+            &mut cache,
+        );
+        assert!(card.diagram_card);
+        assert_eq!(row_text(&card), "");
+        let body = build_row(
+            &layout,
+            1,
+            0,
+            &(inside..inside),
+            position.row,
+            position.local,
+            None,
+            &mut cache,
+        );
+        assert_eq!(body.height, 0.0);
+    }
+
+    #[test]
+    fn invalid_mermaid_renders_as_an_ordinary_code_block() {
+        for source in [
+            "```mermaid\nxychart-beta\ntitle demo\n```\n",
+            "```mermaid\nflowchart TD\nA -x-> B\n```\n",
+        ] {
+            let layout = layout(source);
+            let mut cache = ImageCache::default();
+            let opening = build_row(&layout, 0, 0, &(0..0), 99, 0, None, &mut cache);
+            assert!(!opening.diagram_card, "must fall back: {source:?}");
+            assert!(opening.code_block);
+            assert!(opening.height > 0.0 && opening.height < 40.0);
+            let body = build_row(&layout, 1, 0, &(0..0), 99, 0, None, &mut cache);
+            assert!(body.height > 0.0);
+            assert!(!row_text(&body).is_empty());
+        }
     }
 }

@@ -12326,7 +12326,7 @@ mod folder_click_scroll_tests {
         let mut tree = FolderTree::default();
         tree.open(&root).unwrap();
         tree.reveal(&note);
-        let shared = Shared::new(manager, Settings::default(), tree, Some(root));
+        let shared = Shared::new(manager, Settings::default(), tree, Some(root.clone()));
         let ui = AppWindow::new().unwrap();
         ui.window().set_size(LogicalSize::new(700.0, 800.0));
         ui.set_wysiwyg_rows(ModelRc::new(shared.wysiwyg.borrow().rows_model.clone()));
@@ -12489,6 +12489,89 @@ mod folder_click_scroll_tests {
                 .unwrap()
                 .collapsed,
             "the header click must expand the front-matter card"
+        );
+
+        // Clicking a tall diagram card partially scrolled above the viewport
+        // must keep the viewport document position. Resetting the lazy row
+        // model here would clear the visible instances while Slint keeps its
+        // cached average height, triggering a random seek and scroll jump.
+        let diagram_note = root.join("diagram.md");
+        let mut diagram = String::from("flowchart TD\n");
+        for index in 0..40 {
+            diagram.push_str(&format!("    N{index}[节点 {index}]\n"));
+            if index > 0 {
+                diagram.push_str(&format!("    N{} --> N{index}\n", index - 1));
+            }
+        }
+        diagram.push_str("    N0 --> N39\n");
+        let diagram_source = format!(
+            "intro\n```mermaid\n{}```\n{}",
+            diagram,
+            "below\n".repeat(200)
+        );
+        std::fs::write(&diagram_note, &diagram_source).unwrap();
+        shared
+            .tabs
+            .borrow_mut()
+            .open_in_new_tab(&diagram_note)
+            .unwrap();
+        load_active_tab(&ui, &shared);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+        let card_row = {
+            let state = shared.wysiwyg.borrow();
+            let layout = state.layout.as_ref().unwrap();
+            (0..layout.row_count())
+                .find(|&row| layout.diagram_display(row).is_some())
+                .expect("rendered diagram card")
+        };
+        let card_visual = shared
+            .wysiwyg
+            .borrow()
+            .layout
+            .as_ref()
+            .unwrap()
+            .visual_for_row(card_row);
+        ui.set_wysiwyg_scroll_y(-1100.0);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+        let viewport_visual_top = |ui: &AppWindow, shared: &Shared| -> (usize, f32, f32) {
+            let state = shared.wysiwyg.borrow();
+            let layout = state.layout.as_ref().unwrap();
+            let visual = ui.get_editor_first_row().max(0) as usize;
+            let offset = ui.get_editor_first_offset();
+            let (row, _line) = layout.row_for_visual(visual).expect("visible row");
+            let top = layout.row(row).top();
+            (row, offset, top + offset)
+        };
+        let (before_row, before_offset, before_y) = viewport_visual_top(&ui, &shared);
+        assert_eq!(before_row, card_row, "viewport top must be inside the card");
+        assert!(
+            before_offset > 0.0,
+            "card row must be partially above the viewport"
+        );
+        let resets_before = shared.wysiwyg.borrow().rows_model.reset_count();
+        wysiwyg::handle_row_pointer(&ui, &shared, card_visual as i32, 20.0, 0.0, false, false);
+        wysiwyg::handle_row_release(&ui, &shared);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+        assert!(
+            shared
+                .wysiwyg
+                .borrow()
+                .layout
+                .as_ref()
+                .unwrap()
+                .diagram_display(card_row)
+                .is_none(),
+            "clicking the card must expand its source rows"
+        );
+        assert_eq!(
+            shared.wysiwyg.borrow().rows_model.reset_count(),
+            resets_before,
+            "toggling a diagram card must update rows incrementally, not reset the ListView model"
+        );
+        let (_, _, after_y) = viewport_visual_top(&ui, &shared);
+        assert!(
+            (after_y - before_y).abs() <= 1.0,
+            "clicking a partially visible diagram card must keep the viewport document position: {before_y} -> {after_y}"
         );
     }
 }

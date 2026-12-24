@@ -17,6 +17,7 @@ use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthChar;
 
+use super::diagram::{self, DiagramScene};
 use super::document::LineIndex;
 pub use super::markdown::ImageInfo;
 use super::markdown::{
@@ -2722,6 +2723,56 @@ impl MetadataInfo {
     }
 }
 
+/// Padding inside a rendered Mermaid diagram card, in design pixels.
+pub const DIAGRAM_CARD_PADDING: f32 = 12.0;
+/// Natural width cap of a diagram card when the viewport is wider.
+pub const DIAGRAM_MAX_WIDTH: f32 = 720.0;
+/// Natural height cap of a diagram card; taller scenes are scaled down.
+pub const DIAGRAM_MAX_HEIGHT: f32 = 1200.0;
+
+/// One rendered Mermaid diagram block inside the row store.
+///
+/// The block keeps every source row (byte-exact mapping stays intact). While
+/// displayed, the opening fence row carries the diagram card height and the
+/// remaining rows are zero-height hidden rows; entering the block or selecting
+/// it reveals the ordinary fenced code rows.
+#[derive(Debug, Clone)]
+struct DiagramPlacement {
+    /// Row indices owned by the fenced block (opening through closing fence).
+    rows: Range<usize>,
+    /// Source byte range of the whole block, inclusive of closing fence text.
+    source: Range<usize>,
+    scene: Arc<DiagramScene>,
+    displayed: bool,
+    opening_row: usize,
+}
+
+/// Display geometry of one diagram card, relative to its row origin.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DiagramGeometry {
+    pub card_x: f32,
+    pub card_y: f32,
+    pub card_width: f32,
+    pub card_height: f32,
+    pub diagram_x: f32,
+    pub diagram_y: f32,
+    pub diagram_width: f32,
+    pub diagram_height: f32,
+    pub scale: f32,
+}
+
+/// Borrowed diagram scene plus its display geometry for the UI bridge.
+pub struct DiagramDisplay<'a> {
+    pub scene: &'a DiagramScene,
+    pub geometry: DiagramGeometry,
+}
+
+/// Source range and scene gathered before rows exist.
+struct DiagramSpec {
+    source: Range<usize>,
+    scene: Arc<DiagramScene>,
+}
+
 /// Target row count per chunked row block.
 ///
 /// Small enough that inserting into or rebuilding one block touches only a
@@ -3656,6 +3707,8 @@ pub struct WysiwygLayout {
     read_only: bool,
     /// Leading YAML front-matter card state, when the document has one.
     metadata: Option<MetadataInfo>,
+    /// Rendered Mermaid diagram blocks, sorted by row order.
+    diagrams: Vec<DiagramPlacement>,
     /// Whether the document defines link references or footnotes anywhere.
     ///
     /// Reference definitions resolve inline spans across block boundaries and
@@ -3857,6 +3910,7 @@ impl WysiwygLayout {
             marker_selection: 0..0,
             read_only: false,
             metadata: None,
+            diagrams: Vec::new(),
             has_global_definitions: false,
         }
     }
@@ -3882,6 +3936,7 @@ impl WysiwygLayout {
             1.0
         };
         let metrics = metrics.sanitized();
+        let diagram_specs = collect_diagram_specs(source, &block_spans, font_scale, metrics);
         let line_index = LineIndex::new(source);
         let line_starts = line_index.line_starts().to_vec();
 
@@ -4540,6 +4595,42 @@ impl WysiwygLayout {
         for target in add_row_targets {
             rows.row_mut(target).table_add_row = true;
         }
+        let mut diagrams = Vec::new();
+        for spec in diagram_specs {
+            if spec.source.start >= spec.source.end {
+                continue;
+            }
+            let opening_row = rows.row_for_offset(spec.source.start);
+            let closing_row = rows.row_for_offset(spec.source.end.saturating_sub(1));
+            if rows.view_at(opening_row).source_start() != spec.source.start {
+                continue;
+            }
+            if rows.view_at(closing_row).source_end() != spec.source.end {
+                continue;
+            }
+            diagrams.push(DiagramPlacement {
+                rows: opening_row..closing_row.max(opening_row) + 1,
+                source: spec.source,
+                scene: spec.scene,
+                displayed: true,
+                opening_row,
+            });
+        }
+        if !diagrams.is_empty() {
+            for placement in &mut diagrams {
+                apply_diagram_state(&mut rows, placement, true, wrap_width, right_padding);
+            }
+            for placement in &diagrams {
+                rows.touch_rows(placement.rows.clone());
+            }
+            content_width = content_width_with_diagrams(
+                &rows,
+                &diagrams,
+                font_scale,
+                wrap_width,
+                right_padding,
+            );
+        }
         let total_height = rows.total_height();
         Self {
             rows,
@@ -4554,6 +4645,7 @@ impl WysiwygLayout {
             marker_selection: 0..0,
             read_only: false,
             metadata,
+            diagrams,
             has_global_definitions,
         }
     }
@@ -4587,6 +4679,106 @@ impl WysiwygLayout {
         self.rows
             .get(visible.saturating_sub(1))
             .map(|row| row.source_end())
+    }
+
+    /// Whether this layout contains any rendered Mermaid blocks.
+    pub fn has_diagrams(&self) -> bool {
+        !self.diagrams.is_empty()
+    }
+
+    /// Diagram scene and card geometry for a displayed diagram row.
+    ///
+    /// Returns `None` for body rows, for expanded blocks and for documents
+    /// without a rendered diagram at `row_index`.
+    pub fn diagram_display(&self, row_index: usize) -> Option<DiagramDisplay<'_>> {
+        let placement = self
+            .diagrams
+            .iter()
+            .find(|diagram| diagram.opening_row == row_index && diagram.displayed)?;
+        let row = self.rows.get(row_index)?;
+        let geometry =
+            diagram_geometry(&row, &placement.scene, self.wrap_width, self.right_padding);
+        Some(DiagramDisplay {
+            scene: placement.scene.as_ref(),
+            geometry,
+        })
+    }
+
+    /// Whether `row_index` is a zero-height body row hidden by a displayed
+    /// diagram card.
+    pub fn diagram_hidden_member(&self, row_index: usize) -> bool {
+        self.diagrams.iter().any(|diagram| {
+            diagram.displayed && diagram.rows.start < row_index && diagram.rows.end > row_index
+        })
+    }
+
+    /// Whether applying `caret`/`selection` would expand or collapse a diagram.
+    ///
+    /// The UI bridge uses this to perform a full row-model reset when the
+    /// diagram card height changes instead of an incremental row update.
+    pub fn diagram_focus_would_change(
+        &self,
+        caret: Option<(usize, usize)>,
+        selection: &Range<usize>,
+    ) -> bool {
+        if self.diagrams.is_empty() {
+            return false;
+        }
+        let active = self.active_caret_for(caret);
+        let normalized = self.normalized_selection(selection.clone());
+        self.desired_diagram_states(active, &normalized)
+            .into_iter()
+            .zip(&self.diagrams)
+            .any(|(want, diagram)| want != diagram.displayed)
+    }
+
+    fn active_caret_for(&self, caret: Option<(usize, usize)>) -> Option<ActiveCaret> {
+        if self.read_only || self.rows.is_empty() {
+            return None;
+        }
+        caret.map(|(row, local)| {
+            let row = row.min(self.rows.len() - 1);
+            let local = local.min(self.rows.view_at(row).text.len());
+            ActiveCaret { row, local }
+        })
+    }
+
+    fn normalized_selection(&self, selection: Range<usize>) -> Range<usize> {
+        if self.read_only || self.rows.is_empty() {
+            return 0..0;
+        }
+        let first = selection.start.min(self.source_len);
+        let last = selection.end.min(self.source_len);
+        if first <= last {
+            first..last
+        } else {
+            last..first
+        }
+    }
+
+    /// Desired `displayed` flag for every diagram under the given focus.
+    fn desired_diagram_states(
+        &self,
+        active: Option<ActiveCaret>,
+        selection: &Range<usize>,
+    ) -> Vec<bool> {
+        let caret_offset = active.and_then(|active| {
+            self.rows
+                .get(active.row)
+                .map(|view| view.source_start() + active.local.min(view.text.len()))
+        });
+        self.diagrams
+            .iter()
+            .map(|diagram| {
+                let caret_inside = caret_offset.is_some_and(|offset| {
+                    offset >= diagram.source.start && offset <= diagram.source.end
+                });
+                let selection_inside = selection.start < selection.end
+                    && selection.start < diagram.source.end
+                    && selection.end > diagram.source.start;
+                !(caret_inside || selection_inside)
+            })
+            .collect()
     }
 
     /// Collapse or expand the leading front-matter card.
@@ -4706,95 +4898,117 @@ impl WysiwygLayout {
         caret: Option<(usize, usize)>,
         selection: Range<usize>,
     ) -> Vec<(usize, usize)> {
-        let new_active = if self.read_only || self.rows.is_empty() {
-            None
-        } else {
-            caret.map(|(row, local)| {
-                let row = row.min(self.rows.len() - 1);
-                let local = local.min(self.rows.view_at(row).text.len());
-                ActiveCaret { row, local }
-            })
-        };
-        let new_selection = if self.read_only || self.rows.is_empty() {
-            0..0
-        } else {
-            let first = selection.start.min(self.source_len);
-            let last = selection.end.min(self.source_len);
-            let (start, end) = if first <= last {
-                (first, last)
-            } else {
-                (last, first)
-            };
-            start..end
-        };
+        let new_active = self.active_caret_for(caret);
+        let new_selection = self.normalized_selection(selection);
         if self.active == new_active && self.marker_selection == new_selection {
             return Vec::new();
         }
         let old_active = self.active;
         let old_selection = std::mem::replace(&mut self.marker_selection, new_selection.clone());
         self.active = new_active;
-        let Some(_) = self.wrap_width else {
-            return Vec::new();
-        };
 
-        let old_bounds = self.selection_row_bounds(&old_selection);
-        let new_bounds = self.selection_row_bounds(&new_selection);
-        let mut candidates = Vec::new();
-        if let Some(active) = old_active {
-            candidates.push(active.row);
-        }
-        if let Some(active) = new_active {
-            candidates.push(active.row);
-        }
-        if old_selection != new_selection {
-            for bounds in [old_bounds, new_bounds].into_iter().flatten() {
-                candidates.push(bounds.0);
-                candidates.push(bounds.1);
+        let mut changed: Vec<(usize, usize)> = Vec::new();
+        let mut diagram_toggled = false;
+        if !self.diagrams.is_empty() {
+            let desired = self.desired_diagram_states(new_active, &new_selection);
+            for (index, want) in desired.into_iter().enumerate() {
+                if self.diagrams[index].displayed == want {
+                    continue;
+                }
+                diagram_toggled = true;
+                let placement = self.diagrams[index].clone();
+                for row_index in placement.rows.clone() {
+                    let old_count = self.rows.view_at(row_index).line_count();
+                    changed.push((row_index, old_count));
+                }
+                apply_diagram_state(
+                    &mut self.rows,
+                    &placement,
+                    want,
+                    self.wrap_width,
+                    self.right_padding,
+                );
+                self.diagrams[index].displayed = want;
             }
-            add_selection_row_difference(&mut candidates, old_bounds, new_bounds);
-            add_selection_row_difference(&mut candidates, new_bounds, old_bounds);
         }
-        candidates.retain(|&row| row < self.rows.len());
-        candidates.sort_unstable();
-        candidates.dedup();
 
-        let mut changed = Vec::new();
-        for row_index in candidates {
-            let (old_visible, new_visible, old_line_count) = {
-                let row = self.rows.view_at(row_index);
-                let source_start = row.source_start();
-                let old_visible = marker_ranges_for_row_state(
-                    &row,
-                    source_start,
-                    row_index,
-                    old_active,
-                    &old_selection,
-                    self.read_only,
-                );
-                let new_visible = marker_ranges_for_row_state(
-                    &row,
-                    source_start,
-                    row_index,
-                    new_active,
-                    &new_selection,
-                    self.read_only,
-                );
-                (old_visible, new_visible, row.line_count())
-            };
-            if old_visible == new_visible {
-                continue;
+        if self.wrap_width.is_some() {
+            let old_bounds = self.selection_row_bounds(&old_selection);
+            let new_bounds = self.selection_row_bounds(&new_selection);
+            let mut candidates = Vec::new();
+            if let Some(active) = old_active {
+                candidates.push(active.row);
             }
-            self.rows.row_mut(row_index).apply_wrap(
-                self.wrap_width,
-                self.right_padding,
-                &new_visible,
-            );
-            changed.push((row_index, old_line_count));
+            if let Some(active) = new_active {
+                candidates.push(active.row);
+            }
+            if old_selection != new_selection {
+                for bounds in [old_bounds, new_bounds].into_iter().flatten() {
+                    candidates.push(bounds.0);
+                    candidates.push(bounds.1);
+                }
+                add_selection_row_difference(&mut candidates, old_bounds, new_bounds);
+                add_selection_row_difference(&mut candidates, new_bounds, old_bounds);
+            }
+            candidates.retain(|&row| row < self.rows.len());
+            candidates.sort_unstable();
+            candidates.dedup();
+
+            for row_index in candidates {
+                if self
+                    .diagrams
+                    .iter()
+                    .any(|diagram| diagram.displayed && diagram.rows.contains(&row_index))
+                {
+                    continue;
+                }
+                let (old_visible, new_visible, old_line_count) = {
+                    let row = self.rows.view_at(row_index);
+                    let source_start = row.source_start();
+                    let old_visible = marker_ranges_for_row_state(
+                        &row,
+                        source_start,
+                        row_index,
+                        old_active,
+                        &old_selection,
+                        self.read_only,
+                    );
+                    let new_visible = marker_ranges_for_row_state(
+                        &row,
+                        source_start,
+                        row_index,
+                        new_active,
+                        &new_selection,
+                        self.read_only,
+                    );
+                    (old_visible, new_visible, row.line_count())
+                };
+                if old_visible == new_visible {
+                    continue;
+                }
+                self.rows.row_mut(row_index).apply_wrap(
+                    self.wrap_width,
+                    self.right_padding,
+                    &new_visible,
+                );
+                changed.push((row_index, old_line_count));
+            }
         }
         if !changed.is_empty() {
+            changed.sort_unstable_by_key(|(row, _)| *row);
+            changed.dedup_by_key(|(row, _)| *row);
             let rows: Vec<usize> = changed.iter().map(|(row, _)| *row).collect();
             self.rows.touch_row_indices(&rows);
             self.total_height = self.rows.total_height();
+            if diagram_toggled {
+                self.content_width = content_width_with_diagrams(
+                    &self.rows,
+                    &self.diagrams,
+                    self.block_left / PADDING_X,
+                    self.wrap_width,
+                    self.right_padding,
+                );
+            }
         }
         changed
     }
@@ -4890,6 +5104,9 @@ impl WysiwygLayout {
         let active = self.active;
         let selection = self.marker_selection.clone();
         let read_only = self.read_only;
+        let right_padding = self.right_padding;
+        let diagrams = &self.diagrams;
+        let mut diagram_index = 0usize;
         let mut index = 0usize;
         let mut source_start = 0usize;
         for block in &mut self.rows.blocks {
@@ -4902,13 +5119,43 @@ impl WysiwygLayout {
                     &selection,
                     read_only,
                 );
-                row.apply_wrap(wrap_width, self.right_padding, &visible);
+                row.apply_wrap(wrap_width, right_padding, &visible);
+                while diagram_index < diagrams.len() && diagrams[diagram_index].rows.end <= index {
+                    diagram_index += 1;
+                }
+                if let Some(diagram) = diagrams.get(diagram_index)
+                    && diagram.displayed
+                    && diagram.rows.contains(&index)
+                {
+                    row.visual_lines = VisualLines::One(VisualLine {
+                        start: 0,
+                        end: row.text.len(),
+                    });
+                    if index == diagram.opening_row {
+                        let geometry =
+                            diagram_geometry(row, &diagram.scene, wrap_width, right_padding);
+                        row.line_height = geometry.card_height;
+                        row.height = geometry.card_height;
+                    } else {
+                        row.hidden = true;
+                        row.height = 0.0;
+                    }
+                }
                 source_start += row.text.len() + 1;
                 index += 1;
             }
             block.recompute_totals();
         }
         self.rows.rebuild_trees();
+        if !self.diagrams.is_empty() {
+            self.content_width = content_width_with_diagrams(
+                &self.rows,
+                &self.diagrams,
+                self.block_left / PADDING_X,
+                wrap_width,
+                right_padding,
+            );
+        }
         self.total_height = self.rows.total_height();
         true
     }
@@ -5015,6 +5262,12 @@ impl WysiwygLayout {
             return None;
         }
         if range.is_empty() && replacement.is_empty() {
+            return None;
+        }
+        // Documents with rendered diagrams always rebuild their layout after
+        // an edit: the incremental fast paths do not maintain diagram row
+        // ranges or card geometry. Documents without diagrams keep them.
+        if !self.diagrams.is_empty() {
             return None;
         }
         if replacement.contains(['\r', '\u{2028}', '\u{2029}'])
@@ -10956,6 +11209,8 @@ struct CodeBlockSyntax {
     language: Option<Language>,
     /// Source byte range covering only the content lines (fences excluded).
     content: Range<usize>,
+    /// Whether the fence info string names the Mermaid diagram renderer.
+    mermaid: bool,
 }
 
 /// Derive fence/content rows for a fenced code block.
@@ -10983,6 +11238,7 @@ fn fenced_code_syntax(
         .map_or(source.len(), |index| opening_line_start + index);
     let opening_line = source.get(opening_line_start..opening_line_end)?;
     let (_, marker, marker_len) = fence_opening_line(opening_line)?;
+    let mermaid = language.is_some_and(|info| info.eq_ignore_ascii_case("mermaid"));
     let language = language.and_then(Language::from_fence_info);
     let quote_depth = scan_block_prefix(opening_line).quote_depth;
     let content_start = opening_line_end.saturating_add(1).min(block_end);
@@ -11005,7 +11261,199 @@ fn fenced_code_syntax(
     (content_start < content_end).then_some(CodeBlockSyntax {
         language,
         content: content_start..content_end,
+        mermaid,
     })
+}
+
+/// Gather every top-level Mermaid fenced block that parses and lays out.
+///
+/// Only closed fences outside quote/list containers qualify. Parse failures
+/// are intentionally silent: the rows stay ordinary code block rows.
+fn collect_diagram_specs(
+    source: &str,
+    block_spans: &[BlockSpan],
+    font_scale: f32,
+    metrics: FontMetrics,
+) -> Vec<DiagramSpec> {
+    let mut specs = Vec::new();
+    for span in block_spans {
+        if span.kind != RowKind::CodeBlock
+            || span.quote != 0
+            || span.list != 0
+            || span.indented_code
+        {
+            continue;
+        }
+        let Some(code) = span.code.as_ref() else {
+            continue;
+        };
+        if !code.mermaid {
+            continue;
+        }
+        let block_start = span.range.start.min(source.len());
+        let block_end = span.range.end.min(source.len());
+        if block_start >= block_end {
+            continue;
+        }
+        let opening_line_start = source[..block_start]
+            .rfind('\n')
+            .map_or(0, |index| index + 1);
+        let mut trimmed_end = block_end;
+        while trimmed_end > opening_line_start
+            && source.as_bytes().get(trimmed_end - 1) == Some(&b'\n')
+        {
+            trimmed_end -= 1;
+        }
+        let closing_line_start = source[..trimmed_end]
+            .rfind('\n')
+            .map_or(opening_line_start, |index| index + 1);
+        if code.content.end > closing_line_start || closing_line_start >= trimmed_end {
+            continue;
+        }
+        let content_text = source
+            .get(code.content.clone())
+            .unwrap_or_default()
+            .trim_end_matches('\n');
+        let Ok(scene) = diagram::parse_and_layout(content_text, font_scale, metrics) else {
+            continue;
+        };
+        specs.push(DiagramSpec {
+            source: opening_line_start..trimmed_end,
+            scene: Arc::new(scene),
+        });
+    }
+    specs
+}
+
+/// Ordinary line height of a code block row at its current scale.
+fn base_code_line_height(row: &Row) -> f32 {
+    let (design_font_size, design_line_height) = row_metrics(RowKind::CodeBlock);
+    let font_size = design_font_size * row.font_scale;
+    (design_line_height * row.font_scale).max(row.metrics.caret_box() * font_size)
+}
+
+/// Fit a diagram scene into the writing column card for one row.
+fn diagram_geometry(
+    row: &Row,
+    scene: &DiagramScene,
+    wrap_width: Option<f32>,
+    right_padding: f32,
+) -> DiagramGeometry {
+    let font_scale = row.font_scale.max(0.01);
+    let padding = DIAGRAM_CARD_PADDING * font_scale;
+    let block_left = PADDING_X * font_scale;
+    let max_width = DIAGRAM_MAX_WIDTH * font_scale;
+    let max_height = DIAGRAM_MAX_HEIGHT * font_scale;
+    let min_width = 80.0 * font_scale;
+    let card_width = match wrap_width {
+        Some(width) => (width - block_left - right_padding)
+            .max(min_width)
+            .min(max_width),
+        None => (scene.width + 2.0 * padding).clamp(min_width, max_width),
+    };
+    let inner_width = (card_width - 2.0 * padding).max(1.0);
+    let inner_max_height = (max_height - 2.0 * padding).max(1.0);
+    let scene_width = scene.width.max(1.0);
+    let scene_height = scene.height.max(1.0);
+    let scale = (inner_width / scene_width)
+        .min(inner_max_height / scene_height)
+        .min(1.0);
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let diagram_width = scene_width * scale;
+    let diagram_height = scene_height * scale;
+    let card_height = (diagram_height + 2.0 * padding).max(row.font_size * 2.0);
+    let diagram_x = padding + (inner_width - diagram_width) * 0.5;
+    let diagram_y = (card_height - diagram_height) * 0.5;
+    DiagramGeometry {
+        card_x: block_left,
+        card_y: 0.0,
+        card_width,
+        card_height,
+        diagram_x,
+        diagram_y,
+        diagram_width,
+        diagram_height,
+        scale,
+    }
+}
+
+/// Show or hide one Mermaid block without changing tuple source mapping.
+fn apply_diagram_state(
+    rows: &mut RowStore,
+    placement: &DiagramPlacement,
+    displayed: bool,
+    wrap_width: Option<f32>,
+    right_padding: f32,
+) {
+    for index in placement.rows.clone() {
+        let scene = if displayed && index == placement.opening_row {
+            Some(placement.scene.as_ref())
+        } else {
+            None
+        };
+        let row = rows.row_mut(index);
+        row.hidden = false;
+        row.line_height = base_code_line_height(row);
+        row.visual_lines = VisualLines::One(VisualLine {
+            start: 0,
+            end: row.text.len(),
+        });
+        row.height = row.line_height;
+        row.apply_wrap(wrap_width, right_padding, &[]);
+        if let Some(scene) = scene {
+            let geometry = diagram_geometry(row, scene, wrap_width, right_padding);
+            row.visual_lines = VisualLines::One(VisualLine {
+                start: 0,
+                end: row.text.len(),
+            });
+            row.line_height = geometry.card_height;
+            row.height = geometry.card_height;
+        } else if displayed {
+            row.hidden = true;
+            row.visual_lines = VisualLines::One(VisualLine {
+                start: 0,
+                end: row.text.len(),
+            });
+            row.height = 0.0;
+        }
+    }
+}
+
+/// Widest visible row, using the diagram card width for displayed blocks.
+fn content_width_with_diagrams(
+    rows: &RowStore,
+    diagrams: &[DiagramPlacement],
+    font_scale: f32,
+    wrap_width: Option<f32>,
+    right_padding: f32,
+) -> f32 {
+    let mut width = PADDING_X * 2.0 * font_scale;
+    let mut next_diagram = diagrams.iter().peekable();
+    for (index, row) in rows.iter().enumerate() {
+        while next_diagram
+            .peek()
+            .is_some_and(|diagram| diagram.rows.end <= index)
+        {
+            next_diagram.next();
+        }
+        if row.hidden {
+            continue;
+        }
+        let opening = next_diagram
+            .peek()
+            .filter(|diagram| diagram.displayed && diagram.opening_row == index);
+        if let Some(diagram) = opening {
+            let geometry = diagram_geometry(&row, &diagram.scene, wrap_width, right_padding);
+            width = width.max(geometry.card_x + geometry.card_width + right_padding);
+        } else {
+            width = width.max(row_right_edge(&row, right_padding));
+        }
+    }
+    width
 }
 
 fn collect_block_spans(
@@ -21392,6 +21840,205 @@ plain";
                     }
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod diagram_layout_tests {
+    use super::*;
+    use crate::core::markdown;
+
+    const DIAGRAM: &str =
+        "```mermaid\nflowchart LR\n    A[开始] --> B{判断}\n    B --> C[结束]\n```\n";
+
+    fn layout(source: &str) -> WysiwygLayout {
+        WysiwygLayout::build(source, &markdown::parse(source))
+    }
+
+    fn wrapped(source: &str, width: f32) -> WysiwygLayout {
+        WysiwygLayout::build_with_font_wrap(
+            source,
+            &markdown::parse(source),
+            1.0,
+            FontMetrics::default(),
+            Some(width),
+        )
+    }
+
+    #[test]
+    fn mermaid_block_collapses_into_a_diagram_card_when_inactive() {
+        let layout = layout(DIAGRAM);
+        assert!(layout.has_diagrams());
+        let opening = layout.row(0);
+        assert!(opening.line_height > 40.0);
+        assert_eq!(opening.height, opening.line_height);
+        assert!(layout.diagram_display(0).is_some());
+        for index in 1..=3 {
+            assert!(layout.diagram_hidden_member(index), "row {index} hidden");
+            assert!(layout.row(index).hidden);
+            assert_eq!(layout.row(index).height, 0.0);
+            assert!(layout.diagram_display(index).is_none());
+        }
+        assert_eq!(
+            layout.row(0).height,
+            layout.diagram_display(0).unwrap().geometry.card_height
+        );
+        assert!(
+            layout
+                .diagram_display(0)
+                .unwrap()
+                .scene
+                .labels
+                .iter()
+                .any(|label| label.text == "开始")
+        );
+    }
+
+    #[test]
+    fn caret_inside_diagram_expands_source_and_leaving_collapses() {
+        let source = DIAGRAM;
+        let mut layout = layout(source);
+        let inside = source.find("A[").unwrap();
+        let position = layout.caret_position(inside).unwrap();
+        assert!(
+            layout.diagram_focus_would_change(
+                Some((position.row, position.local)),
+                &(inside..inside)
+            )
+        );
+        assert!(layout.set_active_caret(position.row, position.local));
+        assert!(layout.diagram_display(0).is_none());
+        for index in 0..=3 {
+            let row = layout.row(index);
+            assert!(!row.hidden, "row {index} visible while editing");
+            assert!(row.line_height < 40.0);
+            assert_eq!(row.height, row.line_height * row.line_count() as f32);
+        }
+
+        let eof = source.len();
+        let position = layout.caret_position(eof).unwrap();
+        assert!(
+            layout.diagram_focus_would_change(Some((position.row, position.local)), &(eof..eof))
+        );
+        layout.set_active_caret(position.row, position.local);
+        assert!(layout.diagram_display(0).is_some());
+        for index in 1..=3 {
+            assert!(layout.row(index).hidden);
+        }
+    }
+
+    #[test]
+    fn selection_spanning_diagram_expands_it_without_a_caret_inside() {
+        let mut layout = layout(DIAGRAM);
+        let eof = DIAGRAM.len();
+        let position = layout.caret_position(eof).unwrap();
+        let affected = layout.set_marker_focus(Some((position.row, position.local)), 0..eof);
+        assert!(!affected.is_empty());
+        assert!(layout.diagram_display(0).is_none());
+        assert!(!layout.row(1).hidden);
+
+        layout.set_marker_focus(None, 0..0);
+        assert!(layout.diagram_display(0).is_some());
+        assert!(layout.row(1).hidden);
+    }
+
+    #[test]
+    fn read_only_preview_keeps_the_diagram_rendered() {
+        let source = DIAGRAM;
+        let mut layout = layout(source);
+        let inside = source.find("A[").unwrap();
+        let position = layout.caret_position(inside).unwrap();
+        layout.set_active_caret(position.row, position.local);
+        assert!(layout.diagram_display(0).is_none());
+        layout.set_read_only(true);
+        assert!(layout.diagram_display(0).is_some());
+        assert!(layout.row(1).hidden);
+    }
+
+    #[test]
+    fn invalid_or_unsupported_mermaid_falls_back_to_plain_code_rows() {
+        for source in [
+            "```mermaid\nxychart-beta\ntitle demo\n```\n",
+            "```mermaid\nflowchart TD\nsubgraph x\nA-->B\nend\n```\n",
+            "```mermaid\nA -x-> B\n```\n",
+            "```mermaid\n\n```\n",
+        ] {
+            let layout = layout(source);
+            assert!(!layout.has_diagrams(), "must fall back: {source:?}");
+            assert!(layout.diagram_display(0).is_none());
+            assert!(!layout.row(1).hidden);
+            assert_eq!(layout.row(0).kind, RowKind::CodeBlock);
+        }
+    }
+
+    #[test]
+    fn other_mermaid_diagram_types_collapse_into_cards() {
+        let source =
+            "```mermaid\nsequenceDiagram\n    participant U as 用户\n    U->>U: 记录\n```\n";
+        let layout = layout(source);
+        assert!(layout.has_diagrams());
+        assert!(layout.diagram_display(0).is_some());
+        assert!(
+            layout
+                .diagram_display(0)
+                .unwrap()
+                .scene
+                .labels
+                .iter()
+                .any(|label| label.text.contains("用户"))
+        );
+        assert!(layout.row(1).hidden);
+    }
+
+    #[test]
+    fn containers_indented_and_empty_fences_stay_code_blocks() {
+        for source in [
+            "> ```mermaid\n> flowchart TD\n> A-->B\n> ```\n",
+            "-   ```mermaid\n    flowchart TD\n    A-->B\n    ```\n",
+            "    ```mermaid\n    flowchart TD\n    A-->B\n    ```\n",
+            "```rust\nflowchart TD\nA-->B\n```\n",
+        ] {
+            let layout = layout(source);
+            assert!(!layout.has_diagrams(), "must stay code: {source:?}");
+        }
+        let mixed_case = layout("```Mermaid\nflowchart TD\nA-->B\n```\n");
+        assert!(mixed_case.has_diagrams());
+    }
+
+    #[test]
+    fn rewrap_recomputes_the_card_height_without_changing_source_mapping() {
+        let mut layout = wrapped(DIAGRAM, 900.0);
+        let narrow = layout.diagram_display(0).unwrap().geometry;
+        assert!(layout.rewrap(Some(260.0)));
+        let wide = layout.diagram_display(0).unwrap().geometry;
+        assert!(wide.card_width < narrow.card_width);
+        assert!(wide.scale <= narrow.scale);
+        assert!(wide.card_height.is_finite() && wide.card_height > 0.0);
+        assert_eq!(layout.row(0).line_height, wide.card_height);
+        assert_eq!(layout.row(0).text, "```mermaid");
+        assert!(layout.row(1).hidden);
+        assert!(layout.rewrap(None));
+        let natural = layout.diagram_display(0).unwrap().geometry;
+        assert!(natural.card_width <= DIAGRAM_MAX_WIDTH + 0.01);
+        assert!(layout.row(0).height.is_finite());
+    }
+
+    #[test]
+    fn edits_in_a_diagram_document_fall_back_to_a_full_rebuild() {
+        let mut layout = layout(DIAGRAM);
+        assert!(layout.apply_local_edit(0..0, "x").is_none());
+        assert!(layout.apply_local_preedit(0..0, "x").is_none());
+    }
+
+    #[test]
+    fn source_mode_layout_never_renders_diagrams() {
+        let source = DIAGRAM;
+        let source_layout = WysiwygLayout::build_source(source, 1.0, FontMetrics::default(), None);
+        assert!(!source_layout.has_diagrams());
+        for index in 0..4 {
+            assert!(!source_layout.row(index).hidden);
+            assert!(source_layout.diagram_display(index).is_none());
         }
     }
 }

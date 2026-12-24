@@ -1,4 +1,5 @@
 pub mod analysis;
+pub mod diagram;
 pub mod document;
 pub mod editor_window;
 pub mod encoding;

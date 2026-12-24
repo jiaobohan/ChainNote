@@ -78,7 +78,7 @@ fn assert_contrast(palette: &BTreeMap<String, String>, fg: &str, bg: &str, minim
 fn light_and_dark_palettes_define_the_same_tokens() {
     let light = palette("global ThemeLight", "global ThemeDark");
     let dark = palette("global ThemeDark", "export global Theme");
-    assert_eq!(light.len(), 87, "light palette looks incomplete");
+    assert_eq!(light.len(), 99, "light palette looks incomplete");
     assert_eq!(
         light.keys().collect::<Vec<_>>(),
         dark.keys().collect::<Vec<_>>(),
@@ -168,6 +168,20 @@ fn body_and_status_text_meet_wcag_aa_contrast() {
         for token in syntax_tokens {
             assert_contrast(&palette, token, "editor-background", 4.5);
         }
+        // Mermaid diagram cards: labels meet AA on the card surface, lines and
+        // node outlines meet the 3:1 non-text minimum.
+        assert_contrast(&palette, "diagram-label", "diagram-background", 4.5);
+        assert_contrast(&palette, "diagram-edge", "diagram-background", 3.0);
+        assert_contrast(&palette, "diagram-node-stroke", "diagram-node-fill", 3.0);
+        let mut pie_colors = std::collections::BTreeSet::new();
+        for index in 1..=6 {
+            let token = format!("diagram-pie-{index}");
+            assert_contrast(&palette, &token, "diagram-background", 4.5);
+            assert!(
+                pie_colors.insert(palette.get(&token).unwrap().clone()),
+                "pie palette colors must be distinct"
+            );
+        }
         // `AppButton.danger` paints its label on both the banner and pressed fills.
         assert_contrast(&palette, "danger", "danger-background", 4.5);
         assert_contrast(&palette, "danger", "danger-border", 4.5);
@@ -176,4 +190,29 @@ fn body_and_status_text_meet_wcag_aa_contrast() {
         assert_contrast(&palette, "notice", "notice-background", 4.5);
         println!("{name} palette contrast checks passed");
     }
+}
+
+#[test]
+fn diagram_node_fill_and_outline_use_separate_paths() {
+    // Slint 1.18 lightens part of a Path outline when the same Path also has a
+    // fill; node shapes must paint their fill and outline as two Paths.
+    let start = WINDOW.find("if row.diagram-card").expect("diagram card");
+    let card = WINDOW[start..]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(card.contains(
+        "commands: row.diagram-node-commands; fill: Theme.color.diagram-node-fill; stroke: transparent;"
+    ));
+    assert!(card.contains(
+        "commands: row.diagram-node-commands; fill: transparent; stroke: Theme.color.diagram-node-stroke;"
+    ));
+    assert!(card.contains("for fill in row.diagram-palette-fills : Path {"));
+    for index in 1..=6 {
+        assert!(
+            WINDOW.contains(&format!("Theme.color.diagram-pie-{index}")),
+            "missing pie palette color {index}"
+        );
+    }
+    assert!(WINDOW.contains("base-color.mix(Theme.color.diagram-label"));
 }

@@ -94,6 +94,23 @@ export struct RichStrike {
     x2: length,
 }
 
+// One diagram label, positioned relative to the diagram card.
+export struct DiagramLabel {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    text: string,
+    font-size: length,
+    edge-label: bool,
+}
+
+// One palette-colored closed fill path inside a diagram card.
+export struct DiagramPaletteFill {
+    commands: string,
+    palette-index: int,
+}
+
 // One rendered GFM table cell. `alignment` is 0 = left, 1 = center, 2 = right.
 export struct RichTableCell {
     spans: [RichSpan],
@@ -225,6 +242,28 @@ export struct RichRow {
     image-source: bool,
     image-alt: string,
     image-error: string,
+    // Mermaid diagram card on the opening fence row while displayed.
+    // `diagram-*` coordinates are relative to the row; `diagram-x/y/width/
+    // height` and labels are relative to the card rectangle. Command strings
+    // use the card-local viewbox so Slint scales them uniformly.
+    diagram-card: bool,
+    diagram-card-x: length,
+    diagram-card-y: length,
+    diagram-card-width: length,
+    diagram-card-height: length,
+    diagram-x: length,
+    diagram-y: length,
+    diagram-width: length,
+    diagram-height: length,
+    diagram-viewbox-width: float,
+    diagram-viewbox-height: float,
+    diagram-node-commands: string,
+    diagram-palette-fills: [DiagramPaletteFill],
+    diagram-node-detail-commands: string,
+    diagram-edge-commands: string,
+    diagram-thick-edge-commands: string,
+    diagram-edge-fill-commands: string,
+    diagram-labels: [DiagramLabel],
 }
 
 // M7 outline entry. Source ranges stay in Rust; the UI only displays level/text.
@@ -1377,6 +1416,23 @@ export component AppWindow inherits Window {
         return Theme.space.xs
             + floor(index / root.tab-stack-columns)
                 * (Theme.metrics.tab-height + Theme.space.xxs);
+    }
+
+    // Theme colors for palette-filled diagram shapes (pie slices and legend
+    // swatches). Indexes wrap in the core layout at the documented palette size.
+    function diagram-palette-color(index: int) -> color {
+        let base = Math.mod(index, 6);
+        let cycle = floor(index / 6);
+        let base-color = base == 0 ? Theme.color.diagram-pie-1
+            : base == 1 ? Theme.color.diagram-pie-2
+            : base == 2 ? Theme.color.diagram-pie-3
+            : base == 3 ? Theme.color.diagram-pie-4
+            : base == 4 ? Theme.color.diagram-pie-5
+            : Theme.color.diagram-pie-6;
+        if (cycle == 0) {
+            return base-color;
+        }
+        return base-color.mix(Theme.color.diagram-label, min(0.72, cycle * 0.18));
     }
 
     // Map a pointer position inside the stacked grid to a manager tab index.
@@ -2694,7 +2750,7 @@ export component AppWindow inherits Window {
                             height: parent.height;
                             background: row.metadata-first && row-touch.has-hover
                                 ? Theme.color.surface-muted
-                                : ((row.table || row.image-row) ? Theme.color.editor-background : ((row.readonly && !row.metadata) ? Theme.color.readonly-background : (row.code-block ? Theme.color.code-background : (row.footnote-body ? Theme.color.footnote-surface : (row.quote > 0 ? Theme.color.surface-alt : transparent)))));
+                                : ((row.table || row.image-row || row.diagram-card) ? Theme.color.editor-background : ((row.readonly && !row.metadata) ? Theme.color.readonly-background : (row.code-block ? Theme.color.code-background : (row.footnote-body ? Theme.color.footnote-surface : (row.quote > 0 ? Theme.color.surface-alt : transparent)))));
                         }
 
                         // In-place footnote definition card. Body rows share
@@ -2864,6 +2920,138 @@ export component AppWindow inherits Window {
                                     vertical-alignment: center;
                                     overflow: elide;
                                     wrap: TextWrap.no-wrap;
+                                }
+                            }
+                        }
+
+                        if row.diagram-card : Rectangle {
+                            x: row.diagram-card-x;
+                            y: row.diagram-card-y;
+                            width: row.diagram-card-width;
+                            height: row.diagram-card-height;
+                            background: Theme.color.diagram-background;
+                            border-width: Theme.border.width;
+                            border-color: Theme.color.diagram-border;
+                            border-radius: Theme.radius.md;
+                            clip: true;
+
+                            Path {
+                                x: row.diagram-x;
+                                y: row.diagram-y;
+                                width: row.diagram-width;
+                                height: row.diagram-height;
+                                viewbox-width: row.diagram-viewbox-width;
+                                viewbox-height: row.diagram-viewbox-height;
+                                commands: row.diagram-edge-commands;
+                                fill: transparent;
+                                stroke: Theme.color.diagram-edge;
+                                stroke-width: 1.5px;
+                                stroke-line-cap: round;
+                                stroke-line-join: round;
+                            }
+
+                            Path {
+                                x: row.diagram-x;
+                                y: row.diagram-y;
+                                width: row.diagram-width;
+                                height: row.diagram-height;
+                                viewbox-width: row.diagram-viewbox-width;
+                                viewbox-height: row.diagram-viewbox-height;
+                                commands: row.diagram-thick-edge-commands;
+                                fill: transparent;
+                                stroke: Theme.color.diagram-edge;
+                                stroke-width: 2.5px;
+                                stroke-line-cap: round;
+                                stroke-line-join: round;
+                            }
+
+                            // Slint 1.18 paints a Path with both fill and stroke
+                            // such that part of the outline is lightened; keep
+                            // the node fill and outline in two separate paths.
+                            Path {
+                                x: row.diagram-x;
+                                y: row.diagram-y;
+                                width: row.diagram-width;
+                                height: row.diagram-height;
+                                viewbox-width: row.diagram-viewbox-width;
+                                viewbox-height: row.diagram-viewbox-height;
+                                commands: row.diagram-node-commands;
+                                fill: Theme.color.diagram-node-fill;
+                                stroke: transparent;
+                            }
+
+                            for fill in row.diagram-palette-fills : Path {
+                                x: row.diagram-x;
+                                y: row.diagram-y;
+                                width: row.diagram-width;
+                                height: row.diagram-height;
+                                viewbox-width: row.diagram-viewbox-width;
+                                viewbox-height: row.diagram-viewbox-height;
+                                commands: fill.commands;
+                                fill: root.diagram-palette-color(fill.palette-index);
+                                stroke: transparent;
+                            }
+
+                            Path {
+                                x: row.diagram-x;
+                                y: row.diagram-y;
+                                width: row.diagram-width;
+                                height: row.diagram-height;
+                                viewbox-width: row.diagram-viewbox-width;
+                                viewbox-height: row.diagram-viewbox-height;
+                                commands: row.diagram-node-commands;
+                                fill: transparent;
+                                stroke: Theme.color.diagram-node-stroke;
+                                stroke-width: 1.4px;
+                                stroke-line-join: round;
+                            }
+
+                            Path {
+                                x: row.diagram-x;
+                                y: row.diagram-y;
+                                width: row.diagram-width;
+                                height: row.diagram-height;
+                                viewbox-width: row.diagram-viewbox-width;
+                                viewbox-height: row.diagram-viewbox-height;
+                                commands: row.diagram-node-detail-commands;
+                                fill: transparent;
+                                stroke: Theme.color.diagram-node-stroke;
+                                stroke-width: 1.2px;
+                                stroke-line-cap: round;
+                                stroke-line-join: round;
+                            }
+
+                            Path {
+                                x: row.diagram-x;
+                                y: row.diagram-y;
+                                width: row.diagram-width;
+                                height: row.diagram-height;
+                                viewbox-width: row.diagram-viewbox-width;
+                                viewbox-height: row.diagram-viewbox-height;
+                                commands: row.diagram-edge-fill-commands;
+                                fill: Theme.color.diagram-edge;
+                                stroke: transparent;
+                            }
+
+                            for label in row.diagram-labels : Rectangle {
+                                x: label.x;
+                                y: label.y;
+                                width: max(1px, label.width);
+                                height: max(1px, label.height);
+                                background: label.edge-label ? Theme.color.diagram-background : transparent;
+                                border-radius: label.edge-label ? Theme.radius.xs : 0px;
+
+                                Text {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    text: label.text;
+                                    color: Theme.color.diagram-label;
+                                    font-family: Theme.font.editor-family;
+                                    font-size: label.font-size;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    wrap: TextWrap.no-wrap;
+                                    overflow: elide;
                                 }
                             }
                         }
@@ -3157,7 +3345,8 @@ export component AppWindow inherits Window {
                         if index == root.caret-row
                             && !row.table
                             && !row.show-image
-                            && !row.show-image-placeholder : HorizontalLayout {
+                            && !row.show-image-placeholder
+                            && !row.diagram-card : HorizontalLayout {
                             x: row.prefix-start;
                             y: row.image-source ? (parent.height - row.font-size * 1.5) / 2 : row.text-top;
                             width: parent.width - row.prefix-start;
@@ -3185,7 +3374,8 @@ export component AppWindow inherits Window {
                             && row.kind != "rule"
                             && !row.table
                             && !row.show-image
-                            && !row.show-image-placeholder : HorizontalLayout {
+                            && !row.show-image-placeholder
+                            && !row.diagram-card : HorizontalLayout {
                             x: row.prefix-start;
                             y: row.image-source ? (parent.height - row.font-size * 1.5) / 2 : row.text-top;
                             width: parent.width - row.prefix-start;
@@ -3299,6 +3489,7 @@ export component AppWindow inherits Window {
                             && root.caret-visible
                             && !row.show-image
                             && !row.show-image-placeholder
+                            && !row.diagram-card
                             && hidden.preedit-text == ""
                             && root.preedit-preview == ""
                             && (!row.table
