@@ -1,7 +1,8 @@
 //! P20: file-tree Copy/Cut/Paste/Delete keyboard shortcuts.
 
 const WINDOW: &str = include_str!("../ui/app-window.slint");
-const BRIDGE: &str = include_str!("../src/ui_bridge/mod.rs");
+static BRIDGE: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
 
 #[test]
 fn folder_menu_shows_copy_cut_paste_shortcut_labels() {
@@ -81,11 +82,11 @@ fn file_tree_shortcuts_are_routed_by_the_focus_scope() {
     let editor_start = BRIDGE
         .find("ui.on_editor_key({")
         .expect("editor key wiring");
-    let folder_key_start = BRIDGE
-        .find("ui.on_folder_key_pressed({")
-        .expect("folder key wiring");
-    assert!(editor_start < folder_key_start);
-    let editor_handler = &BRIDGE[editor_start..folder_key_start];
+    let editor_end = editor_start
+        + BRIDGE[editor_start..]
+            .find("    });")
+            .expect("editor key callback end");
+    let editor_handler = &BRIDGE[editor_start..editor_end];
     assert!(editor_handler.contains("handle_editor_key_event("));
     assert!(!editor_handler.contains("folder_shortcut"));
     assert!(!editor_handler.contains("folder_selection"));
@@ -193,4 +194,26 @@ fn file_tree_keyboard_navigation_is_wired_through_the_focus_scope() {
     ] {
         assert!(WINDOW.contains(needle), "app-window misses {needle}");
     }
+}
+
+fn source_tree(relative: &str) -> String {
+    fn visit(dir: &std::path::Path, out: &mut String) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("source directory")
+            .map(|entry| entry.expect("source entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push_str(&std::fs::read_to_string(&path).expect("source file"));
+                out.push('\n');
+            }
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let mut out = String::new();
+    visit(&dir, &mut out);
+    out
 }

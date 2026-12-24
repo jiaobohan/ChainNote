@@ -392,7 +392,8 @@ fn session_restore_does_not_persist_manual_display_encoding() {
 #[test]
 fn non_utf8_encoding_ui_is_wired_and_translated() {
     const WINDOW: &str = include_str!("../ui/app-window.slint");
-    const BRIDGE: &str = include_str!("../src/ui_bridge/mod.rs");
+    static BRIDGE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
     const PO: &str = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po");
     for needle in [
         "in-out property <string> encoding-detected: \"UTF-8\";",
@@ -439,4 +440,26 @@ fn non_utf8_encoding_ui_is_wired_and_translated() {
             "missing zh_CN entry: {msgid}"
         );
     }
+}
+
+fn source_tree(relative: &str) -> String {
+    fn visit(dir: &std::path::Path, out: &mut String) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("source directory")
+            .map(|entry| entry.expect("source entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push_str(&std::fs::read_to_string(&path).expect("source file"));
+                out.push('\n');
+            }
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let mut out = String::new();
+    visit(&dir, &mut out);
+    out
 }

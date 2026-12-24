@@ -674,7 +674,7 @@ fn task_checkbox_hit_area_is_wired_in_the_ui() {
 fn scrollbar_thumb_length_uses_the_stable_row_model_height() {
     let ui = include_str!("../ui/app-window.slint");
     let controls = include_str!("../ui/controls.slint");
-    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let bridge = source_tree("src/ui_bridge/wysiwyg");
 
     // `ListView.content-height` is an average-height estimate that is
     // recomputed from the instantiated rows while scrolling. Dragging the bar
@@ -758,8 +758,8 @@ fn editor_wheel_scrolls_from_the_scrollbar_and_pane_edges() {
 #[test]
 fn clicking_the_blank_pane_below_the_text_targets_the_document_end() {
     let ui = include_str!("../ui/app-window.slint");
-    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
-    let mod_rs = include_str!("../src/ui_bridge/mod.rs");
+    let bridge = source_tree("src/ui_bridge/wysiwyg");
+    let mod_rs = source_tree("src/ui_bridge");
 
     let pane_start = ui
         .find("editor-pane-wheel := TouchArea {")
@@ -808,8 +808,8 @@ fn undo_change_drives_the_incremental_layout_edit() {
 
 #[test]
 fn undo_preserves_the_viewport_and_avoids_a_full_row_model_reset() {
-    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
-    let mod_rs = include_str!("../src/ui_bridge/mod.rs");
+    let bridge = source_tree("src/ui_bridge/wysiwyg");
+    let mod_rs = source_tree("src/ui_bridge");
 
     // Ctrl+Z in the editor and the toolbar/context-menu entry points share one
     // history path. Ordinary edits update the existing row model in place, so
@@ -1299,8 +1299,8 @@ fn footnote_enter_continues_and_unindented_line_is_paragraph() {
 #[test]
 fn footnote_definition_badge_jumps_back_to_the_first_citation() {
     let ui = include_str!("../ui/app-window.slint");
-    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
-    let mod_rs = include_str!("../src/ui_bridge/mod.rs");
+    let bridge = source_tree("src/ui_bridge/wysiwyg");
+    let mod_rs = source_tree("src/ui_bridge");
 
     // W5-AC7 needs both directions: the citation jumps to the definition and
     // the definition's number badge jumps back to the first citation.
@@ -1316,7 +1316,7 @@ fn footnote_definition_badge_jumps_back_to_the_first_citation() {
 
 #[test]
 fn footnote_middle_click_jumps_references_and_definitions() {
-    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let bridge = source_tree("src/ui_bridge/wysiwyg");
     let start = bridge
         .find("pub(crate) fn handle_row_middle_click")
         .expect("middle-click handler");
@@ -1340,7 +1340,7 @@ fn footnote_middle_click_jumps_references_and_definitions() {
 
 #[test]
 fn footnote_primary_click_on_definition_content_jumps_back_to_citation() {
-    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let bridge = source_tree("src/ui_bridge/wysiwyg");
     let start = bridge
         .find("pub(crate) fn handle_row_pointer")
         .expect("pointer handler");
@@ -1489,7 +1489,7 @@ fn metadata_card_is_wired_in_the_ui() {
     ] {
         assert!(ui.contains(needle), "app-window.slint is missing {needle}");
     }
-    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let bridge = source_tree("src/ui_bridge/wysiwyg");
     for needle in [
         "metadata_toggle_at",
         "toggle_metadata_card",
@@ -1497,7 +1497,7 @@ fn metadata_card_is_wired_in_the_ui() {
     ] {
         assert!(bridge.contains(needle), "bridge is missing {needle}");
     }
-    let core = include_str!("../src/core/wysiwyg.rs");
+    let core = source_tree("src/core/wysiwyg");
     for needle in [
         "METADATA_COLLAPSED_LINES",
         "fn set_metadata_collapsed",
@@ -1871,7 +1871,7 @@ fn find_replace_renumbers_ordered_lists() {
 
 #[test]
 fn plain_click_release_does_not_scroll_the_caret_into_view() {
-    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let bridge = source_tree("src/ui_bridge/wysiwyg");
     assert!(bridge.contains("enum CaretSyncMode"));
     assert!(bridge.contains("CaretSyncMode::PointerClick"));
     assert!(bridge.contains("fn sync_caret_after_pointer_click("));
@@ -1890,7 +1890,7 @@ fn plain_click_release_does_not_scroll_the_caret_into_view() {
 #[test]
 fn multi_line_mouse_drag_survives_row_recycling() {
     let ui = include_str!("../ui/app-window.slint");
-    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let bridge = source_tree("src/ui_bridge/wysiwyg");
 
     // The `ListView` destroys row items when the active-row marker wrap resets
     // the lazy model or when auto-scroll moves the pressed row out of the
@@ -1930,4 +1930,26 @@ fn multi_line_mouse_drag_survives_row_recycling() {
     assert!(bridge.contains("fn drag_content_x("));
     assert!(bridge.contains("pointer_selection_active"));
     assert!(bridge.contains("pub(crate) fn handle_row_release(ui: &AppWindow, shared: &Shared)"));
+}
+
+fn source_tree(relative: &str) -> String {
+    fn visit(dir: &std::path::Path, out: &mut String) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("source directory")
+            .map(|entry| entry.expect("source entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push_str(&std::fs::read_to_string(&path).expect("source file"));
+                out.push('\n');
+            }
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let mut out = String::new();
+    visit(&dir, &mut out);
+    out
 }

@@ -131,7 +131,8 @@ fn only_existing_regular_markdown_files_are_opened() {
 
 #[test]
 fn ui_bridge_routes_local_links_without_the_external_confirmation() {
-    const BRIDGE: &str = include_str!("../src/ui_bridge/wysiwyg.rs");
+    static BRIDGE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| source_tree("src/ui_bridge/wysiwyg"));
     assert!(BRIDGE.contains("LinkKind::External =>"));
     assert!(BRIDGE.contains("request_link(&target.destination)"));
     assert!(BRIDGE.contains("LinkKind::Local =>"));
@@ -143,8 +144,10 @@ fn ui_bridge_routes_local_links_without_the_external_confirmation() {
 #[test]
 fn middle_click_is_wired_to_link_opening() {
     const WINDOW: &str = include_str!("../ui/app-window.slint");
-    const BRIDGE: &str = include_str!("../src/ui_bridge/wysiwyg.rs");
-    const MOD: &str = include_str!("../src/ui_bridge/mod.rs");
+    static BRIDGE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| source_tree("src/ui_bridge/wysiwyg"));
+    static MOD: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
 
     assert!(WINDOW.contains("callback row-middle-clicked(int, length);"));
     assert!(WINDOW.contains("event.button == PointerEventButton.middle"));
@@ -182,4 +185,26 @@ fn opened_paths_are_stable_across_relative_spellings() {
         "lexical normalization keeps display paths clean: {}",
         resolved.path.display()
     );
+}
+
+fn source_tree(relative: &str) -> String {
+    fn visit(dir: &std::path::Path, out: &mut String) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("source directory")
+            .map(|entry| entry.expect("source entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push_str(&std::fs::read_to_string(&path).expect("source file"));
+                out.push('\n');
+            }
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let mut out = String::new();
+    visit(&dir, &mut out);
+    out
 }

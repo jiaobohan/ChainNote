@@ -1,14 +1,15 @@
 //! P7 inline local images: bounded inline slots, source reveal and wiring.
 //!
-//! Behaviour is covered by unit tests in `src/core/wysiwyg.rs` and
-//! `src/ui_bridge/wysiwyg.rs`; this suite guards the public layout rules and
+//! Behaviour is covered by unit tests in `src/core/wysiwyg/` and
+//! `src/ui_bridge/wysiwyg/`; this suite guards the public layout rules and
 //! the Slint/bridge wiring.
 
 use chainnote::core::markdown;
 use chainnote::core::wysiwyg::{self, RowKind, WysiwygLayout, visible_markers_for_caret};
 
 const WINDOW: &str = include_str!("../ui/app-window.slint");
-const WYSIWYG: &str = include_str!("../src/ui_bridge/wysiwyg.rs");
+static WYSIWYG: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| source_tree("src/ui_bridge/wysiwyg"));
 
 #[test]
 fn inline_image_occupies_a_bounded_slot_and_reveals_at_the_caret() {
@@ -73,4 +74,26 @@ fn inline_image_slot_and_overlay_are_wired() {
 fn inline_image_constant_matches_the_bounded_slot() {
     assert_eq!(wysiwyg::INLINE_IMAGE_WIDTH_EM, 1.5);
     assert_eq!(wysiwyg::INLINE_IMAGE_HEIGHT_EM, 1.25);
+}
+
+fn source_tree(relative: &str) -> String {
+    fn visit(dir: &std::path::Path, out: &mut String) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("source directory")
+            .map(|entry| entry.expect("source entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push_str(&std::fs::read_to_string(&path).expect("source file"));
+                out.push('\n');
+            }
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let mut out = String::new();
+    visit(&dir, &mut out);
+    out
 }

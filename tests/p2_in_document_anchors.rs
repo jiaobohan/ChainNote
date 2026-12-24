@@ -258,8 +258,10 @@ fn inline_link_destination_recognizes_incomplete_anchor_syntax() {
 #[test]
 fn editor_inline_link_suggestions_are_wired() {
     const WINDOW: &str = include_str!("../ui/app-window.slint");
-    const BRIDGE: &str = include_str!("../src/ui_bridge/wysiwyg.rs");
-    const MOD: &str = include_str!("../src/ui_bridge/mod.rs");
+    static BRIDGE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| source_tree("src/ui_bridge/wysiwyg"));
+    static MOD: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
 
     assert!(WINDOW.contains("in-out property <[LinkHeadingEntry]> inline-link-entries;"));
     assert!(WINDOW.contains("callback inline-link-suggestion-clicked(int);"));
@@ -303,8 +305,10 @@ fn pending_anchor_is_one_shot_and_follows_the_target_tab() {
 
 #[test]
 fn ui_bridge_routes_anchor_jumps_after_the_tab_loads() {
-    const BRIDGE: &str = include_str!("../src/ui_bridge/wysiwyg.rs");
-    const MOD: &str = include_str!("../src/ui_bridge/mod.rs");
+    static BRIDGE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| source_tree("src/ui_bridge/wysiwyg"));
+    static MOD: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
 
     assert!(BRIDGE.contains("LinkKind::Anchor =>"));
     assert!(BRIDGE.contains("link_service::decode_fragment"));
@@ -324,8 +328,10 @@ fn ui_bridge_routes_anchor_jumps_after_the_tab_loads() {
 #[test]
 fn link_dialog_heading_suggestions_are_wired() {
     const WINDOW: &str = include_str!("../ui/app-window.slint");
-    const BRIDGE: &str = include_str!("../src/ui_bridge/wysiwyg.rs");
-    const MOD: &str = include_str!("../src/ui_bridge/mod.rs");
+    static BRIDGE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| source_tree("src/ui_bridge/wysiwyg"));
+    static MOD: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
 
     assert!(WINDOW.contains("export struct LinkHeadingEntry"));
     assert!(WINDOW.contains("directory: bool"));
@@ -354,4 +360,26 @@ fn link_dialog_heading_suggestions_are_wired() {
     assert!(BRIDGE.contains("choose_link_heading"));
     assert!(BRIDGE.contains("move_link_heading"));
     assert!(BRIDGE.contains("first_linkable"));
+}
+
+fn source_tree(relative: &str) -> String {
+    fn visit(dir: &std::path::Path, out: &mut String) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("source directory")
+            .map(|entry| entry.expect("source entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push_str(&std::fs::read_to_string(&path).expect("source file"));
+                out.push('\n');
+            }
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let mut out = String::new();
+    visit(&dir, &mut out);
+    out
 }

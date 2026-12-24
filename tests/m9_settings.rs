@@ -270,8 +270,8 @@ fn syntax_highlighting_setting_defaults_on_and_roundtrips_off() {
 fn syntax_highlighting_setting_is_wired_through_ui_and_bridge() {
     let settings = include_str!("../src/app/settings.rs");
     let window = include_str!("../ui/app-window.slint");
-    let bridge = include_str!("../src/ui_bridge/mod.rs");
-    let row_model = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let bridge = source_tree("src/ui_bridge");
+    let row_model = source_tree("src/ui_bridge/wysiwyg");
     let po = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po").replace("\r\n", "\n");
 
     for needle in [
@@ -369,8 +369,8 @@ fn indent_width_setting_defaults_to_four_and_roundtrips_two() {
 fn indent_width_setting_is_wired_through_ui_and_bridge() {
     let settings = include_str!("../src/app/settings.rs");
     let window = include_str!("../ui/app-window.slint");
-    let bridge = include_str!("../src/ui_bridge/mod.rs");
-    let row_model = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let bridge = source_tree("src/ui_bridge");
+    let row_model = source_tree("src/ui_bridge/wysiwyg");
     let po = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po").replace("\r\n", "\n");
 
     for needle in [
@@ -420,4 +420,26 @@ fn indent_width_setting_is_wired_through_ui_and_bridge() {
         let entry = format!("msgid \"{msgid}\"\nmsgstr \"{msgstr}\"");
         assert!(po.contains(&entry), "chainnote.po missing {entry}");
     }
+}
+
+fn source_tree(relative: &str) -> String {
+    fn visit(dir: &std::path::Path, out: &mut String) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("source directory")
+            .map(|entry| entry.expect("source entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push_str(&std::fs::read_to_string(&path).expect("source file"));
+                out.push('\n');
+            }
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let mut out = String::new();
+    visit(&dir, &mut out);
+    out
 }

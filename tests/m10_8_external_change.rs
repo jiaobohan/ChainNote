@@ -21,7 +21,7 @@ fn external_change_dialog_and_callbacks_are_wired() {
         assert!(ui.contains(needle), "missing UI wiring: {needle}");
     }
 
-    let bridge = include_str!("../src/ui_bridge/mod.rs");
+    let bridge = source_tree("src/ui_bridge");
     for needle in [
         "fn prepare_active_disk",
         "fn show_reload_prompt",
@@ -57,4 +57,26 @@ fn external_change_dialog_and_callbacks_are_wired() {
     ] {
         assert!(tabs.contains(needle), "missing tab wiring: {needle}");
     }
+}
+
+fn source_tree(relative: &str) -> String {
+    fn visit(dir: &std::path::Path, out: &mut String) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("source directory")
+            .map(|entry| entry.expect("source entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push_str(&std::fs::read_to_string(&path).expect("source file"));
+                out.push('\n');
+            }
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let mut out = String::new();
+    visit(&dir, &mut out);
+    out
 }

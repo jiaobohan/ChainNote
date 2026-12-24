@@ -121,7 +121,7 @@ fn enter_on_the_last_table_row_adds_one_undoable_line_below_the_table() {
 
     // The bridge routes Enter in a table cell through the shared helper and
     // the structural edit path.
-    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let bridge = source_tree("src/ui_bridge/wysiwyg");
     assert!(bridge.contains("layout.table_exit_edit(source, cursor)"));
     assert!(bridge.contains("fn apply_structural_edit("));
 }
@@ -534,7 +534,7 @@ fn structural_row_removal_leaves_a_visible_cell_caret() {
 
     // The bridge snaps a collapsed caret before painting and snaps pointer
     // tail clicks, so these core rules reach the real cursor.
-    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let bridge = source_tree("src/ui_bridge/wysiwyg");
     assert!(bridge.contains("fn snap_collapsed_table_caret("));
     assert!(bridge.contains("layout.snap_table_caret(cursor)"));
     assert!(bridge.contains("return Some((layout.snap_table_caret(end), layout.is_read_only()));"));
@@ -789,4 +789,26 @@ fn table_cell_edits_and_formatting_share_controller_history() {
     );
     assert!(controller.undo());
     assert_eq!(controller.document().text(), source);
+}
+
+fn source_tree(relative: &str) -> String {
+    fn visit(dir: &std::path::Path, out: &mut String) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("source directory")
+            .map(|entry| entry.expect("source entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push_str(&std::fs::read_to_string(&path).expect("source file"));
+                out.push('\n');
+            }
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let mut out = String::new();
+    visit(&dir, &mut out);
+    out
 }

@@ -154,9 +154,32 @@ fn demotion_syncs_a_dirty_hidden_note_buffer_and_saves_without_conflict() {
 
 #[test]
 fn delete_flow_wires_demotion_and_restore_warning() {
-    const BRIDGE: &str = include_str!("../src/ui_bridge/mod.rs");
+    static BRIDGE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
     assert!(BRIDGE.contains("sync_demoted_folder_after_child_delete(shared, parent)"));
     assert!(BRIDGE.contains("demote_folder_after_child_delete(parent, &root)"));
     assert!(BRIDGE.contains("sync_node_move_references(&demoted.note, &demoted.restored)"));
     assert!(BRIDGE.contains("Deleted, but could not restore the parent note: {error}"));
+}
+
+fn source_tree(relative: &str) -> String {
+    fn visit(dir: &std::path::Path, out: &mut String) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("source directory")
+            .map(|entry| entry.expect("source entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push_str(&std::fs::read_to_string(&path).expect("source file"));
+                out.push('\n');
+            }
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let mut out = String::new();
+    visit(&dir, &mut out);
+    out
 }

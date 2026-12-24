@@ -180,7 +180,7 @@ fn tab_stacking_wraps_overflow_into_rows_and_hides_the_scrollbar() {
 
 #[test]
 fn tab_stacking_setting_reaches_the_bridge_and_dialog() {
-    let bridge = include_str!("../src/ui_bridge/mod.rs");
+    let bridge = source_tree("src/ui_bridge");
     for needle in [
         "ui.set_tab_stacking(settings.workspace.tab_stacking);",
         "ui.set_settings_tab_stacking(settings.workspace.tab_stacking);",
@@ -378,4 +378,26 @@ fn settings_theme_buttons_stay_controlled_checkables() {
             "theme mode {mode} must not overwrite its checked binding"
         );
     }
+}
+
+fn source_tree(relative: &str) -> String {
+    fn visit(dir: &std::path::Path, out: &mut String) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("source directory")
+            .map(|entry| entry.expect("source entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push_str(&std::fs::read_to_string(&path).expect("source file"));
+                out.push('\n');
+            }
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let mut out = String::new();
+    visit(&dir, &mut out);
+    out
 }

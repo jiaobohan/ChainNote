@@ -1,12 +1,14 @@
 //! P7 image refresh wiring and guarantees.
 //!
 //! Behaviour is covered by unit tests in `src/app/image_service.rs` and
-//! `src/ui_bridge/wysiwyg.rs`; this suite guards the Slint/bridge wiring and
+//! `src/ui_bridge/wysiwyg/`; this suite guards the Slint/bridge wiring and
 //! keeps the refresh path free of stale path-loaded image caches.
 
 const WINDOW: &str = include_str!("../ui/app-window.slint");
-const BRIDGE: &str = include_str!("../src/ui_bridge/mod.rs");
-const WYSIWYG: &str = include_str!("../src/ui_bridge/wysiwyg.rs");
+static BRIDGE: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
+static WYSIWYG: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| source_tree("src/ui_bridge/wysiwyg"));
 const PO: &str = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po");
 
 #[test]
@@ -29,11 +31,15 @@ fn activation_revalidation_runs_before_the_document_rebuild() {
     let start = BRIDGE
         .find("fn load_active_tab(ui: &AppWindow, shared: &Shared)")
         .expect("load_active_tab");
-    let body = &BRIDGE[start..];
-    let end = body
-        .find("fn load_image_tab(")
-        .expect("load_image_tab boundary");
-    let body = &body[..end];
+    let viewport_fn = start
+        + BRIDGE[start..]
+            .find("fn load_active_tab_with_viewport")
+            .expect("load_active_tab_with_viewport");
+    let end = viewport_fn
+        + BRIDGE[viewport_fn..]
+            .find("\n}\n")
+            .expect("load_active_tab_with_viewport boundary");
+    let body = &BRIDGE[start..end];
     assert!(body.contains("if !is_image"));
     let revalidate = body
         .find("wysiwyg::revalidate_document_images(shared, document_path.as_deref())")
@@ -63,4 +69,26 @@ fn refresh_decodes_fresh_bytes_and_revalidates_from_metadata() {
 fn refresh_menu_copy_is_translated() {
     let po = PO.replace("\r\n", "\n");
     assert!(po.contains("msgid \"Refresh image\"\nmsgstr \"刷新图片\""));
+}
+
+fn source_tree(relative: &str) -> String {
+    fn visit(dir: &std::path::Path, out: &mut String) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("source directory")
+            .map(|entry| entry.expect("source entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push_str(&std::fs::read_to_string(&path).expect("source file"));
+                out.push('\n');
+            }
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let mut out = String::new();
+    visit(&dir, &mut out);
+    out
 }

@@ -7,8 +7,10 @@
 
 const WINDOW: &str = include_str!("../ui/app-window.slint");
 const CONTROLS: &str = include_str!("../ui/controls.slint");
-const BRIDGE: &str = include_str!("../src/ui_bridge/mod.rs");
-const WYSIWYG: &str = include_str!("../src/ui_bridge/wysiwyg.rs");
+static BRIDGE: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
+static WYSIWYG: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| source_tree("src/ui_bridge/wysiwyg"));
 const FILE_DIALOG: &str = include_str!("../src/app/platform/file_dialog.rs");
 const IMAGE_PASTE: &str = include_str!("../src/app/image_paste.rs");
 const I18N: &str = include_str!("../src/app/i18n.rs");
@@ -55,7 +57,7 @@ fn unified_pipeline_supports_files_and_encoded_bytes_with_one_markdown_mapping()
 #[test]
 fn clipboard_paste_order_is_files_then_bitmap_then_text() {
     let paste = WYSIWYG
-        .find("\nfn paste(ui: &AppWindow, shared: &Shared) {")
+        .find("fn paste(ui: &AppWindow, shared: &Shared) {")
         .expect("paste function");
     let body = &WYSIWYG[paste..];
     let files = body
@@ -140,4 +142,26 @@ fn new_image_messages_have_zh_cn_catalog_entries() {
             "translation catalog misses {msgid}"
         );
     }
+}
+
+fn source_tree(relative: &str) -> String {
+    fn visit(dir: &std::path::Path, out: &mut String) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("source directory")
+            .map(|entry| entry.expect("source entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push_str(&std::fs::read_to_string(&path).expect("source file"));
+                out.push('\n');
+            }
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let mut out = String::new();
+    visit(&dir, &mut out);
+    out
 }

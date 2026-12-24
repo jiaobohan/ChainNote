@@ -298,7 +298,7 @@ fn recovery_snapshot_preserves_mode_and_origin() {
 
 #[test]
 fn settings_and_startup_wiring_is_present() {
-    let bridge = include_str!("../src/ui_bridge/mod.rs");
+    let bridge = source_tree("src/ui_bridge");
     for needle in [
         "set_settings_source_for_non_markdown(settings.editor.source_for_non_markdown)",
         "set_settings_source_for_non_markdown(defaults.editor.source_for_non_markdown)",
@@ -318,7 +318,7 @@ fn settings_and_startup_wiring_is_present() {
 
 #[test]
 fn path_changes_refresh_the_layout_after_an_auto_mode_switch() {
-    let bridge = include_str!("../src/ui_bridge/mod.rs");
+    let bridge = source_tree("src/ui_bridge");
     assert_eq!(
         bridge.matches("mode_before != mode_after").count(),
         3,
@@ -331,4 +331,26 @@ fn path_changes_refresh_the_layout_after_an_auto_mode_switch() {
             >= 4,
         "the mode switch must rebuild through the source-anchor path"
     );
+}
+
+fn source_tree(relative: &str) -> String {
+    fn visit(dir: &std::path::Path, out: &mut String) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("source directory")
+            .map(|entry| entry.expect("source entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push_str(&std::fs::read_to_string(&path).expect("source file"));
+                out.push('\n');
+            }
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let mut out = String::new();
+    visit(&dir, &mut out);
+    out
 }

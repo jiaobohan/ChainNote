@@ -1292,7 +1292,7 @@ fn highlighting_preserves_source_geometry_selection_and_ime_splits() {
     controller.save().unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), edited);
 
-    let bridge = include_str!("../src/ui_bridge/wysiwyg.rs");
+    let bridge = source_tree("src/ui_bridge/wysiwyg");
     let window = include_str!("../ui/app-window.slint");
     for needle in [
         "syntax::language_for_path(path)",
@@ -1491,4 +1491,26 @@ fn visible_row_highlight_cost_stays_bounded() {
         p95 < 1.0,
         "visible row highlight p95 exceeded 1 ms: {p95:.4} ms"
     );
+}
+
+fn source_tree(relative: &str) -> String {
+    fn visit(dir: &std::path::Path, out: &mut String) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("source directory")
+            .map(|entry| entry.expect("source entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                visit(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push_str(&std::fs::read_to_string(&path).expect("source file"));
+                out.push('\n');
+            }
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let mut out = String::new();
+    visit(&dir, &mut out);
+    out
 }

@@ -100,6 +100,17 @@ fn rust_ui_sources_have_no_untranslated_chinese_literals() {
     let test_start = regex::Regex::new(r"(?m)^#\[cfg\(test\)\]\s*\n(?:pub\s+)?(?:fn|mod)\s")
         .expect("valid test module pattern");
     for path in files {
+        // Split-out unit-test modules contain fixture literals, not UI strings.
+        if path
+            .components()
+            .any(|component| component.as_os_str() == "tests")
+            || path.file_name().is_some_and(|name| {
+                let name = name.to_string_lossy();
+                name == "tests.rs" || name.ends_with("_tests.rs")
+            })
+        {
+            continue;
+        }
         if path.file_name().is_some_and(|name| name == "i18n.rs") {
             continue;
         }
