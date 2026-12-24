@@ -2405,10 +2405,13 @@ pub(crate) fn rewrap(ui: &AppWindow, shared: &Shared, wrap_width: Option<f32>) {
         if !start_preedit_preview(ui, shared, &preedit) {
             ui.set_preedit_inline(false);
             begin_ime_replacement(ui, shared);
-            sync_caret(ui, shared);
+            sync_caret_preserving_viewport(ui, shared);
         }
     } else if changed {
-        sync_caret(ui, shared);
+        // A width change must not pull an off-screen caret into view. The
+        // captured source anchor (including a viewport already at the top)
+        // owns the resulting scroll position below.
+        sync_caret_preserving_viewport(ui, shared);
         super::refresh_outline_active(ui, shared);
     }
     if let Some(anchor) = anchor {

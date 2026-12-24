@@ -569,6 +569,10 @@ pub(crate) struct Shared {
     pinned_tab_model: Rc<VecModel<TabEntry>>,
     /// Tab targeted by the tab context menu; independent of the active tab.
     tab_menu_target: Rc<RefCell<Option<TabId>>>,
+    /// Tab whose document is currently laid out in the editor surface.
+    /// Closing tabs that leave this tab active keeps its viewport instead of
+    /// resetting the editor and restoring it from a 0 ms timer.
+    displayed_tab_id: Rc<Cell<Option<TabId>>>,
     /// Last rendered tab title/dirty/active/locked key. Avoids resetting the
     /// tab `VecModel` on every keystroke when nothing visible changed.
     tab_entries_key: Rc<RefCell<Vec<TabEntryKey>>>,
@@ -761,6 +765,7 @@ impl Shared {
             tab_model: Rc::new(VecModel::<TabEntry>::default()),
             pinned_tab_model: Rc::new(VecModel::<TabEntry>::default()),
             tab_menu_target: Rc::new(RefCell::new(None)),
+            displayed_tab_id: Rc::new(Cell::new(None)),
             tab_entries_key: Rc::new(RefCell::new(Vec::new())),
             recent_model: Rc::new(VecModel::<SharedString>::default()),
             encoding_model: Rc::new(VecModel::<SharedString>::default()),
@@ -3209,7 +3214,7 @@ fn handle_close_step(ui: &AppWindow, shared: &Shared, step: CloseStep) -> bool {
                 CloseScope::Tab(id) => {
                     delete_recovery_snapshot(id.value());
                     let conflict = prepare_active_disk(shared);
-                    load_active_tab_keep_layout(ui, shared);
+                    reload_after_close(ui, shared);
                     if let Some(change) = conflict {
                         show_reload_prompt(ui, shared, change);
                     }
@@ -3222,7 +3227,7 @@ fn handle_close_step(ui: &AppWindow, shared: &Shared, step: CloseStep) -> bool {
                         delete_recovery_snapshot(id.value());
                     }
                     let conflict = prepare_active_disk(shared);
-                    load_active_tab_keep_layout(ui, shared);
+                    reload_after_close(ui, shared);
                     if let Some(change) = conflict {
                         show_reload_prompt(ui, shared, change);
                     }
@@ -3335,7 +3340,7 @@ fn apply_measured_metrics(ui: &AppWindow, shared: &Shared, measured: EditorFontM
     // glyphs and the caret drifted apart along the line (most visible on CJK
     // text because the first frame is built before Slint reports the probe).
     if metrics.differs(&previous) {
-        wysiwyg::rebuild(ui, shared);
+        wysiwyg::rebuild_preserving_source_anchor(ui, shared);
         true
     } else {
         false
@@ -3738,8 +3743,9 @@ fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings, persist: 
         // Rebuild with the previous measured metrics so a size/theme change is
         // immediate. The hidden probes then report the new font's advances and
         // trigger one more rebuild (even when only the family changed). Both
-        // Source and Wysiwyg use the virtualized row layout now.
-        wysiwyg::rebuild(ui, shared);
+        // Source and Wysiwyg use the virtualized row layout now. Keep the
+        // source line at the viewport top across the height change.
+        wysiwyg::rebuild_preserving_source_anchor(ui, shared);
     } else if wrap_changed {
         // Width is unchanged; only the visual-line model needs recomputing.
         wysiwyg::rewrap_current(ui, shared);
@@ -3944,6 +3950,22 @@ fn reload_active_tab_preserving_viewport(ui: &AppWindow, shared: &Shared) {
     load_active_tab_with_viewport(ui, shared, true);
 }
 
+/// Refresh the editor after a close flow removed tabs.
+///
+/// When the closed tabs did not include the active document, its rows and
+/// viewport are already current. Rebuilding through `ScrollTarget::Top`
+/// resets `content-y` to zero before a deferred timer puts it back, which is
+/// visible as viewport shake and an upward scrollbar jump. Keep the viewport
+/// in that case; only a changed active document starts from its saved view.
+fn reload_after_close(ui: &AppWindow, shared: &Shared) {
+    let active_id = shared.tabs.borrow().active_id();
+    if shared.displayed_tab_id.get() == Some(active_id) {
+        reload_active_tab_keep_layout(ui, shared);
+    } else {
+        load_active_tab_keep_layout(ui, shared);
+    }
+}
+
 fn load_active_tab_with_viewport(ui: &AppWindow, shared: &Shared, preserve_viewport: bool) {
     ui.set_encoding_menu_visible(false);
     wysiwyg::hide_inline_link_completion(ui, shared);
@@ -3965,6 +3987,9 @@ fn load_active_tab_with_viewport(ui: &AppWindow, shared: &Shared, preserve_viewp
             tabs.active().is_image(),
         )
     };
+    shared
+        .displayed_tab_id
+        .set(Some(shared.tabs.borrow().active_id()));
     ui.set_image_tab(false);
     if !is_image {
         shared.active_image.borrow_mut().take();
@@ -4020,6 +4045,13 @@ fn load_active_tab_with_viewport(ui: &AppWindow, shared: &Shared, preserve_viewp
             // stored `editor_scroll`.
             view.editor_scroll
         };
+        if scroll.is_finite() && scroll < -0.5 {
+            // Restore before the next paint so closing a prompt tab back to
+            // the previously active document does not show a top-of-document
+            // frame first. The deferred pass below still reasserts the target
+            // after Slint recomputes `content-height` for the new row model.
+            ui.set_wysiwyg_scroll_y(scroll);
+        }
         Timer::single_shot(Duration::from_millis(0), move || {
             let Some(ui) = weak.upgrade() else {
                 return;
@@ -4772,9 +4804,7 @@ fn save_as_current_with_picker(
     // example `.md` -> `.txt`); in that case the old rich rows must not stay
     // on screen while the controller reports Source.
     let mode_after = shared.tabs.borrow().view_mode();
-    if mode_after == ViewMode::Wysiwyg {
-        wysiwyg::rebuild(ui, shared);
-    } else if mode_before != mode_after {
+    if mode_after == ViewMode::Wysiwyg || mode_before != mode_after {
         wysiwyg::rebuild_preserving_source_anchor(ui, shared);
     }
     let action = shared.tabs.borrow_mut().take_pending_action();
@@ -8024,10 +8054,10 @@ fn apply_pasted_note_paths(
             .as_deref()
             .is_some_and(|path| paths::is_within(path, source))
     });
-    if promoted_active || demoted_active {
+    if (promoted_active || demoted_active)
+        || (moved_active && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg)
+    {
         wysiwyg::rebuild_preserving_source_anchor(ui, shared);
-    } else if moved_active && shared.tabs.borrow().view_mode() == ViewMode::Wysiwyg {
-        wysiwyg::rebuild(ui, shared);
     }
     schedule_recovery(ui, shared);
     save_session(ui, shared);
@@ -8444,9 +8474,7 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
             refresh_ui_status(ui, shared);
             if active_changed {
                 let mode_after = shared.tabs.borrow().view_mode();
-                if mode_after == ViewMode::Wysiwyg {
-                    wysiwyg::rebuild(ui, shared);
-                } else if mode_before != mode_after {
+                if mode_after == ViewMode::Wysiwyg || mode_before != mode_after {
                     wysiwyg::rebuild_preserving_source_anchor(ui, shared);
                 }
             }
@@ -8696,7 +8724,7 @@ fn confirm_folder_delete(ui: &AppWindow, shared: &Shared) {
             if removed.is_empty() && !active_restored {
                 refresh_ui_status(ui, shared);
             } else {
-                load_active_tab_keep_layout(ui, shared);
+                reload_after_close(ui, shared);
             }
             if demoted.is_some() {
                 schedule_recovery(ui, shared);
@@ -9025,9 +9053,7 @@ fn apply_moved_entry(
         wysiwyg::rebuild_preserving_source_anchor(ui, shared);
     } else if active_changed {
         let mode_after = shared.tabs.borrow().view_mode();
-        if mode_after == ViewMode::Wysiwyg {
-            wysiwyg::rebuild(ui, shared);
-        } else if mode_before != mode_after {
+        if mode_after == ViewMode::Wysiwyg || mode_before != mode_after {
             wysiwyg::rebuild_preserving_source_anchor(ui, shared);
         }
     }
@@ -13278,5 +13304,252 @@ mod folder_navigation_tests {
         assert!(target.is_dir);
         assert!(!target.is_root);
         assert_eq!(cursor_rows(&shared), vec![0]);
+    }
+}
+
+#[cfg(test)]
+mod tab_close_viewport_tests {
+    use super::*;
+
+    fn setup_three_tabs() -> (tempfile::TempDir, AppWindow, Shared, TabId) {
+        i_slint_backend_testing::init_no_event_loop();
+        let directory = tempfile::tempdir().unwrap();
+        let root = paths::storage_path(&paths::absolute_path(directory.path()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut manager = TabManager::new();
+        for name in ["a.md", "b.md", "c.md"] {
+            let path = root.join(name);
+            std::fs::write(&path, "line\n".repeat(240)).unwrap();
+            manager.open_in_new_tab(&path).unwrap();
+        }
+        let active_id = manager.active_id();
+        let shared = Shared::new(
+            manager,
+            Settings::default(),
+            FolderTree::default(),
+            Some(root),
+        );
+        let ui = AppWindow::new().unwrap();
+        ui.window().set_size(LogicalSize::new(700.0, 800.0));
+        ui.set_wysiwyg_rows(ModelRc::new(shared.wysiwyg.borrow().rows_model.clone()));
+        ui.set_outline_items(ModelRc::new(shared.outline_model.clone()));
+        ui.set_link_headings(ModelRc::new(shared.link_heading_model.clone()));
+        ui.set_inline_link_entries(ModelRc::new(shared.inline_link_model.clone()));
+        ui.set_folder_items(ModelRc::new(shared.folder_model.clone()));
+        ui.set_children_items(ModelRc::new(shared.children_model.clone()));
+        ui.set_tab_items(ModelRc::new(shared.tab_model.clone()));
+        ui.set_pinned_tab_items(ModelRc::new(shared.pinned_tab_model.clone()));
+        ui.set_recent_folders(ModelRc::new(shared.recent_model.clone()));
+        let ime_timer = Rc::new(Timer::default());
+        install_callbacks(&ui, &shared, &ime_timer);
+        refresh_tabs(&ui, &shared);
+        ui.show().unwrap();
+        load_active_tab(&ui, &shared);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+        assert!(
+            ui.get_editor_content_height() > ui.get_editor_visible_height(),
+            "the test document must be scrollable"
+        );
+        (directory, ui, shared, active_id)
+    }
+
+    #[test]
+    fn closing_other_tabs_keeps_the_active_editor_viewport() {
+        let (_directory, ui, shared, active_id) = setup_three_tabs();
+        ui.set_wysiwyg_scroll_y(-500.0);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+        *shared.tab_menu_target.borrow_mut() = Some(active_id);
+        tab_menu_close_others(&ui, &shared);
+
+        assert_eq!(shared.tabs.borrow().tab_count(), 1);
+        assert_eq!(shared.tabs.borrow().active_id(), active_id);
+        assert_viewport(&ui, -500.0, "closing other tabs");
+        assert!((shared.tabs.borrow().active_view().wysiwyg_scroll + 500.0).abs() < 0.5);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+        assert_viewport(&ui, -500.0, "closing other tabs after timers settle");
+    }
+
+    #[test]
+    fn resolving_a_dirty_close_prompt_keeps_the_origin_editor_viewport() {
+        let (_directory, ui, shared, active_id) = setup_three_tabs();
+        let dirty_id = shared.tabs.borrow().tabs()[0].id();
+        {
+            let mut tabs = shared.tabs.borrow_mut();
+            assert!(tabs.activate(0));
+            tabs.on_full_text_edited_with_cursor("dirty\n".to_owned(), 6, 6);
+            assert!(tabs.activate(2));
+        }
+        ui.set_wysiwyg_scroll_y(-500.0);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+        *shared.tab_menu_target.borrow_mut() = Some(active_id);
+        tab_menu_close_others(&ui, &shared);
+        assert_eq!(shared.tabs.borrow().active_id(), dirty_id);
+        assert!(ui.get_unsaved_visible());
+
+        resolve_discard(&ui, &shared);
+
+        assert_eq!(shared.tabs.borrow().tab_count(), 1);
+        assert_eq!(shared.tabs.borrow().active_id(), active_id);
+        assert_viewport(&ui, -500.0, "resolving a dirty close prompt");
+    }
+
+    #[test]
+    fn closing_an_inactive_tab_keeps_the_active_editor_viewport() {
+        let (_directory, ui, shared, active_id) = setup_three_tabs();
+        ui.set_wysiwyg_scroll_y(-500.0);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+        let inactive_index = shared
+            .tabs
+            .borrow()
+            .tabs()
+            .iter()
+            .position(|tab| tab.id() != active_id)
+            .expect("inactive tab");
+
+        request_close_tab_index(&ui, &shared, inactive_index as i32);
+
+        assert_eq!(shared.tabs.borrow().tab_count(), 2);
+        assert_eq!(shared.tabs.borrow().active_id(), active_id);
+        assert_viewport(&ui, -500.0, "closing an inactive tab");
+    }
+
+    fn assert_viewport(ui: &AppWindow, expected: f32, action: &str) {
+        let actual = ui.get_wysiwyg_scroll_y();
+        assert!(
+            (actual - expected).abs() < 0.5,
+            "{action} must keep the active viewport: expected {expected}, got {actual}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod viewport_stability_tests {
+    use super::*;
+
+    fn setup_document(
+        text: &str,
+        cursor: usize,
+    ) -> (tempfile::TempDir, AppWindow, Shared, PathBuf) {
+        i_slint_backend_testing::init_no_event_loop();
+        let directory = tempfile::tempdir().unwrap();
+        let root = paths::storage_path(&paths::absolute_path(directory.path()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("note.md");
+        std::fs::write(&path, text).unwrap();
+        let mut manager = TabManager::new();
+        manager.open_in_new_tab(&path).unwrap();
+        {
+            let controller = manager.active_mut();
+            controller.update_cursor(cursor, cursor);
+        }
+        let shared = Shared::new(
+            manager,
+            Settings::default(),
+            FolderTree::default(),
+            Some(root),
+        );
+        let ui = AppWindow::new().unwrap();
+        ui.window().set_size(LogicalSize::new(700.0, 800.0));
+        ui.set_wysiwyg_rows(ModelRc::new(shared.wysiwyg.borrow().rows_model.clone()));
+        ui.set_outline_items(ModelRc::new(shared.outline_model.clone()));
+        ui.set_link_headings(ModelRc::new(shared.link_heading_model.clone()));
+        ui.set_inline_link_entries(ModelRc::new(shared.inline_link_model.clone()));
+        ui.set_folder_items(ModelRc::new(shared.folder_model.clone()));
+        ui.set_children_items(ModelRc::new(shared.children_model.clone()));
+        ui.set_tab_items(ModelRc::new(shared.tab_model.clone()));
+        ui.set_pinned_tab_items(ModelRc::new(shared.pinned_tab_model.clone()));
+        ui.set_recent_folders(ModelRc::new(shared.recent_model.clone()));
+        let ime_timer = Rc::new(Timer::default());
+        install_callbacks(&ui, &shared, &ime_timer);
+        refresh_tabs(&ui, &shared);
+        ui.show().unwrap();
+        load_active_tab(&ui, &shared);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+        assert!(
+            ui.get_editor_content_height() > ui.get_editor_visible_height(),
+            "the test document must be scrollable"
+        );
+        (directory, ui, shared, path)
+    }
+
+    #[test]
+    fn rewrapping_at_the_top_does_not_pull_the_caret_into_view() {
+        let (_directory, ui, shared, _path) = setup_document(&"line\n".repeat(240), 0);
+        let end = shared.tabs.borrow().document().text().len();
+        shared
+            .tabs
+            .borrow_mut()
+            .active_mut()
+            .update_cursor(end, end);
+        ui.set_wysiwyg_scroll_y(0.0);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+
+        wysiwyg::rewrap(&ui, &shared, Some(420.0));
+
+        assert_eq!(
+            ui.get_wysiwyg_scroll_y(),
+            0.0,
+            "rewrapping at the top must not scroll to an off-screen caret"
+        );
+    }
+
+    #[test]
+    fn save_as_keeps_the_reading_position() {
+        let (directory, ui, shared, _path) = setup_document(&"line\n".repeat(240), 0);
+        ui.set_wysiwyg_scroll_y(-500.0);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+        let destination = directory.path().join("saved-as.md");
+
+        let saved = save_as_current_with_picker(&ui, &shared, |_, _| Some(destination.clone()));
+
+        assert_eq!(saved, Some(destination));
+        assert!(
+            (ui.get_wysiwyg_scroll_y() + 500.0).abs() < 1.0,
+            "Save As must keep the reading position, got {}",
+            ui.get_wysiwyg_scroll_y()
+        );
+    }
+
+    #[test]
+    fn changing_font_size_keeps_the_top_source_row() {
+        let (_directory, ui, shared, _path) = setup_document(&"line\n".repeat(240), 0);
+        let end = shared.tabs.borrow().document().text().len();
+        shared
+            .tabs
+            .borrow_mut()
+            .active_mut()
+            .update_cursor(end, end);
+        ui.set_wysiwyg_scroll_y(-500.0);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+        let before = viewport_source_row(&ui, &shared);
+        let mut settings = shared.settings.borrow().clone();
+        settings.editor.font_size = 18.0;
+
+        apply_settings(&ui, &shared, settings, false);
+
+        let after = viewport_source_row(&ui, &shared);
+        assert_eq!(
+            after, before,
+            "changing font size must keep the top source row, and must not jump to the off-screen caret"
+        );
+    }
+
+    fn viewport_source_row(ui: &AppWindow, shared: &Shared) -> usize {
+        let state = shared.wysiwyg.borrow();
+        let layout = state.layout.as_ref().expect("layout");
+        let rows_at = ui.get_editor_estimate_rows().max(1) as f32;
+        let average = (ui.get_editor_content_height() / rows_at).max(1.0);
+        let scroll = -ui.get_wysiwyg_scroll_y();
+        let derived = (scroll / average).floor().max(0.0) as usize;
+        let reported = ui.get_editor_first_row();
+        let visual = if reported >= 0 && (reported as f32 - derived as f32).abs() <= 2.0 {
+            reported as usize
+        } else {
+            derived
+        };
+        let (row, _line) = layout.row_for_visual(visual).expect("visible row");
+        layout.row(row).source_start()
     }
 }
