@@ -6,7 +6,7 @@
 
 未发布变更写入 `## [Unreleased]`，发布时由 `scripts/bump-version.ps1` 合并为 `## [<版本>] — YYYY-MM-DD`；变更类型使用 `Added` / `Changed` / `Fixed` / `Removed`，只记录用户可见结果，内部编号、测试与验收细节见对应里程碑与设计文档。
 
-## [Unreleased]
+## [1.3.1] — 2026-12-25
 
 ### Fixed
 
