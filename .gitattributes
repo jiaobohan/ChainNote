@@ -14,6 +14,7 @@
 *.txt text eol=lf
 *.rc text eol=crlf
 *.desktop text eol=lf
+*.po text eol=lf
 *.svg text eol=lf
 
 # Packaging assets are binary; never let Git normalize them.

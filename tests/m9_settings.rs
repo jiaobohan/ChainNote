@@ -272,7 +272,7 @@ fn syntax_highlighting_setting_is_wired_through_ui_and_bridge() {
     let window = include_str!("../ui/app-window.slint");
     let bridge = include_str!("../src/ui_bridge/mod.rs");
     let row_model = include_str!("../src/ui_bridge/wysiwyg.rs");
-    let po = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po");
+    let po = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po").replace("\r\n", "\n");
 
     for needle in [
         "pub syntax_highlighting: bool",
@@ -371,7 +371,7 @@ fn indent_width_setting_is_wired_through_ui_and_bridge() {
     let window = include_str!("../ui/app-window.slint");
     let bridge = include_str!("../src/ui_bridge/mod.rs");
     let row_model = include_str!("../src/ui_bridge/wysiwyg.rs");
-    let po = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po");
+    let po = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po").replace("\r\n", "\n");
 
     for needle in [
         "pub indent_width: u8",
