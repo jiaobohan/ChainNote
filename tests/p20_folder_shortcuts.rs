@@ -100,7 +100,7 @@ fn file_tree_shortcuts_are_routed_by_the_focus_scope() {
     let folder_handler = &BRIDGE[folder_handler_start..folder_handler_end];
     assert!(folder_handler.contains("folder_shortcut_action("));
     assert!(folder_handler.contains("forward_folder_tree_key_to_editor("));
-    assert!(folder_handler.contains("focus_folder_tree_if_visible(ui);"));
+    assert!(folder_handler.contains("focus_folder_tree_if_visible(ui, shared);"));
     for needle in [
         "ui.on_folder_row_clicked({",
         "ui.on_folder_row_toggle_requested({",
@@ -110,7 +110,7 @@ fn file_tree_shortcuts_are_routed_by_the_focus_scope() {
         let start = BRIDGE.find(needle).expect(needle);
         let end = start + BRIDGE[start..].find("    });").expect("callback end");
         assert!(
-            BRIDGE[start..end].contains("focus_folder_tree_if_visible(&ui);"),
+            BRIDGE[start..end].contains("focus_folder_tree_if_visible(&ui, &shared);"),
             "{needle} must put focus back on the tree"
         );
     }
@@ -154,5 +154,43 @@ fn delete_shortcut_reuses_the_context_delete_flow() {
             request_body.contains(needle),
             "shared delete request misses {needle}"
         );
+    }
+}
+
+#[test]
+fn file_tree_keyboard_navigation_is_wired_through_the_focus_scope() {
+    for needle in [
+        "fn folder_navigation_action(",
+        "fn handle_folder_tree_navigation(",
+        "fn ensure_folder_row_published(",
+        "fn schedule_folder_row_visible(",
+        "fn select_folder_cursor_index(",
+        "fn reconcile_folder_selection(",
+        "fn folder_cursor_row_path(",
+        "fn update_folder_cursor_markers(",
+        "ui.invoke_ensure_folder_row_visible(index);",
+        "fn finish_folder_keyboard_flow(",
+        "fn folder_menu_commands(",
+        "fn execute_folder_menu_command(",
+        "fn handle_folder_menu_key_event(",
+        "fn open_folder_menu_from_keyboard(",
+        "fn focus_folder_tree_entry(",
+        "fn sync_folder_root_cursor(",
+        "ui.on_folder_menu_key_pressed(",
+    ] {
+        assert!(BRIDGE.contains(needle), "ui_bridge misses {needle}");
+    }
+    for needle in [
+        "cursor: bool,",
+        "public function ensure-folder-row-visible",
+        "root.folder-tree-focused && entry.cursor",
+        "callback folder-menu-key-pressed(string, bool, bool, bool) -> bool;",
+        "selected: root.folder-menu-selected ==",
+        "in-out property <int> folder-menu-selected: -1;",
+        "in-out property <bool> folder-root-cursor: false;",
+        "root.folder-root-cursor",
+        "folder-menu-key-pressed(",
+    ] {
+        assert!(WINDOW.contains(needle), "app-window misses {needle}");
     }
 }

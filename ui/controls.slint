@@ -843,6 +843,7 @@ export component MenuItem {
     in property <string> text: "";
     in property <string> shortcut: "";
     in property <bool> enabled: true;
+    in property <bool> selected: false;
     // Submenu flyouts anchor to the row that opened them.
     out property <length> anchor-y: i-touch.absolute-position.y;
 
@@ -857,7 +858,11 @@ export component MenuItem {
 
     i-row := Rectangle {
         border-radius: Theme.radius.sm;
-        background: !root.enabled ? transparent : i-touch.has-hover ? Theme.color.surface-muted : transparent;
+        background: !root.enabled
+            ? transparent
+            : (root.selected
+                ? Theme.color.accent-subtle
+                : (i-touch.has-hover ? Theme.color.surface-muted : transparent));
 
         HorizontalLayout {
             cross-axis-alignment: center;

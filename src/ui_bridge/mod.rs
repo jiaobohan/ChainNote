@@ -534,6 +534,9 @@ pub(crate) struct Shared {
     /// File-tree node selected by the focused tree. Shortcut keys are only
     /// delivered to the tree FocusScope; this state records their target.
     folder_selection: Rc<RefCell<Option<FolderMenuTarget>>>,
+    /// True while a keyboard-initiated tree menu or name/delete dialog is in
+    /// progress; closing or completing it returns focus to the tree.
+    folder_keyboard_flow: Rc<Cell<bool>>,
     /// In-process file-tree clipboard shared by Copy/Cut/Paste menu actions.
     /// Only paths and the cut/copy intent are stored; the source is revalidated
     /// when pasting and nothing is persisted to session or settings.
@@ -740,6 +743,7 @@ impl Shared {
             folder_context_key: Rc::new(RefCell::new(None)),
             folder_menu_target: Rc::new(RefCell::new(None)),
             folder_selection: Rc::new(RefCell::new(None)),
+            folder_keyboard_flow: Rc::new(Cell::new(false)),
             file_clipboard: Rc::new(RefCell::new(None)),
             os_file_clipboard_snapshot: Rc::new(RefCell::new(None)),
             pending_folder_name: Rc::new(RefCell::new(None)),
@@ -1179,7 +1183,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move |index| {
             if let Some(ui) = weak.upgrade() {
                 activate_folder_row(&ui, &shared, index);
-                focus_folder_tree_if_visible(&ui);
+                focus_folder_tree_if_visible(&ui, &shared);
             }
         }
     });
@@ -1190,7 +1194,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move |index| {
             if let Some(ui) = weak.upgrade() {
                 toggle_folder_row(&ui, &shared, index);
-                focus_folder_tree_if_visible(&ui);
+                focus_folder_tree_if_visible(&ui, &shared);
             }
         }
     });
@@ -1201,7 +1205,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 open_root_folder_note(&ui, &shared);
-                focus_folder_tree_if_visible(&ui);
+                focus_folder_tree_if_visible(&ui, &shared);
             }
         }
     });
@@ -1212,7 +1216,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 select_folder_empty_root(&shared);
-                focus_folder_tree_if_visible(&ui);
+                focus_folder_tree_if_visible(&ui, &shared);
             }
         }
     });
@@ -1326,7 +1330,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move |index, x, y| {
             if let Some(ui) = weak.upgrade() {
-                show_folder_row_menu(&ui, &shared, index, x, y);
+                show_folder_row_menu(&ui, &shared, index, x, y, false);
             }
         }
     });
@@ -1336,8 +1340,18 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move |x, y| {
             if let Some(ui) = weak.upgrade() {
-                show_folder_empty_menu(&ui, &shared, x, y);
+                show_folder_empty_menu(&ui, &shared, x, y, false);
             }
+        }
+    });
+
+    ui.on_folder_menu_key_pressed({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move |text, control, shift, alt| {
+            weak.upgrade().is_some_and(|ui| {
+                handle_folder_menu_key_event(&ui, &shared, text.as_str(), control, shift, alt)
+            })
         }
     });
 
@@ -1357,6 +1371,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 folder_context_open(&ui, &shared);
+                finish_folder_keyboard_flow(&ui, &shared);
             }
         }
     });
@@ -1367,6 +1382,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 folder_context_open_external(&ui, &shared);
+                finish_folder_keyboard_flow(&ui, &shared);
             }
         }
     });
@@ -1377,6 +1393,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 folder_context_reveal(&ui, &shared);
+                finish_folder_keyboard_flow(&ui, &shared);
             }
         }
     });
@@ -1387,6 +1404,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 folder_context_copy_path(&ui, &shared, false);
+                finish_folder_keyboard_flow(&ui, &shared);
             }
         }
     });
@@ -1397,6 +1415,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 folder_context_copy_path(&ui, &shared, true);
+                finish_folder_keyboard_flow(&ui, &shared);
             }
         }
     });
@@ -1407,6 +1426,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 folder_context_clipboard(&ui, &shared, file_ops::ClipboardAction::Copy);
+                finish_folder_keyboard_flow(&ui, &shared);
             }
         }
     });
@@ -1417,6 +1437,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 folder_context_clipboard(&ui, &shared, file_ops::ClipboardAction::Cut);
+                finish_folder_keyboard_flow(&ui, &shared);
             }
         }
     });
@@ -1427,6 +1448,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 folder_context_paste(&ui, &shared);
+                finish_folder_keyboard_flow(&ui, &shared);
             }
         }
     });
@@ -1437,6 +1459,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 folder_context_new(&ui, &shared, FolderNameAction::CreateFile);
+                finish_folder_keyboard_flow(&ui, &shared);
             }
         }
     });
@@ -1447,6 +1470,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 folder_context_new(&ui, &shared, FolderNameAction::CreateFolder);
+                finish_folder_keyboard_flow(&ui, &shared);
             }
         }
     });
@@ -1457,6 +1481,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 folder_context_new(&ui, &shared, FolderNameAction::CreateChild);
+                finish_folder_keyboard_flow(&ui, &shared);
             }
         }
     });
@@ -1467,6 +1492,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 folder_context_new(&ui, &shared, FolderNameAction::CreateSibling);
+                finish_folder_keyboard_flow(&ui, &shared);
             }
         }
     });
@@ -1477,6 +1503,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 folder_context_rename(&ui, &shared);
+                finish_folder_keyboard_flow(&ui, &shared);
             }
         }
     });
@@ -1487,6 +1514,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 folder_context_delete(&ui, &shared);
+                finish_folder_keyboard_flow(&ui, &shared);
             }
         }
     });
@@ -1497,6 +1525,7 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         move || {
             if let Some(ui) = weak.upgrade() {
                 folder_context_close_tab(&ui, &shared);
+                finish_folder_keyboard_flow(&ui, &shared);
             }
         }
     });
@@ -1506,7 +1535,8 @@ fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
         let shared = shared.clone();
         move || {
             if let Some(ui) = weak.upgrade() {
-                refresh_workspace_folder_async(&ui, &shared);
+                folder_context_refresh(&ui, &shared);
+                finish_folder_keyboard_flow(&ui, &shared);
             }
         }
     });
@@ -6324,8 +6354,55 @@ fn toggle_folder_sidebar(ui: &AppWindow, shared: &Shared) {
     if !shared.folder.borrow().is_open() {
         return;
     }
-    ui.set_folder_sidebar_visible(!ui.get_folder_sidebar_visible());
+    if !ui.get_folder_sidebar_visible() {
+        ui.set_folder_sidebar_visible(true);
+        focus_folder_tree_entry(ui, shared);
+        return;
+    }
+    if !ui.get_folder_tree_focused() {
+        focus_folder_tree_entry(ui, shared);
+        return;
+    }
+    ui.set_folder_sidebar_visible(false);
     ui.invoke_focus_editor();
+}
+
+/// Enter the file tree from the keyboard: prefer the active document's row,
+/// then the existing cursor row, then the first row or the workspace root.
+fn focus_folder_tree_entry(ui: &AppWindow, shared: &Shared) {
+    if !ui.get_folder_visible() || !ui.get_folder_sidebar_visible() {
+        ui.invoke_focus_editor();
+        return;
+    }
+    let active_path = shared.tabs.borrow().active().path().map(Path::to_path_buf);
+    let active_key = active_path.as_deref().map(paths::path_key);
+    let document_mode = shared.folder.borrow().is_document_mode();
+    let active_row = shared.folder.borrow().find_row_index(|row| {
+        is_active_folder_row(
+            row,
+            active_path.as_deref(),
+            active_key.as_ref(),
+            document_mode,
+        )
+    });
+    let cursor_is_root = shared
+        .folder_selection
+        .borrow()
+        .as_ref()
+        .is_some_and(|target| target.is_root);
+    if let Some(index) = active_row {
+        select_folder_cursor_index(ui, shared, index);
+    } else if let Some(index) = folder_cursor_row_index(shared) {
+        select_folder_cursor_index(ui, shared, index);
+    } else if cursor_is_root {
+        // Preserve a workspace-root cursor when the active document has no
+        // visible row in the current tree.
+    } else if shared.folder.borrow().row_count() > 0 {
+        select_folder_cursor_index(ui, shared, 0);
+    } else {
+        select_folder_root_target(shared);
+    }
+    focus_folder_tree_if_visible(ui, shared);
 }
 
 fn folder_document_mode(shared: &Shared) -> bool {
@@ -6583,7 +6660,15 @@ fn open_children_panel_row(ui: &AppWindow, shared: &Shared, index: i32) {
     open_node_path(ui, shared, &path, allow_missing);
 }
 
-fn show_folder_row_menu(ui: &AppWindow, shared: &Shared, index: i32, x: f32, y: f32) {
+fn show_folder_row_menu(
+    ui: &AppWindow,
+    shared: &Shared,
+    index: i32,
+    x: f32,
+    y: f32,
+    from_keyboard: bool,
+) {
+    shared.folder_keyboard_flow.set(false);
     if shared.tabs.borrow().is_closing() {
         return;
     }
@@ -6624,10 +6709,19 @@ fn show_folder_row_menu(ui: &AppWindow, shared: &Shared, index: i32, x: f32, y: 
     ui.set_folder_menu_visible(true);
     wysiwyg::dismiss_context_menu(ui, shared);
     refresh_folder_context(shared);
+    shared.folder_keyboard_flow.set(from_keyboard);
+    ui.set_folder_menu_selected(if from_keyboard {
+        folder_menu_commands(ui)
+            .first()
+            .map_or(-1, |command| *command as i32)
+    } else {
+        -1
+    });
     ui.invoke_focus_folder_menu();
 }
 
-fn show_folder_empty_menu(ui: &AppWindow, shared: &Shared, x: f32, y: f32) {
+fn show_folder_empty_menu(ui: &AppWindow, shared: &Shared, x: f32, y: f32, from_keyboard: bool) {
+    shared.folder_keyboard_flow.set(false);
     if shared.tabs.borrow().is_closing() || ui.get_folder_menu_visible() {
         return;
     }
@@ -6657,6 +6751,14 @@ fn show_folder_empty_menu(ui: &AppWindow, shared: &Shared, x: f32, y: f32) {
     ui.set_folder_menu_visible(true);
     wysiwyg::dismiss_context_menu(ui, shared);
     refresh_folder_context(shared);
+    shared.folder_keyboard_flow.set(from_keyboard);
+    ui.set_folder_menu_selected(if from_keyboard {
+        folder_menu_commands(ui)
+            .first()
+            .map_or(-1, |command| *command as i32)
+    } else {
+        -1
+    });
     ui.invoke_focus_folder_menu();
 }
 
@@ -6665,19 +6767,22 @@ pub(crate) fn dismiss_folder_menu(ui: &AppWindow, shared: &Shared) {
         || shared.folder_menu_target.borrow().is_some()
         || shared.folder_context_key.borrow().is_some();
     shared.folder_menu_target.borrow_mut().take();
-    clear_folder_selection(shared);
     ui.set_folder_menu_visible(false);
+    ui.set_folder_menu_selected(-1);
     if shared.folder_context_key.borrow_mut().take().is_some() {
         refresh_folder_context(shared);
     }
     if had_menu {
-        ui.invoke_focus_editor();
+        finish_folder_keyboard_flow(ui, shared);
+    } else {
+        shared.folder_keyboard_flow.set(false);
     }
 }
 
 fn take_folder_target(ui: &AppWindow, shared: &Shared) -> Option<FolderMenuTarget> {
     let target = shared.folder_menu_target.borrow_mut().take();
     ui.set_folder_menu_visible(false);
+    ui.set_folder_menu_selected(-1);
     if shared.folder_context_key.borrow_mut().take().is_some() {
         refresh_folder_context(shared);
     }
@@ -6687,12 +6792,306 @@ fn take_folder_target(ui: &AppWindow, shared: &Shared) -> Option<FolderMenuTarge
     target
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+enum FolderMenuCommand {
+    Open = 0,
+    NewChild = 1,
+    NewSibling = 2,
+    Copy = 3,
+    Cut = 4,
+    Paste = 5,
+    OpenExternal = 6,
+    Reveal = 7,
+    CopyPath = 8,
+    CopyRelativePath = 9,
+    Refresh = 10,
+    Rename = 11,
+    Delete = 12,
+    CloseTab = 13,
+}
+
+/// Enabled folder-menu commands in visual order. The integer values match the
+/// `folder-menu-selected` comparisons in `ui/app-window.slint`.
+fn folder_menu_commands(ui: &AppWindow) -> Vec<FolderMenuCommand> {
+    let mut commands = Vec::new();
+    if ui.get_folder_menu_on_node() {
+        commands.push(FolderMenuCommand::Open);
+        if ui.get_folder_menu_can_create_child() {
+            commands.push(FolderMenuCommand::NewChild);
+        }
+        commands.push(FolderMenuCommand::NewSibling);
+        commands.extend([FolderMenuCommand::Copy, FolderMenuCommand::Cut]);
+        if ui.get_folder_menu_can_paste() {
+            commands.push(FolderMenuCommand::Paste);
+        }
+        commands.extend([
+            FolderMenuCommand::OpenExternal,
+            FolderMenuCommand::Reveal,
+            FolderMenuCommand::CopyPath,
+            FolderMenuCommand::CopyRelativePath,
+            FolderMenuCommand::Refresh,
+            FolderMenuCommand::Rename,
+            FolderMenuCommand::Delete,
+        ]);
+        if ui.get_folder_menu_has_open_tab() {
+            commands.push(FolderMenuCommand::CloseTab);
+        }
+    } else if ui.get_folder_menu_on_root() {
+        commands.push(FolderMenuCommand::Open);
+        commands.push(FolderMenuCommand::NewChild);
+        if ui.get_folder_menu_can_paste() {
+            commands.push(FolderMenuCommand::Paste);
+        }
+        commands.extend([
+            FolderMenuCommand::OpenExternal,
+            FolderMenuCommand::Reveal,
+            FolderMenuCommand::CopyPath,
+            FolderMenuCommand::CopyRelativePath,
+            FolderMenuCommand::Refresh,
+        ]);
+        if ui.get_folder_menu_has_open_tab() {
+            commands.push(FolderMenuCommand::CloseTab);
+        }
+    }
+    commands
+}
+
+fn execute_folder_menu_command(ui: &AppWindow, shared: &Shared, command: FolderMenuCommand) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    ui.set_folder_menu_visible(false);
+    ui.set_folder_menu_selected(-1);
+    match command {
+        FolderMenuCommand::Open => folder_context_open(ui, shared),
+        FolderMenuCommand::NewChild => {
+            folder_context_new(ui, shared, FolderNameAction::CreateChild)
+        }
+        FolderMenuCommand::NewSibling => {
+            folder_context_new(ui, shared, FolderNameAction::CreateSibling)
+        }
+        FolderMenuCommand::Copy => {
+            folder_context_clipboard(ui, shared, file_ops::ClipboardAction::Copy)
+        }
+        FolderMenuCommand::Cut => {
+            folder_context_clipboard(ui, shared, file_ops::ClipboardAction::Cut)
+        }
+        FolderMenuCommand::Paste => folder_context_paste(ui, shared),
+        FolderMenuCommand::OpenExternal => folder_context_open_external(ui, shared),
+        FolderMenuCommand::Reveal => folder_context_reveal(ui, shared),
+        FolderMenuCommand::CopyPath => folder_context_copy_path(ui, shared, false),
+        FolderMenuCommand::CopyRelativePath => folder_context_copy_path(ui, shared, true),
+        FolderMenuCommand::Refresh => folder_context_refresh(ui, shared),
+        FolderMenuCommand::Rename => folder_context_rename(ui, shared),
+        FolderMenuCommand::Delete => folder_context_delete(ui, shared),
+        FolderMenuCommand::CloseTab => folder_context_close_tab(ui, shared),
+    }
+    finish_folder_keyboard_flow(ui, shared);
+}
+
+fn handle_folder_menu_key_event(
+    ui: &AppWindow,
+    shared: &Shared,
+    text: &str,
+    control: bool,
+    shift: bool,
+    alt: bool,
+) -> bool {
+    if !ui.get_folder_menu_visible() {
+        return false;
+    }
+    if shared.tabs.borrow().is_closing() {
+        return true;
+    }
+    if control || shift || alt {
+        return false;
+    }
+    let commands = folder_menu_commands(ui);
+    if commands.is_empty() {
+        return false;
+    }
+    let selected = ui.get_folder_menu_selected();
+    let current = commands
+        .iter()
+        .position(|command| *command as i32 == selected);
+    match text {
+        "\u{F700}" => {
+            let index = match current {
+                None | Some(0) => commands.len() - 1,
+                Some(index) => index - 1,
+            };
+            ui.set_folder_menu_selected(commands[index] as i32);
+            true
+        }
+        "\u{F701}" => {
+            let index = match current {
+                None => 0,
+                Some(index) => (index + 1) % commands.len(),
+            };
+            ui.set_folder_menu_selected(commands[index] as i32);
+            true
+        }
+        "\u{F729}" => {
+            ui.set_folder_menu_selected(commands[0] as i32);
+            true
+        }
+        "\u{F72B}" => {
+            let last = commands.len() - 1;
+            ui.set_folder_menu_selected(commands[last] as i32);
+            true
+        }
+        "\u{000a}" => {
+            if let Some(command) = current.map(|index| commands[index]) {
+                execute_folder_menu_command(ui, shared, command);
+            } else {
+                ui.set_folder_menu_selected(commands[0] as i32);
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+fn folder_tree_dialog_open(ui: &AppWindow) -> bool {
+    ui.get_folder_name_visible() || ui.get_folder_delete_visible() || ui.get_folder_move_visible()
+}
+
+/// End a file-tree menu/dialog interaction. Keyboard-initiated flows return
+/// focus to the tree after the closing dialog/item action; pointer-initiated
+/// flows keep the existing editor-focus rule. Dialogs that stay open keep the
+/// keyboard origin for their eventual confirm/cancel path.
+fn finish_folder_keyboard_flow(ui: &AppWindow, shared: &Shared) {
+    if folder_tree_dialog_open(ui) {
+        return;
+    }
+    if ui.get_unsaved_visible() || ui.get_external_visible() {
+        shared.folder_keyboard_flow.set(false);
+        return;
+    }
+    if shared.folder_keyboard_flow.replace(false) {
+        focus_folder_tree_if_visible(ui, shared);
+        if ui.get_folder_visible()
+            && ui.get_folder_sidebar_visible()
+            && let Some(index) = folder_cursor_row_index(shared)
+        {
+            schedule_folder_row_visible(ui, index);
+        }
+    } else {
+        ui.invoke_focus_editor();
+    }
+}
+
+fn sync_folder_root_cursor(ui: &AppWindow, shared: &Shared) {
+    let is_root = shared
+        .folder_selection
+        .borrow()
+        .as_ref()
+        .is_some_and(|target| target.is_root);
+    ui.set_folder_root_cursor(is_root);
+}
+
+fn open_folder_menu_from_keyboard(ui: &AppWindow, shared: &Shared) -> bool {
+    if shared.tabs.borrow().is_closing() {
+        return false;
+    }
+    let Some(target) = shared.folder_selection.borrow().clone() else {
+        return false;
+    };
+    if target.is_root {
+        let x = ui.get_folder_root_x();
+        let y = ui.get_folder_root_bottom_y();
+        show_folder_empty_menu(ui, shared, x, y, true);
+        return true;
+    }
+    let Some(index) = ({
+        let folder = shared.folder.borrow();
+        folder_row_index_for_path(&folder, &target.path)
+    }) else {
+        return false;
+    };
+    ensure_folder_row_published(shared, index);
+    if let Ok(row) = i32::try_from(index) {
+        ui.invoke_ensure_folder_row_visible(row);
+    }
+    let row_height = ui.get_folder_row_height();
+    let list_y = ui.get_folder_view_y();
+    let content_y = ui.get_folder_view_content_y();
+    let visible_height = ui.get_folder_view_visible_height();
+    let row_top = list_y + content_y + index as f32 * row_height;
+    let min_y = list_y;
+    let max_y = (list_y + visible_height - row_height).max(min_y);
+    let y = row_top.clamp(min_y, max_y) + row_height;
+    let x = ui.get_folder_view_x() + 32.0;
+    show_folder_row_menu(ui, shared, index as i32, x, y, true);
+    true
+}
+
+fn folder_row_index_for_path(folder: &FolderTree, path: &Path) -> Option<usize> {
+    folder.find_row_index(|row| row.path == path).or_else(|| {
+        let key = paths::path_key(path);
+        folder.find_row_index(|row| paths::path_key(&row.path) == key)
+    })
+}
+
+fn folder_cursor_row_path(shared: &Shared) -> Option<PathBuf> {
+    let selection = shared.folder_selection.borrow();
+    let target = selection.as_ref()?;
+    (!target.is_root).then(|| target.path.clone())
+}
+
+/// Update the visible cursor marker on the model rows touched by a cursor
+/// change. Full rebuilds also set this field, so callers that refresh the tree
+/// afterwards stay consistent.
+fn update_folder_cursor_markers(
+    shared: &Shared,
+    previous: Option<&FolderMenuTarget>,
+    next: Option<&FolderMenuTarget>,
+) {
+    let old_path = previous
+        .filter(|target| !target.is_root)
+        .map(|target| target.path.as_path());
+    let new_path = next
+        .filter(|target| !target.is_root)
+        .map(|target| target.path.as_path());
+    if old_path == new_path {
+        return;
+    }
+    let folder = shared.folder.borrow();
+    let update = |path: &Path, cursor: bool| {
+        let Some(index) = folder_row_index_for_path(&folder, path) else {
+            return;
+        };
+        if index >= shared.folder_model.row_count() {
+            return;
+        }
+        let Some(mut entry) = shared.folder_model.row_data(index) else {
+            return;
+        };
+        if entry.cursor != cursor {
+            entry.cursor = cursor;
+            shared.folder_model.set_row_data(index, entry);
+        }
+    };
+    if let Some(path) = old_path {
+        update(path, false);
+    }
+    if let Some(path) = new_path {
+        update(path, true);
+    }
+}
+
 fn set_folder_selection(shared: &Shared, target: FolderMenuTarget) {
+    let previous = shared.folder_selection.borrow().clone();
+    update_folder_cursor_markers(shared, previous.as_ref(), Some(&target));
     *shared.folder_selection.borrow_mut() = Some(target);
 }
 
 fn clear_folder_selection(shared: &Shared) {
-    shared.folder_selection.borrow_mut().take();
+    let previous = shared.folder_selection.borrow_mut().take();
+    if let Some(previous) = previous.as_ref() {
+        update_folder_cursor_markers(shared, Some(previous), None);
+    }
 }
 
 fn select_folder_row_target(shared: &Shared, index: usize) {
@@ -6707,6 +7106,50 @@ fn select_folder_row_target(shared: &Shared, index: usize) {
             is_root: false,
         },
     );
+}
+
+/// Keep the path-anchored keyboard cursor on a visible row after collapses,
+/// rescans, renames or deletions changed the flattened row list.
+fn reconcile_folder_selection(shared: &Shared) {
+    let mut selection = shared.folder_selection.borrow_mut();
+    let Some(target) = selection.as_ref() else {
+        return;
+    };
+    if target.is_root {
+        return;
+    }
+    let target_path = target.path.clone();
+    let fallback = {
+        let folder = shared.folder.borrow();
+        if folder.root().is_none() {
+            None
+        } else if folder_row_index_for_path(&folder, &target_path).is_some() {
+            return;
+        } else {
+            let mut current = target_path.parent();
+            let mut found = None;
+            while let Some(path) = current {
+                if let Some(index) = folder.find_row_index(|row| row.path == path) {
+                    found = folder.row(index).map(|row| (row.path, row.is_dir));
+                    break;
+                }
+                current = path.parent();
+            }
+            found
+        }
+    };
+    match fallback {
+        Some((path, is_dir)) => {
+            if let Some(target) = selection.as_mut() {
+                target.path = path;
+                target.is_dir = is_dir;
+                target.is_root = false;
+            }
+        }
+        None => {
+            selection.take();
+        }
+    }
 }
 
 fn rebase_folder_selection(shared: &Shared, old_root: &Path, new_root: &Path) {
@@ -6738,8 +7181,9 @@ fn clear_folder_selection_within(shared: &Shared, root: &Path) {
 
 /// Keep keyboard focus in the tree after a tree-origin action so repeated
 /// shortcuts work without clicking the row again.
-fn focus_folder_tree_if_visible(ui: &AppWindow) {
+fn focus_folder_tree_if_visible(ui: &AppWindow, shared: &Shared) {
     if ui.get_folder_visible() && ui.get_folder_sidebar_visible() {
+        sync_folder_root_cursor(ui, shared);
         ui.invoke_focus_folder_tree();
     } else {
         ui.invoke_focus_editor();
@@ -6772,6 +7216,258 @@ fn folder_shortcut_action(
         "v" => Some(FolderShortcutAction::Paste),
         _ => None,
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FolderNavigationAction {
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    Activate,
+    Toggle,
+    Rename,
+    OpenMenu,
+    Leave,
+}
+
+/// Single-cursor tree navigation keys. Only unmodified keys (plus the
+/// conventional Shift+F10 context-menu chord) are consumed so editor and
+/// window chords stay untouched when focus is transferred back.
+fn folder_navigation_action(
+    text: &str,
+    control: bool,
+    shift: bool,
+    alt: bool,
+) -> Option<FolderNavigationAction> {
+    if control || alt {
+        return None;
+    }
+    if text == "\u{F70D}" {
+        return (shift && !control && !alt).then_some(FolderNavigationAction::OpenMenu);
+    }
+    if shift {
+        return None;
+    }
+    match text {
+        "\u{F700}" => Some(FolderNavigationAction::Up),
+        "\u{F701}" => Some(FolderNavigationAction::Down),
+        "\u{F702}" => Some(FolderNavigationAction::Left),
+        "\u{F703}" => Some(FolderNavigationAction::Right),
+        "\u{F729}" => Some(FolderNavigationAction::Home),
+        "\u{F72B}" => Some(FolderNavigationAction::End),
+        "\u{000a}" => Some(FolderNavigationAction::Activate),
+        " " => Some(FolderNavigationAction::Toggle),
+        "\u{F705}" => Some(FolderNavigationAction::Rename),
+        "\u{F735}" => Some(FolderNavigationAction::OpenMenu),
+        "\u{001b}" => Some(FolderNavigationAction::Leave),
+        _ => None,
+    }
+}
+
+/// Ensure the Slint page model contains the row index while preserving lazy
+/// paging for rows the user never reaches.
+fn ensure_folder_row_published(shared: &Shared, index: usize) {
+    loop {
+        let old = shared.folder_model.row_count();
+        if old > index {
+            break;
+        }
+        let total = shared.folder.borrow().row_count();
+        if old >= total {
+            break;
+        }
+        load_more_folder_rows(shared);
+        if shared.folder_model.row_count() == old {
+            break;
+        }
+    }
+    let pages = index / FOLDER_PAGE_ROWS + 1;
+    let needed = pages.saturating_mul(FOLDER_PAGE_ROWS);
+    if shared.folder_row_limit.get() < needed {
+        shared.folder_row_limit.set(needed);
+    }
+}
+
+fn schedule_folder_row_visible(ui: &AppWindow, row: usize) {
+    let index = i32::try_from(row).unwrap_or(i32::MAX);
+    let weak = ui.as_weak();
+    Timer::single_shot(Duration::from_millis(0), move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.invoke_ensure_folder_row_visible(index);
+        }
+    });
+}
+
+fn select_folder_cursor_index(ui: &AppWindow, shared: &Shared, index: usize) -> bool {
+    let Some(row) = shared.folder.borrow().row(index) else {
+        return false;
+    };
+    ensure_folder_row_published(shared, index);
+    set_folder_selection(
+        shared,
+        FolderMenuTarget {
+            path: row.path,
+            is_dir: row.is_dir,
+            is_root: false,
+        },
+    );
+    ui.set_folder_root_cursor(false);
+    schedule_folder_row_visible(ui, index);
+    true
+}
+
+fn folder_cursor_row_index(shared: &Shared) -> Option<usize> {
+    let target = shared.folder_selection.borrow().clone()?;
+    if target.is_root {
+        return None;
+    }
+    let folder = shared.folder.borrow();
+    folder_row_index_for_path(&folder, &target.path)
+}
+
+fn handle_folder_tree_navigation(
+    ui: &AppWindow,
+    shared: &Shared,
+    action: FolderNavigationAction,
+) -> bool {
+    if shared.tabs.borrow().is_closing() {
+        return true;
+    }
+    if !shared.folder.borrow().is_open() {
+        return false;
+    }
+    if action == FolderNavigationAction::Leave {
+        clear_folder_selection(shared);
+        ui.set_folder_root_cursor(false);
+        ui.invoke_focus_editor();
+        return true;
+    }
+    let is_root = shared
+        .folder_selection
+        .borrow()
+        .as_ref()
+        .is_some_and(|target| target.is_root);
+    let cursor_index = if is_root {
+        None
+    } else {
+        folder_cursor_row_index(shared)
+    };
+    let row_count = shared.folder.borrow().row_count();
+    match action {
+        FolderNavigationAction::Up => {
+            if let Some(index) = cursor_index
+                && index > 0
+            {
+                select_folder_cursor_index(ui, shared, index - 1);
+            }
+        }
+        FolderNavigationAction::Down => {
+            if let Some(index) = cursor_index {
+                if index + 1 < row_count {
+                    select_folder_cursor_index(ui, shared, index + 1);
+                }
+            } else if row_count > 0 {
+                select_folder_cursor_index(ui, shared, 0);
+            }
+        }
+        FolderNavigationAction::Home => {
+            if row_count > 0 {
+                select_folder_cursor_index(ui, shared, 0);
+            }
+        }
+        FolderNavigationAction::End => {
+            if row_count > 0 {
+                select_folder_cursor_index(ui, shared, row_count - 1);
+            }
+        }
+        FolderNavigationAction::Left => {
+            if let Some(index) = cursor_index {
+                let Some(row) = shared.folder.borrow().row(index) else {
+                    return true;
+                };
+                if row.is_dir && row.expanded {
+                    toggle_folder_row(ui, shared, index as i32);
+                    focus_folder_tree_if_visible(ui, shared);
+                    return true;
+                }
+                let Some(parent) = row.path.parent() else {
+                    return true;
+                };
+                let parent_index = shared
+                    .folder
+                    .borrow()
+                    .find_row_index(|candidate| candidate.is_dir && candidate.path == parent);
+                if let Some(parent_index) = parent_index {
+                    select_folder_cursor_index(ui, shared, parent_index);
+                }
+            }
+        }
+        FolderNavigationAction::Right => {
+            if let Some(index) = cursor_index {
+                let Some(row) = shared.folder.borrow().row(index) else {
+                    return true;
+                };
+                if row.is_dir && !row.expanded {
+                    toggle_folder_row(ui, shared, index as i32);
+                    focus_folder_tree_if_visible(ui, shared);
+                    return true;
+                }
+                if row.is_dir && row.expanded && index + 1 < row_count {
+                    let next_is_child = shared
+                        .folder
+                        .borrow()
+                        .row(index + 1)
+                        .is_some_and(|next| next.depth > row.depth);
+                    if next_is_child {
+                        select_folder_cursor_index(ui, shared, index + 1);
+                    }
+                }
+            } else if row_count > 0 {
+                select_folder_cursor_index(ui, shared, 0);
+            }
+        }
+        FolderNavigationAction::Activate => {
+            if is_root {
+                open_root_folder_note(ui, shared);
+                focus_folder_tree_if_visible(ui, shared);
+            } else if let Some(index) = cursor_index {
+                activate_folder_row(ui, shared, index as i32);
+                focus_folder_tree_if_visible(ui, shared);
+            } else if row_count > 0 && select_folder_cursor_index(ui, shared, 0) {
+                activate_folder_row(ui, shared, 0);
+                focus_folder_tree_if_visible(ui, shared);
+            }
+        }
+        FolderNavigationAction::Toggle => {
+            if let Some(index) = cursor_index {
+                let is_dir = shared
+                    .folder
+                    .borrow()
+                    .row(index)
+                    .is_some_and(|row| row.is_dir);
+                if is_dir {
+                    toggle_folder_row(ui, shared, index as i32);
+                    focus_folder_tree_if_visible(ui, shared);
+                }
+            }
+        }
+        FolderNavigationAction::Rename => {
+            if let Some(index) = cursor_index
+                && let Some(row) = shared.folder.borrow().row(index)
+            {
+                shared.folder_keyboard_flow.set(true);
+                show_rename_dialog(ui, shared, row.path, row.is_dir);
+            }
+        }
+        FolderNavigationAction::OpenMenu => {
+            open_folder_menu_from_keyboard(ui, shared);
+        }
+        FolderNavigationAction::Leave => {}
+    }
+    true
 }
 
 /// Route Ctrl+C/X/V and Delete to the selected file-tree node while the tree
@@ -6823,9 +7519,9 @@ fn handle_editor_key_event(
     wysiwyg::handle_key(ui, shared, text, control, shift, alt)
 }
 
-/// Any key other than the file-tree shortcuts leaves tree focus and is
-/// replayed through the normal editor path, preserving both typing after a
-/// tree click and the existing window shortcuts.
+/// Any key other than the tree shortcuts and navigation keys leaves tree focus
+/// and is replayed through the normal editor path, preserving both typing after
+/// a tree click and the existing window shortcuts.
 fn forward_folder_tree_key_to_editor(
     ui: &AppWindow,
     shared: &Shared,
@@ -6836,6 +7532,7 @@ fn forward_folder_tree_key_to_editor(
     alt: bool,
 ) -> bool {
     clear_folder_selection(shared);
+    ui.set_folder_root_cursor(false);
     ui.invoke_focus_editor();
     let handled = handle_editor_key_event(ui, shared, ime_timer, text, control, shift, alt);
     if !handled && !control && !alt {
@@ -6866,6 +7563,11 @@ fn handle_folder_tree_key_event(
     if shared.tabs.borrow().is_closing() {
         return true;
     }
+    if let Some(action) = folder_navigation_action(text, control, shift, alt)
+        && handle_folder_tree_navigation(ui, shared, action)
+    {
+        return true;
+    }
     let Some(action) = folder_shortcut_action(text, control, shift, alt) else {
         return forward_folder_tree_key_to_editor(ui, shared, ime_timer, text, control, shift, alt);
     };
@@ -6883,13 +7585,15 @@ fn handle_folder_tree_key_event(
         // Reuse the context-menu delete flow so dirty checks, the trash
         // confirmation dialog, tab closing and parent demotion stay in one path.
         FolderShortcutAction::Delete => {
+            shared.folder_keyboard_flow.set(false);
             request_folder_delete(ui, shared, target);
             if ui.get_folder_delete_visible() {
+                shared.folder_keyboard_flow.set(true);
                 return true;
             }
         }
     }
-    focus_folder_tree_if_visible(ui);
+    focus_folder_tree_if_visible(ui, shared);
     true
 }
 
@@ -6897,6 +7601,14 @@ fn set_folder_error(ui: &AppWindow, shared: &Shared, message: String) {
     shared.tabs.borrow_mut().active_mut().set_error(message);
     refresh_ui_status(ui, shared);
     ui.invoke_focus_editor();
+}
+
+fn folder_context_refresh(ui: &AppWindow, shared: &Shared) {
+    if shared.tabs.borrow().is_closing() {
+        return;
+    }
+    let _ = take_folder_target(ui, shared);
+    refresh_workspace_folder_async(ui, shared);
 }
 
 fn folder_context_open(ui: &AppWindow, shared: &Shared) {
@@ -7492,6 +8204,7 @@ fn create_child_from_panel(ui: &AppWindow, shared: &Shared) {
     if shared.tabs.borrow().is_closing() {
         return;
     }
+    shared.folder_keyboard_flow.set(false);
     let Some(folder) = children_panel_context(shared) else {
         return;
     };
@@ -7669,14 +8382,13 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
                 FolderNameAction::CreateFile | FolderNameAction::CreateSibling
             ) {
                 open_folder_file(ui, shared, &new_path);
-            } else {
-                ui.invoke_focus_editor();
             }
             save_session(ui, shared);
+            finish_folder_keyboard_flow(ui, shared);
         }
         FolderNameAction::Rename => {
             let Some(old_path) = pending.old_path else {
-                ui.invoke_focus_editor();
+                finish_folder_keyboard_flow(ui, shared);
                 return;
             };
             let mode_before = shared.tabs.borrow().view_mode();
@@ -7740,7 +8452,7 @@ fn confirm_folder_name(ui: &AppWindow, shared: &Shared) {
             }
             schedule_recovery(ui, shared);
             save_session(ui, shared);
-            ui.invoke_focus_editor();
+            finish_folder_keyboard_flow(ui, shared);
         }
     }
 }
@@ -7767,6 +8479,7 @@ fn confirm_node_child(
         refresh_workspace_paths(ui, shared, std::slice::from_ref(&source));
         open_folder_file(ui, shared, &new_path);
         save_session(ui, shared);
+        finish_folder_keyboard_flow(ui, shared);
         return;
     }
 
@@ -7832,14 +8545,14 @@ fn confirm_node_child(
     open_folder_file(ui, shared, &created.child);
     schedule_recovery(ui, shared);
     save_session(ui, shared);
-    ui.invoke_focus_editor();
+    finish_folder_keyboard_flow(ui, shared);
 }
 
 fn cancel_folder_name(ui: &AppWindow, shared: &Shared) {
     shared.pending_folder_name.borrow_mut().take();
     ui.set_folder_name_visible(false);
     ui.set_folder_name_error("".into());
-    ui.invoke_focus_editor();
+    finish_folder_keyboard_flow(ui, shared);
 }
 
 fn folder_context_delete(ui: &AppWindow, shared: &Shared) {
@@ -7960,8 +8673,11 @@ fn confirm_folder_delete(ui: &AppWindow, shared: &Shared) {
                         paths::path_key(path) == paths::path_key(&demoted.restored)
                     })
                 });
+            let keyboard_delete = shared.folder_keyboard_flow.get();
+            let had_cursor = shared.folder_selection.borrow().is_some();
             shared.pending_folder_delete.borrow_mut().take();
             clear_folder_selection_within(shared, &path);
+            let cursor_cleared = had_cursor && shared.folder_selection.borrow().is_none();
             ui.set_folder_delete_visible(false);
             ui.set_folder_delete_error("".into());
             let mut dirs = Vec::new();
@@ -7972,6 +8688,9 @@ fn confirm_folder_delete(ui: &AppWindow, shared: &Shared) {
                 push_dir(&mut dirs, parent);
             }
             refresh_workspace_paths(ui, shared, &dirs);
+            if keyboard_delete && cursor_cleared {
+                select_folder_fallback_after_delete(shared, &path);
+            }
             refresh_tabs(ui, shared);
             refresh_recent(shared);
             if removed.is_empty() && !active_restored {
@@ -7985,9 +8704,8 @@ fn confirm_folder_delete(ui: &AppWindow, shared: &Shared) {
             save_session(ui, shared);
             if let Some(warning) = warning {
                 set_folder_error(ui, shared, warning);
-            } else {
-                ui.invoke_focus_editor();
             }
+            finish_folder_keyboard_flow(ui, shared);
         }
         Err(error) => {
             ui.set_folder_delete_error(error.user_message().into());
@@ -8000,7 +8718,44 @@ fn cancel_folder_delete(ui: &AppWindow, shared: &Shared) {
     shared.pending_folder_delete.borrow_mut().take();
     ui.set_folder_delete_visible(false);
     ui.set_folder_delete_error("".into());
-    ui.invoke_focus_editor();
+    finish_folder_keyboard_flow(ui, shared);
+}
+
+/// Pick a visible fallback after a keyboard menu Delete removed the cursor row.
+fn select_folder_fallback_after_delete(shared: &Shared, deleted: &Path) {
+    let root = shared.folder.borrow().root().map(Path::to_path_buf);
+    let Some(root) = root else {
+        return;
+    };
+    if let Some(parent) = deleted.parent()
+        && paths::path_key(parent) != paths::path_key(&root)
+    {
+        let index = shared
+            .folder
+            .borrow()
+            .find_row_index(|row| row.is_dir && row.path == parent);
+        if let Some(index) = index
+            && let Some(row) = shared.folder.borrow().row(index)
+        {
+            set_folder_selection(
+                shared,
+                FolderMenuTarget {
+                    path: row.path,
+                    is_dir: true,
+                    is_root: false,
+                },
+            );
+            return;
+        }
+    }
+    set_folder_selection(
+        shared,
+        FolderMenuTarget {
+            path: root,
+            is_dir: true,
+            is_root: true,
+        },
+    );
 }
 
 /// Restore the parent folder node after a child was moved to the trash, then
@@ -9178,24 +9933,26 @@ fn refresh_folder(ui: &AppWindow, shared: &Shared) {
             shared.folder_row_limit.set(FOLDER_PAGE_ROWS);
         }
     }
+    reconcile_folder_selection(shared);
     let active_path = shared.tabs.borrow().active().path().map(Path::to_path_buf);
     let active_key = active_path.as_deref().map(paths::path_key);
     let context_path = shared.folder_context_key.borrow().clone();
+    let cursor_path = folder_cursor_row_path(shared);
     let (entries, root_name, open) = {
         let folder = shared.folder.borrow();
-        let entries = build_folder_entries_range(
-            &folder,
-            0,
-            shared.folder_row_limit.get(),
-            active_path.as_deref(),
-            active_key.as_ref(),
-            context_path.as_deref(),
-            folder.is_document_mode(),
-        );
+        let flags = FolderRowFlags {
+            active_path: active_path.as_deref(),
+            active_key: active_key.as_ref(),
+            context_path: context_path.as_deref(),
+            cursor_path: cursor_path.as_deref(),
+            document_mode: folder.is_document_mode(),
+        };
+        let entries = build_folder_entries_range(&folder, 0, shared.folder_row_limit.get(), &flags);
         (entries, folder.root_name().to_owned(), folder.is_open())
     };
     *shared.folder_active_key.borrow_mut() = active_key;
     shared.folder_model.set_vec(entries);
+    sync_folder_root_cursor(ui, shared);
     let last_folder = shared.last_folder.borrow().clone();
     ui.set_folder_visible(open);
     ui.set_folder_loading(shared.folder_loading.get());
@@ -9218,6 +9975,7 @@ fn load_more_folder_rows(shared: &Shared) {
     let active_path = shared.tabs.borrow().active().path().map(Path::to_path_buf);
     let active_key = active_path.as_deref().map(paths::path_key);
     let context_path = shared.folder_context_key.borrow().clone();
+    let cursor_path = folder_cursor_row_path(shared);
     let old = shared.folder_model.row_count();
     let entries = {
         let folder = shared.folder.borrow();
@@ -9226,15 +9984,14 @@ fn load_more_folder_rows(shared: &Shared) {
             return;
         }
         let end = old.saturating_add(FOLDER_PAGE_ROWS).min(total);
-        let entries = build_folder_entries_range(
-            &folder,
-            old,
-            end,
-            active_path.as_deref(),
-            active_key.as_ref(),
-            context_path.as_deref(),
-            folder.is_document_mode(),
-        );
+        let flags = FolderRowFlags {
+            active_path: active_path.as_deref(),
+            active_key: active_key.as_ref(),
+            context_path: context_path.as_deref(),
+            cursor_path: cursor_path.as_deref(),
+            document_mode: folder.is_document_mode(),
+        };
+        let entries = build_folder_entries_range(&folder, old, end, &flags);
         shared.folder_row_limit.set(end.max(FOLDER_PAGE_ROWS));
         entries
     };
@@ -9244,20 +10001,26 @@ fn load_more_folder_rows(shared: &Shared) {
     shared.folder_model.extend(entries);
 }
 
+/// Per-row presentation flags shared by all rows in one model snapshot.
+struct FolderRowFlags<'a> {
+    active_path: Option<&'a Path>,
+    active_key: Option<&'a PathBuf>,
+    context_path: Option<&'a Path>,
+    cursor_path: Option<&'a Path>,
+    document_mode: bool,
+}
+
 /// Build the Slint DTO rows for a range of the flattened tree.
 fn build_folder_entries_range(
     folder: &FolderTree,
     start: usize,
     end: usize,
-    active_path: Option<&Path>,
-    active_key: Option<&PathBuf>,
-    context_path: Option<&Path>,
-    document_mode: bool,
+    flags: &FolderRowFlags<'_>,
 ) -> Vec<FolderEntry> {
     folder
         .row_range(start, end)
         .into_iter()
-        .map(|row| folder_entry(row, active_path, active_key, context_path, document_mode))
+        .map(|row| folder_entry(row, flags))
         .collect()
 }
 
@@ -9287,15 +10050,17 @@ fn is_active_folder_row(
     }
 }
 
-fn folder_entry(
-    row: FolderRow,
-    active_path: Option<&Path>,
-    active_key: Option<&PathBuf>,
-    context_path: Option<&Path>,
-    document_mode: bool,
-) -> FolderEntry {
-    let active = is_active_folder_row(&row, active_path, active_key, document_mode);
-    let context = context_path.is_some_and(|context| row.path == context);
+fn folder_entry(row: FolderRow, flags: &FolderRowFlags<'_>) -> FolderEntry {
+    let active = is_active_folder_row(
+        &row,
+        flags.active_path,
+        flags.active_key,
+        flags.document_mode,
+    );
+    let context = flags
+        .context_path
+        .is_some_and(|context| row.path == context);
+    let cursor = flags.cursor_path.is_some_and(|cursor| row.path == cursor);
     FolderEntry {
         name: row.title.into(),
         file_name: row.name.into(),
@@ -9304,6 +10069,7 @@ fn folder_entry(
         expanded: row.expanded,
         active,
         context,
+        cursor,
     }
 }
 
@@ -9341,6 +10107,7 @@ fn refresh_folder_active(shared: &Shared, force: bool) -> Option<usize> {
         shared.folder.borrow_mut().reveal(path);
     }
     let context_path = shared.folder_context_key.borrow().clone();
+    let cursor_path = folder_cursor_row_path(shared);
     let (active_row, entries) = {
         let folder = shared.folder.borrow();
         let document_mode = folder.is_document_mode();
@@ -9361,24 +10128,23 @@ fn refresh_folder_active(shared: &Shared, force: bool) -> Option<usize> {
                     .set(pages.saturating_mul(FOLDER_PAGE_ROWS));
             }
         }
-        let entries = build_folder_entries_range(
-            &folder,
-            0,
-            shared.folder_row_limit.get(),
-            active_path.as_deref(),
-            active_key.as_ref(),
-            context_path.as_deref(),
+        let flags = FolderRowFlags {
+            active_path: active_path.as_deref(),
+            active_key: active_key.as_ref(),
+            context_path: context_path.as_deref(),
+            cursor_path: cursor_path.as_deref(),
             document_mode,
-        );
+        };
+        let entries = build_folder_entries_range(&folder, 0, shared.folder_row_limit.get(), &flags);
         (active_row.filter(|index| *index < entries.len()), entries)
     };
     if shared.folder_model.row_count() == entries.len() {
         for (index, entry) in entries.into_iter().enumerate() {
-            if shared
-                .folder_model
-                .row_data(index)
-                .is_none_or(|old| old.active != entry.active || old.context != entry.context)
-            {
+            if shared.folder_model.row_data(index).is_none_or(|old| {
+                old.active != entry.active
+                    || old.context != entry.context
+                    || old.cursor != entry.cursor
+            }) {
                 shared.folder_model.set_row_data(index, entry);
             }
         }
@@ -9574,24 +10340,24 @@ fn refresh_folder_context(shared: &Shared) {
     let active_path = shared.tabs.borrow().active().path().map(Path::to_path_buf);
     let active_key = active_path.as_deref().map(paths::path_key);
     let context_path = shared.folder_context_key.borrow().clone();
+    let cursor_path = folder_cursor_row_path(shared);
     let entries = {
         let folder = shared.folder.borrow();
-        build_folder_entries_range(
-            &folder,
-            0,
-            shared.folder_row_limit.get(),
-            active_path.as_deref(),
-            active_key.as_ref(),
-            context_path.as_deref(),
-            folder.is_document_mode(),
-        )
+        let flags = FolderRowFlags {
+            active_path: active_path.as_deref(),
+            active_key: active_key.as_ref(),
+            context_path: context_path.as_deref(),
+            cursor_path: cursor_path.as_deref(),
+            document_mode: folder.is_document_mode(),
+        };
+        build_folder_entries_range(&folder, 0, shared.folder_row_limit.get(), &flags)
     };
     if shared.folder_model.row_count() == entries.len() {
         for (index, entry) in entries.into_iter().enumerate() {
             if shared
                 .folder_model
                 .row_data(index)
-                .is_none_or(|old| old.context != entry.context)
+                .is_none_or(|old| old.context != entry.context || old.cursor != entry.cursor)
             {
                 shared.folder_model.set_row_data(index, entry);
             }
@@ -10894,15 +11660,14 @@ mod folder_active_refresh_tests {
 
         let shared = shared_with_settings(manager, tree);
         let root_key = paths::path_key(&root_file);
-        let entries = build_folder_entries_range(
-            &shared.folder.borrow(),
-            0,
-            usize::MAX,
-            Some(root_file.as_path()),
-            Some(&root_key),
-            None,
-            false,
-        );
+        let flags = FolderRowFlags {
+            active_path: Some(root_file.as_path()),
+            active_key: Some(&root_key),
+            context_path: None,
+            cursor_path: None,
+            document_mode: false,
+        };
+        let entries = build_folder_entries_range(&shared.folder.borrow(), 0, usize::MAX, &flags);
         shared.folder_model.set_vec(entries);
         *shared.folder_active_key.borrow_mut() = Some(root_key);
         (directory, nested, shared)
@@ -11937,5 +12702,498 @@ mod image_insert_path_tests {
         assert!(saved.is_none());
         assert!(shared.tabs.borrow().path().is_none());
         assert_eq!(shared.tabs.borrow().active().document().text(), "draft\n");
+    }
+}
+
+#[cfg(test)]
+mod folder_navigation_tests {
+    use super::*;
+
+    fn press(ui: &AppWindow, text: &str) {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.into() });
+    }
+
+    fn build_ui(shared: &Shared) -> (AppWindow, Rc<Timer>) {
+        let ui = AppWindow::new().unwrap();
+        ui.set_wysiwyg_rows(ModelRc::new(shared.wysiwyg.borrow().rows_model.clone()));
+        ui.set_outline_items(ModelRc::new(shared.outline_model.clone()));
+        ui.set_link_headings(ModelRc::new(shared.link_heading_model.clone()));
+        ui.set_inline_link_entries(ModelRc::new(shared.inline_link_model.clone()));
+        ui.set_folder_items(ModelRc::new(shared.folder_model.clone()));
+        ui.set_children_items(ModelRc::new(shared.children_model.clone()));
+        ui.set_tab_items(ModelRc::new(shared.tab_model.clone()));
+        ui.set_pinned_tab_items(ModelRc::new(shared.pinned_tab_model.clone()));
+        ui.set_recent_folders(ModelRc::new(shared.recent_model.clone()));
+        let ime_timer = Rc::new(Timer::default());
+        install_callbacks(&ui, shared, &ime_timer);
+        refresh_folder(&ui, shared);
+        load_active_tab(&ui, shared);
+        ui.set_folder_sidebar_visible(true);
+        ui.show().unwrap();
+        ui.invoke_focus_folder_tree();
+        (ui, ime_timer)
+    }
+
+    fn sample_workspace() -> (tempfile::TempDir, PathBuf, Shared, AppWindow, Rc<Timer>) {
+        i_slint_backend_testing::init_no_event_loop();
+        let directory = tempfile::tempdir().unwrap();
+        let root = paths::storage_path(&paths::absolute_path(directory.path()));
+        std::fs::create_dir(root.join("alpha")).unwrap();
+        std::fs::write(root.join("alpha/one.md"), "# One\n").unwrap();
+        std::fs::write(root.join("beta.md"), "# Beta\n").unwrap();
+        std::fs::write(root.join("zeta.md"), "# Zeta\n").unwrap();
+        let mut tree = FolderTree::default();
+        tree.open(&root).unwrap();
+        // Scan alpha once and collapse it so keyboard expansion can run
+        // synchronously without scheduling the background worker.
+        let alpha = tree
+            .rows()
+            .iter()
+            .position(|row| row.name == "alpha")
+            .unwrap();
+        tree.toggle(alpha).unwrap();
+        let alpha = tree
+            .rows()
+            .iter()
+            .position(|row| row.name == "alpha")
+            .unwrap();
+        tree.toggle(alpha).unwrap();
+        assert_eq!(tree.row_count(), 3);
+        let shared = Shared::new(
+            TabManager::new(),
+            Settings::default(),
+            tree,
+            Some(root.clone()),
+        );
+        let (ui, timer) = build_ui(&shared);
+        (directory, root, shared, ui, timer)
+    }
+
+    fn cursor_path(shared: &Shared) -> Option<PathBuf> {
+        let selection = shared.folder_selection.borrow();
+        selection
+            .as_ref()
+            .filter(|target| !target.is_root)
+            .map(|target| target.path.clone())
+    }
+
+    fn cursor_rows(shared: &Shared) -> Vec<usize> {
+        (0..shared.folder_model.row_count())
+            .filter(|index| {
+                shared
+                    .folder_model
+                    .row_data(*index)
+                    .is_some_and(|entry| entry.cursor)
+            })
+            .collect()
+    }
+
+    fn row_names(shared: &Shared) -> Vec<String> {
+        (0..shared.folder_model.row_count())
+            .filter_map(|index| shared.folder_model.row_data(index))
+            .map(|entry| entry.name.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn folder_navigation_maps_plain_keys_only() {
+        assert_eq!(
+            folder_navigation_action("\u{F700}", false, false, false),
+            Some(FolderNavigationAction::Up)
+        );
+        assert_eq!(
+            folder_navigation_action("\u{F701}", false, false, false),
+            Some(FolderNavigationAction::Down)
+        );
+        assert_eq!(
+            folder_navigation_action("\u{F702}", false, false, false),
+            Some(FolderNavigationAction::Left)
+        );
+        assert_eq!(
+            folder_navigation_action("\u{F703}", false, false, false),
+            Some(FolderNavigationAction::Right)
+        );
+        assert_eq!(
+            folder_navigation_action("\u{F729}", false, false, false),
+            Some(FolderNavigationAction::Home)
+        );
+        assert_eq!(
+            folder_navigation_action("\u{F72B}", false, false, false),
+            Some(FolderNavigationAction::End)
+        );
+        assert_eq!(
+            folder_navigation_action("\u{000a}", false, false, false),
+            Some(FolderNavigationAction::Activate)
+        );
+        assert_eq!(
+            folder_navigation_action(" ", false, false, false),
+            Some(FolderNavigationAction::Toggle)
+        );
+        assert_eq!(
+            folder_navigation_action("\u{001b}", false, false, false),
+            Some(FolderNavigationAction::Leave)
+        );
+        assert_eq!(
+            folder_navigation_action("\u{F705}", false, false, false),
+            Some(FolderNavigationAction::Rename)
+        );
+        assert_eq!(
+            folder_navigation_action("\u{F735}", false, false, false),
+            Some(FolderNavigationAction::OpenMenu)
+        );
+        assert_eq!(
+            folder_navigation_action("\u{F70D}", false, true, false),
+            Some(FolderNavigationAction::OpenMenu)
+        );
+        assert_eq!(
+            folder_navigation_action("\u{F70D}", false, false, false),
+            None
+        );
+        assert_eq!(
+            folder_navigation_action("\u{F705}", false, true, false),
+            None
+        );
+        assert_eq!(folder_navigation_action("a", false, false, false), None);
+        assert_eq!(
+            folder_navigation_action("\u{F701}", true, false, false),
+            None
+        );
+        assert_eq!(
+            folder_navigation_action("\u{F701}", false, true, false),
+            None
+        );
+        assert_eq!(
+            folder_navigation_action("\u{F701}", false, false, true),
+            None
+        );
+        assert_eq!(
+            folder_navigation_action("\u{7f}", false, false, false),
+            None
+        );
+    }
+
+    #[test]
+    fn arrow_keys_move_cursor_expand_and_collapse_directories() {
+        let (_directory, root, shared, ui, _timer) = sample_workspace();
+        assert!(ui.get_folder_tree_focused());
+        assert!(cursor_path(&shared).is_none());
+        assert_eq!(row_names(&shared), ["alpha", "beta", "zeta"]);
+
+        press(&ui, "\u{F701}");
+        assert_eq!(cursor_path(&shared), Some(root.join("alpha")));
+        assert_eq!(cursor_rows(&shared), vec![0]);
+
+        press(&ui, "\u{F700}");
+        assert_eq!(cursor_path(&shared), Some(root.join("alpha")));
+        assert_eq!(cursor_rows(&shared), vec![0]);
+
+        press(&ui, "\u{F703}");
+        assert_eq!(row_names(&shared), ["alpha", "one", "beta", "zeta"]);
+        assert_eq!(cursor_path(&shared), Some(root.join("alpha")));
+        assert_eq!(cursor_rows(&shared), vec![0]);
+
+        press(&ui, "\u{F703}");
+        assert_eq!(cursor_path(&shared), Some(root.join("alpha/one.md")));
+        assert_eq!(cursor_rows(&shared), vec![1]);
+
+        press(&ui, "\u{F702}");
+        assert_eq!(cursor_path(&shared), Some(root.join("alpha")));
+        assert_eq!(cursor_rows(&shared), vec![0]);
+
+        press(&ui, "\u{F702}");
+        assert_eq!(cursor_path(&shared), Some(root.join("alpha")));
+        assert_eq!(row_names(&shared), ["alpha", "beta", "zeta"]);
+        assert_eq!(cursor_rows(&shared), vec![0]);
+
+        // Selecting the cursor row back to the ancestor when a refresh hides
+        // the node keeps the path-anchored cursor valid.
+        press(&ui, "\u{F703}");
+        press(&ui, "\u{F703}");
+        assert_eq!(cursor_path(&shared), Some(root.join("alpha/one.md")));
+        shared.folder.borrow_mut().toggle(0).unwrap();
+        refresh_folder(&ui, &shared);
+        assert_eq!(cursor_path(&shared), Some(root.join("alpha")));
+        assert_eq!(cursor_rows(&shared), vec![0]);
+        assert_eq!(row_names(&shared), ["alpha", "beta", "zeta"]);
+
+        press(&ui, " ");
+        assert_eq!(row_names(&shared), ["alpha", "one", "beta", "zeta"]);
+        press(&ui, " ");
+        assert_eq!(row_names(&shared), ["alpha", "beta", "zeta"]);
+
+        press(&ui, "\u{F72B}");
+        assert_eq!(cursor_path(&shared), Some(root.join("zeta.md")));
+        assert_eq!(cursor_rows(&shared), vec![2]);
+        press(&ui, "\u{F729}");
+        assert_eq!(cursor_path(&shared), Some(root.join("alpha")));
+        assert_eq!(cursor_rows(&shared), vec![0]);
+        assert!(ui.get_folder_tree_focused());
+    }
+
+    #[test]
+    fn enter_opens_the_cursor_file_and_escape_returns_focus_to_editor() {
+        let (_directory, root, shared, ui, _timer) = sample_workspace();
+        press(&ui, "\u{F729}");
+        press(&ui, "\u{F701}");
+        assert_eq!(cursor_path(&shared), Some(root.join("beta.md")));
+
+        press(&ui, "\u{000a}");
+        assert_eq!(
+            shared.tabs.borrow().path(),
+            Some(root.join("beta.md").as_path())
+        );
+        assert!(ui.get_folder_tree_focused());
+        assert_eq!(cursor_path(&shared), Some(root.join("beta.md")));
+
+        press(&ui, "\u{001b}");
+        assert!(cursor_path(&shared).is_none());
+        assert!(cursor_rows(&shared).is_empty());
+        assert!(!ui.get_folder_tree_focused());
+        assert!(ui.get_hidden_focused());
+    }
+
+    #[test]
+    fn keyboard_navigation_crosses_page_boundaries_and_end_reaches_the_last_row() {
+        i_slint_backend_testing::init_no_event_loop();
+        let directory = tempfile::tempdir().unwrap();
+        let root = paths::storage_path(&paths::absolute_path(directory.path()));
+        for index in 0..300 {
+            std::fs::write(
+                root.join(format!("file-{index:03}.md")),
+                format!("# File {index}\n"),
+            )
+            .unwrap();
+        }
+        let mut tree = FolderTree::default();
+        tree.open(&root).unwrap();
+        let shared = Shared::new(
+            TabManager::new(),
+            Settings::default(),
+            tree,
+            Some(root.clone()),
+        );
+        let (ui, _timer) = build_ui(&shared);
+        assert_eq!(shared.folder_model.row_count(), FOLDER_PAGE_ROWS);
+
+        assert!(select_folder_cursor_index(
+            &ui,
+            &shared,
+            FOLDER_PAGE_ROWS - 1
+        ));
+        assert_eq!(
+            cursor_path(&shared),
+            Some(root.join(format!("file-{:03}.md", FOLDER_PAGE_ROWS - 1)))
+        );
+        press(&ui, "\u{F701}");
+        assert_eq!(
+            cursor_path(&shared),
+            Some(root.join(format!("file-{FOLDER_PAGE_ROWS:03}.md")))
+        );
+        assert_eq!(shared.folder_model.row_count(), 300);
+        assert_eq!(cursor_rows(&shared), vec![FOLDER_PAGE_ROWS]);
+
+        press(&ui, "\u{F72B}");
+        assert_eq!(cursor_path(&shared), Some(root.join("file-299.md")));
+        assert_eq!(cursor_rows(&shared), vec![299]);
+
+        press(&ui, "\u{F729}");
+        assert_eq!(cursor_path(&shared), Some(root.join("file-000.md")));
+        assert_eq!(cursor_rows(&shared), vec![0]);
+    }
+
+    #[test]
+    fn f2_renames_cursor_node_and_returns_focus_to_tree() {
+        let (_directory, root, shared, ui, _timer) = sample_workspace();
+        press(&ui, "\u{F729}");
+        press(&ui, "\u{F701}");
+        assert_eq!(cursor_path(&shared), Some(root.join("beta.md")));
+
+        press(&ui, "\u{F705}");
+        assert!(ui.get_folder_name_visible());
+        assert_eq!(ui.get_folder_name_kind(), 2);
+        assert!(!ui.get_folder_tree_focused());
+        ui.set_folder_name_value("renamed".into());
+        confirm_folder_name(&ui, &shared);
+        assert!(!ui.get_folder_name_visible());
+        assert!(root.join("renamed.md").is_file());
+        assert!(!root.join("beta.md").exists());
+        assert_eq!(cursor_path(&shared), Some(root.join("renamed.md")));
+        assert_eq!(cursor_rows(&shared), vec![1]);
+        assert!(ui.get_folder_tree_focused());
+
+        press(&ui, "\u{F705}");
+        assert!(ui.get_folder_name_visible());
+        cancel_folder_name(&ui, &shared);
+        assert!(!ui.get_folder_name_visible());
+        assert!(ui.get_folder_tree_focused());
+        assert_eq!(cursor_path(&shared), Some(root.join("renamed.md")));
+
+        select_folder_empty_root(&shared);
+        focus_folder_tree_if_visible(&ui, &shared);
+        assert!(ui.get_folder_root_cursor());
+        press(&ui, "\u{F705}");
+        assert!(!ui.get_folder_name_visible());
+        assert!(ui.get_folder_tree_focused());
+        assert!(ui.get_folder_root_cursor());
+    }
+
+    #[test]
+    fn keyboard_menu_opens_navigates_and_returns_focus_to_tree() {
+        let (_directory, root, shared, ui, _timer) = sample_workspace();
+        press(&ui, "\u{F729}");
+        press(&ui, "\u{F701}");
+        assert_eq!(cursor_path(&shared), Some(root.join("beta.md")));
+
+        press(&ui, "\u{F735}");
+        assert!(ui.get_folder_menu_visible());
+        assert!(ui.get_folder_menu_on_node());
+        assert_eq!(ui.get_folder_menu_selected(), 0);
+        press(&ui, "\u{F701}");
+        assert_eq!(ui.get_folder_menu_selected(), 1);
+        press(&ui, "\u{F700}");
+        assert_eq!(ui.get_folder_menu_selected(), 0);
+        press(&ui, "\u{F72B}");
+        assert_eq!(ui.get_folder_menu_selected(), 12);
+        press(&ui, "\u{F729}");
+        assert_eq!(ui.get_folder_menu_selected(), 0);
+        press(&ui, "\u{001b}");
+        assert!(!ui.get_folder_menu_visible());
+        assert!(ui.get_folder_tree_focused());
+        assert_eq!(cursor_path(&shared), Some(root.join("beta.md")));
+        assert_eq!(cursor_rows(&shared), vec![1]);
+
+        // Return on the initially selected Open item opens the node file and
+        // puts focus back in the tree.
+        press(&ui, "\u{F735}");
+        assert!(ui.get_folder_menu_visible());
+        press(&ui, "\u{000a}");
+        assert!(!ui.get_folder_menu_visible());
+        assert_eq!(
+            shared.tabs.borrow().path(),
+            Some(root.join("beta.md").as_path())
+        );
+        assert!(ui.get_folder_tree_focused());
+        assert_eq!(cursor_path(&shared), Some(root.join("beta.md")));
+
+        // Shift+F10 is the alternative context-menu chord; navigate to Rename
+        // and verify the keyboard origin survives the dialog and its cancel.
+        ui.window().dispatch_event(WindowEvent::KeyPressed {
+            text: "\u{10}".into(),
+        });
+        press(&ui, "\u{F70D}");
+        ui.window().dispatch_event(WindowEvent::KeyReleased {
+            text: "\u{10}".into(),
+        });
+        assert!(ui.get_folder_menu_visible());
+        for _ in 0..20 {
+            if ui.get_folder_menu_selected() == 11 {
+                break;
+            }
+            press(&ui, "\u{F701}");
+        }
+        assert_eq!(ui.get_folder_menu_selected(), 11);
+        press(&ui, "\u{000a}");
+        assert!(ui.get_folder_name_visible());
+        assert_eq!(ui.get_folder_name_kind(), 2);
+        cancel_folder_name(&ui, &shared);
+        assert!(ui.get_folder_tree_focused());
+        assert_eq!(cursor_path(&shared), Some(root.join("beta.md")));
+    }
+
+    #[test]
+    fn shortcut_enters_visible_tree_and_selects_the_active_row() {
+        let (_directory, root, shared, ui, _timer) = sample_workspace();
+        let beta = root.join("beta.md");
+        shared.tabs.borrow_mut().open_in_new_tab(&beta).unwrap();
+        refresh_folder_active(&shared, true);
+        ui.invoke_focus_editor();
+        assert!(!ui.get_folder_tree_focused());
+        assert!(ui.get_folder_sidebar_visible());
+
+        toggle_folder_sidebar(&ui, &shared);
+        assert!(ui.get_folder_sidebar_visible());
+        assert!(ui.get_folder_tree_focused());
+        assert_eq!(cursor_path(&shared), Some(beta.clone()));
+        assert_eq!(cursor_rows(&shared), vec![1]);
+
+        toggle_folder_sidebar(&ui, &shared);
+        assert!(!ui.get_folder_sidebar_visible());
+        assert!(!ui.get_folder_tree_focused());
+        assert!(ui.get_hidden_focused());
+
+        toggle_folder_sidebar(&ui, &shared);
+        assert!(ui.get_folder_sidebar_visible());
+        assert!(ui.get_folder_tree_focused());
+        assert_eq!(cursor_path(&shared), Some(beta));
+        assert_eq!(cursor_rows(&shared), vec![1]);
+    }
+
+    #[test]
+    fn root_cursor_has_a_focus_state_and_keyboard_menu() {
+        let (_directory, root, shared, ui, _timer) = sample_workspace();
+        select_folder_empty_root(&shared);
+        focus_folder_tree_if_visible(&ui, &shared);
+        assert!(ui.get_folder_root_cursor());
+        assert!(ui.get_folder_tree_focused());
+
+        press(&ui, "\u{F700}");
+        assert!(ui.get_folder_root_cursor());
+        press(&ui, "\u{F701}");
+        assert!(!ui.get_folder_root_cursor());
+        assert_eq!(cursor_path(&shared), Some(root.join("alpha")));
+
+        select_folder_empty_root(&shared);
+        focus_folder_tree_if_visible(&ui, &shared);
+        press(&ui, "\u{F735}");
+        assert!(ui.get_folder_menu_visible());
+        assert!(ui.get_folder_menu_on_root());
+        assert_eq!(ui.get_folder_menu_selected(), 0);
+        press(&ui, "\u{001b}");
+        assert!(!ui.get_folder_menu_visible());
+        assert!(ui.get_folder_tree_focused());
+        assert!(ui.get_folder_root_cursor());
+    }
+
+    #[test]
+    fn delete_dialog_cancel_and_fallback_keep_keyboard_tree_state() {
+        let (_directory, root, shared, ui, _timer) = sample_workspace();
+        press(&ui, "\u{F729}");
+        press(&ui, "\u{F701}");
+        assert_eq!(cursor_path(&shared), Some(root.join("beta.md")));
+
+        press(&ui, "\u{7f}");
+        assert!(ui.get_folder_delete_visible());
+        cancel_folder_delete(&ui, &shared);
+        assert!(!ui.get_folder_delete_visible());
+        assert!(ui.get_folder_tree_focused());
+        assert_eq!(cursor_path(&shared), Some(root.join("beta.md")));
+        assert_eq!(cursor_rows(&shared), vec![1]);
+
+        select_folder_empty_root(&shared);
+        focus_folder_tree_if_visible(&ui, &shared);
+        press(&ui, "\u{7f}");
+        assert!(!ui.get_folder_delete_visible());
+        assert!(ui.get_folder_tree_focused());
+        assert!(ui.get_folder_root_cursor());
+
+        // Deleting a top-level node falls back to the workspace root; a
+        // nested node falls back to its visible parent directory row.
+        clear_folder_selection(&shared);
+        select_folder_fallback_after_delete(&shared, &root.join("beta.md"));
+        assert!(
+            shared
+                .folder_selection
+                .borrow()
+                .as_ref()
+                .is_some_and(|t| t.is_root)
+        );
+        clear_folder_selection(&shared);
+        select_folder_fallback_after_delete(&shared, &root.join("alpha/one.md"));
+        let target = shared.folder_selection.borrow().clone().unwrap();
+        assert_eq!(target.path, root.join("alpha"));
+        assert!(target.is_dir);
+        assert!(!target.is_root);
+        assert_eq!(cursor_rows(&shared), vec![0]);
     }
 }

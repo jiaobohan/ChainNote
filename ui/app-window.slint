@@ -345,6 +345,7 @@ export struct FolderEntry {
     expanded: bool,
     active: bool,
     context: bool,
+    cursor: bool,
 }
 
 // Bottom child panel row. `name` is the node title and `file-name` the
@@ -854,6 +855,8 @@ export component AppWindow inherits Window {
     // File-tree context menu (M10.5). The row target and the blank-area target
     // are separate so the menu can expose only commands that apply.
     in-out property <bool> folder-menu-visible: false;
+    in-out property <int> folder-menu-selected: -1;
+    in-out property <bool> folder-root-cursor: false;
     in-out property <length> folder-menu-x: 0px;
     in-out property <length> folder-menu-y: 0px;
     in-out property <bool> folder-menu-on-file: false;
@@ -1050,6 +1053,16 @@ export component AppWindow inherits Window {
     out property <length> editor-scroll-y: editor-view.content-y;
     out property <length> editor-visible-height: editor-view.visible-height;
     out property <length> wysiwyg-viewport-width: editor-view.visible-width;
+    // File-tree geometry for keyboard-opened context menus. The Rust bridge
+    // anchors the menu below the cursor row using these settled layout values.
+    out property <length> folder-row-height: Theme.metrics.tree-row-height;
+    out property <length> folder-view-x: folder-view.absolute-position.x;
+    out property <length> folder-view-y: folder-view.absolute-position.y;
+    out property <length> folder-view-content-y: folder-view.content-y;
+    out property <length> folder-view-visible-height: folder-view.visible-height;
+    out property <length> folder-root-x: folder-root-target.absolute-position.x;
+    out property <length> folder-root-bottom-y:
+        folder-root-target.absolute-position.y + folder-root-target.height;
 
 
     callback new-requested();
@@ -1061,6 +1074,7 @@ export component AppWindow inherits Window {
     callback folder-root-open-requested();
     callback folder-empty-clicked();
     callback folder-key-pressed(string, bool, bool, bool) -> bool;
+    callback folder-menu-key-pressed(string, bool, bool, bool) -> bool;
     callback folder-locate-requested();
     callback folder-collapse-requested();
     callback folder-refresh-requested();
@@ -1442,6 +1456,23 @@ export component AppWindow inherits Window {
             - max(0px, (folder-view.visible-height - row-height) / 2);
         let max-scroll = max(0px, folder-view.content-height - folder-view.visible-height);
         folder-view.content-y = -clamp(centered, 0px, max-scroll);
+    }
+
+    // Keyboard navigation only scrolls when the cursor row is clipped at an
+    // edge, keeping adjacent rows stable while moving with the arrow keys.
+    public function ensure-folder-row-visible(index: int) {
+        if (index < 0 || index >= root.folder-items.length) {
+            return;
+        }
+        let row-height = Theme.metrics.tree-row-height;
+        let top = index * row-height;
+        let bottom = top + row-height;
+        let max-scroll = max(0px, folder-view.content-height - folder-view.visible-height);
+        if (top + folder-view.content-y < 0px) {
+            folder-view.content-y = -clamp(top, 0px, max-scroll);
+        } else if (bottom + folder-view.content-y > folder-view.visible-height) {
+            folder-view.content-y = -clamp(bottom - folder-view.visible-height, 0px, max-scroll);
+        }
     }
 
     callback table-delete-row-at-cursor-requested();
@@ -4138,8 +4169,17 @@ export component AppWindow inherits Window {
                     folder-root-target := Rectangle {
                         horizontal-stretch: 1;
                         height: parent.height;
-                        background: folder-root-touch.has-hover && !root.folder-drag-active
-                            ? Theme.color.surface-muted
+                        border-radius: Theme.radius.sm;
+                        background: root.folder-tree-focused && root.folder-root-cursor
+                            ? Theme.color.accent-subtle
+                            : (folder-root-touch.has-hover && !root.folder-drag-active
+                                ? Theme.color.surface-muted
+                                : transparent);
+                        border-width: root.folder-tree-focused && root.folder-root-cursor
+                            ? Theme.border.focus-width
+                            : 0px;
+                        border-color: root.folder-tree-focused && root.folder-root-cursor
+                            ? Theme.color.focus-ring
                             : transparent;
                         animate background { duration: Theme.motion.fast; }
 
@@ -4256,15 +4296,20 @@ export component AppWindow inherits Window {
                             ? Theme.color.accent-subtle
                             : (entry.active
                                 ? Theme.color.surface-raised
-                                : (entry.context
+                                : ((root.folder-tree-focused && entry.cursor)
+                                    || entry.context
                                     ? Theme.color.accent-subtle
                                     : (folder-row-touch.has-hover ? Theme.color.surface-muted : transparent)));
                         border-width: root.folder-drop-slot == index
                             ? Theme.border.focus-width
-                            : (entry.active ? Theme.border.width : 0px);
+                            : (root.folder-tree-focused && entry.cursor
+                                ? Theme.border.focus-width
+                                : (entry.active ? Theme.border.width : 0px));
                         border-color: root.folder-drop-slot == index
                             ? Theme.color.accent
-                            : (entry.active ? Theme.color.border : transparent);
+                            : (root.folder-tree-focused && entry.cursor
+                                ? Theme.color.focus-ring
+                                : (entry.active ? Theme.color.border : transparent));
                         drop-shadow-color: Theme.color.shadow;
                         drop-shadow-blur: entry.active ? 6px : 0px;
                         drop-shadow-offset-y: entry.active ? 1px : 0px;
@@ -5593,6 +5638,13 @@ export component AppWindow inherits Window {
                     root.folder-menu-visible = false;
                     root.folder-menu-dismissed();
                     accept
+                } else if (root.folder-menu-key-pressed(
+                    event.text,
+                    event.modifiers.control,
+                    event.modifiers.shift,
+                    event.modifiers.alt
+                )) {
+                    accept
                 } else {
                     reject
                 }
@@ -5620,6 +5672,7 @@ export component AppWindow inherits Window {
                     spacing: 1px;
 
                     if root.folder-menu-on-node : MenuItem {
+                        selected: root.folder-menu-selected == 0;
                         icon: Icons.file;
                         text: @tr("Open");
                         clicked => {
@@ -5628,6 +5681,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.folder-menu-on-node && root.folder-menu-can-create-child : MenuItem {
+                        selected: root.folder-menu-selected == 1;
                         icon: Icons.plus;
                         text: @tr("New child node…");
                         clicked => {
@@ -5636,6 +5690,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.folder-menu-on-node : MenuItem {
+                        selected: root.folder-menu-selected == 2;
                         icon: Icons.new-file;
                         text: @tr("New sibling node…");
                         clicked => {
@@ -5648,6 +5703,7 @@ export component AppWindow inherits Window {
                         background: Theme.color.border;
                     }
                     if root.folder-menu-on-node : MenuItem {
+                        selected: root.folder-menu-selected == 3;
                         icon: Icons.copy;
                         text: @tr("Copy");
                         shortcut: "Ctrl+C";
@@ -5657,6 +5713,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.folder-menu-on-node : MenuItem {
+                        selected: root.folder-menu-selected == 4;
                         icon: Icons.cut;
                         text: @tr("Cut");
                         shortcut: "Ctrl+X";
@@ -5666,6 +5723,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.folder-menu-on-node && root.folder-menu-can-paste : MenuItem {
+                        selected: root.folder-menu-selected == 5;
                         icon: Icons.paste;
                         text: @tr("Paste");
                         shortcut: "Ctrl+V";
@@ -5679,6 +5737,7 @@ export component AppWindow inherits Window {
                         background: Theme.color.border;
                     }
                     if root.folder-menu-on-node : MenuItem {
+                        selected: root.folder-menu-selected == 6;
                         icon: Icons.external-link;
                         text: @tr("Open with default app");
                         clicked => {
@@ -5687,6 +5746,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.folder-menu-on-node : MenuItem {
+                        selected: root.folder-menu-selected == 7;
                         icon: Icons.folder-open;
                         text: @tr("Show in file manager");
                         clicked => {
@@ -5695,6 +5755,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.folder-menu-on-node : MenuItem {
+                        selected: root.folder-menu-selected == 8;
                         icon: Icons.copy;
                         text: @tr("Copy path");
                         clicked => {
@@ -5703,6 +5764,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.folder-menu-on-node : MenuItem {
+                        selected: root.folder-menu-selected == 9;
                         icon: Icons.copy;
                         text: @tr("Copy relative path");
                         clicked => {
@@ -5711,6 +5773,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.folder-menu-on-node : MenuItem {
+                        selected: root.folder-menu-selected == 10;
                         icon: Icons.refresh;
                         text: @tr("Refresh");
                         clicked => {
@@ -5723,6 +5786,7 @@ export component AppWindow inherits Window {
                         background: Theme.color.border;
                     }
                     if root.folder-menu-on-node : MenuItem {
+                        selected: root.folder-menu-selected == 11;
                         icon: Icons.pencil;
                         text: @tr("Rename…");
                         clicked => {
@@ -5731,6 +5795,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.folder-menu-on-node : MenuItem {
+                        selected: root.folder-menu-selected == 12;
                         icon: Icons.trash;
                         text: @tr("Delete…");
                         shortcut: "Delete";
@@ -5744,6 +5809,7 @@ export component AppWindow inherits Window {
                         background: Theme.color.border;
                     }
                     if root.folder-menu-on-node && root.folder-menu-has-open-tab : MenuItem {
+                        selected: root.folder-menu-selected == 13;
                         icon: Icons.close;
                         text: @tr("Close tab");
                         clicked => {
@@ -5753,6 +5819,7 @@ export component AppWindow inherits Window {
                     }
 
                     if root.folder-menu-on-root : MenuItem {
+                        selected: root.folder-menu-selected == 0;
                         icon: Icons.file;
                         text: @tr("Open");
                         clicked => {
@@ -5761,6 +5828,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.folder-menu-on-root : MenuItem {
+                        selected: root.folder-menu-selected == 1;
                         icon: Icons.plus;
                         text: @tr("New child node…");
                         clicked => {
@@ -5769,6 +5837,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.folder-menu-on-root && root.folder-menu-can-paste : MenuItem {
+                        selected: root.folder-menu-selected == 5;
                         icon: Icons.paste;
                         text: @tr("Paste");
                         shortcut: "Ctrl+V";
@@ -5782,6 +5851,7 @@ export component AppWindow inherits Window {
                         background: Theme.color.border;
                     }
                     if root.folder-menu-on-root : MenuItem {
+                        selected: root.folder-menu-selected == 6;
                         icon: Icons.external-link;
                         text: @tr("Open with default app");
                         clicked => {
@@ -5790,6 +5860,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.folder-menu-on-root : MenuItem {
+                        selected: root.folder-menu-selected == 7;
                         icon: Icons.folder-open;
                         text: @tr("Show in file manager");
                         clicked => {
@@ -5798,6 +5869,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.folder-menu-on-root : MenuItem {
+                        selected: root.folder-menu-selected == 8;
                         icon: Icons.copy;
                         text: @tr("Copy path");
                         clicked => {
@@ -5806,6 +5878,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.folder-menu-on-root : MenuItem {
+                        selected: root.folder-menu-selected == 9;
                         icon: Icons.copy;
                         text: @tr("Copy relative path");
                         clicked => {
@@ -5814,6 +5887,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.folder-menu-on-root : MenuItem {
+                        selected: root.folder-menu-selected == 10;
                         icon: Icons.refresh;
                         text: @tr("Refresh");
                         clicked => {
@@ -5826,6 +5900,7 @@ export component AppWindow inherits Window {
                         background: Theme.color.border;
                     }
                     if root.folder-menu-on-root && root.folder-menu-has-open-tab : MenuItem {
+                        selected: root.folder-menu-selected == 13;
                         icon: Icons.close;
                         text: @tr("Close tab");
                         clicked => {
