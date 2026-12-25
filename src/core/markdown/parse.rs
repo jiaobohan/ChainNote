@@ -631,6 +631,14 @@ impl<'a> Builder<'a> {
             .max(start);
         if let Some(info) = inline.image_only_alt
             && inline.runs.len() == 1
+            && inline.runs.first().is_some_and(|run| {
+                !run.bold
+                    && !run.italic
+                    && !run.strikethrough
+                    && !run.code
+                    && run.link.is_none()
+                    && !run.link_syntax
+            })
         {
             self.push_block(Block::Image {
                 alt: info.alt.clone(),

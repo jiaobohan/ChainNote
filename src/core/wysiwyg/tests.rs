@@ -3319,6 +3319,218 @@ fn block_prefixes_stay_on_the_active_row_and_inline_styles_follow_the_caret() {
 }
 
 #[test]
+fn nested_inline_styles_reveal_balanced_marker_pairs() {
+    // The outer strikethrough wraps an inline code span plus trailing prose.
+    // A caret in the outer prose must reveal both `~~` without exposing the
+    // inner backticks; a caret inside the code span reveals both pairs.
+    let source = "~~`#` 删除线~~";
+    let built = layout(source);
+    let row = built.row(0);
+    let outer = source.find("删除线").unwrap() + "删除线".len();
+    let outer_visible = visible_markers_for_caret(&row, outer);
+    assert_eq!(
+        visible_selection_marker_text(&row, &outer_visible),
+        "~~~~",
+        "outer strike caret shows both ~~ only: {outer_visible:?}"
+    );
+    assert!(outer_visible.contains(&(0..2)));
+    assert!(outer_visible.contains(&(15..17)));
+    assert!(!outer_visible.iter().any(|range| {
+        row.text
+            .get(range.clone())
+            .is_some_and(|text| text.contains('`'))
+    }));
+
+    let inner = source.find('#').unwrap();
+    let inner_visible = visible_markers_for_caret(&row, inner);
+    assert_eq!(
+        visible_selection_marker_text(&row, &inner_visible),
+        "~~``~~",
+        "inner code caret shows both ~~ and both backticks: {inner_visible:?}"
+    );
+    assert!(inner_visible.contains(&(0..2)));
+    assert!(inner_visible.contains(&(2..3)));
+    assert!(inner_visible.contains(&(4..5)));
+    assert!(inner_visible.contains(&(15..17)));
+
+    let selected = source.find("删除线").unwrap()..source.len() - 2;
+    let selected_visible = visible_markers_for_selection(&row, selected);
+    assert_eq!(
+        visible_selection_marker_text(&row, &selected_visible),
+        "~~~~",
+        "selecting outer prose keeps both ~~ balanced: {selected_visible:?}"
+    );
+
+    // Nested bold inside strikethrough: adjacent marker runs split so the
+    // outer-only run does not expose an unmatched `**` opener.
+    let nested = "~~**粗体** 后续~~";
+    let nested_layout = layout(nested);
+    let nested_row = nested_layout.row(0);
+    let tail = nested.find("后续").unwrap() + "后续".len();
+    let tail_visible = visible_markers_for_caret(&nested_row, tail);
+    assert_eq!(
+        visible_selection_marker_text(&nested_row, &tail_visible),
+        "~~~~",
+        "outer strike tail keeps bold markers hidden: {tail_visible:?}"
+    );
+    assert!(tail_visible.contains(&(0..2)));
+    assert!(tail_visible.contains(&(19..21)));
+    let bold = nested.find("粗体").unwrap();
+    let bold_visible = visible_markers_for_caret(&nested_row, bold);
+    assert_eq!(
+        visible_selection_marker_text(&nested_row, &bold_visible),
+        "~~****~~",
+        "bold inside strike reveals both complete pairs: {bold_visible:?}"
+    );
+
+    // A link inside strikethrough keeps the outer pair balanced when the
+    // caret is in the trailing strikethrough text.
+    let linked = "~~[链接](https://example.com) 后续~~";
+    let linked_layout = layout(linked);
+    let linked_row = linked_layout.row(0);
+    let linked_tail = linked.find("后续").unwrap();
+    let linked_visible = visible_markers_for_caret(&linked_row, linked_tail);
+    assert_eq!(
+        visible_selection_marker_text(&linked_row, &linked_visible),
+        "~~~~",
+        "outer strike caret shows both ~~ without link brackets: {linked_visible:?}"
+    );
+    assert!(linked_visible.contains(&(0..2)));
+    assert!(linked_visible.contains(&(linked.len() - 2..linked.len())));
+}
+
+#[test]
+fn other_nested_inline_constructs_keep_marker_pairs_balanced() {
+    // Single-tilde GFM strikethrough is a valid pair too.
+    let single_tilde = "~strike~";
+    let single_layout = layout(single_tilde);
+    let single_row = single_layout.row(0);
+    let single_visible = visible_markers_for_caret(&single_row, single_tilde.find("ik").unwrap());
+    assert_eq!(
+        visible_selection_marker_text(&single_row, &single_visible),
+        "~~",
+        "single-tilde strike reveals both delimiters: {single_visible:?}"
+    );
+    assert!(single_visible.contains(&(0..1)));
+    assert!(single_visible.contains(&(7..8)));
+
+    // Adjacent emphasis runs share a same-character delimiter gap
+    // (`**bold***italic*`): each run must reveal only its own pair.
+    let adjacent = "**bold***italic*";
+    let adjacent_layout = layout(adjacent);
+    let adjacent_row = adjacent_layout.row(0);
+    let bold_visible = visible_markers_for_caret(&adjacent_row, adjacent.find("ol").unwrap());
+    assert_eq!(
+        visible_selection_marker_text(&adjacent_row, &bold_visible),
+        "****",
+        "bold run shows its own pair only: {bold_visible:?}"
+    );
+    assert!(bold_visible.contains(&(0..2)));
+    assert!(bold_visible.contains(&(6..8)));
+    let italic_visible = visible_markers_for_caret(&adjacent_row, adjacent.find("ta").unwrap());
+    assert_eq!(
+        visible_selection_marker_text(&adjacent_row, &italic_visible),
+        "**",
+        "italic run shows its own pair only: {italic_visible:?}"
+    );
+    assert!(italic_visible.contains(&(8..9)));
+    assert!(italic_visible.contains(&(15..16)));
+
+    let reverse = "*italic***bold**";
+    let reverse_layout = layout(reverse);
+    let reverse_row = reverse_layout.row(0);
+    let reverse_bold_visible = visible_markers_for_caret(&reverse_row, reverse.find("ol").unwrap());
+    assert_eq!(
+        visible_selection_marker_text(&reverse_row, &reverse_bold_visible),
+        "****",
+        "bold after italic shows its own pair: {reverse_bold_visible:?}"
+    );
+    assert!(reverse_bold_visible.contains(&(8..10)));
+    assert!(reverse_bold_visible.contains(&(14..16)));
+
+    // A combined opening run whose inner/outer styles end at different
+    // positions splits so the trailing style keeps both outer delimiters.
+    for (source, single_expected) in [("***a** b*", "**"), ("***a* b**", "****")] {
+        let combined_layout = layout(source);
+        let row = combined_layout.row(0);
+        let single_visible = visible_markers_for_caret(&row, source.find('b').unwrap());
+        let markers = visible_selection_marker_text(&row, &single_visible);
+        assert_eq!(
+            markers, single_expected,
+            "combined opener keeps the remaining style pair balanced for {source:?}: {single_visible:?}"
+        );
+        let all = visible_markers_for_caret(&row, source.find('a').unwrap());
+        assert_eq!(
+            visible_selection_marker_text(&row, &all),
+            "******",
+            "both styles reveal all markers when both are active: {all:?}"
+        );
+    }
+
+    // Same-style nesting (different or repeated delimiters) reveals the whole
+    // enclosing marker set instead of pairing an inner opener with an outer
+    // closer and leaving an unmatched delimiter.
+    for (source, expected) in [
+        ("**a __b__ c**", "**____**"),
+        ("*a _b_ c*", "*__*"),
+        ("~~a ~b~ c~~", "~~~~~~"),
+        ("~a ~~b~~ c~", "~~~~~~"),
+    ] {
+        let nested_layout = layout(source);
+        let row = nested_layout.row(0);
+        for needle in ["a", "b", "c"] {
+            let caret = source.find(needle).unwrap();
+            let visible = visible_markers_for_caret(&row, caret);
+            assert_eq!(
+                visible_selection_marker_text(&row, &visible),
+                expected,
+                "nested same-style markers stay balanced for {source:?} at {needle:?}: {visible:?}"
+            );
+        }
+    }
+
+    // Inline images and footnote citations are marker-rendered content that
+    // still carries the enclosing style flags.
+    let image = "**![alt](pic.png)**";
+    let image_layout = layout(image);
+    let image_row = image_layout.row(0);
+    let image_active = visible_markers_for_caret(&image_row, image.find("alt").unwrap());
+    assert_eq!(
+        visible_selection_marker_text(&image_row, &image_active),
+        image,
+        "caret in styled image source reveals the complete line: {image_active:?}"
+    );
+    let image_marker = visible_markers_for_caret(&image_row, 0);
+    assert_eq!(
+        visible_selection_marker_text(&image_row, &image_marker),
+        "****",
+        "caret on an outer marker shows both outer delimiters: {image_marker:?}"
+    );
+    let image_selection = visible_markers_for_selection(&image_row, 3..6);
+    assert_eq!(
+        visible_selection_marker_text(&image_row, &image_selection),
+        image,
+        "selecting the image source keeps the outer pair: {image_selection:?}"
+    );
+
+    let footnote = "**[^1]**\n\n[^1]: note";
+    let footnote_layout = layout(footnote);
+    let footnote_row = footnote_layout.row(0);
+    let citation = visible_markers_for_caret(&footnote_row, footnote.find("[^1]").unwrap());
+    assert_eq!(
+        visible_selection_marker_text(&footnote_row, &citation),
+        "**[^1]**",
+        "caret in a styled citation reveals its outer pair: {citation:?}"
+    );
+    let marker = visible_markers_for_caret(&footnote_row, 0);
+    assert_eq!(
+        visible_selection_marker_text(&footnote_row, &marker),
+        "****",
+        "caret on the outer marker of a styled citation shows both delimiters: {marker:?}"
+    );
+}
+
+#[test]
 fn block_prefix_split_keeps_inline_markers_local_to_their_run() {
     assert_eq!(block_prefix_end("- - *foo*"), 4);
     assert_eq!(block_prefix_end("- [ ] *foo*"), 6);

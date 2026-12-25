@@ -651,6 +651,7 @@ pub(crate) fn merge_spans(spans: &mut Vec<StyleSpan>) {
         }
         if let Some(last) = merged.last_mut()
             && last.range.end == span.range.start
+            && !(last.marker && span.marker)
             && last.same_style(&span)
         {
             last.range.end = span.range.end;
@@ -1014,6 +1015,8 @@ pub(crate) fn style_line(
         cursor = end - line_start;
     }
     let mut spans = split_inline_code_markers(spans, text, kind);
+    split_style_delimiter_markers(&mut spans, text, prefix_end);
+    split_transition_delimiter_markers(&mut spans, text);
     unmark_trailing_whitespace_markers(&mut spans, text);
     unmark_empty_heading_markers(&mut spans, text, kind);
     unmark_leading_indentation_markers(&mut spans, text, kind, container_prefix_len);
@@ -1397,6 +1400,189 @@ pub(crate) fn split_inline_code_markers(
         }
     }
     out
+}
+/// Split adjacent inline style delimiters into one marker span per delimiter
+/// run.
+///
+/// Parser runs omit every delimiter between two runs, so `~~**text**~~`
+/// produced one `~~**` marker span. Revealing the strikethrough pair for an
+/// outer-only run would then also expose the inner `**` opener while its
+/// closer stayed hidden. Per-run marker spans keep each style pair
+/// independently revealable; single-character runs (`***`) stay together
+/// because their bold/italic delimiters share one run.
+pub(crate) fn split_style_delimiter_markers(
+    spans: &mut Vec<StyleSpan>,
+    text: &str,
+    prefix_end: usize,
+) {
+    let is_delimiter = |character: char| matches!(character, '~' | '*' | '_' | '`');
+    let push_part = |out: &mut Vec<StyleSpan>, template: &StyleSpan, range: Range<usize>| {
+        let mut part = template.clone();
+        part.range = range;
+        out.push(part);
+    };
+    let push_delimiter_runs =
+        |out: &mut Vec<StyleSpan>, template: &StyleSpan, base: usize, chunk: &str| {
+            let mut cursor = 0usize;
+            for (index, character) in chunk.char_indices() {
+                if index > 0 && !chunk[..index].ends_with(character) {
+                    push_part(out, template, base + cursor..base + index);
+                    cursor = index;
+                }
+            }
+            if cursor < chunk.len() {
+                push_part(out, template, base + cursor..base + chunk.len());
+            }
+        };
+    let mut next = Vec::with_capacity(spans.len());
+    for span in spans.drain(..) {
+        if !span.marker || span.image.is_some() || span.footnote {
+            next.push(span);
+            continue;
+        }
+        let Some(slice) = text.get(span.range.clone()) else {
+            next.push(span);
+            continue;
+        };
+        if slice.is_empty() {
+            next.push(span);
+            continue;
+        }
+        if slice.chars().all(is_delimiter) {
+            push_delimiter_runs(&mut next, &span, span.range.start, slice);
+            continue;
+        }
+        // Structural prefixes (`* ` list bullets, `> ` quote bars) own their
+        // marker span and must stay intact. Inline delimiter runs at the edge
+        // of a mixed marker (`~~[`, `](url)~~`) separate so each style pair
+        // can be revealed without exposing the link brackets.
+        if span.range.start < prefix_end {
+            next.push(span);
+            continue;
+        }
+        let leading = slice
+            .chars()
+            .take_while(|character| is_delimiter(*character))
+            .map(char::len_utf8)
+            .sum::<usize>();
+        let trailing = slice
+            .chars()
+            .rev()
+            .take_while(|character| is_delimiter(*character))
+            .map(char::len_utf8)
+            .sum::<usize>();
+        if leading == 0 && trailing == 0 {
+            next.push(span);
+            continue;
+        }
+        let trailing_start = slice.len().saturating_sub(trailing);
+        if leading > 0 {
+            push_delimiter_runs(&mut next, &span, span.range.start, &slice[..leading]);
+        }
+        let middle_start = span.range.start + leading;
+        if middle_start < span.range.start + trailing_start {
+            push_part(
+                &mut next,
+                &span,
+                middle_start..span.range.start + trailing_start,
+            );
+        }
+        if trailing > 0 && trailing_start >= leading {
+            push_delimiter_runs(
+                &mut next,
+                &span,
+                span.range.start + trailing_start,
+                &slice[trailing_start..],
+            );
+        }
+    }
+    *spans = next;
+}
+/// Split same-character emphasis runs that belong to different constructs.
+///
+/// `**bold***italic*` has one `***` marker gap: two `*` close the bold run and
+/// one opens the italic run. Revealing that whole gap for either run left the
+/// other construct with an unmatched delimiter. Compare the styles of the
+/// adjacent text runs to assign the exact delimiter length to closing and
+/// opening styles.
+pub(crate) fn split_transition_delimiter_markers(spans: &mut Vec<StyleSpan>, text: &str) {
+    let is_content = |span: &StyleSpan| !span.marker || span.image.is_some();
+    let mut next = Vec::with_capacity(spans.len());
+    for index in 0..spans.len() {
+        let span = spans[index].clone();
+        if !span.marker || span.image.is_some() || span.footnote {
+            next.push(span);
+            continue;
+        }
+        let Some(slice) = text.get(span.range.clone()) else {
+            next.push(span);
+            continue;
+        };
+        let Some(delimiter) = slice.chars().next() else {
+            next.push(span);
+            continue;
+        };
+        if !matches!(delimiter, '*' | '_') || !slice.chars().all(|character| character == delimiter)
+        {
+            next.push(span);
+            continue;
+        }
+        let left = spans[..index].iter().rev().find(|span| is_content(span));
+        let right = spans[index + 1..].iter().find(|span| is_content(span));
+        let left_bold = left.is_some_and(|span| span.bold);
+        let left_italic = left.is_some_and(|span| span.italic);
+        let right_bold = right.is_some_and(|span| span.bold);
+        let right_italic = right.is_some_and(|span| span.italic);
+        let closing_bold = left_bold && !right_bold;
+        let closing_italic = left_italic && !right_italic;
+        let opening_bold = !left_bold && right_bold;
+        let opening_italic = !left_italic && right_italic;
+        let closing_len = usize::from(closing_bold) * 2 + usize::from(closing_italic);
+        let opening_len = usize::from(opening_bold) * 2 + usize::from(opening_italic);
+        if closing_len + opening_len != slice.len() {
+            next.push(span);
+            continue;
+        }
+        let push_part = |out: &mut Vec<StyleSpan>, range: Range<usize>| {
+            let mut part = span.clone();
+            part.range = range;
+            out.push(part);
+        };
+        if closing_len > 0 && opening_len > 0 {
+            let split = span.range.start + closing_len;
+            push_part(&mut next, span.range.start..split);
+            push_part(&mut next, split..span.range.end);
+            continue;
+        }
+        if closing_len == 0 && opening_bold && opening_italic {
+            let mut last_bold = None;
+            let mut last_italic = None;
+            for (offset, candidate) in spans[index + 1..].iter().enumerate() {
+                if !is_content(candidate) {
+                    continue;
+                }
+                if candidate.bold {
+                    last_bold = Some(offset);
+                }
+                if candidate.italic {
+                    last_italic = Some(offset);
+                }
+            }
+            if let (Some(bold_end), Some(italic_end)) = (last_bold, last_italic)
+                && bold_end != italic_end
+            {
+                // The style whose content extends farther is the outer one, so
+                // its delimiter comes first in the opening run.
+                let first = if bold_end > italic_end { 2 } else { 1 };
+                let split = span.range.start + first;
+                push_part(&mut next, span.range.start..split);
+                push_part(&mut next, split..span.range.end);
+                continue;
+            }
+        }
+        next.push(span);
+    }
+    *spans = next;
 }
 pub(crate) fn marker_span(range: Range<usize>) -> StyleSpan {
     StyleSpan {

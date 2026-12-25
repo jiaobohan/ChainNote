@@ -341,6 +341,29 @@ mod tests {
     }
 
     #[test]
+    fn styled_standalone_image_stays_a_styled_paragraph_run() {
+        for (source, bold, strikethrough) in [
+            ("**![alt](x.png)**", true, false),
+            ("~~![alt](x.png)~~", false, true),
+        ] {
+            let doc = parse(source);
+            let Block::Paragraph { runs, .. } = first_block(&doc) else {
+                panic!(
+                    "styled image must keep its inline style run: {:#?}",
+                    doc.blocks
+                );
+            };
+            assert_eq!(runs.len(), 1);
+            let image = runs[0].image.as_ref().expect("image metadata");
+            assert_eq!(image.alt, "alt");
+            assert_eq!(runs[0].bold, bold);
+            assert_eq!(runs[0].strikethrough, strikethrough);
+        }
+        let doc = parse("![alt](x.png)");
+        assert!(matches!(first_block(&doc), Block::Image { .. }));
+    }
+
+    #[test]
     fn windows_drive_image_keeps_the_raw_backslash_destination() {
         let doc = parse(r"![a](C:\tmp\.hidden\a.png)");
         let Block::Image {
