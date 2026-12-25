@@ -4,20 +4,20 @@
 use super::*;
 #[cfg(target_os = "linux")]
 pub(crate) struct LinuxImeState {
-    client: RefCell<Option<Fcitx5Ime>>,
-    queue: ImeEventQueue,
-    timer_running: Cell<bool>,
-    last_rect: Cell<Option<CursorRect>>,
-    emitting_commit: Cell<bool>,
-    focused: Cell<bool>,
+    pub(crate) client: RefCell<Option<Fcitx5Ime>>,
+    pub(crate) queue: ImeEventQueue,
+    pub(crate) timer_running: Cell<bool>,
+    pub(crate) last_rect: Cell<Option<CursorRect>>,
+    pub(crate) emitting_commit: Cell<bool>,
+    pub(crate) focused: Cell<bool>,
     /// fcitx5 has a composition that the editor has not committed/cancelled.
-    composing: Cell<bool>,
-    last_connect_attempt: Cell<Option<std::time::Instant>>,
-    last_key_at: Cell<Option<std::time::Instant>>,
+    pub(crate) composing: Cell<bool>,
+    pub(crate) last_connect_attempt: Cell<Option<std::time::Instant>>,
+    pub(crate) last_key_at: Cell<Option<std::time::Instant>>,
 }
 #[cfg(target_os = "linux")]
 impl LinuxImeState {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             client: RefCell::new(None),
             queue: std::sync::Arc::new(Mutex::new(std::collections::VecDeque::new())),
