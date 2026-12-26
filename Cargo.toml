@@ -36,6 +36,17 @@ unicode-width = "0.2"
 # platform code pages so Windows and Linux detect identically.
 encoding_rs = "0.8"
 chardetng = "1.0"
+# Fast content fingerprint for event-driven external-change checks; already
+# pulled in by notify (BSL-1.0 is GPL-3.0-only compatible).
+xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
+# OS file change notifications for the active saved text document. The watcher
+# platform differences stay behind `app::platform::watch`; CC0-1.0 is
+# GPL-3.0-only compatible and the crate is listed in THIRD_PARTY_NOTICES.md.
+notify = { version = "9.0.1", default-features = false }
+# Slint 1.18 has no public window-activation notification; the internal event
+# hook lets external-change handling defer work while the window is unfocused.
+# Same Slint version and license as the existing dependency graph.
+i-slint-core = { version = "=1.18.1", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5.19"

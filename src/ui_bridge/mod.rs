@@ -63,6 +63,7 @@ mod callbacks;
 mod document;
 mod editor;
 mod external;
+mod external_watch;
 mod folder;
 mod image_tab;
 mod ime_linux;
@@ -79,6 +80,7 @@ use self::callbacks::*;
 use self::document::*;
 use self::editor::*;
 use self::external::*;
+use self::external_watch::*;
 use self::folder::*;
 use self::image_tab::*;
 #[cfg(target_os = "linux")]
@@ -191,6 +193,12 @@ pub(crate) struct Shared {
     pending_folder_move: Rc<RefCell<Option<PendingFolderMove>>>,
     folder_drag: Rc<RefCell<Option<FolderDrag>>>,
     external_prompt: Rc<RefCell<Option<ExternalPrompt>>>,
+    /// Whether the application window currently has OS focus (updated from
+    /// Slint's window activation event). External file events wait while it is
+    /// false and retry when focus returns.
+    window_active: Rc<Cell<bool>>,
+    /// Current-tab OS file watch lifecycle and debounce state.
+    external_watch: Rc<RefCell<ExternalWatchState>>,
     /// One-shot shell notice that is not owned by a document tab (for example
     /// a file that cannot be opened). Loading another document or dismissing
     /// the strip clears it.
@@ -352,6 +360,8 @@ impl Shared {
             pending_folder_move: Rc::new(RefCell::new(None)),
             folder_drag: Rc::new(RefCell::new(None)),
             external_prompt: Rc::new(RefCell::new(None)),
+            window_active: Rc::new(Cell::new(true)),
+            external_watch: Rc::new(RefCell::new(ExternalWatchState::default())),
             transient_error: Rc::new(RefCell::new(None)),
             status_hint: Rc::new(RefCell::new(None)),
             status_hint_generation: Rc::new(Cell::new(0)),
@@ -677,6 +687,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     refresh_tabs(&ui, &shared);
     refresh_recent(&shared);
     refresh_folder(&ui, &shared);
+    install_external_watch_ui(&ui, &shared);
     load_active_tab(&ui, &shared);
     show_recovery_if_needed(&ui, &shared);
 
@@ -725,7 +736,9 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
 
-    ui.run()
+    let result = ui.run();
+    uninstall_external_watch_ui(&shared);
+    result
 }
 
 fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {

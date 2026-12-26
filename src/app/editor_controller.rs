@@ -17,13 +17,14 @@ use crate::app::node_title;
 use crate::app::platform::paths;
 use crate::app::reference_sync;
 use crate::core::analysis::{self as doc_analysis, DocumentAnalysis};
-use crate::core::document::{Document, FileContent, LineCol};
+use crate::core::document::{Document, FileContent, LineCol, LineEnding};
 use crate::core::editor_window::EditorWindow;
 use crate::core::encoding::SourceEncoding;
 use crate::core::history::{Edit, EditHistory, EditKind, HistorySelection};
 use crate::core::markdown;
 use crate::core::search::{self, SearchQuery, SearchSession, SearchStatus};
 use crate::core::wysiwyg::{self, BlockStyle, InlineStyle};
+use xxhash_rust::xxh3::Xxh3;
 
 /// Default number of lines loaded into the native editor control (ADR-0001).
 pub const DEFAULT_WINDOW_LINES: usize = 500;
@@ -168,6 +169,17 @@ pub enum ReloadOutcome {
     Unchanged,
 }
 
+/// Result of rechecking a saved document after an OS file event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExternalEventOutcome {
+    /// The disk content matches the loaded baseline; metadata stamps were refreshed.
+    Unchanged,
+    /// A clean document was replaced by the current disk content.
+    Reloaded,
+    /// A dirty document differs from the disk baseline and needs a user decision.
+    DirtyModified,
+}
+
 /// Metadata for a standalone image tab.
 ///
 /// The encoded bytes stay on disk; the UI bridge resolves and decodes the path
@@ -215,6 +227,15 @@ pub struct EditorController {
     /// Last disk version the user has acknowledged (reloaded or chose to keep
     /// local changes). Prevents the same external edit from prompting twice.
     disk_seen: file_service::DiskVersion,
+    /// Fingerprint of the on-disk content baseline for `disk_base`. Used by
+    /// event-driven checks to detect replacements that keep the same `mtime`
+    /// and length. `None` when no decoded baseline is available yet.
+    base_fingerprint: Option<u64>,
+    /// An event-driven content check found external content differing from a
+    /// dirty document's baseline. Kept until reload or overwrite so a later
+    /// normal save still reports the external change even if the metadata
+    /// stamp happens to be unchanged.
+    external_event_conflict: bool,
 }
 
 impl Default for EditorController {
@@ -255,6 +276,8 @@ impl EditorController {
             wysiwyg_readonly_cache: None,
             disk_base: file_service::DiskVersion::Unknown,
             disk_seen: file_service::DiskVersion::Unknown,
+            base_fingerprint: None,
+            external_event_conflict: false,
         }
     }
 
@@ -315,6 +338,49 @@ impl EditorController {
         );
     }
 
+    /// Recheck the saved document after an OS filesystem event.
+    ///
+    /// Unlike [`Self::check_external_change`], this reads the current file so a
+    /// replacement that keeps the same `mtime` and length is still detected.
+    /// Clean documents are reloaded in place; a dirty document is compared by
+    /// content/metadata against its baseline and never modified here. Missing
+    /// or unreadable files return the typed error and keep the buffer intact.
+    pub fn recheck_external_event(&mut self) -> Result<ExternalEventOutcome, FileError> {
+        if self.image.is_some() {
+            return Ok(ExternalEventOutcome::Unchanged);
+        }
+        let Some(path) = self.document.path().map(Path::to_path_buf) else {
+            return Ok(ExternalEventOutcome::Unchanged);
+        };
+        if self.is_dirty() {
+            let (content, stamp) = file_service::read_with_stamp(&path)?;
+            let current = file_service::DiskVersion::Present(stamp);
+            let fingerprint = file_content_fingerprint(&content);
+            if self.base_fingerprint == Some(fingerprint) {
+                self.disk_base = current;
+                self.disk_seen = current;
+                self.external_event_conflict = false;
+                return Ok(ExternalEventOutcome::Unchanged);
+            }
+            // A recovered draft may not have a baseline fingerprint; fall back
+            // to the metadata comparison in that narrow case.
+            if self.base_fingerprint.is_none() && current == self.disk_seen {
+                return Ok(ExternalEventOutcome::Unchanged);
+            }
+            // The user already acknowledged this exact disk version via
+            // `keep_local_changes`; do not prompt for the same version again.
+            if self.disk_base != self.disk_seen && current == self.disk_seen {
+                return Ok(ExternalEventOutcome::Unchanged);
+            }
+            self.external_event_conflict = true;
+            return Ok(ExternalEventOutcome::DirtyModified);
+        }
+        match self.reload_from_disk()? {
+            ReloadOutcome::Reloaded => Ok(ExternalEventOutcome::Reloaded),
+            ReloadOutcome::Unchanged => Ok(ExternalEventOutcome::Unchanged),
+        }
+    }
+
     /// Replace the document with the current file contents.
     ///
     /// User read-only state, cursor and selection are preserved (offsets are
@@ -333,6 +399,8 @@ impl EditorController {
             });
             self.disk_base = file_service::disk_version(&resolved.path);
             self.disk_seen = self.disk_base;
+            self.base_fingerprint = None;
+            self.external_event_conflict = false;
             self.error = None;
             return Ok(ReloadOutcome::Reloaded);
         }
@@ -349,6 +417,7 @@ impl EditorController {
         content: FileContent,
         stamp: file_service::FileStamp,
     ) -> ReloadOutcome {
+        let fingerprint = file_content_fingerprint(&content);
         let same_text = content.text == self.document.text();
         let same_metadata = content.line_ending == self.document.line_ending()
             && content.has_bom == self.document.has_bom()
@@ -358,6 +427,9 @@ impl EditorController {
             && content.decode_errors == self.document.decode_errors();
         self.disk_base = file_service::DiskVersion::Present(stamp);
         self.disk_seen = self.disk_base;
+        self.base_fingerprint = Some(fingerprint);
+        self.external_event_conflict = false;
+        self.error = decode_warning(self.document.decode_errors());
         if same_text && same_metadata {
             return ReloadOutcome::Unchanged;
         }
@@ -475,6 +547,10 @@ impl EditorController {
         self.document = Document::from_file_with_source_encoding(path, source_encoding, content);
         self.disk_base = file_service::DiskVersion::Present(stamp);
         self.disk_seen = self.disk_base;
+        // The displayed text uses a manual display encoding, not the detected
+        // source baseline. A later auto reload restores the baseline.
+        self.base_fingerprint = None;
+        self.external_event_conflict = false;
         if self.is_encoding_read_only() {
             self.view_mode = ViewMode::Source;
             self.view_mode_manual = false;
@@ -1754,6 +1830,11 @@ impl EditorController {
         );
         self.disk_base = disk;
         self.disk_seen = disk;
+        self.base_fingerprint = document
+            .path()
+            .and_then(|path| file_service::read_with_stamp(path).ok())
+            .map(|(content, _stamp)| file_content_fingerprint(&content));
+        self.external_event_conflict = false;
         self.document = document;
         self.document_serial = self.document_serial.saturating_add(1);
         self.reset_view();
@@ -1763,6 +1844,8 @@ impl EditorController {
         self.document = Document::untitled();
         self.disk_base = file_service::DiskVersion::Unknown;
         self.disk_seen = file_service::DiskVersion::Unknown;
+        self.base_fingerprint = None;
+        self.external_event_conflict = false;
         self.document_serial = self.document_serial.saturating_add(1);
         self.reset_view();
     }
@@ -1773,9 +1856,12 @@ impl EditorController {
         }
         match file_service::read_with_stamp(path) {
             Ok((content, stamp)) => {
+                let fingerprint = file_content_fingerprint(&content);
                 self.document = Document::from_file(path.to_path_buf(), content);
                 self.disk_base = file_service::DiskVersion::Present(stamp);
                 self.disk_seen = self.disk_base;
+                self.base_fingerprint = Some(fingerprint);
+                self.external_event_conflict = false;
                 self.document_serial = self.document_serial.saturating_add(1);
                 self.reset_view();
                 self.error = decode_warning(self.document.decode_errors());
@@ -1808,6 +1894,8 @@ impl EditorController {
                 });
                 self.disk_base = file_service::disk_version(&resolved.path);
                 self.disk_seen = self.disk_base;
+                self.base_fingerprint = None;
+                self.external_event_conflict = false;
                 Ok(())
             }
             Err(error) => {
@@ -1830,6 +1918,8 @@ impl EditorController {
         self.document = Document::empty_at(path);
         self.disk_base = file_service::DiskVersion::Missing;
         self.disk_seen = self.disk_base;
+        self.base_fingerprint = None;
+        self.external_event_conflict = false;
         self.document_serial = self.document_serial.saturating_add(1);
         self.reset_view();
     }
@@ -1847,6 +1937,8 @@ impl EditorController {
             });
             self.disk_base = file_service::disk_version(&path);
             self.disk_seen = self.disk_base;
+            self.base_fingerprint = None;
+            self.external_event_conflict = false;
             return;
         }
         let previous_kind = DocumentKind::of(self.document.path());
@@ -1933,6 +2025,15 @@ impl EditorController {
         );
         self.disk_base = disk;
         self.disk_seen = disk;
+        self.external_event_conflict = false;
+        self.base_fingerprint = if self.document.is_dirty() {
+            self.document
+                .path()
+                .and_then(|path| file_service::read_with_stamp(path).ok())
+                .map(|(content, _stamp)| file_content_fingerprint(&content))
+        } else {
+            Some(document_baseline_fingerprint(&self.document))
+        };
     }
 
     pub fn save(&mut self) -> Result<(), SaveError> {
@@ -1959,7 +2060,7 @@ impl EditorController {
         }
         if !force && let Some(path) = self.document.path().map(Path::to_path_buf) {
             let current = file_service::disk_version(&path);
-            if current != self.disk_base {
+            if current != self.disk_base || self.external_event_conflict {
                 return Err(SaveError::ExternalChange { path });
             }
         }
@@ -1984,6 +2085,8 @@ impl EditorController {
         );
         self.disk_base = disk;
         self.disk_seen = disk;
+        self.base_fingerprint = Some(document_baseline_fingerprint(&self.document));
+        self.external_event_conflict = false;
     }
 
     pub fn save_as(&mut self, path: &Path) -> Result<(), SaveError> {
@@ -2401,6 +2504,45 @@ fn classify_edit(edit: &Edit, selection_before: HistorySelection) -> EditKind {
 
 fn file_error_message(error: &FileError) -> String {
     error.user_message()
+}
+
+fn content_fingerprint(
+    text: &str,
+    line_ending: LineEnding,
+    has_bom: bool,
+    mixed_line_endings: bool,
+    encoding: SourceEncoding,
+    decode_errors: usize,
+) -> u64 {
+    let mut hasher = Xxh3::new();
+    hasher.update(text.as_bytes());
+    hasher.update(line_ending.as_str().as_bytes());
+    hasher.update(&[u8::from(has_bom), u8::from(mixed_line_endings)]);
+    hasher.update(encoding.label().as_bytes());
+    hasher.update(&(decode_errors as u64).to_le_bytes());
+    hasher.digest()
+}
+
+fn file_content_fingerprint(content: &FileContent) -> u64 {
+    content_fingerprint(
+        &content.text,
+        content.line_ending,
+        content.has_bom,
+        content.mixed_line_endings,
+        content.encoding,
+        content.decode_errors,
+    )
+}
+
+fn document_baseline_fingerprint(document: &Document) -> u64 {
+    content_fingerprint(
+        document.text(),
+        document.line_ending(),
+        document.has_bom(),
+        document.mixed_line_endings(),
+        document.source_encoding(),
+        document.decode_errors(),
+    )
 }
 
 fn save_error_message(error: &SaveError) -> String {

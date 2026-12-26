@@ -143,6 +143,15 @@ pub(crate) fn load_active_tab_keep_layout(ui: &AppWindow, shared: &Shared) {
 pub(crate) fn reload_active_tab_keep_layout(ui: &AppWindow, shared: &Shared) {
     with_shell_layout(ui, || reload_active_tab_preserving_viewport(ui, shared));
 }
+/// Reload the active tab from changed disk content while keeping the current
+/// viewport and leaving keyboard focus where it was. Used by the automatic
+/// file watcher so an external edit never pulls focus out of the sidebar or a
+/// search/dialog interaction.
+pub(crate) fn reload_active_tab_keep_layout_without_focus(ui: &AppWindow, shared: &Shared) {
+    with_shell_layout(ui, || {
+        load_active_tab_with_viewport(ui, shared, true, false);
+    });
+}
 pub(crate) fn new_tab(ui: &AppWindow, shared: &Shared) {
     if shared.tabs.borrow().is_closing() || external_prompt_active(shared) {
         return;
@@ -215,7 +224,7 @@ pub(crate) fn switch_tab(ui: &AppWindow, shared: &Shared, backwards: bool) {
     }
 }
 pub(crate) fn load_active_tab(ui: &AppWindow, shared: &Shared) {
-    load_active_tab_with_viewport(ui, shared, false);
+    load_active_tab_with_viewport(ui, shared, false, true);
 }
 /// Reload the active tab without resetting the editor to the top first.
 ///
@@ -224,7 +233,7 @@ pub(crate) fn load_active_tab(ui: &AppWindow, shared: &Shared) {
 /// `content-y` to zero and restoring it from a 0 ms timer leaves a frame where
 /// the scrollbar jumps upward and the viewport shakes.
 pub(crate) fn reload_active_tab_preserving_viewport(ui: &AppWindow, shared: &Shared) {
-    load_active_tab_with_viewport(ui, shared, true);
+    load_active_tab_with_viewport(ui, shared, true, true);
 }
 /// Refresh the editor after a close flow removed tabs.
 ///
@@ -245,6 +254,7 @@ pub(crate) fn load_active_tab_with_viewport(
     ui: &AppWindow,
     shared: &Shared,
     preserve_viewport: bool,
+    focus_editor: bool,
 ) {
     ui.set_encoding_menu_visible(false);
     wysiwyg::hide_inline_link_completion(ui, shared);
@@ -290,9 +300,11 @@ pub(crate) fn load_active_tab_with_viewport(
     };
     let keep_viewport = preserve_viewport && !is_image && pending_anchor.is_none();
     if keep_viewport {
-        load_window(ui, shared, ScrollTarget::KeepViewport);
-    } else {
+        load_window_with_focus(ui, shared, ScrollTarget::KeepViewport, focus_editor);
+    } else if focus_editor {
         load_window(ui, shared, ScrollTarget::Top);
+    } else {
+        load_window_with_focus(ui, shared, ScrollTarget::Top, false);
     }
     if is_image {
         load_image_tab(ui, shared);

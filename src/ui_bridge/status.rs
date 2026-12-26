@@ -57,6 +57,7 @@ pub(crate) fn refresh_ui_status(ui: &AppWindow, shared: &Shared) {
     );
     refresh_tabs(ui, shared);
     sync_outline_availability(ui, shared);
+    sync_external_watch(shared);
 }
 /// Show a short status-bar hint without turning it into a document error.
 /// Repeated calls replace the previous hint and restart the clear timer.

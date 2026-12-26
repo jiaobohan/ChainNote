@@ -734,9 +734,12 @@ pub(crate) struct TableMenuTarget {
 }
 impl WysiwygState {
     /// Whether an input method composition is currently active.
-    #[cfg(target_os = "linux")]
     pub(crate) fn preedit_active(&self) -> bool {
         self.preedit_active
+    }
+
+    pub(crate) fn pointer_selection_active(&self) -> bool {
+        self.pointer_selection_active
     }
 
     pub(crate) fn new() -> Self {

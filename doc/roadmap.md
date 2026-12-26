@@ -51,6 +51,7 @@
 | P25 | Wysiwyg 围栏代码块语法高亮 | 按围栏信息串复用 P4 规则高亮 Wysiwyg 围栏代码块内容（ADR-0034） | P4, W1, P24 | 已完成 |
 | P26 | Mermaid 流程图预览 | 顶层 Mermaid 流程图子集解析、分层布局与原生 Slint 渲染；失败回退代码块（ADR-0036） | W1 | 已完成（2026-12-24） |
 | P27 | Mermaid 多图类型子集 | 扩展 sequence/class/state/gantt/pie/ER/journey/gitGraph/mindmap 文档化子集解析、布局与原生 Slint 渲染；失败回退代码块（ADR-0036） | P26 | 已完成（2026-12-24） |
+| P28 | 当前标签 OS 文件监视 | 当前活动已保存文本标签外部修改自动检测、安全重载与冲突提示（ADR-0037） | M10.8, P22 | 已完成（2026-12-26） |
 
 > 支持矩阵见 `doc/README.md` 3.5，门禁与性能口径见 `doc/verification.md`，架构决策见 `doc/decisions/README.md`，逐版本条目见 `CHANGELOG.md`。验收由自动化测试、质量门禁与性能命令覆盖。
 
@@ -77,7 +78,7 @@ v1.0 是首个发布切片：M0–M10.9 与 P1/P2 的能力并入 v1.0（2026-11
 
 ## 5. 执行顺序
 
-M0–M10.9、P1/P2、P4、P7、P8、P9、P10、P11–P13（含 P21）、P14–P16、P17–P20、P22–P27 均已完成；M6 已取消；v1.0 已发布，P5/P6 已暂缓（见第 8 节）。当前版本号见 `Cargo.toml`，发布历史与说明见 `CHANGELOG.md`，实际发布产物与状态见 GitHub Releases；发布步骤见 `doc/release.md`。
+M0–M10.9、P1/P2、P4、P7、P8、P9、P10、P11–P13（含 P21）、P14–P16、P17–P20、P22–P28 均已完成；M6 已取消；v1.0 已发布，P5/P6 已暂缓（见第 8 节）。当前版本号见 `Cargo.toml`，发布历史与说明见 `CHANGELOG.md`，实际发布产物与状态见 GitHub Releases；发布步骤见 `doc/release.md`。
 
 ## 6. 状态图例与更新规则
 
