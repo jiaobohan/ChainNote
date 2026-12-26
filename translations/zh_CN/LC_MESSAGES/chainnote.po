@@ -777,6 +777,10 @@ msgid "Dark"
 msgstr "深色"
 
 #: ui/app-window.slint
+msgid "Editor"
+msgstr "编辑器"
+
+#: ui/app-window.slint
 msgid "Editor font"
 msgstr "编辑器字体"
 

@@ -422,6 +422,111 @@ fn indent_width_setting_is_wired_through_ui_and_bridge() {
     }
 }
 
+#[test]
+fn settings_dialog_uses_two_columns_three_categories_and_fixed_actions() {
+    let window = include_str!("../ui/app-window.slint");
+    let controls = include_str!("../ui/controls.slint");
+    let theme = include_str!("../ui/theme.slint");
+    let bridge = include_str!("../src/ui_bridge/settings_ui.rs");
+    let po = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po").replace("\r\n", "\n");
+    assert!(theme.contains("setting-row-height: 48px,"));
+    assert!(theme.contains("setting-row-height: length,"));
+    assert!(
+        controls.contains("height: Theme.metrics.setting-row-height;"),
+        "settings rows must share one fixed height"
+    );
+    assert!(
+        controls.contains("in property <bool> divider-after: true;"),
+        "settings rows must expose an inset divider"
+    );
+    assert_eq!(
+        window.matches("divider-after: false;").count(),
+        3,
+        "the last setting row of each category card must omit its divider"
+    );
+
+    for needle in [
+        "in-out property <int> settings-category: 0;",
+        "component SettingsNavItem inherits Rectangle {",
+        "settings-sidebar := Rectangle {",
+        "settings-content-scroll := ScrollView {",
+        "settings-action-bar := Rectangle {",
+        "label: @tr(\"Appearance\");",
+        "label: @tr(\"Editor\");",
+        "label: @tr(\"Session and recovery\");",
+        "root.settings-category = 0;",
+        "root.settings-category = 1;",
+        "root.settings-category = 2;",
+        "if root.settings-category == 0 : Rectangle {",
+        "if root.settings-category == 1 : Rectangle {",
+        "if root.settings-category == 2 : Rectangle {",
+    ] {
+        assert!(window.contains(needle), "app-window.slint missing {needle}");
+    }
+    let scroll_pos = window
+        .find("settings-content-scroll := ScrollView {")
+        .expect("settings scroll area");
+    let dialog_start = window
+        .find("settings-dialog := Rectangle {")
+        .expect("settings dialog");
+    let dialog_header = &window[dialog_start..scroll_pos];
+    assert!(
+        dialog_header.contains("height: 520px;"),
+        "settings dialog must use a fixed height"
+    );
+    let body_start = window
+        .find("// Classic two-column settings body")
+        .expect("settings body block");
+    let body_section = &window[body_start..scroll_pos];
+    assert!(
+        body_section.matches("max-height: 10000px;").count() >= 3,
+        "settings body, sidebar and divider must be allowed to fill the height between header and action bar"
+    );
+    assert!(
+        !window.contains("settings-category-title"),
+        "the right content pane must not repeat the selected sidebar category title"
+    );
+    for label in ["Appearance", "Editor", "Session and recovery"] {
+        let needle = format!("label: @tr(\"{label}\");");
+        assert_eq!(
+            window.matches(&needle).count(),
+            1,
+            "category label {label} must appear only in the sidebar"
+        );
+    }
+    let action_pos = window
+        .find("settings-action-bar := Rectangle {")
+        .expect("settings action bar");
+    assert!(
+        action_pos > scroll_pos,
+        "settings action bar must sit outside and below the scrolling content"
+    );
+    let action_bar = &window[action_pos..];
+    for needle in [
+        "text: @tr(\"Restore defaults\");",
+        "text: @tr(\"Cancel\");",
+        "text: @tr(\"Apply\");",
+    ] {
+        assert!(
+            action_bar.contains(needle),
+            "settings action bar missing {needle}"
+        );
+    }
+    assert_eq!(
+        action_bar.matches("outlined: true;").count(),
+        2,
+        "Restore defaults and Cancel must carry a visible border"
+    );
+    assert!(
+        bridge.contains("ui.set_settings_category(0);"),
+        "open_settings must select the initial Appearance category"
+    );
+    assert!(
+        po.contains("msgid \"Editor\"\nmsgstr \"编辑器\""),
+        "chainnote.po missing the Editor category translation"
+    );
+}
+
 fn source_tree(relative: &str) -> String {
     fn visit(dir: &std::path::Path, out: &mut String) {
         let mut entries: Vec<_> = std::fs::read_dir(dir)

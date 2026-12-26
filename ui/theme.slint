@@ -166,6 +166,8 @@ export struct ThemeFont {
 
 export struct ThemeMetrics {
     control-height: length,
+    // Uniform settings dialog row height keeps all categories aligned.
+    setting-row-height: length,
     tree-row-height: length,
     toolbar-height: length,
     block-toolbar-height: length,
@@ -481,6 +483,7 @@ export global Theme {
 
     out property <ThemeMetrics> metrics: {
         control-height: 28px,
+        setting-row-height: 48px,
         tree-row-height: 30px,
         toolbar-height: 40px,
         block-toolbar-height: 34px,

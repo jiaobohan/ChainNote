@@ -248,6 +248,7 @@ pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
         return;
     }
     let settings = shared.settings.borrow().clone();
+    ui.set_settings_category(0);
     ui.set_settings_language_menu_visible(false);
     ui.set_settings_language_mode(settings.language.as_slint_mode());
     ui.set_settings_theme_mode(settings.theme.as_slint_mode());

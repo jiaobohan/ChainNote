@@ -254,6 +254,8 @@ export component AppButton {
     in property <bool> primary: false;
     in property <bool> danger: false;
     in property <bool> ghost: false;
+    // Opt-in visible border for neutral buttons on tinted surfaces.
+    in property <bool> outlined: false;
     in property <bool> checkable: false;
     // Checkable buttons toggle themselves by default. Controlled groups
     // (for example the theme radio row) set this to false so the `checked`
@@ -292,6 +294,7 @@ export component AppButton {
         root.ghost ? transparent :
         root.primary ? Theme.color.accent :
         root.danger ? Theme.color.danger-border :
+        root.outlined ? Theme.color.border :
         transparent;
     private property <color> label-color:
         !root.enabled ? Theme.color.text-disabled :
@@ -731,44 +734,60 @@ export component SelectButton {
 
 // One labelled row in the settings dialog. The fixed label column keeps every
 // control aligned; `fill` lets an input take the remaining width instead of
-// pushing the control to the trailing edge.
-export component SettingRow inherits HorizontalLayout {
+// pushing the control to the trailing edge. Rows are fixed-height and carry an
+// inset bottom divider; the last row in a card opts out.
+export component SettingRow inherits Rectangle {
     in property <string> label;
     in property <string> hint: "";
     in property <length> label-width: 150px;
     in property <bool> fill: false;
+    in property <bool> divider-after: true;
 
-    padding-left: Theme.space.xs;
-    padding-right: Theme.space.xs;
-    min-height: Theme.metrics.control-height;
-    spacing: Theme.space.md;
-    cross-axis-alignment: center;
+    height: Theme.metrics.setting-row-height;
+    background: transparent;
 
-    Text {
-        width: root.label-width;
-        text: root.label;
-        color: Theme.color.text;
-        font-size: Theme.font.caption-size;
-        vertical-alignment: center;
-        overflow: elide;
-        wrap: TextWrap.no-wrap;
+    HorizontalLayout {
+        width: parent.width;
+        height: parent.height;
+        padding-left: Theme.space.xs;
+        padding-right: Theme.space.xs;
+        spacing: Theme.space.md;
+        cross-axis-alignment: center;
+
+        Text {
+            width: root.label-width;
+            text: root.label;
+            color: Theme.color.text;
+            font-size: Theme.font.caption-size;
+            vertical-alignment: center;
+            overflow: elide;
+            wrap: TextWrap.no-wrap;
+        }
+
+        if root.hint != "" : Text {
+            text: root.hint;
+            color: Theme.color.text-subtle;
+            font-size: Theme.font.status-size;
+            vertical-alignment: center;
+            overflow: elide;
+            wrap: TextWrap.no-wrap;
+        }
+
+        if !root.fill : Rectangle {
+            horizontal-stretch: 1;
+            background: transparent;
+        }
+
+        @children
     }
 
-    if root.hint != "" : Text {
-        text: root.hint;
-        color: Theme.color.text-subtle;
-        font-size: Theme.font.status-size;
-        vertical-alignment: center;
-        overflow: elide;
-        wrap: TextWrap.no-wrap;
+    if root.divider-after : Rectangle {
+        x: Theme.space.xs;
+        y: parent.height - Theme.border.width;
+        width: parent.width - 2 * Theme.space.xs;
+        height: Theme.border.width;
+        background: Theme.color.border;
     }
-
-    if !root.fill : Rectangle {
-        horizontal-stretch: 1;
-        background: transparent;
-    }
-
-    @children
 }
 
 // A transparent edge control used by rendered tables. The icon only appears

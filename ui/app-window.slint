@@ -546,6 +546,96 @@ component TabCard inherits Rectangle {
     }
 }
 
+// Settings sidebar navigation item. The active category gets a subtle accent
+// wash and a left indicator, while the row itself stays keyboard reachable.
+component SettingsNavItem inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> active: false;
+
+    callback clicked();
+
+    public function focus-item() {
+        i-focus.focus();
+    }
+
+    height: 34px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius.md;
+    background: root.active
+        ? Theme.color.accent-subtle
+        : i-touch.has-hover ? Theme.color.surface-muted : transparent;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.active;
+    accessible-action-default => { i-touch.clicked(); }
+
+    if root.active : Rectangle {
+        x: 0;
+        y: (parent.height - 16px) / 2;
+        width: 2px;
+        height: 16px;
+        border-radius: 1px;
+        background: Theme.color.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space.ms;
+        padding-right: Theme.space.sm;
+        spacing: Theme.space.sm;
+        cross-axis-alignment: center;
+
+        AppIcon {
+            icon-size: 15px;
+            commands: root.icon;
+            color: root.active ? Theme.color.accent : Theme.color.text-muted;
+        }
+
+        Text {
+            text: root.label;
+            color: Theme.color.text;
+            font-size: Theme.font.ui-size;
+            font-weight: 400;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+            wrap: TextWrap.no-wrap;
+        }
+    }
+
+    if i-focus.has-focus : Rectangle {
+        z: 2;
+        border-radius: Theme.radius.md;
+        border-width: Theme.border.focus-width;
+        border-color: Theme.color.focus-ring;
+    }
+
+    i-focus := FocusScope {
+        x: 0;
+        width: 0;
+        focus-on-tab-navigation: true;
+
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                i-touch.clicked();
+                accept
+            } else {
+                reject
+            }
+        }
+    }
+
+    i-touch := TouchArea {
+        mouse-cursor: MouseCursor.default;
+        clicked => {
+            i-focus.focus();
+            root.clicked();
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: root.window-title;
     // Window/taskbar icon; derived from ui/icon.svg by scripts/gen-icon.ps1.
@@ -987,6 +1077,13 @@ export component AppWindow inherits Window {
 
     // M9 settings dialog and runtime metrics.
     in-out property <bool> settings-visible: false;
+    // Selected settings category: 0 appearance, 1 editor, 2 session/recovery.
+    in-out property <int> settings-category: 0;
+    // Anchor published by the Appearance language selector whenever its dropdown
+    // opens, so the window-level overlay never accesses a conditional element.
+    private property <length> settings-language-menu-x: 0px;
+    private property <length> settings-language-menu-y: 0px;
+    private property <length> settings-language-menu-width: 274px;
     in-out property <int> settings-theme-mode: 2;
     in-out property <int> settings-language-mode: 0;
     in-out property <bool> settings-language-menu-visible: false;
@@ -7473,8 +7570,8 @@ export component AppWindow inherits Window {
             }
 
             settings-dialog := Rectangle {
-                width: 680px;
-                height: settings-content.preferred-height + 2 * Theme.border.width;
+                width: min(840px, parent.width - 2 * Theme.space.xs);
+                height: 520px;
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 background: Theme.color.surface-raised;
@@ -7486,23 +7583,27 @@ export component AppWindow inherits Window {
                 drop-shadow-offset-y: 10px;
 
                 settings-content := VerticalLayout {
-                    padding: Theme.space.xxl;
-                    spacing: Theme.space.ms;
+                    alignment: stretch;
+                    spacing: 0px;
 
                     // Title block: accent icon tile, copy and a quiet close
                     // action instead of a plain text heading.
                     HorizontalLayout {
+                        padding-left: Theme.space.xl;
+                        padding-right: Theme.space.xl;
+                        padding-top: Theme.space.lg;
+                        padding-bottom: Theme.space.lg;
                         spacing: Theme.space.lg;
                         cross-axis-alignment: center;
 
                         Rectangle {
-                            width: 42px;
-                            height: 42px;
+                            width: 38px;
+                            height: 38px;
                             border-radius: Theme.radius.lg;
                             background: Theme.color.accent-subtle;
 
                             AppIcon {
-                                icon-size: 20px;
+                                icon-size: 18px;
                                 commands: Icons.settings;
                                 color: Theme.color.accent;
                                 x: (parent.width - self.width) / 2;
@@ -7542,23 +7643,128 @@ export component AppWindow inherits Window {
                         background: Theme.color.border;
                     }
 
-                    Text {
-                        text: @tr("Appearance");
-                        font-size: Theme.font.status-size;
-                        font-weight: 600;
-                        color: Theme.color.text-subtle;
-                    }
+                    // Classic two-column settings body: fixed category sidebar
+                    // on the left, scrollable category content on the right.
+                    // The explicit max-height stops Slint from clamping the
+                    // body to the preferred height of its fixed-height rows.
+                    HorizontalLayout {
+                        vertical-stretch: 1;
+                        max-height: 10000px;
+                        alignment: stretch;
+                        cross-axis-alignment: stretch;
+                        spacing: 0px;
 
-                    appearance-card := Rectangle {
-                        height: appearance-card-content.preferred-height;
-                        background: Theme.color.surface-alt;
-                        border-radius: Theme.radius.md;
-                        border-width: Theme.border.width;
-                        border-color: Theme.color.border;
+                        // Sidebar stretches between the header and action bar;
+                        // max-height keeps the height-for-width cap from
+                        // limiting it to the nav items' preferred height.
+                        settings-sidebar := Rectangle {
+                            width: 188px;
+                            vertical-stretch: 1;
+                            max-height: 10000px;
+                            background: Theme.color.surface-alt;
 
-                        appearance-card-content := VerticalLayout {
-                            padding: Theme.space.lg;
-                            spacing: Theme.space.sm;
+                            VerticalLayout {
+                                padding: Theme.space.ms;
+                                spacing: Theme.space.xs;
+
+                                appearance-nav := SettingsNavItem {
+                                    icon: Icons.settings;
+                                    label: @tr("Appearance");
+                                    active: root.settings-category == 0;
+                                    clicked => {
+                                        root.settings-language-menu-visible = false;
+                                        root.settings-category = 0;
+                                    }
+                                }
+                                SettingsNavItem {
+                                    icon: Icons.pencil;
+                                    label: @tr("Editor");
+                                    active: root.settings-category == 1;
+                                    clicked => {
+                                        root.settings-language-menu-visible = false;
+                                        root.settings-category = 1;
+                                    }
+                                }
+                                SettingsNavItem {
+                                    icon: Icons.history;
+                                    label: @tr("Session and recovery");
+                                    active: root.settings-category == 2;
+                                    clicked => {
+                                        root.settings-language-menu-visible = false;
+                                        root.settings-category = 2;
+                                    }
+                                }
+                            }
+                        }
+
+                        // Vertical divider matches the full body height.
+                        Rectangle {
+                            width: Theme.border.width;
+                            vertical-stretch: 1;
+                            max-height: 10000px;
+                            background: Theme.color.border;
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            vertical-stretch: 1;
+
+                            VerticalLayout {
+                                padding: Theme.space.lg;
+                                spacing: Theme.space.md;
+
+                                if root.settings-error != "" : Rectangle {
+                                    background: Theme.color.danger-background;
+                                    border-radius: Theme.radius.md;
+                                    border-width: Theme.border.width;
+                                    border-color: Theme.color.danger-border;
+
+                                    HorizontalLayout {
+                                        padding: Theme.space.ms;
+                                        spacing: Theme.space.sm;
+                                        cross-axis-alignment: center;
+
+                                        AppIcon {
+                                            icon-size: 14px;
+                                            commands: Icons.alert-circle;
+                                            color: Theme.color.danger;
+                                        }
+                                        Text {
+                                            text: root.settings-error;
+                                            font-size: Theme.font.caption-size;
+                                            color: Theme.color.danger;
+                                            horizontal-stretch: 1;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+
+                                settings-content-scroll := ScrollView {
+                                    vertical-stretch: 1;
+                                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                                    vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+
+                                    VerticalLayout {
+                                        width: settings-content-scroll.visible-width;
+                                        spacing: Theme.space.ms;
+
+                                        if root.settings-category == 0 : Rectangle {
+                                            horizontal-stretch: 1;
+                                            property <bool> language-menu-open: root.settings-language-menu-visible;
+                                            changed language-menu-open => {
+                                                if (!self.language-menu-open && root.settings-visible) {
+                                                    language-select.focus-button();
+                                                }
+                                            }
+                                            height: appearance-card-content.preferred-height;
+                                            background: Theme.color.surface-alt;
+                                            border-radius: Theme.radius.md;
+                                            border-width: Theme.border.width;
+                                            border-color: Theme.color.border;
+
+                                            appearance-card-content := VerticalLayout {
+                                                padding: Theme.space.lg;
+                                                spacing: 0px;
 
                             SettingRow {
                                 label: @tr("Language");
@@ -7571,6 +7777,9 @@ export component AppWindow inherits Window {
                                     tooltip: @tr("Language");
                                     open <=> root.settings-language-menu-visible;
                                     clicked => {
+                                        root.settings-language-menu-x = language-select.absolute-position.x;
+                                        root.settings-language-menu-y = language-select.absolute-position.y + language-select.height + Theme.space.xs;
+                                        root.settings-language-menu-width = language-select.width;
                                         root.settings-language-menu-visible = !root.settings-language-menu-visible;
                                     }
                                 }
@@ -7623,16 +7832,70 @@ export component AppWindow inherits Window {
                             }
 
                             SettingRow {
+                                label: @tr("Node mode");
+                                hint: @tr("On: every file and folder is a unified node");
+
+                                ToggleSwitch {
+                                    label: @tr("Node mode");
+                                    checked <=> root.settings-node-mode;
+                                }
+                            }
+
+                            SettingRow {
+                                label: @tr("Show folder notes");
+
+                                ToggleSwitch {
+                                    label: @tr("Show hidden folder notes");
+                                    checked <=> root.settings-show-folder-notes;
+                                }
+                            }
+
+                            SettingRow {
+                                label: @tr("Reveal on switch");
+                                hint: @tr("Scroll to active file");
+
+                                ToggleSwitch {
+                                    label: @tr("Expand tree on tab switch");
+                                    checked <=> root.settings-reveal-on-tab-switch;
+                                }
+                            }
+
+                            SettingRow {
+                                divider-after: false;
+                                label: @tr("Stack tabs");
+
+                                ToggleSwitch {
+                                    label: @tr("Stack overflowing tabs on multiple rows");
+                                    checked <=> root.settings-tab-stacking;
+                                }
+                            }
+
+                                            }
+                                        }
+
+                                        if root.settings-category == 1 : Rectangle {
+                                            horizontal-stretch: 1;
+                                            height: editor-card-content.preferred-height;
+                                            background: Theme.color.surface-alt;
+                                            border-radius: Theme.radius.md;
+                                            border-width: Theme.border.width;
+                                            border-color: Theme.color.border;
+
+                                            editor-card-content := VerticalLayout {
+                                                padding: Theme.space.lg;
+                                                spacing: 0px;
+
+                            SettingRow {
                                 label: @tr("Editor font");
                                 fill: true;
 
                                 VerticalLayout {
                                     horizontal-stretch: 1;
-                                    spacing: 2px;
+                                    spacing: 1px;
 
                                     font-family-input := LineEdit {
                                         horizontal-stretch: 1;
-                                        height: Theme.metrics.input-height;
+                                        height: Theme.metrics.control-height + 4px;
                                         text <=> root.settings-editor-font;
                                         placeholder-text: Theme.configured-font-family;
                                         accessible-label: @tr("Editor font");
@@ -7640,11 +7903,13 @@ export component AppWindow inherits Window {
                                     }
 
                                     Text {
+                                        height: 15px;
                                         text: root.settings-effective-font-label;
                                         font-size: Theme.font.status-size;
                                         color: root.settings-font-substituted
                                             ? Theme.color.warning
                                             : Theme.color.text-subtle;
+                                        vertical-alignment: center;
                                         overflow: elide;
                                         wrap: TextWrap.no-wrap;
                                     }
@@ -7657,7 +7922,7 @@ export component AppWindow inherits Window {
 
                                 font-size-input := LineEdit {
                                     width: 88px;
-                                    height: Theme.metrics.input-height;
+                                    height: Theme.metrics.control-height + 4px;
                                     text <=> root.settings-editor-size;
                                     accessible-label: @tr("Editor font size");
                                     accepted => { root.settings-apply-requested(); }
@@ -7733,6 +7998,7 @@ export component AppWindow inherits Window {
                             }
 
                             SettingRow {
+                                divider-after: false;
                                 label: @tr("Syntax highlighting");
                                 hint: @tr("Code files and fenced code blocks");
 
@@ -7742,63 +8008,20 @@ export component AppWindow inherits Window {
                                 }
                             }
 
-                            SettingRow {
-                                label: @tr("Node mode");
-                                hint: @tr("On: every file and folder is a unified node");
+                                            }
+                                        }
 
-                                ToggleSwitch {
-                                    label: @tr("Node mode");
-                                    checked <=> root.settings-node-mode;
-                                }
-                            }
+                                        if root.settings-category == 2 : Rectangle {
+                                            horizontal-stretch: 1;
+                                            height: session-card-content.preferred-height;
+                                            background: Theme.color.surface-alt;
+                                            border-radius: Theme.radius.md;
+                                            border-width: Theme.border.width;
+                                            border-color: Theme.color.border;
 
-                            SettingRow {
-                                label: @tr("Show folder notes");
-
-                                ToggleSwitch {
-                                    label: @tr("Show hidden folder notes");
-                                    checked <=> root.settings-show-folder-notes;
-                                }
-                            }
-
-                            SettingRow {
-                                label: @tr("Reveal on switch");
-                                hint: @tr("Scroll to active file");
-
-                                ToggleSwitch {
-                                    label: @tr("Expand tree on tab switch");
-                                    checked <=> root.settings-reveal-on-tab-switch;
-                                }
-                            }
-
-                            SettingRow {
-                                label: @tr("Stack tabs");
-
-                                ToggleSwitch {
-                                    label: @tr("Stack overflowing tabs on multiple rows");
-                                    checked <=> root.settings-tab-stacking;
-                                }
-                            }
-                        }
-                    }
-
-                    Text {
-                        text: @tr("Session and recovery");
-                        font-size: Theme.font.status-size;
-                        font-weight: 600;
-                        color: Theme.color.text-subtle;
-                    }
-
-                    session-card := Rectangle {
-                        height: session-card-content.preferred-height;
-                        background: Theme.color.surface-alt;
-                        border-radius: Theme.radius.md;
-                        border-width: Theme.border.width;
-                        border-color: Theme.color.border;
-
-                        session-card-content := VerticalLayout {
-                            padding: Theme.space.lg;
-                            spacing: Theme.space.sm;
+                                            session-card-content := VerticalLayout {
+                                                padding: Theme.space.lg;
+                                                spacing: 0px;
 
                             SettingRow {
                                 label: @tr("Restore last session");
@@ -7811,6 +8034,7 @@ export component AppWindow inherits Window {
                             }
 
                             SettingRow {
+                                divider-after: false;
                                 label: @tr("Crash draft recovery");
                                 hint: @tr("Save draft snapshots periodically");
 
@@ -7822,57 +8046,54 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    if root.settings-error != "" : Rectangle {
-                        background: Theme.color.danger-background;
-                        border-radius: Theme.radius.md;
-                        border-width: Theme.border.width;
-                        border-color: Theme.color.danger-border;
-
-                        HorizontalLayout {
-                            padding: Theme.space.ms;
-                            spacing: Theme.space.sm;
-                            cross-axis-alignment: center;
-
-                            AppIcon {
-                                icon-size: 14px;
-                                commands: Icons.alert-circle;
-                                color: Theme.color.danger;
-                            }
-                            Text {
-                                text: root.settings-error;
-                                font-size: Theme.font.caption-size;
-                                color: Theme.color.danger;
-                                horizontal-stretch: 1;
-                                wrap: word-wrap;
+                                    }
+                                }
                             }
                         }
                     }
 
-                    HorizontalLayout {
-                        spacing: Theme.space.md;
-                        cross-axis-alignment: center;
+                    Rectangle {
+                        height: Theme.border.width;
+                        background: Theme.color.border;
+                    }
 
-                        AppButton {
-                            text: @tr("Restore defaults");
-                            width: 120px;
-                            clicked => { root.settings-reset-requested(); }
-                        }
+                    // Fixed full-width action bar outside the scrolling body.
+                    settings-action-bar := Rectangle {
+                        horizontal-stretch: 1;
+                        vertical-stretch: 0;
+                        background: Theme.color.surface-alt;
 
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            background: transparent;
-                        }
+                        HorizontalLayout {
+                            padding-left: Theme.space.xl;
+                            padding-right: Theme.space.xl;
+                            padding-top: Theme.space.lg;
+                            padding-bottom: Theme.space.lg;
+                            spacing: Theme.space.md;
+                            cross-axis-alignment: center;
 
-                        AppButton {
-                            text: @tr("Cancel");
-                            width: 84px;
-                            clicked => { root.settings-cancel-requested(); }
-                        }
-                        AppButton {
-                            text: @tr("Apply");
-                            width: 84px;
-                            primary: true;
-                            clicked => { root.settings-apply-requested(); }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                background: transparent;
+                            }
+
+                            AppButton {
+                                text: @tr("Restore defaults");
+                                width: 120px;
+                                outlined: true;
+                                clicked => { root.settings-reset-requested(); }
+                            }
+                            AppButton {
+                                text: @tr("Cancel");
+                                width: 84px;
+                                outlined: true;
+                                clicked => { root.settings-cancel-requested(); }
+                            }
+                            AppButton {
+                                text: @tr("Apply");
+                                width: 84px;
+                                primary: true;
+                                clicked => { root.settings-apply-requested(); }
+                            }
                         }
                     }
                 }
@@ -7909,12 +8130,12 @@ export component AppWindow inherits Window {
 
         language-menu := Rectangle {
             x: clamp(
-                language-select.absolute-position.x,
+                root.settings-language-menu-x,
                 Theme.space.md,
                 max(Theme.space.md, root.width - self.width - Theme.space.sm)
             );
-            y: language-select.absolute-position.y + language-select.height + Theme.space.xs;
-            width: language-select.width;
+            y: root.settings-language-menu-y;
+            width: root.settings-language-menu-width;
             height: language-menu-content.preferred-height;
             background: Theme.color.surface-raised;
             border-radius: Theme.radius.md;
@@ -8168,13 +8389,15 @@ export component AppWindow inherits Window {
         }
     }
 
+    changed settings-category => {
+        settings-content-scroll.content-y = 0px;
+    }
+
     // Keep keyboard focus on the dropdown while it is open; Up/Down changes
     // the pending language and Enter/Escape closes the list.
     changed settings-language-menu-visible => {
         if (root.settings-language-menu-visible) {
             language-menu-focus.focus();
-        } else if (root.settings-visible) {
-            language-select.focus-button();
         }
     }
 
@@ -8301,8 +8524,7 @@ export component AppWindow inherits Window {
 
     // Bridge helpers.
     focus-settings => {
-        settings-focus.focus();
-        font-family-input.focus();
+        appearance-nav.focus-item();
     }
     focus-folder-menu => {
         folder-menu-focus.focus();
