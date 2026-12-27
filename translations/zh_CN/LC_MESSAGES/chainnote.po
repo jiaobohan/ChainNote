@@ -869,6 +869,14 @@ msgid "Session and recovery"
 msgstr "会话与恢复"
 
 #: ui/app-window.slint
+msgid "About"
+msgstr "关于"
+
+#: ui/app-window.slint
+msgid "Version"
+msgstr "版本"
+
+#: ui/app-window.slint
 msgid "Restore last session"
 msgstr "恢复上次会话"
 

@@ -451,15 +451,20 @@ fn settings_dialog_uses_two_columns_three_categories_and_fixed_actions() {
         "settings-sidebar := Rectangle {",
         "settings-content-scroll := ScrollView {",
         "settings-action-bar := Rectangle {",
+        "in-out property <string> settings-version: \"\";",
         "label: @tr(\"Appearance\");",
         "label: @tr(\"Editor\");",
         "label: @tr(\"Session and recovery\");",
+        "label: @tr(\"About\");",
         "root.settings-category = 0;",
         "root.settings-category = 1;",
         "root.settings-category = 2;",
+        "root.settings-category = 3;",
         "if root.settings-category == 0 : Rectangle {",
         "if root.settings-category == 1 : Rectangle {",
         "if root.settings-category == 2 : Rectangle {",
+        "if root.settings-category == 3 : Rectangle {",
+        "text: root.settings-version;",
     ] {
         assert!(window.contains(needle), "app-window.slint missing {needle}");
     }
@@ -486,7 +491,7 @@ fn settings_dialog_uses_two_columns_three_categories_and_fixed_actions() {
         !window.contains("settings-category-title"),
         "the right content pane must not repeat the selected sidebar category title"
     );
-    for label in ["Appearance", "Editor", "Session and recovery"] {
+    for label in ["Appearance", "Editor", "Session and recovery", "About"] {
         let needle = format!("label: @tr(\"{label}\");");
         assert_eq!(
             window.matches(&needle).count(),
@@ -522,8 +527,20 @@ fn settings_dialog_uses_two_columns_three_categories_and_fixed_actions() {
         "open_settings must select the initial Appearance category"
     );
     assert!(
+        bridge.contains("ui.set_settings_version(env!(\"CARGO_PKG_VERSION\").into());"),
+        "the bridge must publish the package version to the About category"
+    );
+    assert!(
         po.contains("msgid \"Editor\"\nmsgstr \"编辑器\""),
         "chainnote.po missing the Editor category translation"
+    );
+    assert!(
+        po.contains("msgid \"About\"\nmsgstr \"关于\""),
+        "chainnote.po missing the About category translation"
+    );
+    assert!(
+        po.contains("msgid \"Version\"\nmsgstr \"版本\""),
+        "chainnote.po missing the Version translation"
     );
 }
 

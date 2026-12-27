@@ -1077,7 +1077,7 @@ export component AppWindow inherits Window {
 
     // M9 settings dialog and runtime metrics.
     in-out property <bool> settings-visible: false;
-    // Selected settings category: 0 appearance, 1 editor, 2 session/recovery.
+    // Selected settings category: 0 appearance, 1 editor, 2 session/recovery, 3 about.
     in-out property <int> settings-category: 0;
     // Anchor published by the Appearance language selector whenever its dropdown
     // opens, so the window-level overlay never accesses a conditional element.
@@ -1104,6 +1104,7 @@ export component AppWindow inherits Window {
     in-out property <bool> settings-tab-stacking: false;
     in-out property <bool> settings-session-restore: true;
     in-out property <bool> settings-recovery-enabled: true;
+    in-out property <string> settings-version: "";
     in-out property <string> settings-error: "";
     // The bridge resolves these when Settings opens: `settings-effective-font`
     // is the family the renderer really picks, not the requested family. A
@@ -7694,6 +7695,15 @@ export component AppWindow inherits Window {
                                         root.settings-category = 2;
                                     }
                                 }
+                                SettingsNavItem {
+                                    icon: Icons.info;
+                                    label: @tr("About");
+                                    active: root.settings-category == 3;
+                                    clicked => {
+                                        root.settings-language-menu-visible = false;
+                                        root.settings-category = 3;
+                                    }
+                                }
                             }
                         }
 
@@ -8045,6 +8055,71 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+
+                                        if root.settings-category == 3 : Rectangle {
+                                            horizontal-stretch: 1;
+                                            height: about-card-content.preferred-height;
+                                            background: Theme.color.surface-alt;
+                                            border-radius: Theme.radius.md;
+                                            border-width: Theme.border.width;
+                                            border-color: Theme.color.border;
+
+                                            about-card-content := VerticalLayout {
+                                                padding: Theme.space.lg;
+                                                spacing: 0px;
+
+                                                HorizontalLayout {
+                                                    height: Theme.metrics.setting-row-height;
+                                                    padding-left: Theme.space.xs;
+                                                    padding-right: Theme.space.xs;
+                                                    spacing: Theme.space.lg;
+                                                    cross-axis-alignment: center;
+
+                                                    Rectangle {
+                                                        width: 42px;
+                                                        height: 42px;
+                                                        border-radius: Theme.radius.lg;
+                                                        background: Theme.color.accent-subtle;
+
+                                                        AppIcon {
+                                                            icon-size: 20px;
+                                                            commands: Icons.info;
+                                                            color: Theme.color.accent;
+                                                            x: (parent.width - self.width) / 2;
+                                                            y: (parent.height - self.height) / 2;
+                                                        }
+                                                    }
+
+                                                    VerticalLayout {
+                                                        horizontal-stretch: 1;
+                                                        spacing: 2px;
+
+                                                        Text {
+                                                            text: "ChainNote";
+                                                            font-size: Theme.font.dialog-title-size;
+                                                            font-weight: 600;
+                                                            color: Theme.color.text;
+                                                        }
+
+                                                        HorizontalLayout {
+                                                            spacing: Theme.space.xs;
+
+                                                            Text {
+                                                                text: @tr("Version");
+                                                                font-size: Theme.font.caption-size;
+                                                                color: Theme.color.text-muted;
+                                                            }
+                                                            Text {
+                                                                text: root.settings-version;
+                                                                font-size: Theme.font.caption-size;
+                                                                font-weight: 600;
+                                                                color: Theme.color.text;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
 
                                     }
                                 }

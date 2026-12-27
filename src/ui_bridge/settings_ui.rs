@@ -233,6 +233,7 @@ pub(crate) fn refresh_settings_effective_font(ui: &AppWindow, requested: &str) {
 /// Push the persisted profile into the Slint theme global.
 pub(crate) fn apply_settings_to_ui(ui: &AppWindow, settings: &Settings) {
     let theme = ui.global::<Theme>();
+    ui.set_settings_version(env!("CARGO_PKG_VERSION").into());
     ui.set_settings_language_mode(settings.language.as_slint_mode());
     theme.set_mode(settings.theme.as_slint_mode());
     theme.set_configured_font_family(settings.editor.font_family.as_str().into());
