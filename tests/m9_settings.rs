@@ -444,6 +444,20 @@ fn settings_dialog_uses_two_columns_three_categories_and_fixed_actions() {
         3,
         "the last setting row of each category card must omit its divider"
     );
+    for card in [
+        "appearance-card-content",
+        "editor-card-content",
+        "session-card-content",
+    ] {
+        let start = window
+            .find(&format!("{card} := VerticalLayout {{"))
+            .unwrap_or_else(|| panic!("missing {card}"));
+        let section = &window[start..start + 400];
+        assert!(
+            section.contains("padding-top: 0px;") && section.contains("padding-bottom: 0px;"),
+            "{card} must not add top/bottom padding that makes the first and last rows look taller"
+        );
+    }
 
     for needle in [
         "in-out property <int> settings-category: 0;",
