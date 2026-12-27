@@ -1,0 +1,347 @@
+import { Icons, MenuHost, MenuItem } from "../controls.slint";
+import { Theme } from "../theme.slint";
+
+// M10.5 file-tree context menu. It shares the visual language of the
+// editor menu but keeps its own target state so right-clicking the tree
+// never opens a file or changes the active tab.
+export component FolderMenu inherits Rectangle {
+    in property <bool> folder-menu-can-create-child;
+    in property <bool> folder-menu-can-paste;
+    in property <length> folder-menu-card-x;
+    in property <bool> folder-menu-has-open-tab;
+    in property <bool> folder-menu-on-node;
+    in property <bool> folder-menu-on-root;
+    in-out property <int> folder-menu-selected;
+    in-out property <bool> folder-menu-visible;
+    in property <length> folder-menu-y;
+    callback folder-context-close-tab();
+    callback folder-context-copy();
+    callback folder-context-copy-path();
+    callback folder-context-copy-relative-path();
+    callback folder-context-cut();
+    callback folder-context-delete();
+    callback folder-context-new-child();
+    callback folder-context-new-sibling();
+    callback folder-context-open();
+    callback folder-context-open-external();
+    callback folder-context-paste();
+    callback folder-context-refresh();
+    callback folder-context-rename();
+    callback folder-context-reveal();
+    callback folder-menu-dismissed();
+    callback folder-menu-key-pressed(string, bool, bool, bool) -> bool;
+    public function focus-menu() {
+        folder-menu-focus.focus();
+    }
+    visible: root.folder-menu-visible;
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    z: 95;
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: MouseCursor.default;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                MenuHost.retarget(
+                    self.absolute-position.x + self.mouse-x,
+                    self.absolute-position.y + self.mouse-y
+                );
+            }
+        }
+        clicked => {
+            root.folder-menu-visible = false;
+            root.folder-menu-dismissed();
+        }
+    }
+
+    folder-menu-focus := FocusScope {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        focus-on-tab-navigation: false;
+
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.folder-menu-visible = false;
+                root.folder-menu-dismissed();
+                accept
+            } else if (root.folder-menu-key-pressed(
+                event.text,
+                event.modifiers.control,
+                event.modifiers.shift,
+                event.modifiers.alt
+            )) {
+                accept
+            } else {
+                reject
+            }
+        }
+
+        folder-menu-card := Rectangle {
+            x: root.folder-menu-card-x;
+            y: clamp(
+                root.folder-menu-y,
+                Theme.space.xs,
+                max(Theme.space.xs, root.height - self.height - Theme.space.xs)
+            );
+            width: 252px;
+            height: folder-menu-content.preferred-height;
+            background: Theme.color.surface-raised;
+            border-radius: Theme.radius.lg;
+            border-width: Theme.border.width;
+            border-color: Theme.color.border;
+            drop-shadow-color: Theme.color.overlay;
+            drop-shadow-blur: 18px;
+            drop-shadow-offset-y: 4px;
+
+            folder-menu-content := VerticalLayout {
+                padding: Theme.space.sm;
+                spacing: 1px;
+
+                if root.folder-menu-on-node : MenuItem {
+                    selected: root.folder-menu-selected == 0;
+                    icon: Icons.file;
+                    text: @tr("Open");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-open();
+                    }
+                }
+                if root.folder-menu-on-node && root.folder-menu-can-create-child : MenuItem {
+                    selected: root.folder-menu-selected == 1;
+                    icon: Icons.plus;
+                    text: @tr("New child node…");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-new-child();
+                    }
+                }
+                if root.folder-menu-on-node : MenuItem {
+                    selected: root.folder-menu-selected == 2;
+                    icon: Icons.new-file;
+                    text: @tr("New sibling node…");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-new-sibling();
+                    }
+                }
+                if root.folder-menu-on-node : Rectangle {
+                    height: Theme.border.width;
+                    background: Theme.color.border;
+                }
+                if root.folder-menu-on-node : MenuItem {
+                    selected: root.folder-menu-selected == 3;
+                    icon: Icons.copy;
+                    text: @tr("Copy");
+                    shortcut: "Ctrl+C";
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-copy();
+                    }
+                }
+                if root.folder-menu-on-node : MenuItem {
+                    selected: root.folder-menu-selected == 4;
+                    icon: Icons.cut;
+                    text: @tr("Cut");
+                    shortcut: "Ctrl+X";
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-cut();
+                    }
+                }
+                if root.folder-menu-on-node && root.folder-menu-can-paste : MenuItem {
+                    selected: root.folder-menu-selected == 5;
+                    icon: Icons.paste;
+                    text: @tr("Paste");
+                    shortcut: "Ctrl+V";
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-paste();
+                    }
+                }
+                if root.folder-menu-on-node : Rectangle {
+                    height: Theme.border.width;
+                    background: Theme.color.border;
+                }
+                if root.folder-menu-on-node : MenuItem {
+                    selected: root.folder-menu-selected == 6;
+                    icon: Icons.external-link;
+                    text: @tr("Open with default app");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-open-external();
+                    }
+                }
+                if root.folder-menu-on-node : MenuItem {
+                    selected: root.folder-menu-selected == 7;
+                    icon: Icons.folder-open;
+                    text: @tr("Show in file manager");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-reveal();
+                    }
+                }
+                if root.folder-menu-on-node : MenuItem {
+                    selected: root.folder-menu-selected == 8;
+                    icon: Icons.copy;
+                    text: @tr("Copy path");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-copy-path();
+                    }
+                }
+                if root.folder-menu-on-node : MenuItem {
+                    selected: root.folder-menu-selected == 9;
+                    icon: Icons.copy;
+                    text: @tr("Copy relative path");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-copy-relative-path();
+                    }
+                }
+                if root.folder-menu-on-node : MenuItem {
+                    selected: root.folder-menu-selected == 10;
+                    icon: Icons.refresh;
+                    text: @tr("Refresh");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-refresh();
+                    }
+                }
+                if root.folder-menu-on-node : Rectangle {
+                    height: Theme.border.width;
+                    background: Theme.color.border;
+                }
+                if root.folder-menu-on-node : MenuItem {
+                    selected: root.folder-menu-selected == 11;
+                    icon: Icons.pencil;
+                    text: @tr("Rename…");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-rename();
+                    }
+                }
+                if root.folder-menu-on-node : MenuItem {
+                    selected: root.folder-menu-selected == 12;
+                    icon: Icons.trash;
+                    text: @tr("Delete…");
+                    shortcut: "Delete";
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-delete();
+                    }
+                }
+                if root.folder-menu-on-node && root.folder-menu-has-open-tab : Rectangle {
+                    height: Theme.border.width;
+                    background: Theme.color.border;
+                }
+                if root.folder-menu-on-node && root.folder-menu-has-open-tab : MenuItem {
+                    selected: root.folder-menu-selected == 13;
+                    icon: Icons.close;
+                    text: @tr("Close tab");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-close-tab();
+                    }
+                }
+
+                if root.folder-menu-on-root : MenuItem {
+                    selected: root.folder-menu-selected == 0;
+                    icon: Icons.file;
+                    text: @tr("Open");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-open();
+                    }
+                }
+                if root.folder-menu-on-root : MenuItem {
+                    selected: root.folder-menu-selected == 1;
+                    icon: Icons.plus;
+                    text: @tr("New child node…");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-new-child();
+                    }
+                }
+                if root.folder-menu-on-root && root.folder-menu-can-paste : MenuItem {
+                    selected: root.folder-menu-selected == 5;
+                    icon: Icons.paste;
+                    text: @tr("Paste");
+                    shortcut: "Ctrl+V";
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-paste();
+                    }
+                }
+                if root.folder-menu-on-root : Rectangle {
+                    height: Theme.border.width;
+                    background: Theme.color.border;
+                }
+                if root.folder-menu-on-root : MenuItem {
+                    selected: root.folder-menu-selected == 6;
+                    icon: Icons.external-link;
+                    text: @tr("Open with default app");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-open-external();
+                    }
+                }
+                if root.folder-menu-on-root : MenuItem {
+                    selected: root.folder-menu-selected == 7;
+                    icon: Icons.folder-open;
+                    text: @tr("Show in file manager");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-reveal();
+                    }
+                }
+                if root.folder-menu-on-root : MenuItem {
+                    selected: root.folder-menu-selected == 8;
+                    icon: Icons.copy;
+                    text: @tr("Copy path");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-copy-path();
+                    }
+                }
+                if root.folder-menu-on-root : MenuItem {
+                    selected: root.folder-menu-selected == 9;
+                    icon: Icons.copy;
+                    text: @tr("Copy relative path");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-copy-relative-path();
+                    }
+                }
+                if root.folder-menu-on-root : MenuItem {
+                    selected: root.folder-menu-selected == 10;
+                    icon: Icons.refresh;
+                    text: @tr("Refresh");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-refresh();
+                    }
+                }
+                if root.folder-menu-on-root && root.folder-menu-has-open-tab : Rectangle {
+                    height: Theme.border.width;
+                    background: Theme.color.border;
+                }
+                if root.folder-menu-on-root && root.folder-menu-has-open-tab : MenuItem {
+                    selected: root.folder-menu-selected == 13;
+                    icon: Icons.close;
+                    text: @tr("Close tab");
+                    clicked => {
+                        root.folder-menu-visible = false;
+                        root.folder-context-close-tab();
+                    }
+                }
+            }
+        }
+    }
+}

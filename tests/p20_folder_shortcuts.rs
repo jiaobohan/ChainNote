@@ -1,20 +1,21 @@
 //! P20: file-tree Copy/Cut/Paste/Delete keyboard shortcuts.
 
-const WINDOW: &str = include_str!("../ui/app-window.slint");
+mod ui_source;
+
 static BRIDGE: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
 
 #[test]
 fn folder_menu_shows_copy_cut_paste_shortcut_labels() {
-    let start = WINDOW
+    let start = crate::ui_source::window()
         .find("folder-menu-content := VerticalLayout")
         .expect("folder menu content");
     let root_start = start
-        + WINDOW[start..]
+        + crate::ui_source::window()[start..]
             .find("if root.folder-menu-on-root")
             .expect("root section of folder menu");
-    let node_menu = &WINDOW[start..root_start];
-    let root_menu = &WINDOW[root_start..];
+    let node_menu = &crate::ui_source::window()[start..root_start];
+    let root_menu = &crate::ui_source::window()[root_start..];
 
     for needle in [
         "shortcut: \"Ctrl+C\";",
@@ -28,8 +29,8 @@ fn folder_menu_shows_copy_cut_paste_shortcut_labels() {
     assert!(!root_menu.contains("shortcut: \"Ctrl+C\";"));
     assert!(!root_menu.contains("shortcut: \"Ctrl+X\";"));
     assert!(!root_menu.contains("shortcut: \"Delete\";"));
-    assert!(WINDOW.contains("callback folder-empty-clicked();"));
-    assert!(WINDOW.contains("clicked => { root.folder-empty-clicked(); }"));
+    assert!(crate::ui_source::window().contains("callback folder-empty-clicked();"));
+    assert!(crate::ui_source::window().contains("clicked => { root.folder-empty-clicked(); }"));
 }
 
 #[test]
@@ -41,9 +42,14 @@ fn file_tree_shortcuts_are_routed_by_the_focus_scope() {
         "folder-tree-focus := FocusScope {",
         "focus-on-tab-navigation: false;",
         "if (root.folder-key-pressed(",
-        "focus-folder-tree => {\n        folder-tree-focus.focus();\n    }",
+        "focus-folder-tree => {\n        folder-pane.focus-tree();\n    }",
+        "public function focus-tree() {",
+        "folder-tree-focus.focus();",
     ] {
-        assert!(WINDOW.contains(needle), "app-window misses {needle}");
+        assert!(
+            crate::ui_source::window().contains(needle),
+            "app-window misses {needle}"
+        );
     }
 
     for needle in [
@@ -192,7 +198,10 @@ fn file_tree_keyboard_navigation_is_wired_through_the_focus_scope() {
         "root.folder-root-cursor",
         "folder-menu-key-pressed(",
     ] {
-        assert!(WINDOW.contains(needle), "app-window misses {needle}");
+        assert!(
+            crate::ui_source::window().contains(needle),
+            "app-window misses {needle}"
+        );
     }
 }
 

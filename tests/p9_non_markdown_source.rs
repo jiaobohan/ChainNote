@@ -1,5 +1,7 @@
 //! P9: non-Markdown files open in Source by default, with Auto/Manual modes.
 
+mod ui_source;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -309,7 +311,7 @@ fn settings_and_startup_wiring_is_present() {
     ] {
         assert!(bridge.contains(needle), "ui_bridge is missing {needle}");
     }
-    let window = include_str!("../ui/app-window.slint");
+    let window = crate::ui_source::window();
     assert!(
         window.contains("checked <=> root.settings-source-for-non-markdown;"),
         "settings dialog must bind the non-Markdown toggle"

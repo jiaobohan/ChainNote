@@ -3,7 +3,8 @@
 //! These checks keep the intentional order, grouping and accessibility hooks
 //! from drifting.
 
-const WINDOW: &str = include_str!("../ui/app-window.slint");
+mod ui_source;
+
 const CONTROLS: &str = include_str!("../ui/controls.slint");
 
 /// Compare Slint snippets without depending on indentation after a layout move.
@@ -12,14 +13,7 @@ fn compact(source: &str) -> String {
 }
 
 fn rail_source() -> &'static str {
-    let start = WINDOW
-        .find("activity-rail := Rectangle")
-        .expect("activity rail");
-    let end = start
-        + WINDOW[start..]
-            .find("folder-pane := Rectangle")
-            .expect("folder pane after the activity rail");
-    &WINDOW[start..end]
+    crate::ui_source::file("regions/activity-rail.slint")
 }
 
 #[test]
@@ -90,30 +84,32 @@ fn child_nodes_toggle_stays_visible_but_disabled_without_a_document_path() {
 #[test]
 fn side_panels_start_at_the_window_top_and_stop_above_the_status_bar() {
     assert!(
-        WINDOW.contains(
+        crate::ui_source::window().contains(
             "property <length> side-panel-height: max(0px, root.height - Theme.metrics.status-height);"
         ),
         "side panels need a shared height above the status bar"
     );
     assert_eq!(
-        WINDOW.matches("height: root.side-panel-height;").count(),
+        crate::ui_source::window()
+            .lines()
+            .filter(|line| line.trim() == "height: root.side-panel-height;")
+            .count(),
         4,
         "rail, folder pane, folder drag and outline drag must use the shared height"
     );
     assert!(
-        WINDOW.contains("property <length> outline-pane-height:"),
+        crate::ui_source::window().contains("property <length> outline-pane-height:"),
         "the outline height must yield space to the child nodes panel"
     );
-    let status = WINDOW.find("// Status bar.").expect("status bar");
-    let rail = WINDOW
-        .find("activity-rail := Rectangle")
+    let window = crate::ui_source::file("app-window.slint");
+    let status = window.find("status-bar := StatusBar").expect("status bar");
+    let rail = window
+        .find("activity-rail := ActivityRail")
         .expect("activity rail");
-    let outline_drag = WINDOW
+    let outline_drag = window
         .find("outline-drag := Rectangle")
         .expect("outline drag");
-    let first_overlay = WINDOW
-        .find("// Obsidian-style overflow menu.")
-        .expect("overflow menu");
+    let first_overlay = window.find("more-menu := MoreMenu").expect("overflow menu");
     assert!(
         rail > status && outline_drag > status && outline_drag < first_overlay,
         "side panels must live outside the center VStack so they reach the window top"
@@ -122,10 +118,10 @@ fn side_panels_start_at_the_window_top_and_stop_above_the_status_bar() {
 
 #[test]
 fn folder_header_root_target_does_not_hardcode_the_action_width() {
-    assert!(!WINDOW.contains("width: max(0px, parent.width - 124px);"));
-    assert!(WINDOW.contains("folder-root-target := Rectangle"));
-    assert!(WINDOW.contains("folder-root-touch := TouchArea"));
-    assert!(WINDOW.contains("button-size: 28px;"));
+    assert!(!crate::ui_source::window().contains("width: max(0px, parent.width - 124px);"));
+    assert!(crate::ui_source::window().contains("folder-root-target := Rectangle"));
+    assert!(crate::ui_source::window().contains("folder-root-touch := TouchArea"));
+    assert!(crate::ui_source::window().contains("button-size: 28px;"));
 }
 
 #[test]
@@ -150,16 +146,16 @@ fn outline_keeps_its_panel_without_an_empty_state_placeholder() {
         "visible: root.outline-visible;",
     ] {
         assert!(
-            WINDOW.contains(needle),
+            crate::ui_source::window().contains(needle),
             "the outline panel shell must stay unchanged: {needle}"
         );
     }
     assert!(
-        !WINDOW.contains("This document has no headings"),
+        !crate::ui_source::window().contains("This document has no headings"),
         "an empty outline list must not render placeholder copy"
     );
     assert!(
-        !WINDOW.contains("outline-items.length == 0"),
+        !crate::ui_source::window().contains("outline-items.length == 0"),
         "the outline list must stay the only content when entries exist"
     );
     let po = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po").replace("\r\n", "\n");

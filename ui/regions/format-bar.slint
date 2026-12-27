@@ -1,0 +1,173 @@
+import { AppButton, IconButton, Icons } from "../controls.slint";
+import { Theme } from "../theme.slint";
+
+// Contextual formatting bar. It mirrors Obsidian's quiet command
+// surfaces: no permanent second toolbar, one click to reveal.
+export component FormatBar inherits Rectangle {
+    in property <length> folder-offset;
+    in-out property <bool> format-bar-visible;
+    in property <length> outline-offset;
+    in property <bool> source-mode;
+    callback block-format-requested(string);
+    callback format-requested(string);
+    callback link-edit-requested();
+    horizontal-stretch: 1;
+    height: Theme.metrics.block-toolbar-height;
+    background: Theme.color.surface-raised;
+    border-color: Theme.color.border;
+    border-width: Theme.border.width;
+
+    HorizontalLayout {
+        cross-axis-alignment: center;
+        padding-left: root.folder-offset + Theme.space.md;
+        padding-right: root.outline-offset + Theme.space.xs;
+        spacing: 2px;
+        alignment: start;
+
+        if !root.source-mode : IconButton {
+            button-size: Theme.metrics.control-height - 2px;
+            icon-size: 15px;
+            icon: Icons.bold;
+            tooltip: @tr("Bold (Ctrl+B)");
+            clicked => { root.format-requested("bold"); }
+        }
+        if !root.source-mode : IconButton {
+            button-size: Theme.metrics.control-height - 2px;
+            icon-size: 15px;
+            icon: Icons.italic;
+            tooltip: @tr("Italic (Ctrl+I)");
+            clicked => { root.format-requested("italic"); }
+        }
+        if !root.source-mode : IconButton {
+            button-size: Theme.metrics.control-height - 2px;
+            icon-size: 15px;
+            icon: Icons.strike;
+            tooltip: @tr("Strikethrough (Ctrl+Shift+X)");
+            clicked => { root.format-requested("strike"); }
+        }
+        if !root.source-mode : IconButton {
+            button-size: Theme.metrics.control-height - 2px;
+            icon-size: 15px;
+            icon: Icons.code;
+            tooltip: @tr("Inline code (Ctrl+E)");
+            clicked => { root.format-requested("code"); }
+        }
+        if !root.source-mode : IconButton {
+            button-size: Theme.metrics.control-height - 2px;
+            icon-size: 15px;
+            icon: Icons.link;
+            tooltip: @tr("Insert or edit link");
+            clicked => { root.link-edit-requested(); }
+        }
+
+        Rectangle {
+            width: Theme.border.width;
+            height: Theme.space.lg;
+            background: Theme.color.border;
+        }
+
+        AppButton {
+            text: "H1";
+            ghost: true;
+            width: 28px;
+            button-height: Theme.metrics.control-height - 4px;
+            tooltip: @tr("Heading 1");
+            clicked => { root.block-format-requested("h1"); }
+        }
+        AppButton {
+            text: "H2";
+            ghost: true;
+            width: 28px;
+            button-height: Theme.metrics.control-height - 4px;
+            tooltip: @tr("Heading 2");
+            clicked => { root.block-format-requested("h2"); }
+        }
+        AppButton {
+            text: "H3";
+            ghost: true;
+            width: 28px;
+            button-height: Theme.metrics.control-height - 4px;
+            tooltip: @tr("Heading 3");
+            clicked => { root.block-format-requested("h3"); }
+        }
+        AppButton {
+            text: "H4";
+            ghost: true;
+            width: 28px;
+            button-height: Theme.metrics.control-height - 4px;
+            tooltip: @tr("Heading 4");
+            clicked => { root.block-format-requested("h4"); }
+        }
+        AppButton {
+            text: "H5";
+            ghost: true;
+            width: 28px;
+            button-height: Theme.metrics.control-height - 4px;
+            tooltip: @tr("Heading 5");
+            clicked => { root.block-format-requested("h5"); }
+        }
+        AppButton {
+            text: "H6";
+            ghost: true;
+            width: 28px;
+            button-height: Theme.metrics.control-height - 4px;
+            tooltip: @tr("Heading 6");
+            clicked => { root.block-format-requested("h6"); }
+        }
+
+        Rectangle {
+            width: Theme.border.width;
+            height: Theme.space.lg;
+            background: Theme.color.border;
+        }
+
+        IconButton {
+            button-size: Theme.metrics.control-height - 2px;
+            icon-size: 15px;
+            icon: Icons.list;
+            tooltip: @tr("Bullet list");
+            clicked => { root.block-format-requested("ul"); }
+        }
+        IconButton {
+            button-size: Theme.metrics.control-height - 2px;
+            icon-size: 15px;
+            icon: Icons.ordered-list;
+            tooltip: @tr("Numbered list");
+            clicked => { root.block-format-requested("ol"); }
+        }
+        IconButton {
+            button-size: Theme.metrics.control-height - 2px;
+            icon-size: 15px;
+            icon: Icons.task;
+            tooltip: @tr("Task list");
+            clicked => { root.block-format-requested("task"); }
+        }
+        IconButton {
+            button-size: Theme.metrics.control-height - 2px;
+            icon-size: 15px;
+            icon: Icons.quote;
+            tooltip: @tr("Blockquote");
+            clicked => { root.block-format-requested("quote"); }
+        }
+        IconButton {
+            button-size: Theme.metrics.control-height - 2px;
+            icon-size: 15px;
+            icon: Icons.fence;
+            tooltip: @tr("Code block");
+            clicked => { root.block-format-requested("fence"); }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            background: transparent;
+        }
+
+        IconButton {
+            button-size: Theme.metrics.control-height - 2px;
+            icon-size: 14px;
+            icon: Icons.close;
+            tooltip: @tr("Hide formatting toolbar");
+            clicked => { root.format-bar-visible = false; }
+        }
+    }
+}

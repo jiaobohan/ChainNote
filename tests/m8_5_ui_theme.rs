@@ -2,7 +2,8 @@
 //! represented in the Slint sources. These tests prevent the most common
 //! regressions cheaply.
 
-const WINDOW: &str = include_str!("../ui/app-window.slint");
+mod ui_source;
+
 const CONTROLS: &str = include_str!("../ui/controls.slint");
 const THEME: &str = include_str!("../ui/theme.slint");
 
@@ -24,7 +25,7 @@ fn theme_is_the_only_place_with_literal_colors() {
         "theme must define literal colors"
     );
     assert_eq!(
-        hex_color_count(WINDOW),
+        hex_color_count(crate::ui_source::window()),
         0,
         "app-window.slint must use Theme.color.* tokens"
     );
@@ -77,7 +78,7 @@ fn theme_exposes_the_m8_5_semantic_tokens() {
 
 #[test]
 fn components_do_not_hardcode_font_sizes_or_families() {
-    for source in [WINDOW, CONTROLS] {
+    for source in [crate::ui_source::window(), CONTROLS] {
         for line in source.lines().filter(|line| {
             (line.contains("font-size:") || line.contains("default-font-size:"))
                 && line.contains("px")
@@ -105,12 +106,12 @@ fn cursor_matrix_is_present() {
         "MouseCursor.default",
     ] {
         assert!(
-            WINDOW.contains(cursor) || CONTROLS.contains(cursor),
+            crate::ui_source::window().contains(cursor) || CONTROLS.contains(cursor),
             "missing {cursor} in the UI sources"
         );
     }
     assert!(
-        !WINDOW.contains("MouseCursor.not-allowed"),
+        !crate::ui_source::window().contains("MouseCursor.not-allowed"),
         "disabled controls use the default cursor in M8.5"
     );
 }
@@ -131,7 +132,7 @@ fn tab_strip_reserves_space_below_cards_for_the_horizontal_scrollbar() {
         "cross-axis-alignment: start;",
     ] {
         assert!(
-            WINDOW.contains(needle),
+            crate::ui_source::window().contains(needle),
             "tab strip scrollbar/layout fix is missing: {needle}"
         );
     }
@@ -158,19 +159,19 @@ fn tab_stacking_wraps_overflow_into_rows_and_hides_the_scrollbar() {
         "if !root.tab-stacking : AppHScrollBar {",
     ] {
         assert!(
-            WINDOW.contains(needle),
+            crate::ui_source::window().contains(needle),
             "tab stacking wiring is missing: {needle}"
         );
     }
     assert!(
-        WINDOW
+        crate::ui_source::window()
             .matches("for entry in root.pinned-tab-items : TabCard {")
             .count()
             >= 2,
         "stacked and scrolling layouts must both render pinned tabs"
     );
     assert!(
-        WINDOW
+        crate::ui_source::window()
             .matches("for entry in root.tab-items : TabCard {")
             .count()
             >= 2,
@@ -205,7 +206,7 @@ fn tab_strip_aligns_with_the_editor_column() {
         "padding-right: root.outline-offset + Theme.space.xs;",
     ] {
         assert!(
-            WINDOW.contains(needle),
+            crate::ui_source::window().contains(needle),
             "tab strip must align with the editor column: {needle}"
         );
     }
@@ -225,7 +226,7 @@ fn tab_strip_maps_an_unhandled_wheel_delta_to_horizontal_scroll() {
         "return reject;",
     ] {
         assert!(
-            WINDOW.contains(needle),
+            crate::ui_source::window().contains(needle),
             "tab strip wheel handling is missing: {needle}"
         );
     }
@@ -244,7 +245,7 @@ fn tab_strip_scrollbar_length_counts_pinned_tabs() {
         "thumb-viewport-width: root.tab-scrollbar-width;",
     ] {
         assert!(
-            WINDOW.contains(needle),
+            crate::ui_source::window().contains(needle),
             "tab strip scrollbar wiring is missing: {needle}"
         );
     }
@@ -275,7 +276,7 @@ fn caret_x_uses_the_measured_prefix_layout() {
         "root.measure-prefix-heading",
     ] {
         assert!(
-            WINDOW.contains(needle),
+            crate::ui_source::window().contains(needle),
             "measured caret prefix wiring is missing: {needle}"
         );
     }
@@ -300,7 +301,7 @@ fn table_cell_caret_uses_the_measured_prefix_layout() {
         "root.measure-prefix-table-cell ? 600 : 700",
     ] {
         assert!(
-            WINDOW.contains(needle),
+            crate::ui_source::window().contains(needle),
             "table-cell measured caret wiring is missing: {needle}"
         );
     }
@@ -312,25 +313,30 @@ fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
     // moved a pure-English line down when Chinese was inserted. WYSIWYG rows
     // top-align their text and offset the layout instead.
     assert_eq!(
-        WINDOW.matches("row.text-top").count(),
+        crate::ui_source::window().matches("row.text-top").count(),
         7,
         "all WYSIWYG row text, inline preedit, link-underline and strike-line layouts share the text-top offset"
     );
     assert!(
-        WINDOW.contains("row.text-top + row.strike-offset"),
+        crate::ui_source::window().contains("row.text-top + row.strike-offset"),
         "the strike line must be placed relative to the row's text-flow top, like the link underline"
     );
     assert!(
-        !WINDOW.contains("row.font-size * 0.15 + row.strike-offset"),
+        !crate::ui_source::window().contains("row.font-size * 0.15 + row.strike-offset"),
         "the strike line must not add a hard-coded text-top offset"
     );
     assert_eq!(
-        WINDOW.matches("row.image-source ?").count(),
+        crate::ui_source::window()
+            .matches("row.image-source ?")
+            .count(),
         8,
         "active image rows, the inline preedit and the overlay share the centered source text geometry"
     );
     assert!(
-        WINDOW.matches("vertical-alignment: top").count() >= 5,
+        crate::ui_source::window()
+            .matches("vertical-alignment: top")
+            .count()
+            >= 5,
         "WYSIWYG span/preedit text must be top-aligned"
     );
     // The line box ascent also depends on the first font run: an all-CJK line
@@ -339,18 +345,20 @@ fn wysiwyg_rows_top_align_text_for_fallback_baseline_stability() {
     // (JetBrains Mono 16 px). Every span and preedit text carries an invisible
     // zero-width sentinel so the primary-font run is always present.
     assert!(
-        WINDOW.contains(r#"baseline-sentinel: "\u{200B}";"#),
+        crate::ui_source::window().contains(r#"baseline-sentinel: "\u{200B}";"#),
         "the zero-width baseline sentinel must stay defined"
     );
     assert_eq!(
-        WINDOW
+        crate::ui_source::window()
             .matches("text: span.text + root.baseline-sentinel;")
             .count(),
         7,
         "every WYSIWYG span text and the table-cell measurement layout must carry the baseline sentinel"
     );
     assert_eq!(
-        WINDOW.matches("+ root.baseline-sentinel;").count(),
+        crate::ui_source::window()
+            .matches("+ root.baseline-sentinel;")
+            .count(),
         9,
         "both preedit texts must carry the baseline sentinel too"
     );
@@ -368,11 +376,13 @@ fn settings_theme_buttons_stay_controlled_checkables() {
     );
     for mode in 0..=2 {
         let needle = format!("checked: root.settings-theme-mode == {mode};");
-        let position = WINDOW
+        let position = crate::ui_source::window()
             .find(&needle)
             .unwrap_or_else(|| panic!("missing theme option binding: {needle}"));
-        let block_start = WINDOW[..position].rfind("AppButton {").unwrap();
-        let block = &WINDOW[block_start..position];
+        let block_start = crate::ui_source::window()[..position]
+            .rfind("AppButton {")
+            .unwrap();
+        let block = &crate::ui_source::window()[block_start..position];
         assert!(
             block.contains("toggle-on-click: false;"),
             "theme mode {mode} must not overwrite its checked binding"

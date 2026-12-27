@@ -2,6 +2,8 @@
 //! rebasing and clean-tab cleanup after a delete. Recycle-bin calls are covered
 //! by the Windows GUI script; these tests never touch the user's trash.
 
+mod ui_source;
+
 use std::fs;
 use std::path::Path;
 
@@ -9,8 +11,6 @@ use chainnote::app::file_ops;
 use chainnote::app::folder_tree::FolderTree;
 use chainnote::app::platform::paths;
 use chainnote::app::tab_manager::{CloseScope, TabManager};
-
-const WINDOW: &str = include_str!("../ui/app-window.slint");
 
 fn write(path: &Path) {
     if let Some(parent) = path.parent() {
@@ -223,7 +223,7 @@ fn folder_context_menu_ui_hooks_stay_wired() {
         "Icons.folder-plus",
     ] {
         assert!(
-            WINDOW.contains(needle),
+            crate::ui_source::window().contains(needle),
             "app-window.slint is missing {needle}"
         );
     }
@@ -231,14 +231,14 @@ fn folder_context_menu_ui_hooks_stay_wired() {
 
 #[test]
 fn file_and_folder_rows_share_one_node_menu() {
-    let start = WINDOW
+    let start = crate::ui_source::window()
         .find("folder-menu-content := VerticalLayout")
         .expect("folder menu content");
     let end = start
-        + WINDOW[start..]
+        + crate::ui_source::window()[start..]
             .find("if root.folder-menu-on-root")
             .expect("root menu after node menu");
-    let node_menu = &WINDOW[start..end];
+    let node_menu = &crate::ui_source::window()[start..end];
     assert!(node_menu.contains("root.folder-menu-on-node"));
     assert!(!node_menu.contains("root.folder-menu-on-file"));
     assert!(!node_menu.contains("root.folder-menu-on-dir"));
@@ -261,10 +261,10 @@ fn file_and_folder_rows_share_one_node_menu() {
 
 #[test]
 fn blank_area_menu_matches_the_node_menu_actions() {
-    let start = WINDOW
+    let start = crate::ui_source::window()
         .find("if root.folder-menu-on-root")
         .expect("root menu");
-    let node_menu = &WINDOW[start..];
+    let node_menu = &crate::ui_source::window()[start..];
     for needle in [
         "folder-context-open",
         "folder-context-new-child",

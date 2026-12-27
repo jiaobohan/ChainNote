@@ -1,0 +1,118 @@
+import { AppIcon, IconButton, Icons } from "../controls.slint";
+import { ListView } from "std-widgets.slint";
+import { OutlineEntry } from "../types.slint";
+import { Theme } from "../theme.slint";
+
+// M7 collapsible outline. Clicking an entry only moves the
+// caret; it never edits the document or creates history. It shares the
+// right sidebar with the child nodes panel and takes the top part.
+export component OutlinePane inherits Rectangle {
+    in property <int> outline-active-index;
+    in property <[OutlineEntry]> outline-items;
+    in property <length> outline-pane-height;
+    in-out property <bool> outline-visible;
+    in property <length> outline-width;
+    in property <length> window-width: 0px;
+    callback outline-item-clicked(int);
+    callback outline-toggle-child(int);
+    x: root.window-width - root.outline-width;
+    y: 0;
+    width: root.outline-visible ? root.outline-width : 0px;
+    height: root.outline-pane-height;
+    visible: root.outline-visible;
+    background: Theme.color.surface;
+    border-color: Theme.color.border;
+    border-width: Theme.border.width;
+    clip: true;
+
+    VerticalLayout {
+        Rectangle {
+            height: Theme.metrics.panel-header-height;
+            background: Theme.color.surface;
+
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                width: parent.width;
+                padding-left: 14px;
+                padding-right: Theme.space.xs;
+                spacing: Theme.space.xs;
+
+                AppIcon {
+                    icon-size: 14px;
+                    commands: Icons.outline;
+                    color: Theme.color.text-muted;
+                }
+
+                Text {
+                    text: @tr("Outline");
+                    color: Theme.color.text;
+                    font-size: Theme.font.caption-size;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+
+                IconButton {
+                    button-size: 24px;
+                    icon-size: 14px;
+                    icon: Icons.close;
+                    tooltip: @tr("Hide outline");
+                    clicked => { root.outline-visible = false; }
+                }
+            }
+        }
+
+        outline-view := ListView {
+            vertical-stretch: 1;
+            for entry in root.outline-items : Rectangle {
+                x: 6px;
+                width: max(0px, outline-view.visible-width - 12px);
+                height: Theme.metrics.tree-row-height;
+                border-radius: Theme.radius.md;
+                background: entry.source-index == root.outline-active-index ? Theme.color.surface-raised : (outline-row-touch.has-hover ? Theme.color.surface-muted : transparent);
+                border-width: entry.source-index == root.outline-active-index ? Theme.border.width : 0px;
+                border-color: Theme.color.border;
+                drop-shadow-color: Theme.color.shadow;
+                drop-shadow-blur: entry.source-index == root.outline-active-index ? 6px : 0px;
+                drop-shadow-offset-y: entry.source-index == root.outline-active-index ? 1px : 0px;
+
+                if entry.has-children : AppIcon {
+                    x: 8px + (entry.level - 1) * 12px;
+                    y: (parent.height - self.height) / 2;
+                    icon-size: 13px;
+                    commands: entry.collapsed ? Icons.chevron-right : Icons.chevron-down;
+                    color: Theme.color.text-subtle;
+                }
+
+                Text {
+                    x: 26px + (entry.level - 1) * 12px;
+                    width: max(20px, parent.width - self.x - 8px);
+                    text: entry.text;
+                    color: entry.source-index == root.outline-active-index ? Theme.color.text : Theme.color.text-muted;
+                    font-size: Theme.font.caption-size;
+                    font-weight: entry.level <= 2 ? 600 : 400;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    wrap: TextWrap.no-wrap;
+                }
+
+                if entry.has-children : TouchArea {
+                    x: 8px + (entry.level - 1) * 12px;
+                    width: 16px;
+                    height: parent.height;
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.outline-toggle-child(entry.source-index); }
+                }
+
+                outline-row-touch := TouchArea {
+                    x: 26px + (entry.level - 1) * 12px;
+                    width: max(20px, parent.width - self.x);
+                    height: parent.height;
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.outline-item-clicked(entry.source-index); }
+                }
+            }
+        }
+
+    }
+}

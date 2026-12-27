@@ -1,0 +1,178 @@
+import { IconButton, Icons, TooltipPlacement } from "../controls.slint";
+import { Theme } from "../theme.slint";
+
+// Obsidian-style activity rail. It stays visible at every window
+// width and keeps the primary navigation one click away.
+//
+// Order is intentional:
+//   document commands: New, Open, Find
+//   workspace/panels:  Open folder, File tree, Outline, Child nodes
+//   utilities:         Reopen (when no workspace), Settings
+// Groups are separated by a short rule; the spacer keeps utilities
+// pinned to the bottom without hard-coded y coordinates.
+export component ActivityRail inherits Rectangle {
+    in property <bool> children-panel-available;
+    in property <bool> children-panel-visible;
+    in property <bool> folder-can-reopen;
+    in property <bool> folder-document-mode;
+    in property <string> folder-last-path;
+    in-out property <bool> folder-sidebar-visible;
+    in property <bool> folder-visible;
+    in-out property <bool> outline-visible;
+    in property <length> side-panel-height;
+    callback children-panel-toggle-requested();
+    callback focus-editor();
+    callback new-requested();
+    callback open-folder-requested();
+    callback open-requested();
+    callback reopen-folder-requested();
+    callback settings-open-requested();
+    x: 0;
+    y: 0;
+    width: Theme.metrics.rail-width;
+    height: root.side-panel-height;
+    background: Theme.color.surface;
+    border-color: Theme.color.border;
+    border-width: Theme.border.width;
+
+    VerticalLayout {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        padding-top: Theme.space.xxs;
+        padding-bottom: 5px;
+        spacing: Theme.space.xs;
+
+        IconButton {
+            button-size: Theme.metrics.rail-button-height;
+            button-width: Theme.metrics.rail-width;
+            visual-size: Theme.metrics.icon-button-size;
+            icon-size: Theme.metrics.rail-icon-size;
+            icon: Icons.new-file;
+            tooltip: @tr("New document (Ctrl+N)");
+            tooltip-placement: TooltipPlacement.right;
+            clicked => { root.new-requested(); }
+        }
+        IconButton {
+            button-size: Theme.metrics.rail-button-height;
+            button-width: Theme.metrics.rail-width;
+            visual-size: Theme.metrics.icon-button-size;
+            icon-size: Theme.metrics.rail-icon-size;
+            icon: Icons.open-file;
+            tooltip: @tr("Open document (Ctrl+O)");
+            tooltip-placement: TooltipPlacement.right;
+            clicked => { root.open-requested(); }
+        }
+
+        Rectangle {
+            width: Theme.metrics.rail-width;
+            height: Theme.border.width;
+            background: transparent;
+
+            Rectangle {
+                x: (parent.width - Theme.space.xxxl) / 2;
+                y: 0;
+                width: Theme.space.xxxl;
+                height: Theme.border.width;
+                background: Theme.color.border;
+            }
+        }
+
+        IconButton {
+            button-size: Theme.metrics.rail-button-height;
+            button-width: Theme.metrics.rail-width;
+            visual-size: Theme.metrics.icon-button-size;
+            icon-size: Theme.metrics.rail-icon-size;
+            icon: Icons.folder-open;
+            tooltip: @tr("Open folder (Ctrl+Shift+K)");
+            tooltip-placement: TooltipPlacement.right;
+            clicked => { root.open-folder-requested(); }
+        }
+        IconButton {
+            button-size: Theme.metrics.rail-button-height;
+            button-width: Theme.metrics.rail-width;
+            visual-size: Theme.metrics.icon-button-size;
+            icon-size: Theme.metrics.rail-icon-size;
+            icon: Icons.file-tree;
+            checked: root.folder-visible && root.folder-sidebar-visible;
+            show-active-indicator: true;
+            active-indicator-x: Theme.space.xs;
+            tooltip: !root.folder-visible
+                ? @tr("Open a folder to show the file tree")
+                : (root.folder-sidebar-visible ? @tr("Hide file tree (Ctrl+Shift+B)") : @tr("Show file tree (Ctrl+Shift+B)"));
+            tooltip-placement: TooltipPlacement.right;
+            clicked => {
+                if (root.folder-visible) {
+                    root.folder-sidebar-visible = !root.folder-sidebar-visible;
+                    root.focus-editor();
+                } else {
+                    root.open-folder-requested();
+                }
+            }
+        }
+        IconButton {
+            button-size: Theme.metrics.rail-button-height;
+            button-width: Theme.metrics.rail-width;
+            visual-size: Theme.metrics.icon-button-size;
+            icon-size: Theme.metrics.rail-icon-size;
+            icon: Icons.outline;
+            checked: root.outline-visible;
+            show-active-indicator: true;
+            active-indicator-x: Theme.space.xs;
+            tooltip: root.outline-visible
+                ? @tr("Hide outline (Ctrl+Shift+O)")
+                : @tr("Show outline (Ctrl+Shift+O)");
+            tooltip-placement: TooltipPlacement.right;
+            clicked => { root.outline-visible = !root.outline-visible; }
+        }
+        // The toggle stays in the rail for the whole document-node
+        // workspace: a new untitled document has no path yet, so it
+        // disables the button instead of making it disappear.
+        if root.folder-visible && root.folder-document-mode : IconButton {
+            button-size: Theme.metrics.rail-button-height;
+            button-width: Theme.metrics.rail-width;
+            visual-size: Theme.metrics.icon-button-size;
+            icon-size: Theme.metrics.rail-icon-size;
+            icon: Icons.child-nodes;
+            enabled: root.children-panel-available;
+            checked: root.children-panel-visible;
+            show-active-indicator: true;
+            active-indicator-x: Theme.space.xs;
+            tooltip: !root.children-panel-available
+                ? @tr("Save the document to see its child nodes")
+                : (root.children-panel-visible
+                    ? @tr("Hide child nodes panel")
+                    : @tr("Show child nodes panel"));
+            tooltip-placement: TooltipPlacement.right;
+            clicked => { root.children-panel-toggle-requested(); }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            background: transparent;
+        }
+
+        if root.folder-can-reopen && !root.folder-visible : IconButton {
+            button-size: Theme.metrics.rail-button-height;
+            button-width: Theme.metrics.rail-width;
+            visual-size: Theme.metrics.icon-button-size;
+            icon-size: Theme.metrics.rail-icon-size;
+            icon: Icons.history;
+            tooltip: @tr("Reopen last folder: {}", root.folder-last-path);
+            tooltip-placement: TooltipPlacement.right;
+            clicked => { root.reopen-folder-requested(); }
+        }
+
+        IconButton {
+            button-size: Theme.metrics.rail-button-height;
+            button-width: Theme.metrics.rail-width;
+            visual-size: Theme.metrics.icon-button-size;
+            icon-size: Theme.metrics.rail-icon-size;
+            icon: Icons.settings;
+            tooltip: @tr("Settings (Ctrl+,)");
+            tooltip-placement: TooltipPlacement.right;
+            clicked => { root.settings-open-requested(); }
+        }
+    }
+}

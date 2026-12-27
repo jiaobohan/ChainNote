@@ -92,7 +92,7 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 build.rs                  slint-build 入口 + Windows 图标/版本资源嵌入
 packaging/                Windows ico/rc 与 Linux desktop 文件
 scripts/                  门禁、打包、版本、图标、第三方 notices
-ui/                       app-window.slint、theme.slint、controls.slint、图标
+ui/                       app-window.slint、theme.slint、controls.slint、types.slint、components/、regions/、overlays/、图标
 src/main.rs               Slint 窗口启动与命令行入口
 src/lib.rs                无 UI 库入口，供 headless 测试使用
 src/core/                 文档、行索引、历史、搜索、Markdown 解析、WYSIWYG 模型

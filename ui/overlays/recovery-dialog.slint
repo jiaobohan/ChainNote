@@ -1,0 +1,170 @@
+import { AppButton } from "../controls.slint";
+import { ListView } from "std-widgets.slint";
+import { RecoveryEntry } from "../types.slint";
+import { Theme } from "../theme.slint";
+
+// M8 crash-recovery dialog. Opening a draft never writes the original
+// file; each entry is restored as a dirty tab or discarded explicitly.
+export component RecoveryDialog inherits Rectangle {
+    in property <[RecoveryEntry]> recovery-items;
+    in-out property <int> recovery-selected;
+    in property <bool> recovery-visible;
+    callback recovery-discard(int);
+    callback recovery-restore(int);
+    public function focus-list() {
+        recovery-focus.focus();
+    }
+    visible: root.recovery-visible;
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 100%;
+    background: Theme.color.overlay;
+    z: 130;
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: MouseCursor.default;
+        clicked => {}
+    }
+
+    recovery-focus := FocusScope {
+        focus-on-tab-navigation: false;
+
+        key-pressed(event) => {
+            if (!recovery-focus.has-focus) {
+                reject
+            } else if (event.text == Key.DownArrow || (event.text == Key.Tab && !event.modifiers.shift)) {
+                root.recovery-selected = min(root.recovery-selected + 1, root.recovery-items.length - 1);
+                accept
+            } else if (event.text == Key.UpArrow || (event.text == Key.Tab && event.modifiers.shift)) {
+                root.recovery-selected = max(0, root.recovery-selected - 1);
+                accept
+            } else if (event.text == Key.Return || event.text == Key.Space) {
+                root.recovery-restore(root.recovery-selected);
+                accept
+            } else if (event.text == Key.Delete) {
+                root.recovery-discard(root.recovery-selected);
+                accept
+            } else {
+                reject
+            }
+        }
+
+        recovery-dialog := Rectangle {
+            width: Theme.metrics.dialog-width-lg;
+            height: max(230px, min(460px, 150px + root.recovery-items.length * 84px));
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.color.surface-raised;
+            border-radius: Theme.radius.lg;
+            border-width: Theme.border.width;
+            border-color: Theme.color.border;
+
+            VerticalLayout {
+                padding: Theme.space.xxl;
+                spacing: Theme.space.ms;
+
+                Text {
+                    text: @tr("Recover unsaved drafts");
+                    font-size: Theme.font.dialog-title-size;
+                    font-weight: 600;
+                    color: Theme.color.text;
+                }
+                Text {
+                    text: @tr("Drafts from the previous run were found. Recovering opens them as unsaved tabs and never overwrites the original files.");
+                    font-size: Theme.font.caption-size;
+                    color: Theme.color.text-muted;
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    text: @tr("↑/↓ or Tab to select, Enter to recover, Delete to discard");
+                    font-size: Theme.font.status-size;
+                    color: Theme.color.text-subtle;
+                }
+
+                recovery-list := ListView {
+                    vertical-stretch: 1;
+
+                    for entry[index] in root.recovery-items : Rectangle {
+                        height: 84px;
+                        background: index == root.recovery-selected ? Theme.color.accent-subtle : transparent;
+                        border-color: index == root.recovery-selected ? Theme.color.accent : Theme.color.border;
+                        border-width: Theme.border.width;
+                        border-radius: Theme.radius.sm;
+
+                        Tooltip {
+                            text: @markdown("\{entry.title}");
+                        }
+
+                        Text {
+                            x: 10px;
+                            y: 6px;
+                            width: parent.width - 190px;
+                            height: 20px;
+                            text: entry.title;
+                            color: Theme.color.text;
+                            font-size: Theme.font.ui-size;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            wrap: TextWrap.no-wrap;
+                        }
+                        Text {
+                            x: 10px;
+                            y: 26px;
+                            width: parent.width - 190px;
+                            height: 18px;
+                            text: entry.conflict
+                                ? @tr("{} · changed on disk", entry.saved-at)
+                                : entry.saved-at;
+                            color: entry.conflict ? Theme.color.danger : Theme.color.text-muted;
+                            font-size: Theme.font.status-size;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            x: 10px;
+                            y: 46px;
+                            width: parent.width - 190px;
+                            height: 28px;
+                            text: entry.preview;
+                            color: Theme.color.text-muted;
+                            font-size: Theme.font.status-size;
+                            vertical-alignment: top;
+                            overflow: elide;
+                            wrap: TextWrap.no-wrap;
+                        }
+
+                        AppButton {
+                            x: parent.width - 170px;
+                            y: 8px;
+                            width: 74px;
+                            text: @tr("Recover");
+                            primary: true;
+                            clicked => { root.recovery-restore(index); }
+                        }
+                        AppButton {
+                            x: parent.width - 170px;
+                            y: 44px;
+                            width: 74px;
+                            text: @tr("Discard");
+                            danger: true;
+                            clicked => { root.recovery-discard(index); }
+                        }
+                    }
+                }
+            }
+        }
+        if recovery-focus.has-focus : Rectangle {
+            x: recovery-dialog.x - Theme.border.focus-width;
+            y: recovery-dialog.y - Theme.border.focus-width;
+            width: recovery-dialog.width + 2 * Theme.border.focus-width;
+            height: recovery-dialog.height + 2 * Theme.border.focus-width;
+            border-radius: Theme.radius.lg;
+            border-width: Theme.border.focus-width;
+            border-color: Theme.color.focus-ring;
+        }
+    }
+}

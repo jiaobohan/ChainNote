@@ -1,0 +1,275 @@
+import { AppButton, AppIcon, IconButton, Icons } from "../controls.slint";
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+// M10.5 name dialog for new files/folders and renames.
+export component FolderNameDialog inherits Rectangle {
+    in property <string> folder-name-confirm-label;
+    in property <string> folder-name-error;
+    in property <string> folder-name-hint;
+    in-out property <int> folder-name-kind;
+    in property <string> folder-name-label;
+    in property <string> folder-name-location;
+    in property <string> folder-name-subtitle;
+    in property <string> folder-name-suffix;
+    in property <string> folder-name-title;
+    in-out property <string> folder-name-value;
+    in property <bool> folder-name-visible;
+    callback folder-name-cancel();
+    callback folder-name-confirm();
+    public function focus-input() {
+        folder-name-focus.focus();
+        folder-name-input.focus();
+        folder-name-input.select-all();
+    }
+    visible: root.folder-name-visible;
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 100%;
+    background: Theme.color.overlay;
+    z: 150;
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: MouseCursor.default;
+        clicked => {}
+    }
+
+    folder-name-focus := FocusScope {
+        focus-on-tab-navigation: false;
+
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.folder-name-cancel();
+                accept
+            } else {
+                reject
+            }
+        }
+
+        folder-name-dialog := Rectangle {
+            width: Theme.metrics.dialog-width-md;
+            height: folder-name-content.preferred-height + 2 * Theme.border.width;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.color.surface-raised;
+            border-radius: Theme.radius.lg;
+            border-width: Theme.border.width;
+            border-color: Theme.color.border;
+            drop-shadow-color: Theme.color.shadow;
+            drop-shadow-blur: 30px;
+            drop-shadow-offset-y: 8px;
+
+            folder-name-content := VerticalLayout {
+                padding: Theme.space.xxl;
+                spacing: Theme.space.lg;
+
+                HorizontalLayout {
+                    cross-axis-alignment: center;
+                    spacing: Theme.space.md;
+
+                    Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: Theme.radius.lg;
+                        background: Theme.color.accent-subtle;
+
+                        AppIcon {
+                            icon-size: 21px;
+                            commands: root.folder-name-kind == 0
+                                ? Icons.new-file
+                                : (root.folder-name-kind == 1 ? Icons.folder-plus : Icons.pencil);
+                            color: Theme.color.accent;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+
+                        Text {
+                            text: root.folder-name-title;
+                            font-size: Theme.font.dialog-title-size;
+                            font-weight: 600;
+                            color: Theme.color.text;
+                        }
+                        Text {
+                            text: root.folder-name-subtitle;
+                            font-size: Theme.font.caption-size;
+                            color: Theme.color.text-muted;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    IconButton {
+                        button-size: 28px;
+                        icon-size: 14px;
+                        icon: Icons.close;
+                        tooltip: @tr("Cancel (Esc)");
+                        clicked => { root.folder-name-cancel(); }
+                    }
+                }
+
+                if root.folder-name-location != "" : Rectangle {
+                    height: 30px;
+                    border-radius: Theme.radius.md;
+                    background: Theme.color.surface-alt;
+                    border-width: Theme.border.width;
+                    border-color: Theme.color.border;
+
+                    HorizontalLayout {
+                        padding-left: Theme.space.md;
+                        padding-right: Theme.space.md;
+                        spacing: Theme.space.xs;
+                        cross-axis-alignment: center;
+
+                        AppIcon {
+                            icon-size: 13px;
+                            commands: Icons.folder;
+                            color: Theme.color.text-subtle;
+                        }
+                        Text {
+                            text: @tr("Location");
+                            font-size: Theme.font.status-size;
+                            color: Theme.color.text-subtle;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.folder-name-location;
+                            font-size: Theme.font.caption-size;
+                            color: Theme.color.text-muted;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                            wrap: TextWrap.no-wrap;
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: Theme.space.xs;
+
+                    Text {
+                        text: root.folder-name-label;
+                        font-size: Theme.font.status-size;
+                        font-weight: 600;
+                        color: Theme.color.text-subtle;
+                    }
+
+                    Rectangle {
+                        height: 40px;
+                        background: transparent;
+
+                        HorizontalLayout {
+                            width: parent.width;
+                            height: parent.height;
+                            spacing: 0px;
+
+                            folder-name-input := LineEdit {
+                                horizontal-stretch: 1;
+                                height: parent.height;
+                                font-size: Theme.font.body-size;
+                                placeholder-text: @tr("Enter name");
+                                text <=> root.folder-name-value;
+                                accessible-label: root.folder-name-label;
+                                accepted => { root.folder-name-confirm(); }
+                            }
+
+                            if root.folder-name-suffix != "" : Rectangle {
+                                width: folder-name-suffix-text.preferred-width
+                                    + 2 * Theme.space.sm;
+                                height: parent.height;
+                                background: transparent;
+
+                                folder-name-suffix-text := Text {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    text: root.folder-name-suffix;
+                                    color: Theme.color.text-muted;
+                                    font-size: Theme.font.body-size;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        // A theme-driven focus ring: LineEdit keeps its own
+                        // text/selection behavior, while the ring uses the
+                        // same accent as the rest of the app.
+                        if folder-name-input.has-focus : Rectangle {
+                            x: -1px;
+                            y: -1px;
+                            width: parent.width + 2px;
+                            height: parent.height + 2px;
+                            background: transparent;
+                            border-radius: Theme.radius.md;
+                            border-width: Theme.border.focus-width;
+                            border-color: Theme.color.focus-ring;
+                        }
+                    }
+
+                    if root.folder-name-hint != "" : Text {
+                        text: root.folder-name-hint;
+                        font-size: Theme.font.status-size;
+                        color: Theme.color.text-muted;
+                        wrap: word-wrap;
+                    }
+                }
+
+                if root.folder-name-error != "" : Rectangle {
+                    background: Theme.color.danger-background;
+                    border-radius: Theme.radius.md;
+                    border-width: Theme.border.width;
+                    border-color: Theme.color.danger-border;
+
+                    HorizontalLayout {
+                        padding: Theme.space.ms;
+                        spacing: Theme.space.sm;
+                        cross-axis-alignment: center;
+
+                        AppIcon {
+                            icon-size: 14px;
+                            commands: Icons.alert-circle;
+                            color: Theme.color.danger;
+                        }
+                        Text {
+                            text: root.folder-name-error;
+                            font-size: Theme.font.caption-size;
+                            color: Theme.color.danger;
+                            horizontal-stretch: 1;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.space.md;
+                    cross-axis-alignment: center;
+
+                    Text {
+                        text: @tr("Enter {} · Esc to cancel", root.folder-name-confirm-label);
+                        font-size: Theme.font.status-size;
+                        color: Theme.color.text-subtle;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    AppButton {
+                        text: @tr("Cancel");
+                        width: 84px;
+                        clicked => { root.folder-name-cancel(); }
+                    }
+                    AppButton {
+                        text: root.folder-name-confirm-label;
+                        width: 104px;
+                        primary: true;
+                        enabled: root.folder-name-value != "";
+                        clicked => { root.folder-name-confirm(); }
+                    }
+                }
+            }
+        }
+    }
+}

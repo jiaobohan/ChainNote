@@ -1,0 +1,327 @@
+// Shared DTO entities exchanged between the Slint UI and `src/ui_bridge`.
+
+// Measured advances of the configured editor font at the current size.
+// Every field is an absolute logical-pixel advance for a representative run;
+// the Rust bridge converts them to em ratios with `FontMetrics::from_advances`.
+export struct EditorFontMetrics {
+    size: length,
+    // Vertical metrics of the primary font reported by Slint's text layout.
+    // The painted strikethrough line sits half a cap height above the
+    // baseline; the painted caret and the row's text top use `caret_box`,
+    // built from the ascent, descent and measured line box. All values are
+    // converted to em ratios by the bridge.
+    ascent: length,
+    // Descender depth below the baseline (positive, unlike Slint's negative
+    // `font-metrics.descent`).
+    descent: length,
+    x-height: length,
+    cap-height: length,
+    advance: length,
+    space: length,
+    narrow: length,
+    wide: length,
+    enclosed: length,
+    emoji: length,
+    zwj: length,
+    flag: length,
+    vs16: length,
+    // Natural line height of the editor text line, in logical pixels (0 until
+    // the probe settles). Slint 1.18 forces the requested family's line-height
+    // ratio on fallback runs, so this is the line box the editor paints; a
+    // renderer with per-run metrics yields the taller CJK fallback instead.
+    line-box: length,
+}
+
+// W1 rich-text row DTO. Every visible character still maps to a source byte;
+// `prefix-spans`/`suffix-spans` describe the IME replacement split for the
+// caret row (the preedit box itself is an overlay); table cells use their own
+// prefix/suffix fields.
+export struct RichSpan {
+    text: string,
+    bold: bool,
+    italic: bool,
+    strike: bool,
+    code: bool,
+    link: bool,
+    // Resolved footnote citation (`[^label]`). Uses its own color and
+    // superscript rendering so it is not mistaken for a link.
+    footnote: bool,
+    // Superscript citation chip: paints the resolved number instead of the
+    // source bytes while the caret is on another row.
+    chip: bool,
+    // `link` keeps rejected destinations styled; `openable` gates decoration
+    // that would otherwise imply the link can be opened.
+    openable: bool,
+    marker: bool,
+    // Hidden inline Markdown image replaced by a bounded slot. The slot keeps
+    // the text flow geometry; the image itself paints as an overlay so the
+    // shared HorizontalLayout never has to re-measure image handles.
+    inline-image: bool,
+    slot-width: length,
+    // Source-mode code-file syntax scope category code; 0 is plain and
+    // `syntax-color` maps every non-zero category to a paired theme token.
+    syntax: int,
+}
+
+// One resolved inline image painted inside a text row. Coordinates are row
+// local and come from the core layout so the painted box matches caret,
+// selection and hit-test geometry.
+export struct RichInlineImage {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    image: image,
+    show-image: bool,
+    alt: string,
+    error: string,
+}
+
+export struct RichStrike {
+    x1: length,
+    x2: length,
+}
+
+// One diagram label, positioned relative to the diagram card.
+export struct DiagramLabel {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    text: string,
+    font-size: length,
+    edge-label: bool,
+}
+
+// One palette-colored closed fill path inside a diagram card.
+export struct DiagramPaletteFill {
+    commands: string,
+    palette-index: int,
+}
+
+// One rendered GFM table cell. `alignment` is 0 = left, 1 = center, 2 = right.
+export struct RichTableCell {
+    spans: [RichSpan],
+    prefix-spans: [RichSpan],
+    suffix-spans: [RichSpan],
+    link-segments: [RichStrike],
+    width: length,
+    alignment: int,
+    active: bool,
+    sel-x1: length,
+    sel-x2: length,
+    sel-visible: bool,
+}
+
+export struct RichRow {
+    // Source slice of this visual line only; the full row text stays in Rust
+    // so one long paragraph cannot duplicate its whole source per wrapped line.
+    text: string,
+    spans: [RichSpan],
+    prefix-spans: [RichSpan],
+    suffix-spans: [RichSpan],
+    strike-segments: [RichStrike],
+    // Distance from the row's text-flow top to the strike line. The bridge
+    // derives it from the measured font ascent and cap height so the line
+    // follows the baseline instead of a per-size magic fraction.
+    strike-offset: length,
+    link-segments: [RichStrike],
+    // Baseline-relative underline offset; links use a second, low-contrast
+    // affordance in addition to the accent color.
+    link-offset: length,
+    kind: string,
+    level: int,
+    font-size: length,
+    height: length,
+    // Painted text top inside the row, shared by span text, the caret,
+    // inline preedit, the link underline and the strike line. It centers the
+    // measured caret box in the row's line box instead of using a fixed
+    // per-size offset.
+    text-top: length,
+    // Rich-text indent (bullets, tables, block backgrounds).
+    indent: length,
+    // Left edge of this row's block background. Normally the writing
+    // column's text edge; in-place footnote blocks shift right by the badge
+    // width so the hanging number badge stays inside the writing column.
+    block-left: length,
+    // Start of the painted text flow. Inactive rows use `indent`; the first
+    // visual line of an active heading/list/quote starts on the plain-text
+    // column so the revealed prefix and following text match Source mode.
+    prefix-start: length,
+    // Vertical guide positions for visible leading indentation on ordinary
+    // text and blank rows (one per complete indent unit).
+    indent-guides: [length],
+    // Scaled list indent: left offset of the bullet box from the item text.
+    bullet-offset: length,
+    // Left edge of the task checkbox. The bridge derives it from the same
+    // list geometry as the row, so the painted box and its hit target cannot
+    // drift apart.
+    task-x: length,
+    quote: int,
+    quote-bars: [length],
+    readonly: bool,
+    // Leading YAML front matter card. `metadata-first` paints the label and
+    // actions, `metadata-last` the bottom hairline; collapsed trailing rows
+    // have zero height. The x fields are the same content-space geometry the
+    // bridge hit-tests, so painted targets cannot drift.
+    metadata: bool,
+    metadata-first: bool,
+    metadata-last: bool,
+    metadata-collapsed: bool,
+    metadata-collapsible: bool,
+    metadata-label: string,
+    code-block: bool,
+    bullet: string,
+    // First line of an in-place footnote definition that has a citation. The
+    // number badge in the indent column jumps back to that citation.
+    footnote-link: bool,
+    // In-place definition card: non-blank body rows share one tinted surface;
+    // the first/last rows paint the top/bottom hairline.
+    footnote-body: bool,
+    footnote-first: bool,
+    footnote-last: bool,
+    // (Citations are painted as superscript spans, not separate rectangles.)
+    task: bool,
+    task-checked: bool,
+    show-task: bool,
+    sel-x1: length,
+    sel-x2: length,
+    sel-visible: bool,
+    // Inline IME composition segment on this visual line. The text is already
+    // part of `spans`; this only paints its background.
+    preedit-x1: length,
+    preedit-x2: length,
+    preedit-visible: bool,
+    source-start: int,
+    table: bool,
+    table-header: bool,
+    table-delimiter: bool,
+    table-width: length,
+    table-cells: [RichTableCell],
+    // One horizontal slice per table when word wrap is enabled. Every
+    // physical row of the same table shares `table-scroll-index`; the core
+    // layout supplies the visible width and scroll limit so the UI never
+    // re-measures Markdown. `table-scrollbar-row` is the last non-delimiter
+    // row that paints the bar.
+    table-scroll-index: int,
+    table-scroll-limit: length,
+    table-visible-width: length,
+    table-scrollbar-row: bool,
+    table-action-center: bool,
+    table-action-table: int,
+    table-action-y: length,
+    table-action-height: length,
+    table-after: bool,
+    table-after-indent: length,
+    table-after-width: length,
+    table-add-row: bool,
+    // Standalone local image row. `show-image` is true only after the bridge
+    // resolved and decoded the file; failures use the placeholder fields.
+    image: image,
+    show-image: bool,
+    show-image-placeholder: bool,
+    // Local inline images whose Markdown syntax is hidden on this visual line.
+    inline-images: [RichInlineImage],
+    // True for every image row (loaded or fallback); used to keep the row
+    // background identical to the editor and suppress the readonly warning bar.
+    image-row: bool,
+    // True while the caret is on the image row; the image is replaced by its
+    // raw Markdown source like other active Wysiwyg rows.
+    image-source: bool,
+    image-alt: string,
+    image-error: string,
+    // Mermaid diagram card on the opening fence row while displayed.
+    // `diagram-*` coordinates are relative to the row; `diagram-x/y/width/
+    // height` and labels are relative to the card rectangle. Command strings
+    // use the card-local viewbox so Slint scales them uniformly.
+    diagram-card: bool,
+    diagram-card-x: length,
+    diagram-card-y: length,
+    diagram-card-width: length,
+    diagram-card-height: length,
+    diagram-x: length,
+    diagram-y: length,
+    diagram-width: length,
+    diagram-height: length,
+    diagram-viewbox-width: float,
+    diagram-viewbox-height: float,
+    diagram-node-commands: string,
+    diagram-palette-fills: [DiagramPaletteFill],
+    diagram-node-detail-commands: string,
+    diagram-edge-commands: string,
+    diagram-thick-edge-commands: string,
+    diagram-edge-fill-commands: string,
+    diagram-labels: [DiagramLabel],
+}
+
+// M7 outline entry. Source ranges stay in Rust; the UI only displays level/text.
+export struct OutlineEntry {
+    level: int,
+    text: string,
+    source-index: int,
+    has-children: bool,
+    collapsed: bool,
+}
+
+// Current-document heading suggestion for the link dialog. `destination`
+// already includes the leading `#`, so selecting a row can assign it directly.
+export struct LinkHeadingEntry {
+    text: string,
+    destination: string,
+    level: int,
+    // True for a directory row: choosing it keeps the list open and refreshes
+    // to that directory instead of completing the link.
+    directory: bool,
+    // False for a visible non-Markdown file: it can be browsed but not chosen
+    // as a link target.
+    linkable: bool,
+}
+
+// Shared title list used by the link dialog and the inline editor completion.
+// Keeping the row layout and keyboard scroll-follow logic in one component
+// prevents the two suggestion surfaces from drifting apart.
+
+// M10 folder sidebar entry. `name` is the presentation node title; `file-name`
+// keeps the full physical name for accessibility and collision handling.
+export struct FolderEntry {
+    name: string,
+    file-name: string,
+    depth: int,
+    is-dir: bool,
+    expanded: bool,
+    active: bool,
+    context: bool,
+    cursor: bool,
+}
+
+// Bottom child panel row. `name` is the node title and `file-name` the
+// physical name; the bridge owns paths, opening and the bounded preview text.
+export struct ChildEntry {
+    name: string,
+    file-name: string,
+    preview: string,
+}
+
+// M8 tab strip entry.
+export struct TabEntry {
+    index: int,
+    title: string,
+    dirty: bool,
+    active: bool,
+    locked: bool,
+}
+
+// M8 crash-recovery dialog entry.
+export struct RecoveryEntry {
+    title: string,
+    saved-at: string,
+    preview: string,
+    conflict: bool,
+}
+
+// One entry of the built-in fcitx5 candidate panel.
+export struct ImeCandidate {
+    label: string,
+    text: string,
+}
+

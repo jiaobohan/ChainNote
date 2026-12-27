@@ -5,10 +5,11 @@
 //! `MenuHost.retarget` callback so one overlay cannot silently swallow a
 //! right click again.
 
+mod ui_source;
+
 #[test]
 fn every_menu_surface_routes_right_clicks_to_the_content_below() {
     const CONTROLS: &str = include_str!("../ui/controls.slint");
-    const WINDOW: &str = include_str!("../ui/app-window.slint");
 
     assert!(CONTROLS.contains("export global MenuHost"));
     assert!(CONTROLS.contains("callback retarget(length, length)"));
@@ -16,10 +17,12 @@ fn every_menu_surface_routes_right_clicks_to_the_content_below() {
     assert!(CONTROLS.contains("MenuHost.retarget("));
 
     // more, editor context, format flyout, insert flyout, folder and tab menus.
-    let routed = WINDOW.matches("MenuHost.retarget(").count();
+    let routed = crate::ui_source::window()
+        .matches("MenuHost.retarget(")
+        .count();
     assert!(
         routed >= 6,
         "only {routed} menu surfaces route right clicks; expected at least 6"
     );
-    assert!(WINDOW.contains("export { MenuHost } from \"controls.slint\""));
+    assert!(crate::ui_source::window().contains("export { MenuHost } from \"controls.slint\""));
 }

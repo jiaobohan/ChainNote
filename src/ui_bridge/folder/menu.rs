@@ -154,7 +154,7 @@ pub(crate) enum FolderMenuCommand {
     CloseTab = 13,
 }
 /// Enabled folder-menu commands in visual order. The integer values match the
-/// `folder-menu-selected` comparisons in `ui/app-window.slint`.
+/// `folder-menu-selected` comparisons in `ui/overlays/folder-menu.slint`.
 pub(crate) fn folder_menu_commands(ui: &AppWindow) -> Vec<FolderMenuCommand> {
     let mut commands = Vec::new();
     if ui.get_folder_menu_on_node() {

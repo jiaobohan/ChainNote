@@ -5,6 +5,8 @@
 //! document, and the Slint bridge only maps the active folder node to a
 //! read-only DTO. These tests cover the shared pieces without requiring a GUI.
 
+mod ui_source;
+
 use std::fs;
 use std::path::Path;
 
@@ -14,7 +16,6 @@ use chainnote::app::session::{self, SessionDto, WindowBounds};
 use chainnote::app::settings::{self, FolderDisplayMode, Settings, WorkspaceSettings};
 use chainnote::app::tab_manager::TabManager;
 
-const WINDOW: &str = include_str!("../ui/app-window.slint");
 const CONTROLS: &str = include_str!("../ui/controls.slint");
 static BRIDGE: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
@@ -267,7 +268,7 @@ fn folder_note_ui_hooks_are_wired() {
         "icon: Icons.child-nodes;",
     ] {
         assert!(
-            WINDOW.contains(needle),
+            crate::ui_source::window().contains(needle),
             "app-window.slint is missing {needle}"
         );
     }
@@ -275,26 +276,13 @@ fn folder_note_ui_hooks_are_wired() {
 
 #[test]
 fn child_nodes_toggle_lives_in_the_activity_rail_with_a_distinct_icon() {
-    let rail = WINDOW
-        .find("activity-rail := Rectangle")
-        .expect("activity rail");
-    let rail_end = rail
-        + WINDOW[rail..]
-            .find("folder-pane := Rectangle")
-            .expect("folder pane after the activity rail");
-    let rail_source = &WINDOW[rail..rail_end];
+    let rail_source = crate::ui_source::file("regions/activity-rail.slint");
     assert!(rail_source.contains("icon: Icons.child-nodes;"));
     assert!(rail_source.contains("children-panel-toggle-requested"));
 
-    let folder = WINDOW
-        .find("folder-pane := Rectangle")
-        .expect("folder pane");
-    let folder_end = folder
-        + WINDOW[folder..]
-            .find("folder-drag := Rectangle")
-            .expect("folder drag handle after the folder pane");
+    let folder_source = crate::ui_source::file("regions/folder-pane.slint");
     assert!(
-        !WINDOW[folder..folder_end].contains("children-panel-toggle-requested"),
+        !folder_source.contains("children-panel-toggle-requested"),
         "the child-node toggle must not live inside the file-structure pane"
     );
 
@@ -306,17 +294,10 @@ fn child_nodes_toggle_lives_in_the_activity_rail_with_a_distinct_icon() {
 
 #[test]
 fn child_nodes_panel_shares_the_right_sidebar_with_the_outline() {
-    let child_start = WINDOW
-        .find("// M10.7 child nodes panel.")
-        .expect("child nodes panel block");
-    let child_end = child_start
-        + WINDOW[child_start..]
-            .find("// Drag the split between")
-            .expect("child nodes panel end");
-    let child = &WINDOW[child_start..child_end];
+    let child = crate::ui_source::file("regions/children-panel.slint");
 
     for needle in [
-        "x: root.width - root.outline-width;",
+        "x: root.window-width - root.outline-width;",
         "y: root.side-panel-height - root.children-panel-effective-height;",
         "width: root.outline-width;",
         "height: root.children-panel-effective-height;",
@@ -342,7 +323,7 @@ fn child_nodes_panel_shares_the_right_sidebar_with_the_outline() {
         "double-clicked => { root.children-panel-height = 0px; }",
     ] {
         assert!(
-            WINDOW.contains(needle),
+            crate::ui_source::window().contains(needle),
             "the shared right sidebar is missing {needle}"
         );
     }

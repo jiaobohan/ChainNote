@@ -1,0 +1,238 @@
+import { AppIcon, IconButton, Icons } from "../controls.slint";
+import { ListView } from "std-widgets.slint";
+import { ChildEntry } from "../types.slint";
+import { Theme } from "../theme.slint";
+
+// M10.7 child nodes panel. It shares the right sidebar with the outline:
+// the outline keeps the top part and the child nodes the bottom part;
+// when only one of them is visible it fills the whole column. The panel
+// is a read-only navigation view of the active folder document's direct
+// children; it never becomes part of Document.text or the editor row model.
+export component ChildNodesPanel inherits Rectangle {
+    in property <[ChildEntry]> children-items;
+    in property <bool> children-panel-can-create;
+    in property <length> children-panel-effective-height;
+    in property <bool> children-panel-loading;
+    in property <string> children-panel-title;
+    in-out property <length> children-panel-title-width;
+    in property <int> children-panel-total;
+    in property <length> outline-width;
+    in property <length> side-panel-height;
+    in property <string> title-resize-tooltip;
+    in property <length> window-width: 0px;
+    callback children-load-more-requested();
+    callback children-panel-close-requested();
+    callback children-panel-create-requested();
+    callback children-panel-refresh-requested();
+    callback children-panel-row-clicked(int);
+    x: root.window-width - root.outline-width;
+    y: root.side-panel-height - root.children-panel-effective-height;
+    width: root.outline-width;
+    height: root.children-panel-effective-height;
+    background: Theme.color.surface;
+    border-color: Theme.color.border;
+    border-width: Theme.border.width;
+    clip: true;
+
+    VerticalLayout {
+        Rectangle {
+            height: Theme.metrics.panel-header-height;
+            background: Theme.color.surface;
+
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                width: parent.width;
+                padding-left: 14px;
+                padding-right: Theme.space.xs;
+                spacing: Theme.space.xs;
+
+                AppIcon {
+                    icon-size: 14px;
+                    commands: Icons.child-nodes;
+                    color: Theme.color.text-muted;
+                }
+
+                Text {
+                    text: root.children-panel-title;
+                    color: Theme.color.text;
+                    font-size: Theme.font.caption-size;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    wrap: TextWrap.no-wrap;
+                    horizontal-stretch: 1;
+                }
+
+                // A narrow shared sidebar gives the title more room.
+                if root.outline-width >= 260px : Text {
+                    text: @tr("{} items", root.children-panel-total);
+                    color: Theme.color.text-subtle;
+                    font-size: Theme.font.status-size;
+                    vertical-alignment: center;
+                }
+
+                IconButton {
+                    button-size: 24px;
+                    icon-size: 14px;
+                    icon: Icons.plus;
+                    enabled: root.children-panel-can-create;
+                    tooltip: @tr("New child node");
+                    clicked => { root.children-panel-create-requested(); }
+                }
+                IconButton {
+                    button-size: 24px;
+                    icon-size: 14px;
+                    icon: Icons.refresh;
+                    tooltip: @tr("Refresh child nodes");
+                    clicked => { root.children-panel-refresh-requested(); }
+                }
+                IconButton {
+                    button-size: 24px;
+                    icon-size: 14px;
+                    icon: Icons.close;
+                    tooltip: @tr("Hide child nodes panel");
+                    clicked => { root.children-panel-close-requested(); }
+                }
+            }
+        }
+
+        if root.children-items.length == 0 : Rectangle {
+            height: 64px;
+            background: transparent;
+
+            Text {
+                x: 12px;
+                y: 12px;
+                width: max(20px, parent.width - 24px);
+                text: root.children-panel-loading
+                    ? @tr("Loading…")
+                    : @tr("This file has no child nodes");
+                color: Theme.color.text-subtle;
+                font-size: Theme.font.caption-size;
+                horizontal-alignment: left;
+                vertical-alignment: top;
+                wrap: TextWrap.word-wrap;
+            }
+        }
+
+        children-list-area := Rectangle {
+            vertical-stretch: 1;
+            background: transparent;
+            property <length> available-width:
+                max(0px, children-view.visible-width - 46px);
+            property <length> title-width:
+                root.children-panel-title-width > 0px
+                    ? clamp(
+                        root.children-panel-title-width,
+                        72px,
+                        max(72px, self.available-width - 96px)
+                    )
+                    : max(72px, self.available-width / 2);
+
+            children-view := ListView {
+                width: parent.width;
+                height: parent.height;
+                changed content-y => {
+                    if (root.children-items.length > 0
+                        && children-view.content-y + children-view.visible-height
+                            >= children-view.content-height - 64px) {
+                        root.children-load-more-requested();
+                    }
+                }
+                for entry[index] in root.children-items : Rectangle {
+                    x: 6px;
+                    width: max(0px, children-view.visible-width - 12px);
+                    height: Theme.metrics.tree-row-height;
+                    border-radius: Theme.radius.md;
+                    background: child-row-touch.has-hover
+                        ? Theme.color.surface-muted
+                        : transparent;
+
+                    AppIcon {
+                        x: 8px;
+                        y: (parent.height - self.height) / 2;
+                        icon-size: 14px;
+                        commands: Icons.file;
+                        color: Theme.color.text-muted;
+                    }
+
+                    HorizontalLayout {
+                        x: 26px;
+                        y: 0;
+                        width: max(20px, parent.width - self.x - 8px);
+                        height: parent.height;
+                        spacing: Theme.space.md;
+                        alignment: start;
+
+                        title-text := Text {
+                            width: children-list-area.title-width;
+                            height: parent.height;
+                            text: entry.name;
+                            color: Theme.color.text;
+                            font-size: Theme.font.caption-size;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            wrap: TextWrap.no-wrap;
+                        }
+
+                        if entry.preview != "" : Text {
+                            horizontal-stretch: 1;
+                            height: parent.height;
+                            text: entry.preview;
+                            color: Theme.color.text-subtle;
+                            font-size: Theme.font.status-size;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            wrap: TextWrap.no-wrap;
+                        }
+                    }
+
+                    child-row-touch := TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                        accessible-role: button;
+                        accessible-label: entry.file-name;
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.children-panel-row-clicked(index); }
+                    }
+                }
+            }
+
+            // Shared title/preview divider. The 1 px line is
+            // centered in the text area by default; a wider
+            // transparent hit strip makes it easy to drag.
+            if root.children-items.length > 0 : Rectangle {
+                x: 36px + children-list-area.title-width;
+                y: 0;
+                width: 1px;
+                height: parent.height;
+                background: split-touch.has-hover
+                    ? Theme.color.accent-muted
+                    : Theme.color.border;
+
+                split-touch := TouchArea {
+                    x: -4px;
+                    width: 9px;
+                    height: parent.height;
+                    mouse-cursor: MouseCursor.col-resize;
+                    Tooltip {
+                        text: @markdown("\{root.title-resize-tooltip}");
+                    }
+                    moved => {
+                        let pointer-x = self.absolute-position.x + self.mouse-x
+                            - children-list-area.absolute-position.x;
+                        root.children-panel-title-width = clamp(
+                            pointer-x - 36px,
+                            72px,
+                            max(72px, children-list-area.available-width - 96px)
+                        );
+                    }
+                    double-clicked => {
+                        root.children-panel-title-width = 0px;
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,57 @@
+import { AppIcon, Icons } from "../controls.slint";
+import { Theme } from "../theme.slint";
+
+// M10.6 drag ghost. It follows the pointer while a tree row is dragged
+// and never intercepts input; the drop target is highlighted in the tree.
+export component FolderDragGhost inherits Rectangle {
+    in property <bool> folder-drag-active;
+    in property <length> window-width: 0px;
+    in property <length> window-height: 0px;
+    in property <bool> folder-drag-is-dir;
+    in property <string> folder-drag-name;
+    in property <length> folder-drag-x;
+    in property <length> folder-drag-y;
+    visible: root.folder-drag-active;
+    x: clamp(
+        root.folder-drag-x + 14px,
+        Theme.space.xs,
+        max(Theme.space.xs, root.window-width - self.width - Theme.space.xs)
+    );
+    y: clamp(
+        root.folder-drag-y + 16px,
+        Theme.space.xs,
+        max(Theme.space.xs, root.window-height - self.height - Theme.space.xs)
+    );
+    width: min(300px, folder-drag-ghost-content.preferred-width);
+    height: 34px;
+    background: Theme.color.surface-raised;
+    border-radius: Theme.radius.md;
+    border-width: Theme.border.width;
+    border-color: Theme.color.border;
+    drop-shadow-color: Theme.color.shadow;
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 3px;
+    z: 90;
+
+    folder-drag-ghost-content := HorizontalLayout {
+        padding-left: Theme.space.sm;
+        padding-right: Theme.space.sm;
+        spacing: Theme.space.xs;
+        cross-axis-alignment: center;
+
+        AppIcon {
+            icon-size: 14px;
+            commands: root.folder-drag-is-dir ? Icons.folder : Icons.file;
+            color: Theme.color.accent;
+        }
+        Text {
+            text: root.folder-drag-name;
+            font-size: Theme.font.caption-size;
+            color: Theme.color.text-muted;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+            wrap: TextWrap.no-wrap;
+        }
+    }
+}

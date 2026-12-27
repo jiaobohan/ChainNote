@@ -5,7 +5,8 @@
 //! `src/app/platform/file_dialog.rs` and `src/ui_bridge/`. This suite guards
 //! the Slint/bridge/translation wiring and the paste priority order.
 
-const WINDOW: &str = include_str!("../ui/app-window.slint");
+mod ui_source;
+
 const CONTROLS: &str = include_str!("../ui/controls.slint");
 static BRIDGE: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
@@ -24,7 +25,10 @@ fn insert_image_menu_entry_is_wired_to_the_picker_and_translated() {
         "text: @tr(\"Image…\");",
         "root.context-insert-image-requested();",
     ] {
-        assert!(WINDOW.contains(needle), "missing UI hook: {needle}");
+        assert!(
+            crate::ui_source::window().contains(needle),
+            "missing UI hook: {needle}"
+        );
     }
     assert!(CONTROLS.contains("out property <string> image:"));
     assert!(BRIDGE.contains("ui.on_context_insert_image_requested({"));

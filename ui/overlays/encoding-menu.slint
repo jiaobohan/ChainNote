@@ -1,0 +1,85 @@
+import { Icons, MenuItem } from "../controls.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+// Manual display-encoding menu for non-UTF-8 read-only tabs. A
+// window-level overlay keeps the status bar from clipping the list.
+export component EncodingMenu inherits Rectangle {
+    in property <string> encoding-detected;
+    in property <length> encoding-menu-height;
+    in-out property <int> encoding-menu-selection;
+    in-out property <bool> encoding-menu-visible;
+    in property <[string]> encoding-options;
+    in property <length> encoding-scroll-height;
+    callback encoding-selected(int);
+    callback focus-editor();
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    z: 160;
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: MouseCursor.default;
+        clicked => {
+            root.encoding-menu-visible = false;
+            root.focus-editor();
+        }
+    }
+
+    encoding-menu := Rectangle {
+        x: max(Theme.space.md, root.width - self.width - Theme.space.ms);
+        y: max(
+            Theme.space.md,
+            root.height - Theme.metrics.status-height - self.height - Theme.space.xs
+        );
+        width: 240px;
+        height: root.encoding-menu-height;
+        background: Theme.color.surface-raised;
+        border-radius: Theme.radius.md;
+        border-width: Theme.border.width;
+        border-color: Theme.color.border;
+        drop-shadow-color: Theme.color.overlay;
+        drop-shadow-blur: 20px;
+        drop-shadow-offset-y: 6px;
+
+        encoding-menu-content := VerticalLayout {
+            padding: Theme.space.sm;
+            spacing: 2px;
+
+            MenuItem {
+                text: @tr("Use detected encoding");
+                shortcut: root.encoding-detected;
+                icon: root.encoding-menu-selection == 0 ? Icons.check : "";
+                clicked => {
+                    root.encoding-menu-visible = false;
+                    root.encoding-selected(0);
+                }
+            }
+
+            Rectangle {
+                height: Theme.border.width;
+                background: Theme.color.border;
+            }
+
+            ScrollView {
+                height: root.encoding-scroll-height;
+                vertical-stretch: 0;
+
+                VerticalLayout {
+                    for option[index] in root.encoding-options : MenuItem {
+                        text: option;
+                        icon: root.encoding-menu-selection == index + 1 ? Icons.check : "";
+                        clicked => {
+                            root.encoding-menu-visible = false;
+                            root.encoding-selected(index + 1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

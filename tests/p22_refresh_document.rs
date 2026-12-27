@@ -1,5 +1,7 @@
 //! P22: toolbar refresh reloads the active saved text document from disk.
 
+mod ui_source;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -9,7 +11,6 @@ use chainnote::app::editor_controller::{
 };
 use chainnote::app::file_service::FileError;
 
-const WINDOW: &str = include_str!("../ui/app-window.slint");
 static BRIDGE: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
 const CONTROLLER: &str = include_str!("../src/app/editor_controller.rs");
@@ -23,14 +24,15 @@ fn temp_file(directory: &tempfile::TempDir, name: &str, text: &str) -> PathBuf {
 
 #[test]
 fn refresh_button_is_wired_next_to_save_and_translated() {
-    let save_icon = WINDOW
+    let toolbar = crate::ui_source::file("regions/toolbar.slint");
+    let save_icon = toolbar
         .find("icon: Icons.save;")
         .expect("save toolbar button");
     let refresh_icon = save_icon
-        + WINDOW[save_icon..]
+        + toolbar[save_icon..]
             .find("icon: Icons.refresh;")
             .expect("refresh toolbar button after save");
-    let between = &WINDOW[save_icon..refresh_icon];
+    let between = &toolbar[save_icon..refresh_icon];
     assert!(
         between.contains("tooltip: @tr(\"Save document (Ctrl+S)\");"),
         "save button must stay directly before refresh"
@@ -52,7 +54,10 @@ fn refresh_button_is_wired_next_to_save_and_translated() {
         "enabled: root.can-refresh-document;",
         "clicked => { root.refresh-document-requested(); }",
     ] {
-        assert!(WINDOW.contains(needle), "missing UI hook: {needle}");
+        assert!(
+            crate::ui_source::window().contains(needle),
+            "missing UI hook: {needle}"
+        );
     }
     for needle in [
         "ui.on_refresh_document_requested({",

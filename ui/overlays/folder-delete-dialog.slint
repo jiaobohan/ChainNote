@@ -1,0 +1,197 @@
+import { AppButton, AppIcon, IconButton, Icons } from "../controls.slint";
+import { Theme } from "../theme.slint";
+
+// M10.5 delete confirmation. The target always goes to the system trash;
+// there is no permanent-delete path in the UI.
+export component FolderDeleteDialog inherits Rectangle {
+    in property <string> folder-delete-error;
+    in property <string> folder-delete-message;
+    in property <string> folder-delete-title;
+    in property <bool> folder-delete-visible;
+    callback folder-delete-cancel();
+    callback folder-delete-confirm();
+    public function focus-cancel() {
+        folder-delete-focus.focus();
+        folder-delete-cancel-button.focus();
+    }
+    visible: root.folder-delete-visible;
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 100%;
+    background: Theme.color.overlay;
+    z: 151;
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: MouseCursor.default;
+        clicked => {}
+    }
+
+    folder-delete-focus := FocusScope {
+        focus-on-tab-navigation: false;
+
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.folder-delete-cancel();
+                accept
+            } else {
+                reject
+            }
+        }
+
+        folder-delete-dialog := Rectangle {
+            width: Theme.metrics.dialog-width-md;
+            height: folder-delete-content.preferred-height + 2 * Theme.border.width;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.color.surface-raised;
+            border-radius: Theme.radius.lg;
+            border-width: Theme.border.width;
+            border-color: Theme.color.border;
+            drop-shadow-color: Theme.color.shadow;
+            drop-shadow-blur: 30px;
+            drop-shadow-offset-y: 8px;
+
+            folder-delete-content := VerticalLayout {
+                padding: Theme.space.xxxl;
+                spacing: Theme.space.xxl;
+
+                HorizontalLayout {
+                    cross-axis-alignment: center;
+                    spacing: Theme.space.lg;
+
+                    Rectangle {
+                        width: 48px;
+                        height: 48px;
+                        border-radius: Theme.radius.lg;
+                        background: Theme.color.danger-background;
+                        border-width: Theme.border.width;
+                        border-color: Theme.color.danger-border;
+
+                        AppIcon {
+                            icon-size: 22px;
+                            commands: Icons.trash;
+                            color: Theme.color.danger;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: Theme.space.xs;
+
+                        Text {
+                            text: root.folder-delete-title;
+                            font-size: Theme.font.dialog-title-size;
+                            font-weight: 600;
+                            color: Theme.color.text;
+                        }
+                        Text {
+                            text: @tr("Moves to the system trash only; it is not permanently deleted.");
+                            font-size: Theme.font.caption-size;
+                            color: Theme.color.text-muted;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    IconButton {
+                        button-size: 28px;
+                        icon-size: 14px;
+                        icon: Icons.close;
+                        tooltip: @tr("Cancel (Esc)");
+                        clicked => { root.folder-delete-cancel(); }
+                    }
+                }
+
+                // The target sentence names the file/folder. A quiet raised
+                // panel keeps the destructive intent readable without
+                // competing with the error card below.
+                Rectangle {
+                    background: Theme.color.surface-alt;
+                    border-radius: Theme.radius.md;
+                    border-width: Theme.border.width;
+                    border-color: Theme.color.border;
+
+                    HorizontalLayout {
+                        padding: Theme.space.lg;
+                        spacing: Theme.space.ms;
+                        cross-axis-alignment: center;
+
+                        AppIcon {
+                            icon-size: 16px;
+                            commands: Icons.trash;
+                            color: Theme.color.text-subtle;
+                        }
+                        Text {
+                            text: root.folder-delete-message;
+                            font-size: Theme.font.body-size;
+                            color: Theme.color.text;
+                            horizontal-stretch: 1;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                if root.folder-delete-error != "" : Rectangle {
+                    background: Theme.color.danger-background;
+                    border-radius: Theme.radius.md;
+                    border-width: Theme.border.width;
+                    border-color: Theme.color.danger-border;
+
+                    HorizontalLayout {
+                        padding: Theme.space.lg;
+                        spacing: Theme.space.ms;
+                        cross-axis-alignment: center;
+
+                        AppIcon {
+                            icon-size: 15px;
+                            commands: Icons.alert-circle;
+                            color: Theme.color.danger;
+                        }
+                        Text {
+                            text: root.folder-delete-error;
+                            font-size: Theme.font.caption-size;
+                            color: Theme.color.danger;
+                            horizontal-stretch: 1;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.color.border;
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.space.ms;
+                    cross-axis-alignment: center;
+
+                    Text {
+                        text: @tr("Esc to cancel");
+                        font-size: Theme.font.status-size;
+                        color: Theme.color.text-subtle;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    folder-delete-cancel-button := AppButton {
+                        text: @tr("Cancel");
+                        width: 84px;
+                        button-height: 32px;
+                        clicked => { root.folder-delete-cancel(); }
+                    }
+                    AppButton {
+                        text: @tr("Delete");
+                        width: 96px;
+                        button-height: 32px;
+                        danger: true;
+                        clicked => { root.folder-delete-confirm(); }
+                    }
+                }
+            }
+        }
+    }
+}

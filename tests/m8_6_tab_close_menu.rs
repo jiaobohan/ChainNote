@@ -1,3 +1,5 @@
+mod ui_source;
+
 use std::fs;
 use std::path::PathBuf;
 
@@ -495,7 +497,6 @@ fn tab_lock_does_not_change_while_a_close_flow_is_running() {
 
 #[test]
 fn tab_context_menu_is_wired_in_the_ui_source() {
-    const WINDOW: &str = include_str!("../ui/app-window.slint");
     for needle in [
         "tab-context-menu-requested",
         "tab-context-rename",
@@ -527,14 +528,14 @@ fn tab_context_menu_is_wired_in_the_ui_source() {
         "PointerEventButton.right",
     ] {
         assert!(
-            WINDOW.contains(needle),
+            crate::ui_source::window().contains(needle),
             "app-window.slint is missing {needle}"
         );
     }
-    let menu_start = WINDOW
+    let menu_start = crate::ui_source::window()
         .find("tab-menu-content := VerticalLayout")
         .expect("tab menu content");
-    let menu = &WINDOW[menu_start..];
+    let menu = &crate::ui_source::window()[menu_start..];
     let rename = menu.find("tab-context-rename").expect("rename menu item");
     let lock = menu
         .find("tab-context-toggle-lock();")
@@ -542,14 +543,14 @@ fn tab_context_menu_is_wired_in_the_ui_source() {
     let close = menu.find("tab-context-close();").expect("close menu item");
     assert!(rename < lock, "rename must be the first tab menu item");
     assert!(lock < close, "lock must sit between rename and close");
-    assert!(!WINDOW.contains("tab-menu-can-close-others"));
-    assert!(!WINDOW.contains("tab-menu-can-close-to-left"));
-    assert!(!WINDOW.contains("tab-menu-can-close-to-right"));
-    assert!(!WINDOW.contains("tab-menu-can-close-all"));
-    let pinned = WINDOW
+    assert!(!crate::ui_source::window().contains("tab-menu-can-close-others"));
+    assert!(!crate::ui_source::window().contains("tab-menu-can-close-to-left"));
+    assert!(!crate::ui_source::window().contains("tab-menu-can-close-to-right"));
+    assert!(!crate::ui_source::window().contains("tab-menu-can-close-all"));
+    let pinned = crate::ui_source::window()
         .find("if root.pinned-tab-items.length > 0 : HorizontalLayout")
         .expect("pinned tab group");
-    let scroll = WINDOW
+    let scroll = crate::ui_source::window()
         .find("tabs-view := ScrollView")
         .expect("unlocked tab scroll view");
     assert!(
@@ -557,7 +558,8 @@ fn tab_context_menu_is_wired_in_the_ui_source() {
         "locked tabs must render outside the scrollable group"
     );
     assert!(
-        !WINDOW.contains("if (!root.tab.locked)") && !WINDOW.contains("if (!tab.locked)"),
+        !crate::ui_source::window().contains("if (!root.tab.locked)")
+            && !crate::ui_source::window().contains("if (!tab.locked)"),
         "locked tabs must keep their close button"
     );
 }

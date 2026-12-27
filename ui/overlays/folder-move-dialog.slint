@@ -1,0 +1,158 @@
+import { AppButton, AppIcon, Icons } from "../controls.slint";
+import { Theme } from "../theme.slint";
+
+// M10.6 move confirmation. A drag never changes the filesystem directly:
+// the bridge validates the drop, then this dialog asks before moving.
+export component FolderMoveDialog inherits Rectangle {
+    in property <string> folder-move-error;
+    in property <string> folder-move-message;
+    in property <string> folder-move-title;
+    in property <bool> folder-move-visible;
+    callback folder-move-cancel();
+    callback folder-move-confirm();
+    public function focus-cancel() {
+        folder-move-focus.focus();
+        folder-move-cancel-button.focus();
+    }
+    visible: root.folder-move-visible;
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 100%;
+    background: Theme.color.overlay;
+    z: 152;
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: MouseCursor.default;
+        clicked => {}
+    }
+
+    folder-move-focus := FocusScope {
+        focus-on-tab-navigation: false;
+
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.folder-move-cancel();
+                accept
+            } else {
+                reject
+            }
+        }
+
+        folder-move-dialog := Rectangle {
+            width: Theme.metrics.dialog-width-md;
+            height: folder-move-content.preferred-height + 2 * Theme.border.width;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.color.surface-raised;
+            border-radius: Theme.radius.lg;
+            border-width: Theme.border.width;
+            border-color: Theme.color.border;
+            drop-shadow-color: Theme.color.shadow;
+            drop-shadow-blur: 30px;
+            drop-shadow-offset-y: 8px;
+
+            folder-move-content := VerticalLayout {
+                padding: Theme.space.xxl;
+                spacing: Theme.space.lg;
+
+                HorizontalLayout {
+                    cross-axis-alignment: center;
+                    spacing: Theme.space.md;
+
+                    Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: Theme.radius.lg;
+                        background: Theme.color.accent-subtle;
+
+                        AppIcon {
+                            icon-size: 21px;
+                            commands: Icons.folder-open;
+                            color: Theme.color.accent;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+
+                        Text {
+                            text: root.folder-move-title;
+                            font-size: Theme.font.dialog-title-size;
+                            font-weight: 600;
+                            color: Theme.color.text;
+                        }
+                        Text {
+                            text: @tr("Moving does not change file contents; open tabs, recent folders, and history follow the new path.");
+                            font-size: Theme.font.caption-size;
+                            color: Theme.color.text-muted;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                Text {
+                    text: root.folder-move-message;
+                    font-size: Theme.font.ui-size;
+                    color: Theme.color.text;
+                    wrap: word-wrap;
+                }
+
+                if root.folder-move-error != "" : Rectangle {
+                    background: Theme.color.danger-background;
+                    border-radius: Theme.radius.md;
+                    border-width: Theme.border.width;
+                    border-color: Theme.color.danger-border;
+
+                    HorizontalLayout {
+                        padding: Theme.space.ms;
+                        spacing: Theme.space.sm;
+                        cross-axis-alignment: center;
+
+                        AppIcon {
+                            icon-size: 14px;
+                            commands: Icons.alert-circle;
+                            color: Theme.color.danger;
+                        }
+                        Text {
+                            text: root.folder-move-error;
+                            font-size: Theme.font.caption-size;
+                            color: Theme.color.danger;
+                            horizontal-stretch: 1;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.space.md;
+                    cross-axis-alignment: center;
+
+                    Text {
+                        text: @tr("Esc to cancel");
+                        font-size: Theme.font.status-size;
+                        color: Theme.color.text-subtle;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    folder-move-cancel-button := AppButton {
+                        text: @tr("Cancel");
+                        width: 84px;
+                        clicked => { root.folder-move-cancel(); }
+                    }
+                    AppButton {
+                        text: @tr("Move");
+                        width: 96px;
+                        primary: true;
+                        clicked => { root.folder-move-confirm(); }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,6 +1,8 @@
 //! P4: declarative VS Code-default-basic syntax highlighting for non-Markdown
 //! code files in Source mode.
 
+mod ui_source;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -1293,7 +1295,7 @@ fn highlighting_preserves_source_geometry_selection_and_ime_splits() {
     assert_eq!(fs::read_to_string(&path).unwrap(), edited);
 
     let bridge = source_tree("src/ui_bridge/wysiwyg");
-    let window = include_str!("../ui/app-window.slint");
+    let window = crate::ui_source::window();
     for needle in [
         "syntax::language_for_path(path)",
         "syntax::highlight_line_with_state(target.language, content, &mut state)",

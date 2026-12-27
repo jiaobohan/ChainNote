@@ -4,7 +4,8 @@
 //! `src/ui_bridge/wysiwyg/`; this suite guards the Slint/bridge wiring and
 //! keeps the refresh path free of stale path-loaded image caches.
 
-const WINDOW: &str = include_str!("../ui/app-window.slint");
+mod ui_source;
+
 static BRIDGE: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
 static WYSIWYG: std::sync::LazyLock<String> =
@@ -13,12 +14,14 @@ const PO: &str = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po");
 
 #[test]
 fn refresh_command_is_wired_to_standalone_image_rows() {
-    assert!(WINDOW.contains("in-out property <bool> context-menu-on-image: false;"));
-    assert!(WINDOW.contains("if root.context-menu-on-image : Rectangle"));
-    assert!(WINDOW.contains("if root.context-menu-on-image : MenuItem"));
-    assert!(WINDOW.contains("text: @tr(\"Refresh image\")"));
-    assert!(WINDOW.contains("root.context-refresh-image-requested();"));
-    assert!(WINDOW.contains("callback context-refresh-image-requested();"));
+    assert!(
+        crate::ui_source::window().contains("in-out property <bool> context-menu-on-image: false;")
+    );
+    assert!(crate::ui_source::window().contains("if root.context-menu-on-image : Rectangle"));
+    assert!(crate::ui_source::window().contains("if root.context-menu-on-image : MenuItem"));
+    assert!(crate::ui_source::window().contains("text: @tr(\"Refresh image\")"));
+    assert!(crate::ui_source::window().contains("root.context-refresh-image-requested();"));
+    assert!(crate::ui_source::window().contains("callback context-refresh-image-requested();"));
     assert!(BRIDGE.contains("ui.on_context_refresh_image_requested"));
     assert!(BRIDGE.contains("wysiwyg::refresh_image_from_menu(&ui, &shared)"));
     assert!(WYSIWYG.contains("ui.set_context_menu_on_image(context.image.is_some())"));

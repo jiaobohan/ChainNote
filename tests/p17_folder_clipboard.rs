@@ -1,6 +1,8 @@
 //! P17: file-tree Copy/Cut/Paste operations, tab/tree synchronization and
 //! static context-menu wiring.
 
+mod ui_source;
+
 use std::fs;
 use std::path::Path;
 
@@ -9,7 +11,6 @@ use chainnote::app::folder_tree::FolderTree;
 use chainnote::app::platform::paths;
 use chainnote::app::tab_manager::TabManager;
 
-const WINDOW: &str = include_str!("../ui/app-window.slint");
 static BRIDGE: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
 const PO: &str = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po");
@@ -276,18 +277,21 @@ fn folder_context_menu_exposes_copy_cut_paste_and_translations() {
         "callback folder-context-cut();",
         "callback folder-context-paste();",
     ] {
-        assert!(WINDOW.contains(needle), "missing Slint hook {needle}");
+        assert!(
+            crate::ui_source::window().contains(needle),
+            "missing Slint hook {needle}"
+        );
     }
 
-    let start = WINDOW
+    let start = crate::ui_source::window()
         .find("folder-menu-content := VerticalLayout")
         .expect("folder menu content");
     let root_start = start
-        + WINDOW[start..]
+        + crate::ui_source::window()[start..]
             .find("if root.folder-menu-on-root")
             .expect("root section of folder menu");
-    let node_menu = &WINDOW[start..root_start];
-    let root_menu = &WINDOW[root_start..];
+    let node_menu = &crate::ui_source::window()[start..root_start];
+    let root_menu = &crate::ui_source::window()[root_start..];
 
     for needle in [
         "root.folder-context-copy()",

@@ -1,5 +1,7 @@
 //! M9 settings persistence and fault drills.
 
+mod ui_source;
+
 use std::fs;
 
 use chainnote::app::i18n::Language;
@@ -269,7 +271,7 @@ fn syntax_highlighting_setting_defaults_on_and_roundtrips_off() {
 #[test]
 fn syntax_highlighting_setting_is_wired_through_ui_and_bridge() {
     let settings = include_str!("../src/app/settings.rs");
-    let window = include_str!("../ui/app-window.slint");
+    let window = crate::ui_source::window();
     let bridge = source_tree("src/ui_bridge");
     let row_model = source_tree("src/ui_bridge/wysiwyg");
     let po = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po").replace("\r\n", "\n");
@@ -368,7 +370,7 @@ fn indent_width_setting_defaults_to_four_and_roundtrips_two() {
 #[test]
 fn indent_width_setting_is_wired_through_ui_and_bridge() {
     let settings = include_str!("../src/app/settings.rs");
-    let window = include_str!("../ui/app-window.slint");
+    let window = crate::ui_source::window();
     let bridge = source_tree("src/ui_bridge");
     let row_model = source_tree("src/ui_bridge/wysiwyg");
     let po = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po").replace("\r\n", "\n");
@@ -424,7 +426,7 @@ fn indent_width_setting_is_wired_through_ui_and_bridge() {
 
 #[test]
 fn settings_dialog_uses_two_columns_three_categories_and_fixed_actions() {
-    let window = include_str!("../ui/app-window.slint");
+    let window = crate::ui_source::window();
     let controls = include_str!("../ui/controls.slint");
     let theme = include_str!("../ui/theme.slint");
     let bridge = include_str!("../src/ui_bridge/settings_ui.rs");

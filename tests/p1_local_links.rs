@@ -1,5 +1,7 @@
 //! P1 local Markdown link navigation tests.
 
+mod ui_source;
+
 use std::fs;
 use std::path::PathBuf;
 
@@ -143,15 +145,14 @@ fn ui_bridge_routes_local_links_without_the_external_confirmation() {
 
 #[test]
 fn middle_click_is_wired_to_link_opening() {
-    const WINDOW: &str = include_str!("../ui/app-window.slint");
     static BRIDGE: std::sync::LazyLock<String> =
         std::sync::LazyLock::new(|| source_tree("src/ui_bridge/wysiwyg"));
     static MOD: std::sync::LazyLock<String> =
         std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
 
-    assert!(WINDOW.contains("callback row-middle-clicked(int, length);"));
-    assert!(WINDOW.contains("event.button == PointerEventButton.middle"));
-    assert!(WINDOW.contains("root.row-middle-clicked(index, content-x);"));
+    assert!(crate::ui_source::window().contains("callback row-middle-clicked(int, length);"));
+    assert!(crate::ui_source::window().contains("event.button == PointerEventButton.middle"));
+    assert!(crate::ui_source::window().contains("root.row-middle-clicked(index, content-x);"));
     assert!(BRIDGE.contains("pub(crate) fn handle_row_middle_click"));
     assert!(BRIDGE.contains("if link_at(offset).is_none()"));
     assert!(BRIDGE.contains("open_link(ui, shared, &target);"));
@@ -161,12 +162,11 @@ fn middle_click_is_wired_to_link_opening() {
 
 #[test]
 fn link_underline_is_drawn_for_rows_and_table_cells() {
-    const WINDOW: &str = include_str!("../ui/app-window.slint");
-    assert!(WINDOW.contains("link-segments: [RichStrike]"));
-    assert!(WINDOW.contains("link-offset: length"));
-    assert!(WINDOW.contains("for link in row.link-segments"));
-    assert!(WINDOW.contains("for link in cell.link-segments"));
-    assert!(WINDOW.contains("row.link-offset"));
+    assert!(crate::ui_source::window().contains("link-segments: [RichStrike]"));
+    assert!(crate::ui_source::window().contains("link-offset: length"));
+    assert!(crate::ui_source::window().contains("for link in row.link-segments"));
+    assert!(crate::ui_source::window().contains("for link in cell.link-segments"));
+    assert!(crate::ui_source::window().contains("row.link-offset"));
 }
 
 #[test]

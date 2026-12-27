@@ -1,5 +1,7 @@
 //! P2 in-document heading anchor tests.
 
+mod ui_source;
+
 use std::fs;
 use std::path::PathBuf;
 
@@ -257,18 +259,20 @@ fn inline_link_destination_recognizes_incomplete_anchor_syntax() {
 
 #[test]
 fn editor_inline_link_suggestions_are_wired() {
-    const WINDOW: &str = include_str!("../ui/app-window.slint");
     static BRIDGE: std::sync::LazyLock<String> =
         std::sync::LazyLock::new(|| source_tree("src/ui_bridge/wysiwyg"));
     static MOD: std::sync::LazyLock<String> =
         std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
 
-    assert!(WINDOW.contains("in-out property <[LinkHeadingEntry]> inline-link-entries;"));
-    assert!(WINDOW.contains("callback inline-link-suggestion-clicked(int);"));
-    assert!(WINDOW.contains("component LinkHeadingList inherits ListView"));
-    assert!(WINDOW.contains("self.content-y = -top"));
-    assert!(WINDOW.contains("LinkHeadingList {"));
-    assert!(WINDOW.contains("root.caret-viewport-y"));
+    assert!(
+        crate::ui_source::window()
+            .contains("in-out property <[LinkHeadingEntry]> inline-link-entries;")
+    );
+    assert!(crate::ui_source::window().contains("callback inline-link-suggestion-clicked(int);"));
+    assert!(crate::ui_source::window().contains("component LinkHeadingList inherits ListView"));
+    assert!(crate::ui_source::window().contains("self.content-y = -top"));
+    assert!(crate::ui_source::window().contains("LinkHeadingList {"));
+    assert!(crate::ui_source::window().contains("root.caret-viewport-y"));
     assert!(BRIDGE.contains("markdown::inline_destination_at"));
     assert!(BRIDGE.contains("!image && fragment.is_some()"));
     assert!(BRIDGE.contains("refresh_inline_link_completion"));
@@ -327,28 +331,29 @@ fn ui_bridge_routes_anchor_jumps_after_the_tab_loads() {
 
 #[test]
 fn link_dialog_heading_suggestions_are_wired() {
-    const WINDOW: &str = include_str!("../ui/app-window.slint");
     static BRIDGE: std::sync::LazyLock<String> =
         std::sync::LazyLock::new(|| source_tree("src/ui_bridge/wysiwyg"));
     static MOD: std::sync::LazyLock<String> =
         std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
 
-    assert!(WINDOW.contains("export struct LinkHeadingEntry"));
-    assert!(WINDOW.contains("directory: bool"));
-    assert!(WINDOW.contains("linkable: bool"));
-    assert!(WINDOW.contains("callback link-url-edited(string);"));
-    assert!(WINDOW.contains("callback link-heading-chosen(int);"));
-    assert!(WINDOW.contains("callback link-heading-move(int);"));
-    assert!(WINDOW.contains("entry.linkable"));
-    assert!(WINDOW.contains("if (entry.linkable)"));
-    assert!(WINDOW.contains("in-out property <[LinkHeadingEntry]> link-headings;"));
-    assert!(WINDOW.contains("link-heading-visible"));
-    assert!(WINDOW.contains("edited(text) => { root.link-url-edited(text); }"));
-    assert!(WINDOW.contains("for entry[index] in self.entries"));
-    assert!(WINDOW.contains("event.text == Key.DownArrow"));
-    assert!(WINDOW.contains("event.text == Key.UpArrow"));
-    assert!(WINDOW.contains("event.text == Key.Return"));
-    assert!(WINDOW.contains("root.link-heading-chosen(index);"));
+    assert!(crate::ui_source::window().contains("export struct LinkHeadingEntry"));
+    assert!(crate::ui_source::window().contains("directory: bool"));
+    assert!(crate::ui_source::window().contains("linkable: bool"));
+    assert!(crate::ui_source::window().contains("callback link-url-edited(string);"));
+    assert!(crate::ui_source::window().contains("callback link-heading-chosen(int);"));
+    assert!(crate::ui_source::window().contains("callback link-heading-move(int);"));
+    assert!(crate::ui_source::window().contains("entry.linkable"));
+    assert!(crate::ui_source::window().contains("if (entry.linkable)"));
+    assert!(
+        crate::ui_source::window().contains("in-out property <[LinkHeadingEntry]> link-headings;")
+    );
+    assert!(crate::ui_source::window().contains("link-heading-visible"));
+    assert!(crate::ui_source::window().contains("edited(text) => { root.link-url-edited(text); }"));
+    assert!(crate::ui_source::window().contains("for entry[index] in self.entries"));
+    assert!(crate::ui_source::window().contains("event.text == Key.DownArrow"));
+    assert!(crate::ui_source::window().contains("event.text == Key.UpArrow"));
+    assert!(crate::ui_source::window().contains("event.text == Key.Return"));
+    assert!(crate::ui_source::window().contains("root.link-heading-chosen(index);"));
 
     assert!(BRIDGE.contains("refresh_link_heading_suggestions"));
     assert!(BRIDGE.contains("analysis::heading_matches"));

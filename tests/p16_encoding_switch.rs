@@ -1,5 +1,7 @@
 //! P16: manual display-encoding switching for non-UTF-8 read-only tabs.
 
+mod ui_source;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -391,7 +393,6 @@ fn session_restore_does_not_persist_manual_display_encoding() {
 
 #[test]
 fn non_utf8_encoding_ui_is_wired_and_translated() {
-    const WINDOW: &str = include_str!("../ui/app-window.slint");
     static BRIDGE: std::sync::LazyLock<String> =
         std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
     const PO: &str = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po");
@@ -408,7 +409,10 @@ fn non_utf8_encoding_ui_is_wired_and_translated() {
         "text: @tr(\"Manual\");",
         "accessible-label: root.encoding-manual",
     ] {
-        assert!(WINDOW.contains(needle), "missing UI hook: {needle}");
+        assert!(
+            crate::ui_source::window().contains(needle),
+            "missing UI hook: {needle}"
+        );
     }
     for needle in [
         "fn apply_encoding_choice(",

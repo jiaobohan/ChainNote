@@ -1,0 +1,73 @@
+import { Icons, MenuItem } from "../controls.slint";
+import { Theme } from "../theme.slint";
+
+// Language dropdown for the settings dialog. The list is a window-level
+// overlay so the settings card's layout cannot clip it.
+export component LanguageMenu inherits Rectangle {
+    in-out property <bool> settings-language-menu-visible;
+    in property <length> settings-language-menu-width;
+    in property <length> settings-language-menu-x;
+    in property <length> settings-language-menu-y;
+    in-out property <int> settings-language-mode;
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    z: 150;
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: MouseCursor.default;
+        clicked => { root.settings-language-menu-visible = false; }
+    }
+
+    language-menu := Rectangle {
+        x: clamp(
+            root.settings-language-menu-x,
+            Theme.space.md,
+            max(Theme.space.md, root.width - self.width - Theme.space.sm)
+        );
+        y: root.settings-language-menu-y;
+        width: root.settings-language-menu-width;
+        height: language-menu-content.preferred-height;
+        background: Theme.color.surface-raised;
+        border-radius: Theme.radius.md;
+        border-width: Theme.border.width;
+        border-color: Theme.color.border;
+        drop-shadow-color: Theme.color.overlay;
+        drop-shadow-blur: 20px;
+        drop-shadow-offset-y: 6px;
+
+        language-menu-content := VerticalLayout {
+            padding: Theme.space.sm;
+            spacing: 2px;
+
+            MenuItem {
+                text: @tr("System");
+                icon: root.settings-language-mode == 0 ? Icons.check : "";
+                clicked => {
+                    root.settings-language-mode = 0;
+                    root.settings-language-menu-visible = false;
+                }
+            }
+            MenuItem {
+                text: @tr("Simplified Chinese");
+                icon: root.settings-language-mode == 1 ? Icons.check : "";
+                clicked => {
+                    root.settings-language-mode = 1;
+                    root.settings-language-menu-visible = false;
+                }
+            }
+            MenuItem {
+                text: "English";
+                icon: root.settings-language-mode == 2 ? Icons.check : "";
+                clicked => {
+                    root.settings-language-mode = 2;
+                    root.settings-language-menu-visible = false;
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,96 @@
+import { AppButton } from "../controls.slint";
+import { Theme } from "../theme.slint";
+
+// External-link confirmation (M5). Links are never opened automatically.
+export component ExternalLinkDialog inherits Rectangle {
+    in property <string> link-url;
+    in property <bool> link-visible;
+    callback link-cancel();
+    callback link-open-confirmed();
+    public function focus-cancel() {
+        link-cancel-button.focus();
+    }
+    visible: root.link-visible;
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 100%;
+    background: Theme.color.overlay;
+    z: 110;
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: MouseCursor.default;
+        clicked => {}
+    }
+
+    link-focus := FocusScope {
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.link-cancel();
+                accept
+            } else {
+                reject
+            }
+        }
+
+        link-dialog := Rectangle {
+            width: Theme.metrics.dialog-width-md;
+            height: 196px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.color.surface-raised;
+            border-radius: Theme.radius.lg;
+            border-width: Theme.border.width;
+            border-color: Theme.color.border;
+
+            VerticalLayout {
+                padding: Theme.space.xxl;
+                spacing: Theme.space.ml;
+
+                Text {
+                    text: @tr("Open external link?");
+                    font-size: Theme.font.dialog-title-size;
+                    font-weight: 600;
+                    color: Theme.color.text;
+                }
+                Text {
+                    text: root.link-url;
+                    font-size: Theme.font.ui-size;
+                    color: Theme.color.accent;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: @tr("Only http, https, and mailto links are supported. The system default app will open the link after confirmation.");
+                    font-size: Theme.font.caption-size;
+                    color: Theme.color.text-muted;
+                    wrap: word-wrap;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: transparent;
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.space.md;
+                    alignment: end;
+
+                    link-cancel-button := AppButton {
+                        text: @tr("Cancel");
+                        width: 84px;
+                        clicked => { root.link-cancel(); }
+                    }
+                    AppButton {
+                        text: @tr("Open");
+                        width: 84px;
+                        primary: true;
+                        clicked => { root.link-open-confirmed(); }
+                    }
+                }
+            }
+        }
+    }
+}

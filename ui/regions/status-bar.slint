@@ -1,0 +1,202 @@
+import { AppIcon, Icons, TooltipHost, TooltipPlacement, TooltipSource } from "../controls.slint";
+import { Theme } from "../theme.slint";
+
+// Status bar.
+export component StatusBar inherits Rectangle {
+    in property <int> encoding-current;
+    in property <bool> encoding-manual;
+    in-out property <int> encoding-menu-selection;
+    in-out property <bool> encoding-menu-visible;
+    in property <bool> encoding-switchable;
+    in property <bool> read-only;
+    in property <string> status-chars;
+    in property <string> status-dirty;
+    in property <string> status-encoding;
+    in property <string> status-hint;
+    in property <string> status-line-ending;
+    in property <string> status-path;
+    in property <string> status-position;
+    in property <string> status-selection;
+    in property <string> status-words;
+    horizontal-stretch: 1;
+    height: Theme.metrics.status-height;
+    background: Theme.color.surface;
+    border-color: Theme.color.border;
+    border-width: Theme.border.width;
+
+    HorizontalLayout {
+        cross-axis-alignment: center;
+        padding-left: Theme.space.ms;
+        padding-right: Theme.space.ms;
+        spacing: Theme.space.lg;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            background: transparent;
+
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                spacing: Theme.space.sm;
+
+                Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: root.status-dirty == @tr("Modified") ? Theme.color.danger : Theme.color.accent-muted;
+                }
+
+                Text {
+                    text: root.status-dirty;
+                    color: root.status-dirty == @tr("Modified") ? Theme.color.danger : Theme.color.status-text;
+                    font-size: Theme.font.status-size;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: root.status-path;
+                    color: Theme.color.text-subtle;
+                    font-size: Theme.font.status-size;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    wrap: TextWrap.no-wrap;
+                    horizontal-stretch: 1;
+                }
+            }
+
+            Tooltip {
+                text: @markdown("\{root.status-path}");
+            }
+        }
+
+        if root.status-hint != "" : Text {
+            text: root.status-hint;
+            color: Theme.color.accent;
+            font-size: Theme.font.status-size;
+            vertical-alignment: center;
+            overflow: elide;
+            wrap: TextWrap.no-wrap;
+        }
+        Text {
+            text: root.status-position;
+            color: Theme.color.status-text;
+            font-size: Theme.font.status-size;
+            vertical-alignment: center;
+        }
+        if root.read-only : Text {
+            text: @tr("Read-only");
+            color: Theme.color.accent;
+            font-size: Theme.font.status-size;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.status-selection;
+            color: Theme.color.status-text;
+            font-size: Theme.font.status-size;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.status-words;
+            color: Theme.color.status-text;
+            font-size: Theme.font.status-size;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.status-chars;
+            color: Theme.color.status-text;
+            font-size: Theme.font.status-size;
+            vertical-alignment: center;
+        }
+        if !root.encoding-switchable : Text {
+            text: root.status-encoding;
+            color: Theme.color.text-subtle;
+            font-size: Theme.font.status-size;
+            vertical-alignment: center;
+        }
+        if root.encoding-switchable : Rectangle {
+            height: Theme.metrics.status-height;
+            width: encoding-status-row.preferred-width;
+            border-radius: Theme.radius.sm;
+            background: encoding-status-touch.has-hover || root.encoding-menu-visible
+                ? Theme.color.surface-muted
+                : transparent;
+            accessible-role: button;
+            accessible-label: root.encoding-manual
+                ? @tr("Manual display encoding")
+                : @tr("Display encoding");
+
+            encoding-status-focus := FocusScope {
+                x: 0;
+                y: 0;
+                width: 0;
+                height: 0;
+                focus-on-tab-navigation: true;
+                key-pressed(event) => {
+                    if (event.text == Key.Space || event.text == Key.Return) {
+                        root.encoding-menu-visible = !root.encoding-menu-visible;
+                        accept
+                    } else if (event.text == Key.Escape && root.encoding-menu-visible) {
+                        root.encoding-menu-visible = false;
+                        accept
+                    } else {
+                        reject
+                    }
+                }
+            }
+
+            encoding-status-row := HorizontalLayout {
+                padding-left: Theme.space.xs;
+                padding-right: Theme.space.xs;
+                spacing: Theme.space.xs;
+                cross-axis-alignment: center;
+
+                Text {
+                    text: root.status-encoding;
+                    color: Theme.color.text-subtle;
+                    font-size: Theme.font.status-size;
+                    vertical-alignment: center;
+                    wrap: TextWrap.no-wrap;
+                }
+                if root.encoding-manual : Text {
+                    text: @tr("Manual");
+                    color: Theme.color.accent;
+                    font-size: Theme.font.status-size;
+                    vertical-alignment: center;
+                    wrap: TextWrap.no-wrap;
+                }
+                AppIcon {
+                    icon-size: 12px;
+                    commands: Icons.chevron-down;
+                    color: Theme.color.text-subtle;
+                }
+            }
+
+            encoding-status-touch := TouchArea {
+                width: parent.width;
+                height: parent.height;
+                mouse-cursor: MouseCursor.default;
+                clicked => {
+                    TooltipHost.dismiss();
+                    encoding-status-focus.focus();
+                    root.encoding-menu-selection = root.encoding-current;
+                    root.encoding-menu-visible = !root.encoding-menu-visible;
+                }
+            }
+
+            TooltipSource {
+                width: 100%;
+                height: 100%;
+                text: root.encoding-manual
+                    ? @tr("Manual display encoding; click to restore or change (the file is not modified)")
+                    : @tr("Change display encoding (the file is not modified)");
+                hovered: encoding-status-touch.has-hover;
+                placement: TooltipPlacement.above;
+            }
+        }
+        Text {
+            text: root.status-line-ending;
+            color: Theme.color.text-subtle;
+            font-size: Theme.font.status-size;
+            vertical-alignment: center;
+        }
+    }
+}

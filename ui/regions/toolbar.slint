@@ -1,0 +1,145 @@
+import { AppButton, AppIcon, IconButton, Icons } from "../controls.slint";
+import { Theme } from "../theme.slint";
+
+// Breadcrumb and primary document actions. This replaces the old
+// text-button toolbar with a single quiet row.
+export component Toolbar inherits Rectangle {
+    in property <bool> can-redo;
+    in property <bool> can-refresh-document;
+    in property <bool> can-undo;
+    in property <bool> compact-toolbar;
+    in property <bool> encoding-read-only;
+    in property <length> folder-offset;
+    in-out property <bool> format-bar-visible;
+    in property <bool> image-tab;
+    in-out property <bool> more-visible;
+    in property <length> outline-offset;
+    in-out property <bool> read-only;
+    in property <bool> source-mode;
+    in property <string> status-dirty;
+    in property <string> status-path;
+    in property <string> unsaved-changes-tooltip;
+    callback mode-toggled();
+    callback read-only-toggled();
+    callback redo-requested();
+    callback refresh-document-requested();
+    callback save-requested();
+    callback undo-requested();
+    out property <length> more-button-x: more-button.absolute-position.x;
+    out property <length> more-button-y: more-button.absolute-position.y;
+    out property <length> more-button-width: more-button.width;
+    out property <length> more-button-height: more-button.height;
+    width: 100%;
+    height: Theme.metrics.breadcrumb-height;
+    background: Theme.color.surface-raised;
+    border-color: Theme.color.border;
+    border-width: Theme.border.width;
+
+    HorizontalLayout {
+        cross-axis-alignment: center;
+        width: parent.width;
+        padding-left: root.folder-offset + Theme.space.lg;
+        padding-right: root.outline-offset + Theme.space.sm;
+        spacing: Theme.space.xs;
+
+        AppIcon {
+            icon-size: 14px;
+            commands: Icons.file;
+            color: Theme.color.text-subtle;
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.status-path;
+            color: Theme.color.text-muted;
+            font-size: Theme.font.caption-size;
+            vertical-alignment: center;
+            overflow: elide;
+            wrap: TextWrap.no-wrap;
+        }
+
+        if root.status-dirty == @tr("Modified") : Rectangle {
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.color.accent;
+
+            Tooltip {
+                text: @markdown("\{root.unsaved-changes-tooltip}");
+            }
+        }
+
+        IconButton {
+            icon: Icons.undo;
+            tooltip: @tr("Undo (Ctrl+Z)");
+            enabled: root.can-undo;
+            clicked => { root.undo-requested(); }
+        }
+        IconButton {
+            icon: Icons.redo;
+            tooltip: @tr("Redo (Ctrl+Y)");
+            enabled: root.can-redo;
+            clicked => { root.redo-requested(); }
+        }
+        IconButton {
+            icon: Icons.save;
+            tooltip: @tr("Save document (Ctrl+S)");
+            enabled: !root.image-tab && !root.encoding-read-only;
+            clicked => { root.save-requested(); }
+        }
+        IconButton {
+            icon: Icons.refresh;
+            tooltip: @tr("Refresh document");
+            enabled: root.can-refresh-document;
+            clicked => { root.refresh-document-requested(); }
+        }
+
+        Rectangle {
+            width: Theme.border.width;
+            height: Theme.space.xxl;
+            background: Theme.color.border;
+        }
+
+        IconButton {
+            icon: Icons.format;
+            tooltip: root.format-bar-visible ? @tr("Hide formatting toolbar") : @tr("Show formatting toolbar");
+            enabled: !root.read-only && !root.image-tab;
+            checkable: true;
+            checked <=> root.format-bar-visible;
+        }
+
+        IconButton {
+            icon: root.read-only ? Icons.lock : Icons.unlock;
+            tooltip: root.encoding-read-only
+                ? @tr("This file is not UTF-8 and is read-only")
+                : root.read-only
+                    ? @tr("Turn off read-only mode (restore editing and show markers near the cursor)")
+                    : @tr("Turn on read-only mode");
+            enabled: !root.image-tab && !root.encoding-read-only;
+            checkable: true;
+            checked <=> root.read-only;
+            clicked => { root.read-only-toggled(); }
+        }
+
+        AppButton {
+            text: root.source-mode
+                ? (root.compact-toolbar ? @tr("Src") : @tr("Source"))
+                : (root.compact-toolbar ? @tr("Wys") : @tr("Wysiwyg"));
+            ghost: true;
+            width: root.compact-toolbar ? 46px : 78px;
+            button-height: Theme.metrics.icon-button-size;
+            enabled: !root.image-tab && !root.encoding-read-only;
+            tooltip: root.encoding-read-only
+                ? @tr("This file is not UTF-8 and is read-only")
+                : root.source-mode ? @tr("Switch to Wysiwyg editing") : @tr("Switch to Markdown source");
+            clicked => { root.mode-toggled(); }
+        }
+
+        more-button := IconButton {
+            icon: Icons.more;
+            tooltip: @tr("More actions");
+            checkable: true;
+            checked <=> root.more-visible;
+        }
+    }
+}

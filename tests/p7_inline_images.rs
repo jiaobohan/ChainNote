@@ -4,10 +4,11 @@
 //! `src/ui_bridge/wysiwyg/`; this suite guards the public layout rules and
 //! the Slint/bridge wiring.
 
+mod ui_source;
+
 use chainnote::core::markdown;
 use chainnote::core::wysiwyg::{self, RowKind, WysiwygLayout, visible_markers_for_caret};
 
-const WINDOW: &str = include_str!("../ui/app-window.slint");
 static WYSIWYG: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| source_tree("src/ui_bridge/wysiwyg"));
 
@@ -60,10 +61,15 @@ fn inline_images_are_excluded_from_tables_and_nested_links() {
 
 #[test]
 fn inline_image_slot_and_overlay_are_wired() {
-    assert!(WINDOW.contains("inline-images: [RichInlineImage],"));
-    assert!(WINDOW.contains("export struct RichInlineImage"));
-    assert!(WINDOW.contains("for inline-image in row.inline-images : Rectangle"));
-    assert!(WINDOW.contains("width: span.inline-image ? span.slot-width : self.preferred-width;"));
+    assert!(crate::ui_source::window().contains("inline-images: [RichInlineImage],"));
+    assert!(crate::ui_source::window().contains("export struct RichInlineImage"));
+    assert!(
+        crate::ui_source::window().contains("for inline-image in row.inline-images : Rectangle")
+    );
+    assert!(
+        crate::ui_source::window()
+            .contains("width: span.inline-image ? span.slot-width : self.preferred-width;")
+    );
     assert!(WYSIWYG.contains("fn inline_images_for_line("));
     assert!(WYSIWYG.contains("inline_image: true,"));
     assert!(WYSIWYG.contains("notify_image_destinations"));

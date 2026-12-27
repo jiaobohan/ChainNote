@@ -1,0 +1,92 @@
+import { AppIcon, Icons } from "../controls.slint";
+import { Theme } from "../theme.slint";
+
+// Settings sidebar navigation item. The active category gets a subtle accent
+// wash and a left indicator, while the row itself stays keyboard reachable.
+export component SettingsNavItem inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> active: false;
+
+    callback clicked();
+
+    public function focus-item() {
+        i-focus.focus();
+    }
+
+    height: 34px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius.md;
+    background: root.active
+        ? Theme.color.accent-subtle
+        : i-touch.has-hover ? Theme.color.surface-muted : transparent;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.active;
+    accessible-action-default => { i-touch.clicked(); }
+
+    if root.active : Rectangle {
+        x: 0;
+        y: (parent.height - 16px) / 2;
+        width: 2px;
+        height: 16px;
+        border-radius: 1px;
+        background: Theme.color.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space.ms;
+        padding-right: Theme.space.sm;
+        spacing: Theme.space.sm;
+        cross-axis-alignment: center;
+
+        AppIcon {
+            icon-size: 15px;
+            commands: root.icon;
+            color: root.active ? Theme.color.accent : Theme.color.text-muted;
+        }
+
+        Text {
+            text: root.label;
+            color: Theme.color.text;
+            font-size: Theme.font.ui-size;
+            font-weight: 400;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+            wrap: TextWrap.no-wrap;
+        }
+    }
+
+    if i-focus.has-focus : Rectangle {
+        z: 2;
+        border-radius: Theme.radius.md;
+        border-width: Theme.border.focus-width;
+        border-color: Theme.color.focus-ring;
+    }
+
+    i-focus := FocusScope {
+        x: 0;
+        width: 0;
+        focus-on-tab-navigation: true;
+
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                i-touch.clicked();
+                accept
+            } else {
+                reject
+            }
+        }
+    }
+
+    i-touch := TouchArea {
+        mouse-cursor: MouseCursor.default;
+        clicked => {
+            i-focus.focus();
+            root.clicked();
+        }
+    }
+}

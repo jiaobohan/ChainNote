@@ -1,6 +1,8 @@
 //! P11: standalone image tabs share the tab/session plumbing but never enter
 //! the text editing/save path.
 
+mod ui_source;
+
 use std::path::Path;
 
 use chainnote::app::editor_controller::EditorController;
@@ -93,7 +95,6 @@ fn missing_image_is_a_typed_error_instead_of_a_virtual_text_note() {
     assert!(!manager.active().is_image());
 }
 
-const WINDOW: &str = include_str!("../ui/app-window.slint");
 static BRIDGE: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
 static WYSIWYG: std::sync::LazyLock<String> =
@@ -113,18 +114,21 @@ fn image_dialog_and_folder_tree_open_paths_are_wired() {
     assert!(BRIDGE.contains("open_folder_file(ui, shared, &path)"));
     assert!(BRIDGE.contains("fn decode_active_image"));
     assert!(BRIDGE.contains("fn apply_image_tab"));
-    assert!(WINDOW.contains("image-fit: ImageFit.contain"));
-    assert!(WINDOW.contains("root.image-tab-error"));
-    assert!(WINDOW.contains("root.image-tab-name"));
-    assert!(WINDOW.contains("root.image-tab-info"));
+    assert!(crate::ui_source::window().contains("image-fit: ImageFit.contain"));
+    assert!(crate::ui_source::window().contains("root.image-tab-error"));
+    assert!(crate::ui_source::window().contains("root.image-tab-name"));
+    assert!(crate::ui_source::window().contains("root.image-tab-info"));
 }
 
 #[test]
 fn image_tab_ui_is_read_only_and_keeps_global_shortcuts() {
-    assert!(WINDOW.contains("in-out property <bool> image-tab: false;"));
-    assert!(WINDOW.contains("if root.image-tab : Rectangle"));
+    assert!(crate::ui_source::window().contains("in-out property <bool> image-tab: false;"));
+    assert!(crate::ui_source::window().contains("if root.image-tab : image-tab := ImageTab"));
     assert!(
-        WINDOW.matches("enabled: !root.image-tab").count() >= 4,
+        crate::ui_source::window()
+            .matches("enabled: !root.image-tab")
+            .count()
+            >= 4,
         "save, format, lock and mode controls must be disabled for image tabs"
     );
     assert!(BRIDGE.contains("fn load_image_tab"));

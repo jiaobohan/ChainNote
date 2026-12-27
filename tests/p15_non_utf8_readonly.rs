@@ -1,5 +1,7 @@
 //! P15: non-UTF-8 text files open as Source read-only documents.
 
+mod ui_source;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -298,12 +300,16 @@ fn recovery_draft_for_a_now_non_utf8_path_opens_untitled_and_leaves_the_file_alo
 
 #[test]
 fn non_utf8_ui_locks_controls_and_exposes_encoding_state() {
-    const WINDOW: &str = include_str!("../ui/app-window.slint");
     static BRIDGE: std::sync::LazyLock<String> =
         std::sync::LazyLock::new(|| source_tree("src/ui_bridge"));
-    assert!(WINDOW.contains("in-out property <bool> encoding-read-only: false;"));
-    assert!(WINDOW.contains("This file is not UTF-8 and is read-only"));
-    assert!(WINDOW.contains("enabled: !root.image-tab && !root.encoding-read-only;"));
+    assert!(
+        crate::ui_source::window().contains("in-out property <bool> encoding-read-only: false;")
+    );
+    assert!(crate::ui_source::window().contains("This file is not UTF-8 and is read-only"));
+    assert!(
+        crate::ui_source::window()
+            .contains("enabled: !root.image-tab && !root.encoding-read-only;")
+    );
     assert!(BRIDGE.contains("ui.set_encoding_read_only(controller.is_encoding_read_only());"));
     assert!(BRIDGE.contains("active().is_encoding_read_only()"));
 }

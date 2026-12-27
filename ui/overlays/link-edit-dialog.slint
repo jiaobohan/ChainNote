@@ -1,0 +1,180 @@
+import { AppButton } from "../controls.slint";
+import { LineEdit } from "std-widgets.slint";
+import { LinkHeadingEntry } from "../types.slint";
+import { LinkHeadingList } from "../components/link-heading-list.slint";
+import { Theme } from "../theme.slint";
+
+// W1 link insertion/editing. The URL field is validated by the bridge and
+// the controller; this dialog never opens a browser.
+export component LinkEditDialog inherits Rectangle {
+    in-out property <string> link-edit-text;
+    in-out property <string> link-edit-url;
+    in property <bool> link-edit-visible;
+    in property <length> link-heading-popup-height;
+    in property <int> link-heading-selected;
+    in-out property <bool> link-heading-visible;
+    in property <[LinkHeadingEntry]> link-headings;
+    callback link-edit-cancel();
+    callback link-edit-confirm();
+    callback link-heading-chosen(int);
+    callback link-heading-move(int);
+    callback link-url-edited(string);
+    public function focus-url() {
+        link-url-input.focus();
+    }
+    public function focus-text() {
+        link-text-input.focus();
+        link-text-input.select-all();
+    }
+    visible: root.link-edit-visible;
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 100%;
+    background: Theme.color.overlay;
+    z: 120;
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: MouseCursor.default;
+        clicked => {}
+    }
+
+    link-edit-focus := FocusScope {
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.link-heading-visible) {
+                    root.link-heading-visible = false;
+                } else {
+                    root.link-edit-cancel();
+                }
+                accept
+            } else if (root.link-heading-visible && event.text == Key.DownArrow) {
+                root.link-heading-move(1);
+                accept
+            } else if (root.link-heading-visible && event.text == Key.UpArrow) {
+                root.link-heading-move(-1);
+                accept
+            } else if (root.link-heading-visible && event.text == Key.Return) {
+                root.link-heading-chosen(root.link-heading-selected);
+                accept
+            } else {
+                reject
+            }
+        }
+
+        link-edit-dialog := Rectangle {
+            width: Theme.metrics.dialog-width-md;
+            height: 232px + (root.link-heading-visible ? root.link-heading-popup-height + Theme.space.lg : 0px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.color.surface-raised;
+            border-radius: Theme.radius.lg;
+            border-width: Theme.border.width;
+            border-color: Theme.color.border;
+
+            VerticalLayout {
+                padding: Theme.space.xxl;
+                spacing: Theme.space.lg;
+
+                Text {
+                    text: @tr("Insert / edit link");
+                    font-size: Theme.font.dialog-title-size;
+                    font-weight: 600;
+                    color: Theme.color.text;
+                }
+                Text {
+                    text: @tr("Link text");
+                    font-size: Theme.font.caption-size;
+                    color: Theme.color.text-muted;
+                }
+                link-text-input := LineEdit {
+                    height: Theme.metrics.input-height;
+                    text <=> root.link-edit-text;
+                    accessible-label: @tr("Link text");
+                }
+                Text {
+                    text: @tr("Link address (URL, Markdown path, or #heading)");
+                    font-size: Theme.font.caption-size;
+                    color: Theme.color.text-muted;
+                }
+                link-url-input := LineEdit {
+                    height: Theme.metrics.input-height;
+                    text <=> root.link-edit-url;
+                    accessible-label: @tr("Link address");
+                    edited(text) => { root.link-url-edited(text); }
+                    key-pressed(event) => {
+                        if (root.link-heading-visible && event.text == Key.DownArrow) {
+                            root.link-heading-move(1);
+                            accept
+                        } else if (root.link-heading-visible && event.text == Key.UpArrow) {
+                            root.link-heading-move(-1);
+                            accept
+                        } else if (root.link-heading-visible && event.text == Key.Return) {
+                            root.link-heading-chosen(root.link-heading-selected);
+                            accept
+                        } else {
+                            reject
+                        }
+                    }
+                    accepted => {
+                        if (root.link-heading-visible) {
+                            root.link-heading-chosen(root.link-heading-selected);
+                        } else {
+                            root.link-edit-confirm();
+                        }
+                    }
+                }
+
+                // Inline heading suggestions keep the dialog layout
+                // predictable and avoid clipping/absolute-position issues;
+                // the dialog height grows only while the list is visible.
+                if root.link-heading-visible : Rectangle {
+                    horizontal-stretch: 1;
+                    height: root.link-heading-popup-height;
+                    background: Theme.color.surface;
+                    border-radius: Theme.radius.md;
+                    border-width: Theme.border.width;
+                    border-color: Theme.color.border;
+
+                    LinkHeadingList {
+                        x: 4px;
+                        y: 4px;
+                        width: parent.width - 8px;
+                        height: parent.height - 8px;
+                        entries: root.link-headings;
+                        selected: root.link-heading-selected;
+                        chosen(index) => {
+                            root.link-heading-chosen(index);
+                        }
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: transparent;
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.space.md;
+                    alignment: end;
+
+                    link-edit-cancel-button := AppButton {
+                        text: @tr("Cancel");
+                        width: 84px;
+                        clicked => { root.link-edit-cancel(); }
+                    }
+                    AppButton {
+                        text: @tr("OK");
+                        width: 84px;
+                        primary: true;
+                        clicked => { root.link-edit-confirm(); }
+                    }
+                }
+            }
+
+        }
+    }
+}

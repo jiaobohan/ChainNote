@@ -71,7 +71,7 @@ pub(crate) struct FolderDrag {
     checked_target: Option<PathBuf>,
     target_valid: bool,
 }
-/// Drop-slot values shared with `ui/app-window.slint`.
+/// Drop-slot values shared with `ui/regions/folder-pane.slint`.
 pub(crate) const FOLDER_DROP_NONE: i32 = -1;
 pub(crate) const FOLDER_DROP_ROOT: i32 = -2;
 pub(crate) fn open_recent_folder(ui: &AppWindow, shared: &Shared, index: i32) {

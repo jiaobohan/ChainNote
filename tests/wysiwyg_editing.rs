@@ -2,6 +2,8 @@
 //!
 //! These are headless controller tests.
 
+mod ui_source;
+
 use chainnote::app::editor_controller::{EditorController, ViewMode};
 use chainnote::core::markdown;
 use chainnote::core::wysiwyg::{InlineStyle, WysiwygLayout};
@@ -645,7 +647,7 @@ fn rejected_links_stay_styled_but_only_classified_targets_are_openable() {
 
 #[test]
 fn raw_html_rows_use_the_normal_text_background() {
-    let ui = include_str!("../ui/app-window.slint");
+    let ui = crate::ui_source::window();
     // Raw HTML is literal prose: no code-card background (and no other
     // per-kind visual), so it reads exactly like the surrounding text.
     assert!(
@@ -656,7 +658,7 @@ fn raw_html_rows_use_the_normal_text_background() {
 
 #[test]
 fn task_checkbox_hit_area_is_wired_in_the_ui() {
-    let ui = include_str!("../ui/app-window.slint");
+    let ui = crate::ui_source::window();
     assert!(ui.contains("callback task-toggle-requested(int);"));
     assert!(ui.contains("root.task-toggle-requested(index);"));
     assert!(ui.contains("row.show-task"));
@@ -672,7 +674,7 @@ fn task_checkbox_hit_area_is_wired_in_the_ui() {
 
 #[test]
 fn scrollbar_thumb_length_uses_the_stable_row_model_height() {
-    let ui = include_str!("../ui/app-window.slint");
+    let ui = crate::ui_source::window();
     let controls = include_str!("../ui/controls.slint");
     let bridge = source_tree("src/ui_bridge/wysiwyg");
 
@@ -694,7 +696,7 @@ fn scrollbar_thumb_length_uses_the_stable_row_model_height() {
 
 #[test]
 fn editor_wheel_scrolls_from_the_scrollbar_and_pane_edges() {
-    let ui = include_str!("../ui/app-window.slint");
+    let ui = crate::ui_source::window();
     let controls = include_str!("../ui/controls.slint");
 
     // A `ListView` only receives wheel events inside its own geometry. The
@@ -763,7 +765,7 @@ fn editor_wheel_scrolls_from_the_scrollbar_and_pane_edges() {
 
 #[test]
 fn clicking_the_blank_pane_below_the_text_targets_the_document_end() {
-    let ui = include_str!("../ui/app-window.slint");
+    let ui = crate::ui_source::window();
     let bridge = source_tree("src/ui_bridge/wysiwyg");
     let mod_rs = source_tree("src/ui_bridge");
 
@@ -846,17 +848,17 @@ fn undo_preserves_the_viewport_and_avoids_a_full_row_model_reset() {
 
 #[test]
 fn read_only_lock_button_and_status_are_wired_in_the_ui() {
-    let ui = include_str!("../ui/app-window.slint");
+    let ui = crate::ui_source::window();
     let controls = include_str!("../ui/controls.slint");
     assert!(ui.contains("in-out property <bool> read-only: false;"));
     assert!(ui.contains("callback read-only-toggled();"));
     assert!(ui.contains("icon: root.read-only ? Icons.lock : Icons.unlock;"));
     assert!(ui.contains("checked <=> root.read-only;"));
     assert!(ui.contains("root.read-only-toggled();"));
+    assert!(ui.contains("if root.read-only : Text {\n            text: @tr(\"Read-only\");"));
     assert!(
-        ui.contains("if root.read-only : Text {\n                    text: @tr(\"Read-only\");")
+        ui.contains("if root.format-bar-visible && !root.read-only : format-bar := FormatBar {")
     );
-    assert!(ui.contains("if root.format-bar-visible && !root.read-only : Rectangle {"));
     assert!(ui.contains("read-only: root.hidden-readonly;"));
     assert!(controls.contains("out property <string> lock:"));
     assert!(controls.contains("out property <string> unlock:"));
@@ -864,7 +866,7 @@ fn read_only_lock_button_and_status_are_wired_in_the_ui() {
 
 #[test]
 fn ime_preedit_uses_inline_layout_with_an_overflow_fallback() {
-    let ui = include_str!("../ui/app-window.slint");
+    let ui = crate::ui_source::window();
     // One measurement feeds both the painted preedit box and the hidden input
     // that positions the native composition/candidate window.
     assert!(
@@ -904,7 +906,7 @@ fn ime_preedit_uses_inline_layout_with_an_overflow_fallback() {
 
 #[test]
 fn plain_text_copy_context_menu_is_wired_in_the_ui() {
-    let ui = include_str!("../ui/app-window.slint");
+    let ui = crate::ui_source::window();
     assert!(ui.contains("callback row-context-menu-requested(int, length, length, length);"));
     assert!(ui.contains("event.button == PointerEventButton.right"));
     assert!(ui.contains("root.row-context-menu-requested("));
@@ -917,7 +919,7 @@ fn plain_text_copy_context_menu_is_wired_in_the_ui() {
 
 #[test]
 fn context_menu_exposes_editing_and_context_actions() {
-    let ui = include_str!("../ui/app-window.slint");
+    let ui = crate::ui_source::window();
     for callback in [
         "callback context-cut-requested();",
         "callback context-paste-requested();",
@@ -1304,7 +1306,7 @@ fn footnote_enter_continues_and_unindented_line_is_paragraph() {
 
 #[test]
 fn footnote_definition_badge_jumps_back_to_the_first_citation() {
-    let ui = include_str!("../ui/app-window.slint");
+    let ui = crate::ui_source::window();
     let bridge = source_tree("src/ui_bridge/wysiwyg");
     let mod_rs = source_tree("src/ui_bridge");
 
@@ -1485,7 +1487,7 @@ fn front_matter_fixture_stays_metadata() {
 
 #[test]
 fn metadata_card_is_wired_in_the_ui() {
-    let ui = include_str!("../ui/app-window.slint");
+    let ui = crate::ui_source::window();
     for needle in [
         "row.metadata-label",
         "row.metadata-first",
@@ -1554,7 +1556,7 @@ fn inline_footnote_reference_is_a_superscript_on_inactive_rows() {
 
 #[test]
 fn italic_and_strike_rendering_is_wired_in_the_ui() {
-    let ui = include_str!("../ui/app-window.slint");
+    let ui = crate::ui_source::window();
     assert!(ui.contains("strike-segments: [RichStrike]"));
     assert!(ui.contains("for strike in row.strike-segments"));
     assert!(ui.contains("strike-offset: length"));
@@ -1895,7 +1897,7 @@ fn plain_click_release_does_not_scroll_the_caret_into_view() {
 
 #[test]
 fn multi_line_mouse_drag_survives_row_recycling() {
-    let ui = include_str!("../ui/app-window.slint");
+    let ui = crate::ui_source::window();
     let bridge = source_tree("src/ui_bridge/wysiwyg");
 
     // The `ListView` destroys row items when the active-row marker wrap resets

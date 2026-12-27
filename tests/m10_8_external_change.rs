@@ -4,9 +4,11 @@
 //! assert the stable property/callback names that connect the external-change
 //! state machine to the dialog and the bridge.
 
+mod ui_source;
+
 #[test]
 fn external_change_dialog_and_callbacks_are_wired() {
-    let ui = include_str!("../ui/app-window.slint");
+    let ui = crate::ui_source::window();
     for needle in [
         "in-out property <bool> external-visible: false;",
         "in-out property <string> external-title: \"\";",

@@ -1,0 +1,208 @@
+import { AppButton } from "../controls.slint";
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+// Find/replace panel. It belongs to the center editor region only:
+// opening/closing it resizes the text viewport, never the activity
+// rail, folder tree, outline or their drag handles.
+export component SearchBar inherits Rectangle {
+    in property <bool> compact-search;
+    in property <length> editor-banner-height;
+    in property <length> folder-offset;
+    in property <length> outline-offset;
+    in property <length> search-bar-height;
+    in-out property <bool> search-case-sensitive;
+    in property <string> search-count;
+    in-out property <string> search-query;
+    in property <bool> search-replace-mode;
+    in-out property <string> search-replacement;
+    in property <bool> search-visible;
+    in-out property <bool> search-whole-word;
+    in property <length> window-width: 0px;
+    callback replace-all-requested();
+    callback replace-current-requested();
+    callback replace-key-pressed(string, bool, bool) -> bool;
+    callback search-close-requested();
+    callback search-key-pressed(string, bool, bool) -> bool;
+    callback search-next-requested(bool);
+    callback search-options-changed(bool, bool);
+    callback search-query-changed(string);
+    public function focus-search() {
+        search-input.focus();
+        search-input.select-all();
+    }
+    public function focus-input() {
+        search-input.focus();
+    }
+    x: root.folder-offset;
+    y: root.editor-banner-height;
+    width: max(0px, root.window-width - root.folder-offset - root.outline-offset);
+    height: root.search-bar-height;
+    visible: root.search-visible;
+    background: Theme.color.surface;
+    border-color: Theme.color.border;
+    border-width: Theme.border.width;
+
+    VerticalLayout {
+        padding-left: Theme.space.md;
+        padding-right: Theme.space.md;
+        padding-top: Theme.space.xs;
+        padding-bottom: Theme.space.xs;
+        spacing: Theme.space.xs;
+
+        HorizontalLayout {
+            cross-axis-alignment: center;
+            spacing: Theme.space.sm;
+            alignment: start;
+
+            search-input := LineEdit {
+                width: root.compact-search ? max(80px, parent.width - 44px) : 260px;
+                height: Theme.metrics.input-height;
+                placeholder-text: @tr("Find");
+                accessible-label: @tr("Find");
+                text <=> root.search-query;
+                edited(text) => { root.search-query-changed(text); }
+                key-pressed(event) => {
+                    if (event.text == Key.Insert && event.modifiers.control && !event.modifiers.shift) {
+                        search-input.copy();
+                        accept
+                    } else if (event.text == Key.Insert && event.modifiers.shift && !event.modifiers.control) {
+                        search-input.paste();
+                        accept
+                    } else if (root.search-key-pressed(event.text, event.modifiers.control, event.modifiers.shift)) {
+                        accept
+                    } else {
+                        reject
+                    }
+                }
+            }
+            if !root.compact-search : AppButton {
+                text: "Aa";
+                width: 42px;
+                checkable: true;
+                checked <=> root.search-case-sensitive;
+                tooltip: @tr("Match case");
+                clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
+            }
+            if !root.compact-search : AppButton {
+                text: "W";
+                width: 38px;
+                checkable: true;
+                checked <=> root.search-whole-word;
+                tooltip: @tr("Match whole word");
+                clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
+            }
+            if !root.compact-search : Text {
+                text: root.search-count;
+                color: Theme.color.status-text;
+                font-size: Theme.font.caption-size;
+                vertical-alignment: center;
+                min-width: 56px;
+            }
+            if !root.compact-search : AppButton {
+                text: @tr("Previous");
+                width: 62px;
+                tooltip: @tr("Previous match (Shift+Enter)");
+                clicked => { root.search-next-requested(true); }
+            }
+            if !root.compact-search : AppButton {
+                text: @tr("Next");
+                width: 62px;
+                tooltip: @tr("Next match (Enter)");
+                clicked => { root.search-next-requested(false); }
+            }
+
+
+            AppButton {
+                text: "×";
+                width: 32px;
+                tooltip: @tr("Close find");
+                clicked => { root.search-close-requested(); }
+            }
+        }
+
+        // At narrow editor widths the full search toolbar cannot fit
+        // beside the input; keep every action available on a second
+        // compact row instead of clipping it or covering a sidebar.
+        if root.compact-search : HorizontalLayout {
+            cross-axis-alignment: center;
+            spacing: Theme.space.sm;
+            alignment: start;
+
+            AppButton {
+                text: "Aa";
+                width: 42px;
+                checkable: true;
+                checked <=> root.search-case-sensitive;
+                tooltip: @tr("Match case");
+                clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
+            }
+            AppButton {
+                text: "W";
+                width: 38px;
+                checkable: true;
+                checked <=> root.search-whole-word;
+                tooltip: @tr("Match whole word");
+                clicked => { root.search-options-changed(root.search-case-sensitive, root.search-whole-word); }
+            }
+            Text {
+                text: root.search-count;
+                color: Theme.color.status-text;
+                font-size: Theme.font.caption-size;
+                vertical-alignment: center;
+                min-width: 56px;
+            }
+            AppButton {
+                text: "↑";
+                width: 32px;
+                tooltip: @tr("Previous match (Shift+Enter)");
+                clicked => { root.search-next-requested(true); }
+            }
+            AppButton {
+                text: "↓";
+                width: 32px;
+                tooltip: @tr("Next match (Enter)");
+                clicked => { root.search-next-requested(false); }
+            }
+        }
+
+        if root.search-replace-mode : HorizontalLayout {
+            cross-axis-alignment: center;
+            spacing: Theme.space.sm;
+            alignment: start;
+
+            replace-input := LineEdit {
+                width: root.compact-search ? max(80px, parent.width - 150px) : 260px;
+                height: Theme.metrics.input-height;
+                placeholder-text: @tr("Replace with");
+                accessible-label: @tr("Replace with");
+                text <=> root.search-replacement;
+                key-pressed(event) => {
+                    if (event.text == Key.Insert && event.modifiers.control && !event.modifiers.shift) {
+                        replace-input.copy();
+                        accept
+                    } else if (event.text == Key.Insert && event.modifiers.shift && !event.modifiers.control) {
+                        replace-input.paste();
+                        accept
+                    } else if (root.replace-key-pressed(event.text, event.modifiers.control, event.modifiers.shift)) {
+                        accept
+                    } else {
+                        reject
+                    }
+                }
+            }
+            AppButton {
+                text: @tr("Replace");
+                width: 58px;
+                tooltip: @tr("Replace current match");
+                clicked => { root.replace-current-requested(); }
+            }
+            AppButton {
+                text: @tr("Replace all");
+                width: 90px;
+                tooltip: @tr("Replace all matches");
+                clicked => { root.replace-all-requested(); }
+            }
+        }
+    }
+}

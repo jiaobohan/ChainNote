@@ -1,0 +1,86 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { LinkHeadingEntry } from "../types.slint";
+
+export component LinkHeadingList inherits ListView {
+    in property <[LinkHeadingEntry]> entries;
+    in property <int> selected: 0;
+    callback chosen(int);
+
+    private property <int> selected-index: self.selected;
+    private property <int> item-count: self.entries.length;
+
+    for entry[index] in self.entries : Rectangle {
+        height: 42px;
+        background: index == root.selected && entry.linkable
+            ? Theme.color.accent-subtle
+            : transparent;
+        border-radius: Theme.radius.sm;
+
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                if (entry.linkable) {
+                    root.chosen(index);
+                }
+            }
+        }
+
+        Text {
+            x: 8px + (entry.level - 1) * 12px;
+            y: 3px;
+            width: parent.width - 16px - (entry.level - 1) * 12px;
+            height: 20px;
+            text: entry.text;
+            color: entry.linkable ? Theme.color.text : Theme.color.text-muted;
+            font-size: Theme.font.ui-size;
+            vertical-alignment: center;
+            overflow: elide;
+            wrap: TextWrap.no-wrap;
+        }
+        Text {
+            x: 8px + (entry.level - 1) * 12px;
+            y: 21px;
+            width: parent.width - 16px - (entry.level - 1) * 12px;
+            height: 16px;
+            text: entry.destination;
+            color: Theme.color.text-muted;
+            font-size: Theme.font.status-size;
+            vertical-alignment: center;
+            overflow: elide;
+            wrap: TextWrap.no-wrap;
+        }
+    }
+
+    // Keep the selected row fully visible. `content-y` is negative after
+    // scrolling; only adjust when the row is clipped at either edge.
+    changed selected-index => {
+        if (self.selected-index >= 0 && self.selected-index < self.item-count) {
+            let row-height = 42px;
+            let top = self.selected-index * row-height;
+            let bottom = top + row-height;
+            let viewport = self.height;
+            if (top + self.content-y < 0px) {
+                self.content-y = -top;
+            } else if (bottom + self.content-y > viewport) {
+                self.content-y = viewport - bottom;
+            }
+        }
+    }
+    changed item-count => {
+        if (self.selected-index >= 0 && self.selected-index < self.item-count) {
+            let row-height = 42px;
+            let top = self.selected-index * row-height;
+            let bottom = top + row-height;
+            let viewport = self.height;
+            if (top + self.content-y < 0px) {
+                self.content-y = -top;
+            } else if (bottom + self.content-y > viewport) {
+                self.content-y = viewport - bottom;
+            }
+        }
+    }
+}
+

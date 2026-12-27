@@ -1,5 +1,7 @@
 //! Table rendering and quick row/column insertion tests.
 
+mod ui_source;
+
 use chainnote::app::editor_controller::EditorController;
 use chainnote::core::markdown::{
     self, Block, TableGrid, TableRowKind, insert_column, insert_row, insert_table,
@@ -399,7 +401,7 @@ fn adding_a_row_rebuilds_the_table_with_the_new_physical_line() {
 
 #[test]
 fn table_actions_are_wired_in_the_ui() {
-    let ui = include_str!("../ui/app-window.slint");
+    let ui = crate::ui_source::window();
     assert!(ui.contains("callback table-add-row-requested(int);"));
     assert!(ui.contains("callback table-add-column-requested(int);"));
     assert!(ui.contains("callback table-delete-row-at-cursor-requested();"));

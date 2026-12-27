@@ -4,10 +4,11 @@
 //! these tests fail before an untranslated dialog or Rust message can reach a
 //! release build.
 
+mod ui_source;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-const WINDOW: &str = include_str!("../ui/app-window.slint");
 const PO: &str = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po");
 
 /// Git may check the catalog out with CRLF on Windows. Catalog assertions are
@@ -28,7 +29,7 @@ fn every_slint_translation_has_a_zh_cn_entry() {
         .filter(|value| !value.is_empty())
         .collect();
 
-    for capture in tr.captures_iter(WINDOW) {
+    for capture in tr.captures_iter(crate::ui_source::window()) {
         let source = capture.get(1).expect("captured source string").as_str();
         assert!(
             translated.contains(source),
@@ -65,7 +66,7 @@ fn slint_sources_have_no_untranslated_chinese_literals() {
         "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中",
     ];
     let literal = regex::Regex::new(r#""((?:[^"\\]|\\.)*)""#).expect("valid literal pattern");
-    for capture in literal.captures_iter(WINDOW) {
+    for capture in literal.captures_iter(crate::ui_source::window()) {
         let value = capture.get(1).expect("captured literal").as_str();
         if value
             .chars()
@@ -142,11 +143,11 @@ fn language_setting_is_wired_through_settings_and_the_dialog() {
     let settings = include_str!("../src/app/settings.rs");
     assert!(settings.contains("pub language: Language"));
     assert!(settings.contains("pub const SETTINGS_VERSION: u32 = 2"));
-    assert!(WINDOW.contains("settings-language-mode"));
-    assert!(WINDOW.contains("settings-language-menu-visible"));
-    assert!(WINDOW.contains("language-select := SelectButton"));
-    assert!(WINDOW.contains("label: @tr(\"Language\")"));
-    assert!(WINDOW.contains("text: @tr(\"Simplified Chinese\")"));
+    assert!(crate::ui_source::window().contains("settings-language-mode"));
+    assert!(crate::ui_source::window().contains("settings-language-menu-visible"));
+    assert!(crate::ui_source::window().contains("language-select := SelectButton"));
+    assert!(crate::ui_source::window().contains("label: @tr(\"Language\")"));
+    assert!(crate::ui_source::window().contains("text: @tr(\"Simplified Chinese\")"));
     assert!(PO.contains("msgid \"Language\""));
 }
 
@@ -155,7 +156,7 @@ fn source_and_wysiwyg_mode_labels_are_translated() {
     let po = normalized_po();
     for text in ["Src", "Source", "Wys", "Wysiwyg"] {
         assert!(
-            WINDOW.contains(&format!("@tr(\"{text}\")")),
+            crate::ui_source::window().contains(&format!("@tr(\"{text}\")")),
             "missing @tr for {text}"
         );
         assert!(

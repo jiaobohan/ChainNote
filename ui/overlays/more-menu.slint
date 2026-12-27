@@ -1,0 +1,236 @@
+import { Icons, MenuHost, MenuItem } from "../controls.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+// Obsidian-style overflow menu. It keeps secondary actions (Save As,
+// replace, workspace, recent folders, settings) out of the permanent chrome.
+export component MoreMenu inherits Rectangle {
+    in property <int> encoding-current;
+    in-out property <int> encoding-menu-selection;
+    in-out property <bool> encoding-menu-visible;
+    in property <bool> encoding-read-only;
+    in property <bool> encoding-switchable;
+    in property <bool> folder-can-reopen;
+    in property <bool> image-tab;
+    in-out property <bool> more-visible;
+    in property <[string]> recent-folders;
+    in property <string> status-encoding;
+    in property <bool> table-delete-column-enabled;
+    in property <bool> table-delete-row-enabled;
+    callback close-requested();
+    callback find-requested(bool);
+    callback open-folder-requested();
+    callback recent-folder-selected(int);
+    callback recent-folders-clear-requested();
+    callback reopen-folder-requested();
+    callback save-as-requested();
+    callback settings-open-requested();
+    callback table-delete-column-at-cursor-requested();
+    callback table-delete-row-at-cursor-requested();
+    in property <length> more-button-x: 0px;
+    in property <length> more-button-y: 0px;
+    in property <length> more-button-width: 0px;
+    in property <length> more-button-height: 0px;
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    z: 60;
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: MouseCursor.default;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                MenuHost.retarget(
+                    self.absolute-position.x + self.mouse-x,
+                    self.absolute-position.y + self.mouse-y
+                );
+            }
+        }
+        clicked => { root.more-visible = false; }
+    }
+
+    more-menu := Rectangle {
+        // Anchor to the more button in the center command row. When the
+        // outline is open the button sits left of the outline pane, so the
+        // menu must open there as a normal dropdown.
+        // `absolute-position` also keeps the dropdown below the button when
+        // a banner pushes the header down.
+        x: clamp(
+            root.more-button-x + root.more-button-width - self.width,
+            Theme.space.md,
+            max(Theme.space.md, root.width - self.width - Theme.space.sm)
+        );
+        y: root.more-button-y + root.more-button-height + Theme.space.xs;
+        width: 272px;
+        height: more-content.preferred-height;
+        background: Theme.color.surface-raised;
+        border-radius: Theme.radius.lg;
+        border-width: Theme.border.width;
+        border-color: Theme.color.border;
+        drop-shadow-color: Theme.color.overlay;
+        drop-shadow-blur: 20px;
+        drop-shadow-offset-y: 6px;
+
+        more-content := VerticalLayout {
+            padding: Theme.space.sm;
+            spacing: 2px;
+
+            MenuItem {
+                icon: Icons.save;
+                text: @tr("Save As…");
+                shortcut: "Ctrl+Shift+S";
+                enabled: !root.image-tab && !root.encoding-read-only;
+                clicked => {
+                    root.more-visible = false;
+                    root.save-as-requested();
+                }
+            }
+            if root.encoding-switchable : MenuItem {
+                icon: Icons.file;
+                text: @tr("Display encoding…");
+                shortcut: root.status-encoding;
+                clicked => {
+                    root.more-visible = false;
+                    root.encoding-menu-selection = root.encoding-current;
+                    root.encoding-menu-visible = true;
+                }
+            }
+            MenuItem {
+                icon: Icons.search;
+                text: @tr("Find and replace");
+                shortcut: "Ctrl+H";
+                enabled: !root.image-tab;
+                clicked => {
+                    root.more-visible = false;
+                    root.find-requested(true);
+                }
+            }
+            MenuItem {
+                icon: Icons.minus;
+                text: @tr("Delete current row");
+                shortcut: "Ctrl+Shift+Backspace";
+                enabled: root.table-delete-row-enabled;
+                clicked => {
+                    root.more-visible = false;
+                    root.table-delete-row-at-cursor-requested();
+                }
+            }
+            MenuItem {
+                icon: Icons.minus;
+                text: @tr("Delete current column");
+                shortcut: "Ctrl+Shift+Delete";
+                enabled: root.table-delete-column-enabled;
+                clicked => {
+                    root.more-visible = false;
+                    root.table-delete-column-at-cursor-requested();
+                }
+            }
+            MenuItem {
+                icon: Icons.folder;
+                text: @tr("Open folder…");
+                shortcut: "Ctrl+Shift+K";
+                clicked => {
+                    root.more-visible = false;
+                    root.open-folder-requested();
+                }
+            }
+            if root.folder-can-reopen : MenuItem {
+                icon: Icons.refresh;
+                text: @tr("Reopen last folder");
+                clicked => {
+                    root.more-visible = false;
+                    root.reopen-folder-requested();
+                }
+            }
+
+            Rectangle {
+                height: Theme.border.width;
+                background: Theme.color.border;
+            }
+
+            HorizontalLayout {
+                height: 26px;
+                padding-left: Theme.space.sm;
+                padding-right: Theme.space.sm;
+
+                Text {
+                    text: @tr("Recent folders");
+                    color: Theme.color.text-subtle;
+                    font-size: Theme.font.status-size;
+                    vertical-alignment: center;
+                    horizontal-alignment: left;
+                    wrap: TextWrap.no-wrap;
+                }
+            }
+
+            if root.recent-folders.length == 0 : Rectangle {
+                height: 30px;
+
+                Text {
+                    x: Theme.space.sm;
+                    width: parent.width - 2 * Theme.space.sm;
+                    height: parent.height;
+                    text: @tr("No recent folders");
+                    color: Theme.color.text-subtle;
+                    font-size: Theme.font.caption-size;
+                    vertical-alignment: center;
+                    horizontal-alignment: left;
+                    wrap: TextWrap.no-wrap;
+                }
+            }
+
+            if root.recent-folders.length > 0 : ScrollView {
+                height: min(154px, root.recent-folders.length * (Theme.metrics.control-height + 2px));
+                vertical-stretch: 0;
+
+                VerticalLayout {
+                    for recent[index] in root.recent-folders : MenuItem {
+                        text: root.recent-folders[index];
+                        icon: Icons.folder;
+                        clicked => {
+                            root.more-visible = false;
+                            root.recent-folder-selected(index);
+                        }
+                    }
+                }
+            }
+
+            if root.recent-folders.length > 0 : MenuItem {
+                icon: Icons.close;
+                text: @tr("Clear recent folders");
+                clicked => {
+                    root.more-visible = false;
+                    root.recent-folders-clear-requested();
+                }
+            }
+
+            Rectangle {
+                height: Theme.border.width;
+                background: Theme.color.border;
+            }
+
+            MenuItem {
+                icon: Icons.close;
+                text: @tr("Close current tab");
+                shortcut: "Ctrl+W";
+                clicked => {
+                    root.more-visible = false;
+                    root.close-requested();
+                }
+            }
+            MenuItem {
+                icon: Icons.settings;
+                text: @tr("Settings");
+                shortcut: "Ctrl+,";
+                clicked => {
+                    root.more-visible = false;
+                    root.settings-open-requested();
+                }
+            }
+        }
+    }
+}

@@ -2,6 +2,8 @@
 //! reveal. The Slint drag geometry is covered by the static UI-hook test and
 //! the Windows GUI script; these tests never open a window.
 
+mod ui_source;
+
 use std::fs;
 use std::path::Path;
 
@@ -9,8 +11,6 @@ use chainnote::app::file_ops;
 use chainnote::app::folder_tree::FolderTree;
 use chainnote::app::platform::paths;
 use chainnote::app::tab_manager::TabManager;
-
-const WINDOW: &str = include_str!("../ui/app-window.slint");
 
 fn write(path: &Path, text: &str) {
     if let Some(parent) = path.parent() {
@@ -146,7 +146,7 @@ fn folder_drag_move_ui_hooks_stay_wired() {
         "MouseCursor.grabbing",
     ] {
         assert!(
-            WINDOW.contains(needle),
+            crate::ui_source::window().contains(needle),
             "app-window.slint is missing {needle}"
         );
     }

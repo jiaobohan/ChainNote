@@ -1,0 +1,479 @@
+import { AppIcon, IconButton, Icons } from "../controls.slint";
+import { ListView } from "std-widgets.slint";
+import { FolderEntry } from "../types.slint";
+import { Theme } from "../theme.slint";
+
+// M10 workspace folder sidebar. It lives on the left, while the
+// existing right sidebar keeps its resizable place on the right.
+export component FolderPane inherits Rectangle {
+    in property <bool> folder-document-mode;
+    in-out property <bool> folder-drag-active;
+    in-out property <int> folder-drag-index;
+    in-out property <bool> folder-drag-is-dir;
+    in-out property <string> folder-drag-name;
+    in-out property <length> folder-drag-start-x;
+    in-out property <length> folder-drag-start-y;
+    in-out property <bool> folder-drag-suppress-click;
+    in-out property <length> folder-drag-x;
+    in-out property <length> folder-drag-y;
+    in-out property <int> folder-drop-slot;
+    in property <[FolderEntry]> folder-items;
+    in property <bool> folder-loading;
+    in property <bool> folder-root-cursor;
+    in property <string> folder-root-name;
+    in property <bool> folder-sidebar-visible;
+    in property <bool> folder-visible;
+    in property <length> folder-width;
+    in property <length> side-panel-height;
+    callback folder-collapse-requested();
+    callback folder-drag-ended(int);
+    callback folder-drag-moved(int);
+    callback folder-drag-started(int);
+    callback folder-empty-clicked();
+    callback folder-empty-context-menu-requested(length, length);
+    callback folder-key-pressed(string, bool, bool, bool) -> bool;
+    callback folder-load-more-requested();
+    callback folder-locate-requested();
+    callback folder-refresh-requested();
+    callback folder-root-open-requested();
+    callback folder-row-clicked(int);
+    callback folder-row-context-menu-requested(int, length, length);
+    callback folder-row-toggle-requested(int);
+    in property <length> window-origin-x: 0px;
+    in property <length> window-origin-y: 0px;
+    out property <bool> folder-tree-focused: folder-tree-focus.has-focus;
+    out property <length> folder-view-x: folder-view.absolute-position.x;
+    out property <length> folder-view-y: folder-view.absolute-position.y;
+    out property <length> folder-view-content-y: folder-view.content-y;
+    out property <length> folder-view-visible-height: folder-view.visible-height;
+    out property <length> folder-root-x: folder-root-target.absolute-position.x;
+    out property <length> folder-root-bottom-y:
+        folder-root-target.absolute-position.y + folder-root-target.height;
+    // Map a window pointer position to a folder-tree drop slot. The header and
+    // the blank area below the rows target the workspace root; points outside
+    // the sidebar are not a drop target. The bridge still decides whether the
+    // slot is a legal move (self/descendant, same parent, collision, ...).
+    function folder-drop-slot-at(pointer-x: length, pointer-y: length) -> int {
+        let pane-x = root.absolute-position.x;
+        let pane-y = root.absolute-position.y;
+        if (pointer-x < pane-x || pointer-x > pane-x + root.width
+            || pointer-y < pane-y || pointer-y > pane-y + root.height) {
+            return -1;
+        }
+        let list-y = folder-view.absolute-position.y;
+        if (pointer-y < list-y) {
+            return -2;
+        }
+        let content-y = pointer-y - list-y - folder-view.content-y;
+        let row = floor(content-y / Theme.metrics.tree-row-height);
+        if (row >= 0 && row < root.folder-items.length) {
+            return row;
+        }
+        return -2;
+    }
+    // Bridge -> UI: center the active folder row after the tree model has
+    // expanded and laid out. Rows are uniform, so the target is simply the row
+    // index times the tree row height; clamp it to the available scroll range.
+    public function scroll-folder-to-index(index: int) {
+        if (index < 0 || index >= root.folder-items.length) {
+            return;
+        }
+        let row-height = Theme.metrics.tree-row-height;
+        let centered = index * row-height
+            - max(0px, (folder-view.visible-height - row-height) / 2);
+        let max-scroll = max(0px, folder-view.content-height - folder-view.visible-height);
+        folder-view.content-y = -clamp(centered, 0px, max-scroll);
+    }
+    // Keyboard navigation only scrolls when the cursor row is clipped at an
+    // edge, keeping adjacent rows stable while moving with the arrow keys.
+    public function ensure-folder-row-visible(index: int) {
+        if (index < 0 || index >= root.folder-items.length) {
+            return;
+        }
+        let row-height = Theme.metrics.tree-row-height;
+        let top = index * row-height;
+        let bottom = top + row-height;
+        let max-scroll = max(0px, folder-view.content-height - folder-view.visible-height);
+        if (top + folder-view.content-y < 0px) {
+            folder-view.content-y = -clamp(top, 0px, max-scroll);
+        } else if (bottom + folder-view.content-y > folder-view.visible-height) {
+            folder-view.content-y = -clamp(bottom - folder-view.visible-height, 0px, max-scroll);
+        }
+    }
+    // Bridge -> UI focus helper; dialogs and clicks return focus to the tree.
+    public function focus-tree() {
+        folder-tree-focus.focus();
+    }
+    x: Theme.metrics.rail-width;
+    y: 0;
+    width: root.folder-visible && root.folder-sidebar-visible ? root.folder-width : 0px;
+    height: root.side-panel-height;
+    visible: root.folder-visible && root.folder-sidebar-visible;
+    background: Theme.color.surface;
+    border-color: Theme.color.border;
+    border-width: Theme.border.width;
+    clip: true;
+
+    // Keyboard focus owner for the file tree. Only the container is
+    // focusable so the virtualized row list keeps its Tab order and
+    // per-row allocation.
+    folder-tree-focus := FocusScope {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        focus-on-tab-navigation: false;
+
+        key-pressed(event) => {
+            if (root.folder-key-pressed(
+                event.text,
+                event.modifiers.control,
+                event.modifiers.shift,
+                event.modifiers.alt
+            )) {
+                accept
+            } else {
+                reject
+            }
+        }
+    }
+
+    // Right-clicking blank space targets the workspace root. Rows
+    // and the header sit above this touch area and keep their own
+    // handlers.
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { root.folder-empty-clicked(); }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down
+                && event.button == PointerEventButton.right) {
+                root.folder-empty-context-menu-requested(
+                    self.absolute-position.x + self.mouse-x,
+                    self.absolute-position.y + self.mouse-y
+                );
+            }
+        }
+    }
+
+    VerticalLayout {
+        Rectangle {
+            height: Theme.metrics.panel-header-height;
+            background: root.folder-drop-slot == -2
+                ? Theme.color.accent-subtle
+                : Theme.color.surface;
+
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                width: parent.width;
+                padding-left: 14px;
+                padding-right: Theme.space.xs;
+                spacing: Theme.space.xs;
+
+                // The root title is its own hit area. Keeping it in
+                // the layout removes the old hard-coded
+                // `parent.width - 124px` action-width assumption.
+                folder-root-target := Rectangle {
+                    horizontal-stretch: 1;
+                    height: parent.height;
+                    border-radius: Theme.radius.sm;
+                    background: root.folder-tree-focused && root.folder-root-cursor
+                        ? Theme.color.accent-subtle
+                        : (folder-root-touch.has-hover && !root.folder-drag-active
+                            ? Theme.color.surface-muted
+                            : transparent);
+                    border-width: root.folder-tree-focused && root.folder-root-cursor
+                        ? Theme.border.focus-width
+                        : 0px;
+                    border-color: root.folder-tree-focused && root.folder-root-cursor
+                        ? Theme.color.focus-ring
+                        : transparent;
+                    animate background { duration: Theme.motion.fast; }
+
+                    HorizontalLayout {
+                        width: 100%;
+                        height: 100%;
+                        spacing: Theme.space.xs;
+                        cross-axis-alignment: center;
+
+                        AppIcon {
+                            icon-size: 14px;
+                            commands: Icons.home;
+                            color: Theme.color.text-muted;
+                        }
+
+                        Text {
+                            text: root.folder-root-name;
+                            color: Theme.color.text;
+                            font-size: Theme.font.caption-size;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            wrap: TextWrap.no-wrap;
+                            horizontal-stretch: 1;
+                        }
+                    }
+
+                    // The root header is the workspace root's
+                    // document node. This touch area only covers the
+                    // home icon and title, never the action buttons.
+                    folder-root-touch := TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        mouse-cursor: MouseCursor.pointer;
+                        accessible-role: button;
+                        accessible-label: @tr("Open root note");
+                        clicked => { root.folder-root-open-requested(); }
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down
+                                && event.button == PointerEventButton.right) {
+                                root.folder-empty-context-menu-requested(
+                                    self.absolute-position.x + self.mouse-x,
+                                    self.absolute-position.y + self.mouse-y
+                                );
+                            }
+                        }
+                    }
+                }
+
+                IconButton {
+                    button-size: 28px;
+                    icon-size: 15px;
+                    icon: Icons.locate;
+                    tooltip: @tr("Reveal active file");
+                    clicked => { root.folder-locate-requested(); }
+                }
+                IconButton {
+                    button-size: 28px;
+                    icon-size: 15px;
+                    icon: Icons.chevrons-up;
+                    tooltip: @tr("Collapse the active file's folder (click again to collapse parent folders)");
+                    clicked => { root.folder-collapse-requested(); }
+                }
+                IconButton {
+                    button-size: 28px;
+                    icon-size: 15px;
+                    icon: Icons.refresh;
+                    tooltip: @tr("Refresh folder");
+                    clicked => { root.folder-refresh-requested(); }
+                }
+            }
+        }
+
+        if root.folder-items.length == 0 : Rectangle {
+            height: 72px;
+            background: transparent;
+
+            Text {
+                x: 12px;
+                y: 12px;
+                width: max(20px, parent.width - 24px);
+                text: root.folder-loading
+                    ? @tr("Loading…")
+                    : @tr("The folder is empty or contains only hidden items/symlinks");
+                color: Theme.color.text-subtle;
+                font-size: Theme.font.caption-size;
+                horizontal-alignment: left;
+                vertical-alignment: top;
+                wrap: TextWrap.word-wrap;
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            background: transparent;
+
+            folder-view := ListView {
+                width: parent.width;
+                height: parent.height;
+                changed content-y => {
+                    if (root.folder-items.length > 0
+                        && folder-view.content-y + folder-view.visible-height
+                            >= folder-view.content-height - 64px) {
+                        root.folder-load-more-requested();
+                    }
+                }
+                for entry[index] in root.folder-items : Rectangle {
+                    x: 6px;
+                    width: max(0px, folder-view.visible-width - 12px);
+                    height: Theme.metrics.tree-row-height;
+                    border-radius: Theme.radius.md;
+                    opacity: root.folder-drag-active && root.folder-drag-index == index ? 0.55 : 1;
+                    background: root.folder-drop-slot == index
+                        ? Theme.color.accent-subtle
+                        : (entry.active
+                            ? Theme.color.surface-raised
+                            : ((root.folder-tree-focused && entry.cursor)
+                                || entry.context
+                                ? Theme.color.accent-subtle
+                                : (folder-row-touch.has-hover ? Theme.color.surface-muted : transparent)));
+                    border-width: root.folder-drop-slot == index
+                        ? Theme.border.focus-width
+                        : (root.folder-tree-focused && entry.cursor
+                            ? Theme.border.focus-width
+                            : (entry.active ? Theme.border.width : 0px));
+                    border-color: root.folder-drop-slot == index
+                        ? Theme.color.accent
+                        : (root.folder-tree-focused && entry.cursor
+                            ? Theme.color.focus-ring
+                            : (entry.active ? Theme.color.border : transparent));
+                    drop-shadow-color: Theme.color.shadow;
+                    drop-shadow-blur: entry.active ? 6px : 0px;
+                    drop-shadow-offset-y: entry.active ? 1px : 0px;
+
+                    // The chevron occupies the conventional 16 px
+                    // disclosure column; the label starts in the
+                    // column the node glyph used to occupy. File
+                    // and folder glyphs are intentionally omitted
+                    // so the tree reads as a plain name list. The
+                    // chevron only expands/collapses; the main row
+                    // opens the node document in document mode.
+                    if entry.is-dir : AppIcon {
+                        x: 8px + entry.depth * 12px;
+                        y: (parent.height - self.height) / 2;
+                        icon-size: 13px;
+                        commands: entry.expanded ? Icons.chevron-down : Icons.chevron-right;
+                        color: Theme.color.text-subtle;
+                    }
+
+                    if entry.is-dir : TouchArea {
+                        x: 6px + entry.depth * 12px;
+                        y: 0;
+                        width: 18px;
+                        height: parent.height;
+                        mouse-cursor: MouseCursor.pointer;
+                        accessible-role: button;
+                        accessible-label: @tr("{} expand/collapse", entry.name);
+                        accessible-checkable: true;
+                        accessible-checked: entry.expanded;
+                        clicked => { root.folder-row-toggle-requested(index); }
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down
+                                && event.button == PointerEventButton.right) {
+                                root.folder-row-context-menu-requested(
+                                    index,
+                                    self.absolute-position.x + self.mouse-x,
+                                    self.absolute-position.y + self.mouse-y
+                                );
+                            }
+                        }
+                    }
+
+                    Text {
+                        x: 26px + entry.depth * 12px;
+                        width: max(20px, parent.width - self.x - 8px);
+                        height: parent.height;
+                        text: entry.name;
+                        color: Theme.color.text;
+                        font-size: Theme.font.caption-size;
+                        font-weight: !root.folder-document-mode && entry.is-dir ? 500 : 400;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        wrap: TextWrap.no-wrap;
+                    }
+
+                    folder-row-touch := TouchArea {
+                        x: entry.is-dir ? 26px + entry.depth * 12px : 0px;
+                        width: max(0px, parent.width - self.x);
+                        height: parent.height;
+                        accessible-role: button;
+                        accessible-label: entry.is-dir
+                            ? @tr("{} folder", entry.file-name)
+                            : @tr("{} file", entry.file-name);
+                        accessible-checkable: entry.is-dir && !root.folder-document-mode;
+                        accessible-checked: entry.expanded;
+                        mouse-cursor: root.folder-drag-active ? MouseCursor.grabbing : MouseCursor.pointer;
+                        clicked => {
+                            // A completed drag suppresses the click that
+                            // would otherwise open/collapse the source row.
+                            if (root.folder-drag-suppress-click) {
+                                root.folder-drag-suppress-click = false;
+                            } else if (!root.folder-drag-active) {
+                                root.folder-row-clicked(index);
+                            }
+                        }
+                        pointer-event(event) => {
+                            let pointer-x = self.absolute-position.x + self.mouse-x;
+                            let pointer-y = self.absolute-position.y + self.mouse-y;
+                            if (event.kind == PointerEventKind.down) {
+                                root.folder-drag-suppress-click = false;
+                                if (event.button == PointerEventButton.left) {
+                                    root.folder-drag-index = index;
+                                    root.folder-drag-active = false;
+                                    root.folder-drag-start-x = pointer-x;
+                                    root.folder-drag-start-y = pointer-y;
+                                } else if (event.button == PointerEventButton.right) {
+                                    root.folder-drag-index = -1;
+                                    root.folder-drag-active = false;
+                                    root.folder-row-context-menu-requested(
+                                        index,
+                                        pointer-x,
+                                        pointer-y
+                                    );
+                                }
+                            } else if (event.kind == PointerEventKind.move
+                                && self.pressed
+                                && root.folder-drag-index == index) {
+                                if (!root.folder-drag-active
+                                    && (abs(pointer-x - root.folder-drag-start-x) > 6px
+                                        || abs(pointer-y - root.folder-drag-start-y) > 6px)) {
+                                    root.folder-drag-active = true;
+                                    root.folder-drag-name = entry.name;
+                                    root.folder-drag-is-dir = entry.is-dir;
+                                    root.folder-drag-started(index);
+                                }
+                                if (root.folder-drag-active) {
+                                    root.folder-drag-x = pointer-x - root.window-origin-x;
+                                    root.folder-drag-y = pointer-y - root.window-origin-y;
+                                    root.folder-drag-moved(root.folder-drop-slot-at(pointer-x, pointer-y));
+                                }
+                            } else if (event.kind == PointerEventKind.up
+                                && event.button == PointerEventButton.left
+                                && root.folder-drag-index == index) {
+                                if (root.folder-drag-active) {
+                                    root.folder-drag-suppress-click = true;
+                                    root.folder-drag-active = false;
+                                    root.folder-drag-index = -1;
+                                    root.folder-drop-slot = -1;
+                                    root.folder-drag-ended(
+                                        root.folder-drop-slot-at(pointer-x, pointer-y)
+                                    );
+                                } else {
+                                    root.folder-drag-index = -1;
+                                }
+                            } else if (event.kind == PointerEventKind.cancel) {
+                                if (root.folder-drag-active) {
+                                    root.folder-drag-active = false;
+                                    root.folder-drag-index = -1;
+                                    root.folder-drop-slot = -1;
+                                    root.folder-drag-ended(-1);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // The ListView consumes pointer events over its whole
+            // viewport. Cover the unused space below the last row
+            // so a right-click there still targets the workspace
+            // root, without stealing clicks from visible rows.
+            if folder-view.content-height < folder-view.visible-height : TouchArea {
+                y: max(0px, folder-view.content-height);
+                width: parent.width;
+                height: max(0px, folder-view.visible-height - folder-view.content-height);
+                clicked => { root.folder-empty-clicked(); }
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down
+                        && event.button == PointerEventButton.right) {
+                        root.folder-empty-context-menu-requested(
+                            self.absolute-position.x + self.mouse-x,
+                            self.absolute-position.y + self.mouse-y
+                        );
+                    }
+                }
+            }
+        }
+
+    }
+}

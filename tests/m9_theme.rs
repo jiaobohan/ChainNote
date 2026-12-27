@@ -1,10 +1,11 @@
 //! M9 static theme checks: light/dark palettes stay complete, contrast meets
 //! the documented targets, and the runtime settings hooks exist.
 
+mod ui_source;
+
 use std::collections::BTreeMap;
 
 const THEME: &str = include_str!("../ui/theme.slint");
-const WINDOW: &str = include_str!("../ui/app-window.slint");
 
 fn palette(start: &str, end: &str) -> BTreeMap<String, String> {
     let after_start = THEME
@@ -124,7 +125,7 @@ fn runtime_theme_and_font_hooks_exist() {
         "font-warning-dismissed",
     ] {
         assert!(
-            WINDOW.contains(needle),
+            crate::ui_source::window().contains(needle),
             "app-window.slint is missing {needle}"
         );
     }
@@ -196,8 +197,10 @@ fn body_and_status_text_meet_wcag_aa_contrast() {
 fn diagram_node_fill_and_outline_use_separate_paths() {
     // Slint 1.18 lightens part of a Path outline when the same Path also has a
     // fill; node shapes must paint their fill and outline as two Paths.
-    let start = WINDOW.find("if row.diagram-card").expect("diagram card");
-    let card = WINDOW[start..]
+    let start = crate::ui_source::window()
+        .find("if row.diagram-card")
+        .expect("diagram card");
+    let card = crate::ui_source::window()[start..]
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
@@ -210,9 +213,9 @@ fn diagram_node_fill_and_outline_use_separate_paths() {
     assert!(card.contains("for fill in row.diagram-palette-fills : Path {"));
     for index in 1..=6 {
         assert!(
-            WINDOW.contains(&format!("Theme.color.diagram-pie-{index}")),
+            crate::ui_source::window().contains(&format!("Theme.color.diagram-pie-{index}")),
             "missing pie palette color {index}"
         );
     }
-    assert!(WINDOW.contains("base-color.mix(Theme.color.diagram-label"));
+    assert!(crate::ui_source::window().contains("base-color.mix(Theme.color.diagram-label"));
 }

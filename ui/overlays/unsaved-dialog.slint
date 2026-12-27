@@ -1,0 +1,98 @@
+import { AppButton } from "../controls.slint";
+import { Theme } from "../theme.slint";
+
+// Unsaved-changes prompt. It is an in-app overlay so the button labels are
+// exactly Save / Discard / Cancel on every platform.
+export component UnsavedDialog inherits Rectangle {
+    in property <string> unsaved-action;
+    in property <bool> unsaved-visible;
+    callback unsaved-cancel();
+    callback unsaved-discard();
+    callback unsaved-save();
+    public function focus-cancel() {
+        cancel-button.focus();
+    }
+    visible: root.unsaved-visible;
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 100%;
+    background: Theme.color.overlay;
+    z: 100;
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: MouseCursor.default;
+        clicked => {}
+    }
+
+    unsaved-focus := FocusScope {
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.unsaved-cancel();
+                accept
+            } else {
+                reject
+            }
+        }
+
+        dialog := Rectangle {
+            width: Theme.metrics.dialog-width-sm;
+            height: 184px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.color.surface-raised;
+            border-radius: Theme.radius.lg;
+            border-width: Theme.border.width;
+            border-color: Theme.color.border;
+
+            VerticalLayout {
+                padding: Theme.space.xxl;
+                spacing: Theme.space.ml;
+
+                Text {
+                    text: @tr("Unsaved changes");
+                    font-size: Theme.font.dialog-title-size;
+                    font-weight: 600;
+                    color: Theme.color.text;
+                }
+                Text {
+                    text: @tr("Save the current document before {}?", root.unsaved-action);
+                    font-size: Theme.font.ui-size;
+                    color: Theme.color.text-muted;
+                    wrap: word-wrap;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: transparent;
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.space.md;
+                    alignment: end;
+
+                    cancel-button := AppButton {
+                        text: @tr("Cancel");
+                        width: 84px;
+                        clicked => { root.unsaved-cancel(); }
+                    }
+                    AppButton {
+                        text: @tr("Discard changes");
+                        width: 120px;
+                        danger: true;
+                        clicked => { root.unsaved-discard(); }
+                    }
+                    AppButton {
+                        text: @tr("Save");
+                        width: 84px;
+                        primary: true;
+                        clicked => { root.unsaved-save(); }
+                    }
+                }
+            }
+        }
+    }
+}

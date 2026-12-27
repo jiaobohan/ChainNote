@@ -1,6 +1,8 @@
 //! M10 folder sidebar integration: the app-level tree and tabs share paths
 //! without the UI layer reading the filesystem.
 
+mod ui_source;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -8,8 +10,6 @@ use chainnote::app::folder_tree::{FolderActivation, FolderTree};
 use chainnote::app::platform::paths;
 use chainnote::app::session::{self, SESSION_VERSION, SessionDto, WindowBounds};
 use chainnote::app::tab_manager::TabManager;
-
-const WINDOW: &str = include_str!("../ui/app-window.slint");
 
 fn write(path: &Path) {
     if let Some(parent) = path.parent() {
@@ -123,7 +123,7 @@ fn folder_sidebar_hides_absolute_path_tooltips() {
     // tree and the context menu still copies paths.
     for needle in ["folder-root-path", "entry.path"] {
         assert!(
-            !WINDOW.contains(needle),
+            !crate::ui_source::window().contains(needle),
             "app-window.slint should not reference {needle}"
         );
     }
@@ -167,7 +167,7 @@ fn folder_sidebar_ui_hooks_stay_wired() {
         "Open a folder to show the file tree",
     ] {
         assert!(
-            WINDOW.contains(needle),
+            crate::ui_source::window().contains(needle),
             "app-window.slint is missing {needle}"
         );
     }
@@ -189,7 +189,7 @@ fn overflow_menu_lists_recent_folders_not_files() {
         "root.recent-folders-clear-requested();",
     ] {
         assert!(
-            WINDOW.contains(needle),
+            crate::ui_source::window().contains(needle),
             "app-window.slint is missing the recent-folder hook {needle}"
         );
     }
@@ -203,7 +203,7 @@ fn overflow_menu_lists_recent_folders_not_files() {
         "text: \"最近文件\";",
     ] {
         assert!(
-            !WINDOW.contains(stale),
+            !crate::ui_source::window().contains(stale),
             "app-window.slint still contains the old recent-file hook {stale}"
         );
     }
@@ -225,7 +225,7 @@ fn folder_rows_follow_the_outline_metrics() {
         "? Theme.color.surface-raised",
     ] {
         assert!(
-            WINDOW.contains(needle),
+            crate::ui_source::window().contains(needle),
             "folder rows must match the outline metric: {needle}"
         );
     }
@@ -234,7 +234,7 @@ fn folder_rows_follow_the_outline_metrics() {
         "x: 44px + entry.depth * 12px;",
     ] {
         assert!(
-            !WINDOW.contains(needle),
+            !crate::ui_source::window().contains(needle),
             "folder rows must not draw file/folder glyphs: {needle}"
         );
     }

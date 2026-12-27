@@ -1,0 +1,147 @@
+import { Icons, MenuHost, MenuItem } from "../controls.slint";
+import { Theme } from "../theme.slint";
+
+// M8.6 tab context menu. It shares the folder menu's overlay pattern but
+// keeps a separate target so right-clicking never switches documents.
+export component TabMenu inherits Rectangle {
+    in property <bool> tab-menu-can-rename;
+    in property <length> tab-menu-card-x;
+    in property <bool> tab-menu-locked;
+    in-out property <bool> tab-menu-visible;
+    in property <length> tab-menu-y;
+    callback tab-context-close();
+    callback tab-context-close-all();
+    callback tab-context-close-others();
+    callback tab-context-close-to-left();
+    callback tab-context-close-to-right();
+    callback tab-context-rename();
+    callback tab-context-toggle-lock();
+    callback tab-menu-dismissed();
+    public function focus-menu() {
+        tab-menu-focus.focus();
+    }
+    visible: root.tab-menu-visible;
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    z: 96;
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: MouseCursor.default;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                MenuHost.retarget(
+                    self.absolute-position.x + self.mouse-x,
+                    self.absolute-position.y + self.mouse-y
+                );
+            }
+        }
+        clicked => {
+            root.tab-menu-visible = false;
+            root.tab-menu-dismissed();
+        }
+    }
+
+    tab-menu-focus := FocusScope {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        focus-on-tab-navigation: false;
+
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.tab-menu-visible = false;
+                root.tab-menu-dismissed();
+                accept
+            } else {
+                reject
+            }
+        }
+
+        tab-menu-card := Rectangle {
+            x: root.tab-menu-card-x;
+            y: clamp(
+                root.tab-menu-y,
+                Theme.space.xs,
+                max(Theme.space.xs, root.height - self.height - Theme.space.xs)
+            );
+            width: 220px;
+            height: tab-menu-content.preferred-height;
+            background: Theme.color.surface-raised;
+            border-radius: Theme.radius.lg;
+            border-width: Theme.border.width;
+            border-color: Theme.color.border;
+            drop-shadow-color: Theme.color.overlay;
+            drop-shadow-blur: 18px;
+            drop-shadow-offset-y: 4px;
+
+            tab-menu-content := VerticalLayout {
+                padding: Theme.space.sm;
+                spacing: 1px;
+
+                MenuItem {
+                    icon: Icons.pencil;
+                    text: @tr("Rename…");
+                    enabled: root.tab-menu-can-rename;
+                    clicked => {
+                        root.tab-menu-visible = false;
+                        root.tab-context-rename();
+                    }
+                }
+                MenuItem {
+                    icon: root.tab-menu-locked ? Icons.unlock : Icons.lock;
+                    text: root.tab-menu-locked ? @tr("Unlock tab") : @tr("Lock tab");
+                    clicked => {
+                        root.tab-menu-visible = false;
+                        root.tab-context-toggle-lock();
+                    }
+                }
+                MenuItem {
+                    icon: Icons.close;
+                    text: @tr("Close");
+                    clicked => {
+                        root.tab-menu-visible = false;
+                        root.tab-context-close();
+                    }
+                }
+                MenuItem {
+                    icon: Icons.close;
+                    text: @tr("Close other tabs");
+                    clicked => {
+                        root.tab-menu-visible = false;
+                        root.tab-context-close-others();
+                    }
+                }
+                MenuItem {
+                    icon: Icons.close;
+                    text: @tr("Close tabs to the left");
+                    clicked => {
+                        root.tab-menu-visible = false;
+                        root.tab-context-close-to-left();
+                    }
+                }
+                MenuItem {
+                    icon: Icons.close;
+                    text: @tr("Close tabs to the right");
+                    clicked => {
+                        root.tab-menu-visible = false;
+                        root.tab-context-close-to-right();
+                    }
+                }
+                MenuItem {
+                    icon: Icons.close;
+                    text: @tr("Close all tabs");
+                    clicked => {
+                        root.tab-menu-visible = false;
+                        root.tab-context-close-all();
+                    }
+                }
+            }
+        }
+    }
+}

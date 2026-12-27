@@ -1,0 +1,70 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+// P11 standalone image surface. It sits above the editor ListView,
+// overlays and scrollbar so a text document's selection/caret never
+// leaks into the image view. The opaque background also captures
+// pointer input, while keyboard focus stays on the hidden input for
+// Ctrl+W / Ctrl+Tab / Ctrl+O and other window shortcuts.
+export component ImageTab inherits Rectangle {
+    in property <length> editor-banner-height;
+    in property <length> folder-offset;
+    in property <string> image-tab-error;
+    in property <string> image-tab-info;
+    in property <string> image-tab-name;
+    in property <image> image-tab-picture;
+    in property <length> outline-offset;
+    in property <length> window-width: 0px;
+    callback focus-editor();
+    in property <length> container-height: 0px;
+    x: root.folder-offset;
+    y: root.editor-banner-height;
+    width: max(0px, root.window-width - root.folder-offset - root.outline-offset);
+    height: max(0px, root.container-height - root.editor-banner-height);
+    background: Theme.color.editor-background;
+    clip: true;
+    z: 20;
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: MouseCursor.default;
+        clicked => { root.focus-editor(); }
+    }
+
+    if root.image-tab-picture.width > 0 : Image {
+        x: Theme.space.lg;
+        y: Theme.space.lg;
+        width: max(0px, parent.width - 2 * Theme.space.lg);
+        height: max(0px, parent.height - 2 * Theme.space.lg - 52px);
+        source: root.image-tab-picture;
+        image-fit: ImageFit.contain;
+    }
+
+    if root.image-tab-error != "" : Text {
+        x: Theme.space.xxl;
+        y: max(Theme.space.xxl, (parent.height - self.height) / 2);
+        width: max(1px, parent.width - 2 * Theme.space.xxl);
+        text: root.image-tab-error;
+        color: Theme.color.text-muted;
+        font-size: Theme.font.ui-size;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    if root.image-tab-name != "" : Text {
+        x: Theme.space.lg;
+        y: max(0px, parent.height - 34px);
+        width: max(1px, parent.width - 2 * Theme.space.lg);
+        height: 24px;
+        text: root.image-tab-info == ""
+            ? root.image-tab-name
+            : (root.image-tab-name + "  ·  " + root.image-tab-info);
+        color: Theme.color.text-subtle;
+        font-size: Theme.font.status-size;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+        wrap: TextWrap.no-wrap;
+    }
+}
