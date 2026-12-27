@@ -3,11 +3,12 @@
 use super::*;
 /// Size the tail padding from the real document height and the viewport.
 ///
-/// Short documents that already fit stay non-scrollable: their fill rows sum
-/// exactly to the remaining viewport height so the virtual page ends at the
-/// bottom edge. Content taller than the viewport receives a half-viewport
-/// scroll-past-end tail. The row height comes from the trailing text lines so
-/// the appended rows blend into the local average height used by the
+/// Short documents up to three quarters of the viewport stay non-scrollable:
+/// their fill rows sum exactly to the remaining viewport height so the virtual
+/// page ends at the bottom edge. Content above that threshold receives a
+/// half-viewport scroll-past-end tail and becomes scrollable, letting the last
+/// line reach the vertical centre. The row height comes from the trailing text
+/// lines so the appended rows blend into the local average height used by the
 /// `ListView` anchor.
 pub(crate) fn tail_padding_for_viewport(
     content_height: f32,
@@ -28,7 +29,7 @@ pub(crate) fn tail_padding_for_viewport(
     } else {
         1.0
     };
-    if content_height <= viewport_height + 0.5 {
+    if content_height <= viewport_height * TAIL_SCROLL_THRESHOLD_RATIO + 0.5 {
         let remaining = viewport_height - content_height;
         if remaining <= 0.5 {
             return TailPadding::default();

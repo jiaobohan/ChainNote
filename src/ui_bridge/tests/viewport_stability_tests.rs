@@ -1,6 +1,6 @@
 use super::*;
 
-fn setup_document(text: &str, cursor: usize) -> (tempfile::TempDir, AppWindow, Shared, PathBuf) {
+fn setup_window(text: &str, cursor: usize) -> (tempfile::TempDir, AppWindow, Shared, PathBuf) {
     i_slint_backend_testing::init_no_event_loop();
     let directory = tempfile::tempdir().unwrap();
     let root = paths::storage_path(&paths::absolute_path(directory.path()));
@@ -36,11 +36,16 @@ fn setup_document(text: &str, cursor: usize) -> (tempfile::TempDir, AppWindow, S
     ui.show().unwrap();
     load_active_tab(&ui, &shared);
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+    (directory, ui, shared, path)
+}
+
+fn setup_document(text: &str, cursor: usize) -> (tempfile::TempDir, AppWindow, Shared, PathBuf) {
+    let document = setup_window(text, cursor);
     assert!(
-        ui.get_editor_content_height() > ui.get_editor_visible_height(),
+        document.1.get_editor_content_height() > document.1.get_editor_visible_height(),
         "the test document must be scrollable"
     );
-    (directory, ui, shared, path)
+    document
 }
 
 #[test]
@@ -120,4 +125,108 @@ fn viewport_source_row(ui: &AppWindow, shared: &Shared) -> usize {
     };
     let (row, _line) = layout.row_for_visual(visual).expect("visible row");
     layout.row(row).source_start()
+}
+
+#[test]
+fn editing_a_short_document_keeps_the_scrollbar_hidden_and_scroll_at_zero() {
+    let (_directory, ui, shared, _path) = setup_window("short doc\n", 0);
+    let assert_at_top = |ui: &AppWindow, label: &str| {
+        let visible = ui.get_editor_visible_height();
+        let model_height = ui.get_editor_scroll_content_height();
+        assert!(
+            model_height <= visible + 0.5,
+            "{label}: row model must fit the viewport ({model_height} > {visible})"
+        );
+        ui.invoke_scroll_bottom();
+        ui.invoke_scroll_wysiwyg_to(40.0);
+        assert_eq!(
+            ui.get_wysiwyg_scroll_y(),
+            0.0,
+            "{label}: a short document must stay at the top"
+        );
+    };
+
+    assert_at_top(&ui, "initial");
+    let mut saw_estimate_over_viewport = false;
+    for step in 0..10 {
+        let end = shared.tabs.borrow().document().text().len();
+        shared
+            .tabs
+            .borrow_mut()
+            .active_mut()
+            .update_cursor(end, end);
+        wysiwyg::insert_newline(&ui, &shared);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+        saw_estimate_over_viewport |=
+            ui.get_editor_content_height() > ui.get_editor_visible_height();
+        assert_at_top(&ui, &format!("insert {step}"));
+    }
+    assert!(
+        saw_estimate_over_viewport,
+        "the fixture must exercise ListView estimate float rounding"
+    );
+    for step in 0..10 {
+        let end = shared.tabs.borrow().document().text().len();
+        shared
+            .tabs
+            .borrow_mut()
+            .active_mut()
+            .update_cursor(end, end);
+        wysiwyg::delete_backward(&ui, &shared);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+        assert_at_top(&ui, &format!("delete {step}"));
+    }
+}
+
+#[test]
+fn content_above_three_quarters_of_the_viewport_is_scrollable() {
+    let (_directory, ui, shared, _path) = setup_window("short doc\n", 0);
+    let visible = ui.get_editor_visible_height();
+    let mut inserted = 0;
+    loop {
+        let content_height = shared
+            .wysiwyg
+            .borrow()
+            .layout
+            .as_ref()
+            .expect("layout")
+            .total_height;
+        if content_height > visible * 0.75 {
+            break;
+        }
+        let end = shared.tabs.borrow().document().text().len();
+        shared
+            .tabs
+            .borrow_mut()
+            .active_mut()
+            .update_cursor(end, end);
+        wysiwyg::insert_newline(&ui, &shared);
+        inserted += 1;
+        assert!(
+            inserted < 100,
+            "fixture grew without crossing the threshold"
+        );
+    }
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+    let content_height = shared
+        .wysiwyg
+        .borrow()
+        .layout
+        .as_ref()
+        .expect("layout")
+        .total_height;
+    assert!(
+        content_height > visible * 0.75 && content_height < visible,
+        "fixture must sit between three quarters and the full viewport"
+    );
+    assert!(
+        ui.get_editor_scroll_content_height() > visible + 0.5,
+        "row model must gain the scroll-past-end tail above the threshold"
+    );
+    ui.invoke_scroll_bottom();
+    assert!(
+        ui.get_wysiwyg_scroll_y() < -1.0,
+        "a document above three quarters of the viewport must scroll, got {}",
+        ui.get_wysiwyg_scroll_y()
+    );
 }

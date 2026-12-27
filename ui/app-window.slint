@@ -3864,7 +3864,7 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                AppScrollBar {
+                editor-scrollbar := AppScrollBar {
                     x: parent.width - 12px;
                     y: 4px;
                     width: 10px;
@@ -8543,6 +8543,16 @@ export component AppWindow inherits Window {
         root.selection-drag-direction = 0;
         root.selection-drag-refresh-pending = false;
     }
+    // Minimum `content-y` for the editor list. A document whose complete row
+    // model fits the viewport is not scrollable even if the ListView's
+    // average-height `content-height` estimate lands a sub-pixel above the
+    // viewport from float rounding.
+    function editor-scroll-min-y() -> length {
+        if (!editor-scrollbar.has-overflow) {
+            return 0px;
+        }
+        return min(0px, editor-view.visible-height - editor-view.content-height);
+    }
     // Vertical wheel step shared by the pane fallback, the overlay scrollbar
     // and drag selection. `content-y` is zero at the top and negative when
     // scrolled down; clamp to the same range the ListView itself uses.
@@ -8550,7 +8560,7 @@ export component AppWindow inherits Window {
         if (delta-y == 0px) {
             return;
         }
-        let min-y = min(0px, editor-view.visible-height - editor-view.content-height);
+        let min-y = root.editor-scroll-min-y();
         editor-view.content-y = clamp(editor-view.content-y + delta-y, min-y, 0px);
     }
 
@@ -8580,7 +8590,7 @@ export component AppWindow inherits Window {
                     - (editor-view.visible-height - root.selection-drag-edge)
                 : root.selection-drag-edge - root.selection-drag-viewport-y;
             let step = clamp(distance, 6px, 48px);
-            let min-y = min(0px, editor-view.visible-height - editor-view.content-height);
+            let min-y = root.editor-scroll-min-y();
             // `content-y` is zero at the top and negative when scrolled down,
             // so following the pointer at the bottom means subtracting.
             let next = clamp(
@@ -8695,13 +8705,13 @@ export component AppWindow inherits Window {
         editor-view.content-y = 0px;
     }
     scroll-bottom => {
-        editor-view.content-y = min(0px, editor-view.visible-height - editor-view.content-height);
+        editor-view.content-y = root.editor-scroll-min-y();
     }
     scroll-wysiwyg-to(y) => {
         // Clamp to the real scroll range; aligning a heading near the end at
         // the viewport top would otherwise scroll past the content and leave
         // the ListView blank.
-        editor-view.content-y = min(0px, max(editor-view.visible-height - editor-view.content-height, -y));
+        editor-view.content-y = min(0px, max(root.editor-scroll-min-y(), -y));
     }
     scroll-to-caret => {
         if (root.caret-y + editor-view.content-y < 0px) {

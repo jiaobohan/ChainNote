@@ -84,8 +84,11 @@ pub(crate) const IMAGE_CACHE_DECODED_BYTES: u64 = 128 * 1024 * 1024;
 /// this; longer prefixes fall back to the row geometry until the unified
 /// layout source (ADR-0008 §6) lands.
 pub(crate) const MEASURE_PREFIX_MAX_BYTES: usize = 8 * 1024;
+/// Fraction of the viewport above which the document receives the
+/// scroll-past-end tail and becomes scrollable.
+pub(crate) const TAIL_SCROLL_THRESHOLD_RATIO: f32 = 0.75;
 /// Fraction of the viewport reserved below the last document line when the
-/// document is taller than the viewport.
+/// document is tall enough to scroll.
 ///
 /// Half a viewport is enough to bring the last line to the vertical centre.
 pub(crate) const TAIL_VIEWPORT_RATIO: f32 = 0.5;

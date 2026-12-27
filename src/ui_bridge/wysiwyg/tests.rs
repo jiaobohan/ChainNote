@@ -587,7 +587,7 @@ fn lazy_row_model_builds_rows_on_demand_and_updates_caret() {
 }
 
 #[test]
-fn tail_padding_fills_short_documents_without_making_them_scrollable() {
+fn tail_padding_fills_documents_up_to_three_quarters_of_the_viewport() {
     let padding = tail_padding_for_viewport(400.0, 600.0, 20.0, 14.0);
     assert_eq!(padding.rows, 10);
     assert!((padding.height - 20.0).abs() < 0.01);
@@ -604,10 +604,19 @@ fn tail_padding_fills_short_documents_without_making_them_scrollable() {
         "remaining height must be split evenly without overflow"
     );
 
-    assert_eq!(
-        tail_padding_for_viewport(600.0, 600.0, 20.0, 14.0),
-        TailPadding::default(),
-        "a document that exactly fills the viewport has no blank tail"
+    let threshold = tail_padding_for_viewport(450.0, 600.0, 20.0, 14.0);
+    assert_eq!(threshold.rows, 8);
+    assert!(
+        (450.0 + threshold.rows as f32 * threshold.height - 600.0).abs() < 0.01,
+        "exactly three quarters of the viewport still fills to the bottom"
+    );
+
+    let just_over = tail_padding_for_viewport(451.0, 600.0, 20.0, 14.0);
+    assert_eq!(just_over.rows, 15);
+    assert!((just_over.height - 20.0).abs() < 0.01);
+    assert!(
+        451.0 + just_over.rows as f32 * just_over.height > 600.0,
+        "documents above three quarters of the viewport become scrollable"
     );
 }
 

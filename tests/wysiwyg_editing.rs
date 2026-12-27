@@ -684,6 +684,7 @@ fn scrollbar_thumb_length_uses_the_stable_row_model_height() {
     assert!(ui.contains("document-height: root.editor-scroll-content-height;"));
     assert!(controls.contains("in property <length> document-height: 0px;"));
     assert!(controls.contains("document-height > 0px ? document-height : content-height"));
+    assert!(controls.contains("self.thumb-content-height > viewport-height + 0.5px"));
     assert!(controls.contains("min(1.0, viewport-height / max(self.thumb-content-height, 1px))"));
     assert!(bridge.contains("fn total_height(&self) -> f32"));
     assert!(bridge.contains("layout.total_height + data.tail.rows as f32 * data.tail.height"));
@@ -746,12 +747,17 @@ fn editor_wheel_scrolls_from_the_scrollbar_and_pane_edges() {
     // One shared clamp keeps the list, scrollbar and drag-selection scroll in
     // sync at both ends of the document.
     assert!(ui.contains("function scroll-editor-by(delta-y: length)"));
-    assert!(ui.contains(
-        "let min-y = min(0px, editor-view.visible-height - editor-view.content-height);"
-    ));
+    assert!(ui.contains("function editor-scroll-min-y() -> length {"));
+    assert!(ui.contains("if (!editor-scrollbar.has-overflow)"));
+    assert!(
+        ui.contains("return min(0px, editor-view.visible-height - editor-view.content-height);")
+    );
+    assert!(ui.contains("let min-y = root.editor-scroll-min-y();"));
     assert!(
         ui.contains("editor-view.content-y = clamp(editor-view.content-y + delta-y, min-y, 0px);")
     );
+    assert!(ui.contains("editor-view.content-y = root.editor-scroll-min-y();"));
+    assert!(ui.contains("max(root.editor-scroll-min-y(), -y)"));
     assert!(ui.contains("root.scroll-editor-by(delta-y);"));
 }
 

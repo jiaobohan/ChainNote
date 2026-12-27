@@ -947,10 +947,16 @@ export component AppScrollBar {
     in property <length> viewport-height: 0px;
     in property <length> minimum-thumb-height: 24px;
 
-    out property <length> scroll-range: max(0px, content-height - viewport-height);
-    out property <bool> has-overflow: scroll-range > 0px;
     private property <length> thumb-content-height:
         document-height > 0px ? document-height : content-height;
+    out property <length> scroll-range: max(0px, content-height - viewport-height);
+    // Visibility follows the stable document height: `content-height` is an
+    // average-height estimate that can sit a sub-pixel above the viewport for
+    // a short document from float rounding, which would otherwise show a
+    // full-height, immovable thumb.
+    out property <bool> has-overflow:
+        viewport-height > 0px
+        && (self.thumb-content-height > viewport-height + 0.5px);
     out property <float> visible-ratio:
         min(1.0, viewport-height / max(self.thumb-content-height, 1px));
     out property <length> thumb-height:
