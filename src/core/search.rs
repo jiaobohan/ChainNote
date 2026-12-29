@@ -47,6 +47,35 @@ impl SearchStatus {
     }
 }
 
+/// A compiled literal matcher shared by document search and folder search.
+///
+/// The pattern is always built from the escaped needle with the same
+/// case/whole-word options, so both search surfaces report identical matches.
+#[derive(Debug, Clone)]
+pub struct LiteralMatcher {
+    regex: regex::Regex,
+}
+
+impl LiteralMatcher {
+    /// Compile `query`; an empty or invalid query has no matcher.
+    pub fn new(query: &SearchQuery) -> Option<Self> {
+        if query.is_empty() {
+            return None;
+        }
+        compile_regex(query).map(|regex| Self { regex })
+    }
+
+    /// All non-overlapping matches in ascending order.
+    pub fn matches_in<'a>(&'a self, text: &'a str) -> impl Iterator<Item = Range<usize>> + 'a {
+        self.regex.find_iter(text).map(|matched| matched.range())
+    }
+
+    /// Find all non-overlapping matches as a vector.
+    pub fn find_all(&self, text: &str) -> Vec<Range<usize>> {
+        self.matches_in(text).collect()
+    }
+}
+
 /// Session state for one find/replace bar.
 #[derive(Debug, Clone, Default)]
 pub struct SearchSession {
@@ -56,7 +85,7 @@ pub struct SearchSession {
     /// Compiled literal pattern for the current query/options. Find refresh
     /// runs on every edit while the bar is open; recompiling the regex there
     /// was pure overhead.
-    compiled: Option<(SearchQuery, regex::Regex)>,
+    compiled: Option<(SearchQuery, LiteralMatcher)>,
 }
 
 impl SearchSession {
@@ -173,22 +202,22 @@ impl SearchSession {
             self.compiled = None;
             return;
         }
-        let regex = match self.compiled.take() {
-            Some((query, regex)) if query == self.query => {
-                self.compiled = Some((query, regex.clone()));
-                regex
+        let matcher = match self.compiled.take() {
+            Some((query, matcher)) if query == self.query => {
+                self.compiled = Some((query, matcher.clone()));
+                matcher
             }
             _ => {
-                let Some(regex) = compile_regex(&self.query) else {
+                let Some(matcher) = LiteralMatcher::new(&self.query) else {
                     self.matches.clear();
                     self.compiled = None;
                     return;
                 };
-                self.compiled = Some((self.query.clone(), regex.clone()));
-                regex
+                self.compiled = Some((self.query.clone(), matcher.clone()));
+                matcher
             }
         };
-        self.matches = find_all_with(&regex, text);
+        self.matches = matcher.find_all(text);
     }
 
     fn match_contains(&self, index: usize, offset: usize) -> bool {
@@ -224,22 +253,9 @@ fn compile_regex(query: &SearchQuery) -> Option<regex::Regex> {
         .ok()
 }
 
-fn find_all_with(regex: &regex::Regex, text: &str) -> Vec<Range<usize>> {
-    regex
-        .find_iter(text)
-        .map(|matched| matched.range())
-        .collect()
-}
-
 /// Find all non-overlapping literal matches.
 pub fn find_all(text: &str, query: &SearchQuery) -> Vec<Range<usize>> {
-    if query.is_empty() {
-        return Vec::new();
-    }
-    let Some(regex) = compile_regex(query) else {
-        return Vec::new();
-    };
-    find_all_with(&regex, text)
+    LiteralMatcher::new(query).map_or_else(Vec::new, |matcher| matcher.find_all(text))
 }
 
 /// Build literal replacement edits from matches, newest first.
@@ -318,6 +334,18 @@ mod tests {
     #[test]
     fn empty_query_has_no_matches() {
         assert!(ranges("anything", "", true, false).is_empty());
+    }
+
+    #[test]
+    fn literal_matcher_matches_find_all_and_rejects_empty_queries() {
+        let query = SearchQuery::new("cat", false, true);
+        let matcher = LiteralMatcher::new(&query).expect("matcher");
+        assert_eq!(
+            matcher.find_all("Cat cat scatter"),
+            find_all("Cat cat scatter", &query)
+        );
+        assert_eq!(matcher.find_all("Cat cat scatter").len(), 2);
+        assert!(LiteralMatcher::new(&SearchQuery::default()).is_none());
     }
 
     #[test]

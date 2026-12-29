@@ -46,6 +46,12 @@ pub const MAX_RECOVERY_INTERVAL_SECS: u64 = 60;
 pub const DEFAULT_RECENT_MAX: usize = 10;
 /// Largest accepted recent-file count.
 pub const MAX_RECENT_MAX: usize = 50;
+/// Default folder-search result limit.
+pub const DEFAULT_SEARCH_MAX_RESULTS: usize = 1_000;
+/// Smallest accepted folder-search result limit.
+pub const MIN_SEARCH_MAX_RESULTS: usize = 50;
+/// Largest accepted folder-search result limit.
+pub const MAX_SEARCH_MAX_RESULTS: usize = 5_000;
 
 /// Theme selection persisted in the settings file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -225,6 +231,21 @@ impl Default for RecentSettings {
     }
 }
 
+/// Folder search limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchSettings {
+    /// Maximum collected matches before a search stops and reports truncation.
+    pub max_results: usize,
+}
+
+impl Default for SearchSettings {
+    fn default() -> Self {
+        Self {
+            max_results: DEFAULT_SEARCH_MAX_RESULTS,
+        }
+    }
+}
+
 /// Validated runtime settings.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
@@ -237,6 +258,7 @@ pub struct Settings {
     pub session: SessionSettings,
     pub recovery: RecoverySettings,
     pub recent: RecentSettings,
+    pub search: SearchSettings,
 }
 
 impl Settings {
@@ -316,6 +338,22 @@ impl Settings {
             self.recent.max
         };
 
+        let search_max_results = if (MIN_SEARCH_MAX_RESULTS..=MAX_SEARCH_MAX_RESULTS)
+            .contains(&self.search.max_results)
+        {
+            self.search.max_results
+        } else {
+            warnings.push(i18n::trf(
+                "Settings field search.max_results is outside {min}–{max}; restored default {default}",
+                &[
+                    ("min", MIN_SEARCH_MAX_RESULTS.to_string()),
+                    ("max", MAX_SEARCH_MAX_RESULTS.to_string()),
+                    ("default", DEFAULT_SEARCH_MAX_RESULTS.to_string()),
+                ],
+            ));
+            DEFAULT_SEARCH_MAX_RESULTS
+        };
+
         (
             Self {
                 language: self.language,
@@ -336,6 +374,9 @@ impl Settings {
                     interval_secs,
                 },
                 recent: RecentSettings { max: recent_max },
+                search: SearchSettings {
+                    max_results: search_max_results,
+                },
             },
             warnings,
         )
@@ -433,6 +474,7 @@ struct SettingsDto {
     session: SessionDto,
     recovery: RecoveryDto,
     recent: RecentDto,
+    search: SearchDto,
 }
 
 impl Default for SettingsDto {
@@ -472,6 +514,9 @@ impl From<&Settings> for SettingsDto {
             },
             recent: RecentDto {
                 max: settings.recent.max,
+            },
+            search: SearchDto {
+                max_results: settings.search.max_results,
             },
         }
     }
@@ -530,6 +575,9 @@ impl SettingsDto {
             },
             recent: RecentSettings {
                 max: self.recent.max,
+            },
+            search: SearchSettings {
+                max_results: self.search.max_results,
             },
         };
         let (settings, mut field_warnings) = settings.sanitized();
@@ -632,6 +680,20 @@ impl Default for RecentDto {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct SearchDto {
+    max_results: usize,
+}
+
+impl Default for SearchDto {
+    fn default() -> Self {
+        Self {
+            max_results: SearchSettings::default().max_results,
+        }
+    }
+}
+
 /// Trim a configured font family and reject control characters / oversized
 /// values. An empty result means "invalid".
 fn sanitize_font_family(value: &str) -> String {
@@ -693,6 +755,7 @@ mod tests {
         assert!(settings.recovery.enabled);
         assert_eq!(settings.recovery.interval_ms(), 5_000);
         assert_eq!(settings.recent.max, DEFAULT_RECENT_MAX);
+        assert_eq!(settings.search.max_results, DEFAULT_SEARCH_MAX_RESULTS);
     }
 
     #[test]
@@ -721,6 +784,7 @@ mod tests {
                 interval_secs: 0,
             },
             recent: RecentSettings { max: 0 },
+            search: SearchSettings { max_results: 1 },
         };
         let (settings, warnings) = settings.sanitized();
         assert_eq!(settings.language, Language::ZhCn);
@@ -742,7 +806,8 @@ mod tests {
             DEFAULT_RECOVERY_INTERVAL_SECS
         );
         assert_eq!(settings.recent.max, DEFAULT_RECENT_MAX);
-        assert_eq!(warnings.len(), 5);
+        assert_eq!(settings.search.max_results, DEFAULT_SEARCH_MAX_RESULTS);
+        assert_eq!(warnings.len(), 6);
     }
 
     #[test]
@@ -785,6 +850,7 @@ mod tests {
                 interval_secs: 8,
             },
             recent: RecentSettings { max: 5 },
+            search: SearchSettings { max_results: 2_500 },
         };
         let json = serde_json::to_string(&SettingsDto::from(&settings)).unwrap();
         let dto: SettingsDto = serde_json::from_str(&json).unwrap();

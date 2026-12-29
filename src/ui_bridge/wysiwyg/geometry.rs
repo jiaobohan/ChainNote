@@ -257,6 +257,24 @@ pub(crate) fn correct_scroll_anchor(ui: &AppWindow, shared: &Shared, anchor: Scr
         ui.invoke_scroll_wysiwyg_to((-ui.get_editor_scroll_y() + delta).max(0.0));
     }
 }
+/// Whether a pointer-click viewport correction is waiting for layout.
+pub(crate) fn has_pending_click_anchor(shared: &Shared) -> bool {
+    shared.wysiwyg.borrow().pending_click_scroll.is_some()
+}
+
+/// Re-apply the pixel scroll offset after a pointer click's active-row wrap
+/// settled the ListView content height below the viewport.
+pub(crate) fn apply_pending_click_anchor(ui: &AppWindow, shared: &Shared) {
+    let pending = shared.wysiwyg.borrow_mut().pending_click_scroll.take();
+    let Some((scroll, generation)) = pending else {
+        return;
+    };
+    if !shared.scroll_restore_is_current(generation) {
+        return;
+    }
+    ui.set_wysiwyg_scroll_y(scroll);
+}
+
 /// Apply the anchor immediately (before the next paint when possible), then
 /// again on the next event-loop turn after Slint has recomputed
 /// `content-height`. The generation guards against a newer rewrite/load.
@@ -424,9 +442,68 @@ pub(crate) fn scroll_top_for_row(
         return 0.0;
     }
     let visual = layout.visual_for_row(row.min(layout.rows.len() - 1));
+    scroll_top_for_visual(ui, layout, visual, context)
+}
+/// Like [`scroll_top_for_row`], but anchored at a flat visual line. Search
+/// matches can sit deep inside one wrapped paragraph; anchoring the paragraph
+/// start would leave the match below the viewport.
+pub(crate) fn scroll_top_for_visual(
+    ui: &AppWindow,
+    layout: &WysiwygLayout,
+    visual: usize,
+    context: f32,
+) -> f32 {
+    if layout.rows.is_empty() {
+        return 0.0;
+    }
+    let visual = visual.min(layout.visual_line_count().saturating_sub(1));
     let anchor = layout.anchor_visual_for_context(visual, context);
     (listview_row_height(ui, layout) * anchor as f32).max(0.0)
 }
+/// Horizontal scroll offset (positive pixels from the left) that brings the
+/// match range into view when word wrap is off. Returns `None` when the whole
+/// match already fits the current horizontal viewport or the row fits.
+pub(crate) fn horizontal_scroll_for_offset(
+    ui: &AppWindow,
+    shared: &Shared,
+    range: &Range<usize>,
+) -> Option<f32> {
+    let controller = shared.tabs.borrow();
+    let cursor = controller.cursor();
+    let selection = controller.selection();
+    let state = shared.wysiwyg.borrow();
+    let layout = state.layout.as_ref()?;
+    if layout.rows.is_empty() {
+        return None;
+    }
+    let caret = layout.caret_position(cursor)?;
+    let row_index = layout.row_for_offset(range.start);
+    let row = layout.row(row_index);
+    let row_start = row.source_start();
+    let row_end = row.source_end();
+    let local = range.start.clamp(row_start, row_end) - row_start;
+    let local_end = range.end.clamp(range.start, row_end) - row_start;
+    let visible =
+        visible_markers_for_row(layout, row, row_index, caret.row, caret.local, &selection);
+    let line = row.line_for_local(local);
+    let start_x = row.x_at_local_in_line_visible(local, line, &visible);
+    let end_x = row.x_at_local_in_line_visible(local_end, line, &visible);
+    let viewport = ui.get_wysiwyg_viewport_width().max(1.0);
+    let content_x = ui.get_wysiwyg_scroll_x();
+    let fits_at_left = start_x >= -0.01 && end_x <= viewport + 0.01;
+    if fits_at_left {
+        return (content_x.abs() > 0.5).then_some(0.0);
+    }
+    if start_x + content_x >= -0.01 && end_x + content_x <= viewport + 0.01 {
+        return None;
+    }
+    let block_left = layout.block_left();
+    let desired = (start_x - block_left).max(0.0);
+    let content = ui.get_wysiwyg_content_width().max(viewport);
+    let max_scroll = (content - viewport).max(0.0);
+    Some(desired.min(max_scroll))
+}
+
 /// Reset per-table horizontal offsets when the active document changes.
 ///
 /// Offsets are keyed by table ordinal inside one document. Keeping them

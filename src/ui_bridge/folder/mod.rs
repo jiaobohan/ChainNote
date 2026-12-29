@@ -219,6 +219,14 @@ pub(crate) fn toggle_folder_sidebar(ui: &AppWindow, shared: &Shared) {
     if !shared.folder.borrow().is_open() {
         return;
     }
+    if ui.get_folder_search_visible() {
+        cancel_folder_search(shared);
+        ui.set_folder_search_visible(false);
+        ui.set_folder_sidebar_visible(true);
+        update_folder_search_status(ui, shared);
+        focus_folder_tree_entry(ui, shared);
+        return;
+    }
     if !ui.get_folder_sidebar_visible() {
         ui.set_folder_sidebar_visible(true);
         focus_folder_tree_entry(ui, shared);

@@ -55,8 +55,8 @@ use chainnote::core::wysiwyg::{BlockStyle, FontMetrics, InlineStyle};
 #[cfg(target_os = "linux")]
 use crate::ImeCandidate;
 use crate::{
-    AppWindow, ChildEntry, EditorFontMetrics, FolderEntry, LinkHeadingEntry, MenuHost,
-    OutlineEntry, RecoveryEntry, TabEntry, Theme,
+    AppWindow, ChildEntry, EditorFontMetrics, FolderEntry, FolderSearchEntry, LinkHeadingEntry,
+    MenuHost, OutlineEntry, RecoveryEntry, TabEntry, Theme,
 };
 
 mod callbacks;
@@ -65,6 +65,7 @@ mod editor;
 mod external;
 mod external_watch;
 mod folder;
+mod folder_search;
 mod image_tab;
 mod ime_linux;
 mod outline;
@@ -82,6 +83,7 @@ use self::editor::*;
 use self::external::*;
 use self::external_watch::*;
 use self::folder::*;
+use self::folder_search::*;
 use self::image_tab::*;
 #[cfg(target_os = "linux")]
 use self::ime_linux::*;
@@ -134,6 +136,9 @@ pub(crate) struct Shared {
     /// Root of the last closed folder, used by the Reopen toolbar action.
     last_folder: Rc<RefCell<Option<PathBuf>>>,
     folder_model: Rc<VecModel<FolderEntry>>,
+    /// Folder-wide content search lifecycle and its parallel result rows.
+    folder_search: Rc<RefCell<FolderSearchState>>,
+    folder_search_model: Rc<VecModel<FolderSearchEntry>>,
     /// Direct child rows of the active folder document. `children_model` is
     /// the Slint DTO; `children_rows` keeps the paths for click handling.
     children_model: Rc<VecModel<ChildEntry>>,
@@ -331,6 +336,8 @@ impl Shared {
             folder: Rc::new(RefCell::new(folder)),
             last_folder: Rc::new(RefCell::new(last_folder)),
             folder_model: Rc::new(VecModel::<FolderEntry>::default()),
+            folder_search: Rc::new(RefCell::new(FolderSearchState::default())),
+            folder_search_model: Rc::new(VecModel::<FolderSearchEntry>::default()),
             children_model: Rc::new(VecModel::<ChildEntry>::default()),
             children_rows: Rc::new(RefCell::new(Vec::new())),
             preview_cache: Rc::new(RefCell::new(HashMap::new())),
@@ -618,6 +625,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
     ui.set_link_headings(ModelRc::new(shared.link_heading_model.clone()));
     ui.set_inline_link_entries(ModelRc::new(shared.inline_link_model.clone()));
     ui.set_folder_items(ModelRc::new(shared.folder_model.clone()));
+    ui.set_folder_search_entries(ModelRc::new(shared.folder_search_model.clone()));
     ui.set_children_items(ModelRc::new(shared.children_model.clone()));
     ui.set_folder_sidebar_visible(folder_open && folder_sidebar_visible);
     ui.set_tab_items(ModelRc::new(shared.tab_model.clone()));
@@ -743,6 +751,7 @@ pub fn run(initial_paths: Vec<PathBuf>) -> Result<(), slint::PlatformError> {
 
 fn install_callbacks(ui: &AppWindow, shared: &Shared, ime_timer: &Rc<Timer>) {
     install_folder_callbacks(ui, shared, ime_timer);
+    install_folder_search_callbacks(ui, shared);
     install_tabs_callbacks(ui, shared);
     install_document_callbacks(ui, shared);
     install_settings_callbacks(ui, shared);

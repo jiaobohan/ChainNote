@@ -11,6 +11,7 @@ export component MoreMenu inherits Rectangle {
     in property <bool> encoding-read-only;
     in property <bool> encoding-switchable;
     in property <bool> folder-can-reopen;
+    in property <bool> folder-visible;
     in property <bool> image-tab;
     in-out property <bool> more-visible;
     in property <[string]> recent-folders;
@@ -19,6 +20,7 @@ export component MoreMenu inherits Rectangle {
     in property <bool> table-delete-row-enabled;
     callback close-requested();
     callback find-requested(bool);
+    callback open-folder-search-requested();
     callback open-folder-requested();
     callback recent-folder-selected(int);
     callback recent-folders-clear-requested();
@@ -107,6 +109,16 @@ export component MoreMenu inherits Rectangle {
                 clicked => {
                     root.more-visible = false;
                     root.find-requested(true);
+                }
+            }
+            MenuItem {
+                icon: Icons.folder;
+                text: @tr("Search in folder");
+                shortcut: "Ctrl+Shift+F";
+                enabled: root.folder-visible;
+                clicked => {
+                    root.more-visible = false;
+                    root.open-folder-search-requested();
                 }
             }
             MenuItem {

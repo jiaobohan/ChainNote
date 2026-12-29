@@ -112,17 +112,78 @@ pub(crate) fn reveal_search_selection(ui: &AppWindow, shared: &Shared) {
 /// row index, so fixed-height image rows, tables and headings between the old
 /// and new viewport cannot push the match out of view.
 pub(crate) fn scroll_search_match_into_view(ui: &AppWindow, shared: &Shared) {
-    let scroll = {
-        let controller = shared.tabs.borrow();
-        let state = shared.wysiwyg.borrow();
-        let Some(layout) = state.layout.as_ref() else {
-            return;
-        };
-        let offset = controller.selection().start;
-        let row = layout.row_for_offset(offset);
-        wysiwyg::scroll_top_for_row(ui, layout, row, 120.0)
+    if let Some(scroll) = search_match_scroll_target(ui, shared) {
+        ui.invoke_scroll_wysiwyg_to(scroll);
+    }
+    update_search_match_horizontal_scroll(ui, shared);
+}
+/// Bring the selected match into the horizontal viewport when word wrap is
+/// off. Wrapped layouts never scroll the document horizontally.
+pub(crate) fn update_search_match_horizontal_scroll(ui: &AppWindow, shared: &Shared) {
+    if shared.settings.borrow().editor.word_wrap {
+        return;
+    }
+    let selection = shared.tabs.borrow().active().selection();
+    if let Some(scroll_x) = wysiwyg::horizontal_scroll_for_offset(ui, shared, &selection) {
+        ui.invoke_scroll_wysiwyg_x_to(scroll_x);
+    }
+}
+/// Like [`search_match_scroll_target`], but for a live result jump inside an
+/// already-active document: near targets use the real layout delta from the
+/// viewport top captured before the active-row rewrap. `ListView` walks real
+/// row heights for near scrolls instead of random-seeking by the cached
+/// average, so an average-space target drifts by a wrapped row.
+pub(crate) fn search_match_scroll_target_from_previous(
+    ui: &AppWindow,
+    shared: &Shared,
+    previous_scroll: f32,
+    previous_anchor: Option<wysiwyg::ScrollAnchor>,
+) -> Option<f32> {
+    let controller = shared.tabs.borrow();
+    let state = shared.wysiwyg.borrow();
+    let layout = state.layout.as_ref()?;
+    let offset = controller.selection().start;
+    let visual = layout.visual_for_offset(offset);
+    let anchor_visual = layout.anchor_visual_for_context(visual, 120.0);
+    let average_target = search_match_scroll_target(ui, shared)?;
+    let Some((anchor_row, anchor_line)) = layout.row_for_visual(anchor_visual) else {
+        return Some(average_target);
     };
-    ui.invoke_scroll_wysiwyg_to(scroll);
+    let desired_top = layout.visual_top(anchor_row, anchor_line);
+    let current_top = if previous_scroll <= 0.5 {
+        0.0
+    } else if let Some(anchor) = previous_anchor {
+        let current_visual = layout.visual_for_offset(anchor.source);
+        let Some((current_row, current_line)) = layout.row_for_visual(current_visual) else {
+            return Some(average_target);
+        };
+        layout.visual_top(current_row, current_line)
+            + anchor.within.min(layout.row(current_row).line_height)
+    } else {
+        return Some(average_target);
+    };
+    let delta = desired_top - current_top;
+    let viewport = ui.get_editor_visible_height();
+    let near = if delta >= 0.0 {
+        delta <= viewport * 0.95
+    } else {
+        -delta <= viewport * 1.3
+    };
+    if near && delta.is_finite() {
+        Some((previous_scroll + delta).max(0.0))
+    } else {
+        Some(average_target)
+    }
+}
+
+/// Target scroll offset for the active selection's first match row.
+pub(crate) fn search_match_scroll_target(ui: &AppWindow, shared: &Shared) -> Option<f32> {
+    let controller = shared.tabs.borrow();
+    let state = shared.wysiwyg.borrow();
+    let layout = state.layout.as_ref()?;
+    let offset = controller.selection().start;
+    let visual = layout.visual_for_offset(offset);
+    Some(wysiwyg::scroll_top_for_visual(ui, layout, visual, 120.0))
 }
 pub(crate) fn close_search(ui: &AppWindow, shared: &Shared) {
     ui.set_search_visible(false);

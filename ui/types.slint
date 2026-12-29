@@ -302,6 +302,18 @@ export struct ChildEntry {
     preview: string,
 }
 
+// Folder search result row. `kind` 0 is a file group header; `kind` 1 is a
+// match line with preview segments around the highlighted match.
+export struct FolderSearchEntry {
+    kind: int,
+    relative-path: string,
+    line: string,
+    prefix: string,
+    matched: string,
+    suffix: string,
+    unsaved: bool,
+}
+
 // M8 tab strip entry.
 export struct TabEntry {
     index: int,

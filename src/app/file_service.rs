@@ -469,7 +469,11 @@ pub fn read_display_with_encoding_with_stamp(
     ))
 }
 
-fn decode_display_bytes(path: &Path, bytes: &[u8]) -> Result<FileContent, FileError> {
+/// Decode raw file bytes into normalized display/search text.
+///
+/// Folder search reuses this single decoding path so legacy encodings, BOMs
+/// and newline normalization behave exactly like opening the file as a tab.
+pub(crate) fn decode_display_bytes(path: &Path, bytes: &[u8]) -> Result<FileContent, FileError> {
     if bytes.starts_with(UTF32LE_BOM) || bytes.starts_with(UTF32BE_BOM) {
         return Err(FileError::UnsupportedEncoding {
             path: path.to_path_buf(),

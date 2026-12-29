@@ -580,8 +580,8 @@ pub(crate) struct WysiwygRowsModel {
 /// an edit above the viewport can shift row indices).
 #[derive(Clone, Copy)]
 pub(crate) struct ScrollAnchor {
-    source: usize,
-    within: f32,
+    pub(crate) source: usize,
+    pub(crate) within: f32,
 }
 /// How a rebuild should treat the current viewport.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -629,6 +629,9 @@ pub(crate) struct WysiwygState {
     /// the caret (which jumps across tall image rows because caret geometry
     /// uses the virtual average-height scroll space).
     pointer_selection_moved: bool,
+    /// Pixel scroll offset to re-apply after a pointer click's active-row wrap
+    /// below the viewport has settled the ListView content height.
+    pending_click_scroll: Option<(f32, u64)>,
     /// User's expand/collapse choice for the leading front-matter card.
     ///
     /// `false` means "collapse long metadata", the default for every document;
@@ -756,6 +759,7 @@ impl WysiwygState {
             context: None,
             pointer_selection_active: false,
             pointer_selection_moved: false,
+            pending_click_scroll: None,
             metadata_expanded: false,
             metadata_serial: None,
             inline_link: None,

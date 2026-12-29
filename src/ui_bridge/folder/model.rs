@@ -84,6 +84,7 @@ pub(crate) fn refresh_folder(ui: &AppWindow, shared: &Shared) {
         ui.set_folder_sidebar_visible(false);
     }
     refresh_children_panel(ui, shared);
+    sync_folder_search_root(ui, shared);
 }
 /// Append the next folder-row page while preserving the current scroll.
 pub(crate) fn load_more_folder_rows(shared: &Shared) {

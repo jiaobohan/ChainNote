@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::core::encoding::SourceEncoding;
 
@@ -230,7 +231,10 @@ impl LineIndex {
 /// disk. BOM flags are metadata and deliberately do not affect dirty state.
 #[derive(Debug, Clone)]
 pub struct Document {
-    text: String,
+    /// Copy-on-write text storage: folder search snapshots share this buffer
+    /// without copying on the UI thread; the first edit while a snapshot is
+    /// alive clones the text once.
+    text: Arc<String>,
     path: Option<PathBuf>,
     revision: u64,
     saved_revision: u64,
@@ -264,6 +268,7 @@ impl Document {
     pub fn from_text(text: String) -> Self {
         let line_index = LineIndex::new(&text);
         let char_count = text.chars().count();
+        let text = Arc::new(text);
         Self {
             text,
             path: None,
@@ -291,7 +296,7 @@ impl Document {
         let text = String::new();
         let line_index = LineIndex::new(&text);
         Self {
-            text,
+            text: Arc::new(text),
             path: Some(path),
             revision: 0,
             saved_revision: 0,
@@ -322,7 +327,7 @@ impl Document {
         let line_index = LineIndex::new(&content.text);
         let char_count = content.text.chars().count();
         Self {
-            text: content.text,
+            text: Arc::new(content.text),
             path: Some(path),
             revision: 0,
             saved_revision: 0,
@@ -351,6 +356,7 @@ impl Document {
     ) -> Self {
         let line_index = LineIndex::new(&text);
         let char_count = text.chars().count();
+        let text = Arc::new(text);
         Self {
             text,
             path,
@@ -368,7 +374,15 @@ impl Document {
     }
 
     pub fn text(&self) -> &str {
-        &self.text
+        self.text.as_str()
+    }
+
+    /// A reference-counted, immutable snapshot of the current text.
+    ///
+    /// Cloning the returned handle is O(1) and does not copy the document;
+    /// folder search uses this to scan dirty editor buffers on its worker.
+    pub fn text_snapshot(&self) -> Arc<String> {
+        Arc::clone(&self.text)
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -442,10 +456,10 @@ impl Document {
     /// Returns `true` only if the content actually changed. Replacing with
     /// identical text is a no-op and does not bump the revision.
     pub fn replace_all(&mut self, text: String) -> bool {
-        if self.text == text {
+        if self.text.as_str() == text {
             return false;
         }
-        self.text = text;
+        self.text = Arc::new(text);
         self.rebuild_after_change();
         self.char_count = self.text.chars().count();
         true
@@ -468,7 +482,7 @@ impl Document {
         let removed_chars = self.text[range.clone()].chars().count();
         let inserted_chars = text.chars().count();
         self.line_index.apply_edit(range.clone(), text);
-        self.text.replace_range(range, text);
+        Arc::make_mut(&mut self.text).replace_range(range, text);
         self.char_count = self.char_count - removed_chars + inserted_chars;
         self.revision = self.revision.saturating_add(1);
         true
@@ -513,7 +527,7 @@ impl Document {
     /// Metadata needed to write this document through the file service.
     pub fn save_content(&self) -> SaveContent<'_> {
         SaveContent {
-            text: &self.text,
+            text: self.text.as_str(),
             line_ending: self.line_ending,
             has_bom: self.has_bom,
         }
@@ -523,6 +537,21 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_snapshot_shares_storage_and_edits_copy_on_write() {
+        let mut document = Document::from_text("alpha\nbeta".to_owned());
+        let snapshot = document.text_snapshot();
+        assert!(Arc::ptr_eq(&snapshot, &document.text_snapshot()));
+        assert_eq!(snapshot.as_str(), "alpha\nbeta");
+        assert!(document.replace_range(0..5, "gamma"));
+        assert_eq!(snapshot.as_str(), "alpha\nbeta");
+        assert_eq!(document.text(), "gamma\nbeta");
+        assert!(!Arc::ptr_eq(&snapshot, &document.text_snapshot()));
+        assert!(document.replace_all("next".to_owned()));
+        assert_eq!(snapshot.as_str(), "alpha\nbeta");
+        assert_eq!(document.text(), "next");
+    }
 
     #[test]
     fn untitled_document_is_clean_with_one_empty_line() {

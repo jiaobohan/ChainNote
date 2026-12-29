@@ -343,7 +343,16 @@ pub(crate) fn load_active_tab_with_viewport(
             // after Slint recomputes `content-height` for the new row model.
             ui.set_wysiwyg_scroll_y(scroll);
         }
+        // A later navigation (search result, outline or anchor jump) claims
+        // the viewport by bumping this generation. Without the guard the
+        // deferred restore below would overwrite that jump after the new
+        // layout has settled.
+        let scroll_generation = shared.begin_scroll_restore();
+        let shared_for_timer = shared.clone();
         Timer::single_shot(Duration::from_millis(0), move || {
+            if !shared_for_timer.scroll_restore_is_current(scroll_generation) {
+                return;
+            }
             let Some(ui) = weak.upgrade() else {
                 return;
             };

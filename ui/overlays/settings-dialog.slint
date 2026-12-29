@@ -10,6 +10,7 @@ export component SettingsDialog inherits Rectangle {
     in-out property <bool> settings-center-layout;
     in-out property <string> settings-editor-font;
     in-out property <string> settings-editor-size;
+    in-out property <string> settings-search-max-results;
     in property <string> settings-effective-font-label;
     in property <string> settings-error;
     in property <bool> settings-font-substituted;
@@ -367,6 +368,19 @@ export component SettingsDialog inherits Rectangle {
                             ToggleSwitch {
                                 label: @tr("Expand tree on tab switch");
                                 checked <=> root.settings-reveal-on-tab-switch;
+                            }
+                        }
+
+                        SettingRow {
+                            label: @tr("Search result limit");
+                            hint: @tr("Matches collected before the scan stops");
+
+                            search-limit-input := LineEdit {
+                                width: 88px;
+                                height: Theme.metrics.control-height + 4px;
+                                text <=> root.settings-search-max-results;
+                                accessible-label: @tr("Search result limit");
+                                accepted => { root.settings-apply-requested(); }
                             }
                         }
 

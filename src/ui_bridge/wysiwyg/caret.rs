@@ -49,8 +49,76 @@ pub(crate) fn sync_caret_after_pointer_click(ui: &AppWindow, shared: &Shared) {
 }
 pub(crate) fn sync_caret_inner(ui: &AppWindow, shared: &Shared, mode: CaretSyncMode) {
     snap_collapsed_table_caret(shared);
+    let pointer_state = if mode == CaretSyncMode::PointerClick {
+        let scroll_before = ui.get_wysiwyg_scroll_y();
+        let state = shared.wysiwyg.borrow();
+        state.layout.as_ref().and_then(|layout| {
+            let anchor = capture_scroll_anchor(ui, layout)?;
+            let visual_before = layout.visual_for_offset(anchor.source);
+            Some((anchor, visual_before, scroll_before, layout.total_height))
+        })
+    } else {
+        None
+    };
     if matches!(mode, CaretSyncMode::Full | CaretSyncMode::PointerClick) {
-        refresh_active_wrap(ui, shared);
+        if mode == CaretSyncMode::PointerClick {
+            shared.wysiwyg.borrow_mut().pending_click_scroll = None;
+        }
+        let wrap_changed = refresh_active_wrap(ui, shared);
+        if wrap_changed
+            && let Some((anchor, visual_before, scroll_before, total_before)) = pointer_state
+        {
+            // A click can collapse a selection that was holding a code block
+            // prefix or diagram card open. When that wrap change lies below
+            // the viewport top, ListView's average-height estimate would drift
+            // content-y and the scrollbar; pin the pixel scroll offset until
+            // the new content height has settled. If a multi-line reflow
+            // changed the viewport's local average, ListView already preserves
+            // the top source position, and pinning the old numeric offset would
+            // shift the page a frame later; only pin single-line collapses.
+            let (visual_after, total_after, line_height) = {
+                let state = shared.wysiwyg.borrow();
+                state
+                    .layout
+                    .as_ref()
+                    .map_or((None, total_before, 1.0), |layout| {
+                        let source_row = layout.row_for_offset(anchor.source);
+                        let line_height = layout.row(source_row).line_height;
+                        (
+                            Some(layout.visual_for_offset(anchor.source)),
+                            layout.total_height,
+                            line_height,
+                        )
+                    })
+            };
+            let small_change = (total_after - total_before).abs() <= line_height * 1.5;
+            if visual_after == Some(visual_before) && small_change {
+                let generation = shared.begin_scroll_restore();
+                shared.wysiwyg.borrow_mut().pending_click_scroll =
+                    Some((scroll_before, generation));
+                ui.set_wysiwyg_scroll_y(scroll_before);
+                let weak = ui.as_weak();
+                let shared_for_timer = shared.clone();
+                Timer::single_shot(Duration::from_millis(0), move || {
+                    if !shared_for_timer.scroll_restore_is_current(generation) {
+                        return;
+                    }
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_wysiwyg_scroll_y(scroll_before);
+                    }
+                });
+                let shared_for_cleanup = shared.clone();
+                Timer::single_shot(Duration::from_millis(100), move || {
+                    let mut state = shared_for_cleanup.wysiwyg.borrow_mut();
+                    if state
+                        .pending_click_scroll
+                        .is_some_and(|(_, pending)| pending == generation)
+                    {
+                        state.pending_click_scroll = None;
+                    }
+                });
+            }
+        }
     }
     let (cursor, anchor, selection, document_read_only) = {
         let controller = shared.tabs.borrow();

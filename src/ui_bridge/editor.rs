@@ -231,6 +231,10 @@ pub(crate) fn handle_shortcut(
                 redo(ui, shared);
                 true
             }
+            "f" if shift => {
+                open_folder_search(ui, shared);
+                true
+            }
             "f" if !shift => {
                 open_search(ui, shared, false);
                 true

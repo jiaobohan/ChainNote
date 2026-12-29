@@ -22,6 +22,7 @@ import { ImageTab } from "regions/image-tab.slint";
 import { StatusBar } from "regions/status-bar.slint";
 import { ActivityRail } from "regions/activity-rail.slint";
 import { FolderPane } from "regions/folder-pane.slint";
+import { FolderSearchPane } from "regions/folder-search-pane.slint";
 import { OutlinePane } from "regions/outline-pane.slint";
 import { ChildNodesPanel } from "regions/children-panel.slint";
 import { MoreMenu } from "overlays/more-menu.slint";
@@ -40,8 +41,8 @@ import { RecoveryDialog } from "overlays/recovery-dialog.slint";
 import { SettingsDialog } from "overlays/settings-dialog.slint";
 import { LanguageMenu } from "overlays/language-menu.slint";
 import { EncodingMenu } from "overlays/encoding-menu.slint";
-import { EditorFontMetrics, RichSpan, RichInlineImage, RichStrike, DiagramLabel, DiagramPaletteFill, RichTableCell, RichRow, OutlineEntry, LinkHeadingEntry, FolderEntry, ChildEntry, TabEntry, RecoveryEntry, ImeCandidate } from "types.slint";
-export { EditorFontMetrics, RichSpan, RichInlineImage, RichStrike, DiagramLabel, DiagramPaletteFill, RichTableCell, RichRow, OutlineEntry, LinkHeadingEntry, FolderEntry, ChildEntry, TabEntry, RecoveryEntry, ImeCandidate } from "types.slint";
+import { EditorFontMetrics, RichSpan, RichInlineImage, RichStrike, DiagramLabel, DiagramPaletteFill, RichTableCell, RichRow, OutlineEntry, LinkHeadingEntry, FolderEntry, FolderSearchEntry, ChildEntry, TabEntry, RecoveryEntry, ImeCandidate } from "types.slint";
+export { EditorFontMetrics, RichSpan, RichInlineImage, RichStrike, DiagramLabel, DiagramPaletteFill, RichTableCell, RichRow, OutlineEntry, LinkHeadingEntry, FolderEntry, FolderSearchEntry, ChildEntry, TabEntry, RecoveryEntry, ImeCandidate } from "types.slint";
 
 export component AppWindow inherits Window {
     title: root.window-title;
@@ -342,7 +343,15 @@ export component AppWindow inherits Window {
     // M10 folder sidebar (left). `folder-visible` means a folder is open;
     // `folder-sidebar-visible` lets the user hide it without closing it.
     in-out property <[FolderEntry]> folder-items;
+    in-out property <[FolderSearchEntry]> folder-search-entries;
     in-out property <bool> folder-visible: false;
+    // Folder search panel replaces the file tree in the left sidebar slot
+    // while keeping the same resizable width and editor offset.
+    in-out property <bool> folder-search-visible: false;
+    in-out property <string> folder-search-query;
+    in-out property <bool> folder-search-case-sensitive: true;
+    in-out property <bool> folder-search-whole-word: false;
+    in-out property <string> folder-search-status: "";
     in-out property <bool> folder-loading: false;
     in-out property <bool> folder-sidebar-visible: false;
     in-out property <bool> folder-can-reopen: false;
@@ -445,7 +454,8 @@ export component AppWindow inherits Window {
     in-out property <string> folder-move-title: "";
     in-out property <string> folder-move-message: "";
     in-out property <string> folder-move-error: "";
-    property <length> folder-offset: Theme.metrics.rail-width + (root.folder-visible && root.folder-sidebar-visible ? root.folder-width + 5px : 0px);
+    property <bool> left-folder-panel-visible: root.folder-visible && (root.folder-sidebar-visible || root.folder-search-visible);
+    property <length> folder-offset: Theme.metrics.rail-width + (root.left-folder-panel-visible ? root.folder-width + 5px : 0px);
     // The outline and the child nodes panel share the right sidebar; either
     // one keeps the editor column clear of the same column width.
     property <bool> right-panel-visible: root.outline-visible || root.children-panel-visible;
@@ -500,6 +510,7 @@ export component AppWindow inherits Window {
             : root.settings-language-mode == 1 ? @tr("Simplified Chinese") : "English";
     in-out property <string> settings-editor-font: "Maple Mono Normal NL NF CN";
     in-out property <string> settings-editor-size: "16";
+    in-out property <string> settings-search-max-results: "1000";
     in-out property <int> settings-indent-width: 4;
     in-out property <bool> settings-word-wrap: true;
     in-out property <bool> settings-center-layout: true;
@@ -553,6 +564,7 @@ export component AppWindow inherits Window {
     };
 
     in-out property <length> wysiwyg-scroll-y <=> editor-view.content-y;
+    in-out property <length> wysiwyg-scroll-x <=> editor-view.content-x;
     in-out property <length> tabs-scroll-x;
     out property <length> tabs-visible-width: tab-strip.visible-width;
     out property <length> tabs-content-width: tab-strip.tabs-content-width;
@@ -612,6 +624,15 @@ export component AppWindow inherits Window {
     callback open-requested();
     callback open-folder-requested();
     callback reopen-folder-requested();
+    callback folder-search-requested();
+    callback open-folder-search-requested();
+    callback file-tree-requested();
+    callback folder-search-query-changed(string);
+    callback folder-search-options-changed(bool, bool);
+    callback folder-search-refresh-requested();
+    callback folder-search-close-requested();
+    callback folder-search-result-activated(int);
+    callback folder-search-key-pressed(string, bool, bool) -> bool;
     callback folder-row-clicked(int);
     callback folder-row-toggle-requested(int);
     callback folder-root-open-requested();
@@ -987,11 +1008,13 @@ export component AppWindow inherits Window {
     // Reports the editor viewport height after a layout pass. The bridge uses
     // it to size the UI-only tail rows that allow scrolling past the last line.
     callback wysiwyg-viewport-resized(length);
+    callback wysiwyg-content-resized();
 
     // Bridge -> UI helpers. Keeping these as callbacks avoids exposing the
     // internal TextInput element to Rust.
     callback focus-editor();
     callback focus-folder-tree();
+    callback focus-folder-search();
     callback focus-search();
     callback focus-search-input();
     callback focus-unsaved();
@@ -1001,6 +1024,7 @@ export component AppWindow inherits Window {
     callback scroll-bottom();
     callback scroll-to-caret();
     callback scroll-wysiwyg-to(length);
+    callback scroll-wysiwyg-x-to(length);
     callback focus-settings();
     callback focus-folder-menu();
     callback focus-tab-menu();
@@ -1487,6 +1511,7 @@ export component AppWindow inherits Window {
 
                     changed content-height => {
                         root.editor-estimate-rows = root.wysiwyg-rows.length;
+                        root.wysiwyg-content-resized();
                     }
                     changed width => { root.wysiwyg-resized(self.width); }
                     changed height => { root.wysiwyg-viewport-resized(self.height); }
@@ -2759,11 +2784,14 @@ export component AppWindow inherits Window {
         folder-can-reopen: root.folder-can-reopen;
         folder-document-mode: root.folder-document-mode;
         folder-last-path: root.folder-last-path;
+        folder-search-visible <=> root.folder-search-visible;
         folder-sidebar-visible <=> root.folder-sidebar-visible;
         folder-visible: root.folder-visible;
         outline-visible <=> root.outline-visible;
         side-panel-height: root.side-panel-height;
         children-panel-toggle-requested() => { root.children-panel-toggle-requested(); }
+        file-tree-requested() => { root.file-tree-requested(); }
+        folder-search-requested() => { root.folder-search-requested(); }
         focus-editor() => { root.focus-editor(); }
         new-requested() => { root.new-requested(); }
         open-folder-requested() => { root.open-folder-requested(); }
@@ -2789,7 +2817,7 @@ export component AppWindow inherits Window {
         folder-root-cursor: root.folder-root-cursor;
         folder-root-name: root.folder-root-name;
         folder-sidebar-visible: root.folder-sidebar-visible;
-        folder-visible: root.folder-visible;
+        folder-visible: root.folder-visible && !root.folder-search-visible;
         folder-width: root.folder-width;
         side-panel-height: root.side-panel-height;
         folder-collapse-requested() => { root.folder-collapse-requested(); }
@@ -2810,12 +2838,31 @@ export component AppWindow inherits Window {
         window-origin-y: root.absolute-position.y;
     }
 
+    folder-search-pane := FolderSearchPane {
+        x: Theme.metrics.rail-width;
+        y: 0;
+        width: root.folder-visible && root.folder-search-visible ? root.folder-width : 0px;
+        height: root.side-panel-height;
+        visible: root.folder-visible && root.folder-search-visible;
+        entries: root.folder-search-entries;
+        query <=> root.folder-search-query;
+        case-sensitive <=> root.folder-search-case-sensitive;
+        whole-word <=> root.folder-search-whole-word;
+        status: root.folder-search-status;
+        close-requested() => { root.folder-search-close-requested(); }
+        key-pressed(arg0, arg1, arg2) => { return root.folder-search-key-pressed(arg0, arg1, arg2); }
+        options-changed(arg0, arg1) => { root.folder-search-options-changed(arg0, arg1); }
+        query-changed(arg0) => { root.folder-search-query-changed(arg0); }
+        refresh-requested() => { root.folder-search-refresh-requested(); }
+        result-activated(arg0) => { root.folder-search-result-activated(arg0); }
+    }
+
     folder-drag := Rectangle {
         x: max(0px, root.folder-offset - 5px);
         y: 0;
         width: 5px;
         height: root.side-panel-height;
-        visible: root.folder-visible && root.folder-sidebar-visible;
+        visible: root.folder-visible && (root.folder-sidebar-visible || root.folder-search-visible);
         background: folder-drag-area.has-hover ? Theme.color.accent-muted : transparent;
 
         folder-drag-area := TouchArea {
@@ -2938,6 +2985,7 @@ export component AppWindow inherits Window {
         encoding-read-only: root.encoding-read-only;
         encoding-switchable: root.encoding-switchable;
         folder-can-reopen: root.folder-can-reopen;
+        folder-visible: root.folder-visible;
         image-tab: root.image-tab;
         more-visible <=> root.more-visible;
         recent-folders: root.recent-folders;
@@ -2946,6 +2994,7 @@ export component AppWindow inherits Window {
         table-delete-row-enabled: root.table-delete-row-enabled;
         close-requested() => { root.close-requested(); }
         find-requested(arg0) => { root.find-requested(arg0); }
+        open-folder-search-requested() => { root.open-folder-search-requested(); }
         open-folder-requested() => { root.open-folder-requested(); }
         recent-folder-selected(arg0) => { root.recent-folder-selected(arg0); }
         recent-folders-clear-requested() => { root.recent-folders-clear-requested(); }
@@ -3136,6 +3185,7 @@ export component AppWindow inherits Window {
         settings-center-layout <=> root.settings-center-layout;
         settings-editor-font <=> root.settings-editor-font;
         settings-editor-size <=> root.settings-editor-size;
+        settings-search-max-results <=> root.settings-search-max-results;
         settings-effective-font-label: root.settings-effective-font-label;
         settings-error: root.settings-error;
         settings-font-substituted: root.settings-font-substituted;
@@ -3523,6 +3573,9 @@ export component AppWindow inherits Window {
             max(1px, hidden.height)
         );
     }
+    focus-folder-search => {
+        folder-search-pane.focus-input();
+    }
     focus-search => {
         search-bar.focus-search();
     }
@@ -3549,6 +3602,10 @@ export component AppWindow inherits Window {
         // the viewport top would otherwise scroll past the content and leave
         // the ListView blank.
         editor-view.content-y = min(0px, max(root.editor-scroll-min-y(), -y));
+    }
+    scroll-wysiwyg-x-to(x) => {
+        let min-x = min(0px, editor-view.visible-width - editor-view.content-width);
+        editor-view.content-x = clamp(0px - x, min-x, 0px);
     }
     scroll-to-caret => {
         if (root.caret-y + editor-view.content-y < 0px) {

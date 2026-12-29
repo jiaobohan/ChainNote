@@ -360,7 +360,10 @@ pub fn detect_bomless_utf16(bytes: &[u8]) -> Option<SourceEncoding> {
     }
 }
 
-fn looks_binary(bytes: &[u8]) -> bool {
+/// Whether the bounded byte prefix looks binary (NUL or too many controls).
+///
+/// Shared by document opening and folder search so both skip the same files.
+pub fn looks_binary(bytes: &[u8]) -> bool {
     let sample = &bytes[..bytes.len().min(DETECTION_SAMPLE_BYTES)];
     let mut controls = 0usize;
     for &byte in sample {

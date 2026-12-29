@@ -1083,3 +1083,83 @@ msgstr "图片数据超过 16 MB 上限：{name}"
 #: src/app/image_paste.rs
 msgid "Invalid image file name: {name}"
 msgstr "无效的图片文件名：{name}"
+
+#: src/ui_bridge/folder_search.rs
+msgid "Open a folder to search inside it."
+msgstr "请先打开文件夹再搜索。"
+
+#: src/ui_bridge/folder_search.rs
+msgid "Searching…"
+msgstr "搜索中…"
+
+#: src/ui_bridge/folder_search.rs
+msgid "Searching… {matches} results"
+msgstr "搜索中… 已有 {matches} 条结果"
+
+#: src/ui_bridge/folder_search.rs
+msgid "No matches"
+msgstr "无匹配"
+
+#: src/ui_bridge/folder_search.rs
+msgid "{matches} results in {files} files"
+msgstr "{matches} 条结果，共 {files} 个文件"
+
+#: src/ui_bridge/folder_search.rs
+msgid "Showing first {count} matches; scan stopped at the limit"
+msgstr "仅显示前 {count} 条匹配；已达上限并停止扫描"
+
+#: src/ui_bridge/folder_search.rs
+msgid "skipped {count} files"
+msgstr "跳过 {count} 个文件"
+
+#: src/ui_bridge/folder_search.rs
+msgid "The match is no longer present in this file."
+msgstr "该匹配在文件中已不存在。"
+
+#: ui/regions/activity-rail.slint
+msgid "Open a folder to search"
+msgstr "打开文件夹后可搜索"
+
+#: ui/regions/activity-rail.slint
+msgid "Hide folder search (Ctrl+Shift+F)"
+msgstr "隐藏文件夹搜索（Ctrl+Shift+F）"
+
+#: ui/regions/activity-rail.slint
+msgid "Search in folder (Ctrl+Shift+F)"
+msgstr "在文件夹中搜索（Ctrl+Shift+F）"
+
+#: ui/regions/folder-search-pane.slint
+msgid "Search in folder"
+msgstr "在文件夹中搜索"
+
+#: ui/regions/folder-search-pane.slint
+msgid "Refresh folder search"
+msgstr "刷新文件夹搜索"
+
+#: ui/regions/folder-search-pane.slint
+msgid "Close folder search"
+msgstr "关闭文件夹搜索"
+
+#: ui/regions/folder-search-pane.slint
+msgid "Unsaved"
+msgstr "未保存"
+
+#: ui/overlays/settings-dialog.slint
+msgid "Search result limit"
+msgstr "搜索结果上限"
+
+#: ui/overlays/settings-dialog.slint
+msgid "Matches collected before the scan stops"
+msgstr "达到上限后停止扫描前最多收集的匹配数"
+
+#: src/ui_bridge/settings_ui.rs
+msgid "Search result limit must be a number in {min}–{max}"
+msgstr "搜索结果上限必须是 {min}–{max} 之间的数字"
+
+#: src/ui_bridge/settings_ui.rs
+msgid "Search result limit must be between {min} and {max}"
+msgstr "搜索结果上限必须在 {min} 到 {max} 之间"
+
+#: src/app/settings.rs
+msgid "Settings field search.max_results is outside {min}–{max}; restored default {default}"
+msgstr "设置项 search.max_results 超出 {min}–{max}，已恢复默认值 {default}"

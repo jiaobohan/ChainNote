@@ -1,0 +1,269 @@
+import { AppButton, AppIcon, IconButton, Icons } from "../controls.slint";
+import { LineEdit, ListView } from "std-widgets.slint";
+import { FolderSearchEntry } from "../types.slint";
+import { Theme } from "../theme.slint";
+
+// Folder-wide content search panel. It occupies the left sidebar slot next to
+// the file tree and shares its resizable width. Results are paginated by the
+// bridge into a flat list of file headers and match rows.
+export component FolderSearchPane inherits Rectangle {
+    in property <[FolderSearchEntry]> entries;
+    in-out property <bool> case-sensitive: true;
+    in-out property <string> query: "";
+    in-out property <string> status: "";
+    in-out property <bool> whole-word: false;
+    callback close-requested();
+    callback key-pressed(string, bool, bool) -> bool;
+    callback options-changed(bool, bool);
+    callback query-changed(string);
+    callback refresh-requested();
+    callback result-activated(int);
+
+    public function focus-input() {
+        search-input.focus();
+        search-input.select-all();
+    }
+
+    background: Theme.color.surface;
+    border-color: Theme.color.border;
+    border-width: Theme.border.width;
+    clip: true;
+
+    VerticalLayout {
+        // Header: title, refresh and close.
+        Rectangle {
+            height: Theme.metrics.panel-header-height;
+            background: Theme.color.surface;
+
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                width: parent.width;
+                padding-left: 14px;
+                padding-right: Theme.space.xs;
+                spacing: Theme.space.xs;
+
+                AppIcon {
+                    icon-size: 14px;
+                    commands: Icons.search;
+                    color: Theme.color.text-muted;
+                }
+
+                Text {
+                    text: @tr("Search in folder");
+                    color: Theme.color.text;
+                    font-size: Theme.font.caption-size;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    wrap: TextWrap.no-wrap;
+                    horizontal-stretch: 1;
+                }
+
+                IconButton {
+                    button-size: 24px;
+                    icon-size: 14px;
+                    icon: Icons.refresh;
+                    tooltip: @tr("Refresh folder search");
+                    clicked => { root.refresh-requested(); }
+                }
+
+                IconButton {
+                    button-size: 24px;
+                    icon-size: 14px;
+                    icon: Icons.close;
+                    tooltip: @tr("Close folder search");
+                    clicked => { root.close-requested(); }
+                }
+            }
+        }
+
+        // Query input.
+        Rectangle {
+            height: Theme.metrics.input-height + 2 * Theme.space.xs;
+            background: Theme.color.surface;
+
+            HorizontalLayout {
+                x: Theme.space.sm;
+                y: Theme.space.xs;
+                width: parent.width - 2 * Theme.space.sm;
+                height: Theme.metrics.input-height;
+                spacing: Theme.space.xs;
+
+                search-input := LineEdit {
+                    horizontal-stretch: 1;
+                    height: Theme.metrics.input-height;
+                    placeholder-text: @tr("Search in folder");
+                    accessible-label: @tr("Search in folder");
+                    text <=> root.query;
+                    edited(text) => { root.query-changed(text); }
+                    key-pressed(event) => {
+                        if (event.text == Key.Insert && event.modifiers.control && !event.modifiers.shift) {
+                            search-input.copy();
+                            accept
+                        } else if (event.text == Key.Insert && event.modifiers.shift && !event.modifiers.control) {
+                            search-input.paste();
+                            accept
+                        } else if (root.key-pressed(event.text, event.modifiers.control, event.modifiers.shift)) {
+                            accept
+                        } else {
+                            reject
+                        }
+                    }
+                }
+            }
+        }
+
+        // Match case / whole word toggles share the document find semantics.
+        HorizontalLayout {
+            padding-left: Theme.space.sm;
+            padding-right: Theme.space.sm;
+            padding-bottom: Theme.space.xs;
+            spacing: Theme.space.xs;
+            alignment: start;
+
+            AppButton {
+                text: "Aa";
+                width: 42px;
+                checkable: true;
+                checked <=> root.case-sensitive;
+                tooltip: @tr("Match case");
+                clicked => { root.options-changed(root.case-sensitive, root.whole-word); }
+            }
+
+            AppButton {
+                text: "W";
+                width: 38px;
+                checkable: true;
+                checked <=> root.whole-word;
+                tooltip: @tr("Match whole word");
+                clicked => { root.options-changed(root.case-sensitive, root.whole-word); }
+            }
+        }
+
+        if root.status != "" : HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: Theme.space.xs;
+            padding-bottom: Theme.space.xs;
+
+            Text {
+                horizontal-stretch: 1;
+                text: root.status;
+                color: Theme.color.status-text;
+                font-size: Theme.font.status-size;
+                wrap: TextWrap.word-wrap;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.status != "" : Rectangle {
+            height: Theme.border.width;
+            background: Theme.color.border;
+        }
+
+        results-view := ListView {
+            vertical-stretch: 1;
+            for entry[index] in root.entries : Rectangle {
+                width: parent.width;
+                height: entry.kind == 0 ? 28px : 24px;
+                background: row-touch.has-hover ? Theme.color.surface-muted : transparent;
+
+                if entry.kind == 0 : HorizontalLayout {
+                    x: 10px;
+                    width: max(0px, parent.width - 16px);
+                    height: parent.height;
+                    spacing: Theme.space.xs;
+                    cross-axis-alignment: center;
+
+                    Text {
+                        text: entry.relative-path;
+                        color: Theme.color.text;
+                        font-size: Theme.font.caption-size;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        wrap: TextWrap.no-wrap;
+                        horizontal-stretch: 1;
+                    }
+
+                    if entry.unsaved : Text {
+                        text: @tr("Unsaved");
+                        color: Theme.color.accent;
+                        font-size: Theme.font.status-size;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if entry.kind == 1 : HorizontalLayout {
+                    x: 10px;
+                    width: max(0px, parent.width - 16px);
+                    height: parent.height;
+                    spacing: Theme.space.xs;
+                    cross-axis-alignment: center;
+
+                    Text {
+                        width: 30px;
+                        text: entry.line;
+                        color: Theme.color.text-subtle;
+                        font-size: Theme.font.status-size;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        wrap: TextWrap.no-wrap;
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: parent.height;
+                        clip: true;
+
+                        HorizontalLayout {
+                            x: 0;
+                            y: 0;
+                            height: parent.height;
+                            spacing: 0px;
+                            cross-axis-alignment: center;
+
+                            Text {
+                                text: entry.prefix;
+                                color: Theme.color.text-muted;
+                                font-size: Theme.font.status-size;
+                                vertical-alignment: center;
+                                wrap: TextWrap.no-wrap;
+                            }
+
+                            Rectangle {
+                                background: Theme.color.accent-subtle;
+                                height: parent.height;
+                                border-radius: Theme.radius.xs;
+                                Text {
+                                    text: entry.matched;
+                                    color: Theme.color.text;
+                                    font-size: Theme.font.status-size;
+                                    vertical-alignment: center;
+                                    wrap: TextWrap.no-wrap;
+                                }
+                            }
+
+                            Text {
+                                text: entry.suffix;
+                                color: Theme.color.text-muted;
+                                font-size: Theme.font.status-size;
+                                vertical-alignment: center;
+                                wrap: TextWrap.no-wrap;
+                            }
+                        }
+                    }
+                }
+
+                row-touch := TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: MouseCursor.pointer;
+                    accessible-role: button;
+                    accessible-label: entry.kind == 0 ? entry.relative-path : entry.matched;
+                    clicked => { root.result-activated(index); }
+                }
+            }
+        }
+    }
+}

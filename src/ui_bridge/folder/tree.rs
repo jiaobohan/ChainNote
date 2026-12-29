@@ -4,7 +4,10 @@ use super::*;
 /// Enter the file tree from the keyboard: prefer the active document's row,
 /// then the existing cursor row, then the first row or the workspace root.
 pub(crate) fn focus_folder_tree_entry(ui: &AppWindow, shared: &Shared) {
-    if !ui.get_folder_visible() || !ui.get_folder_sidebar_visible() {
+    if !ui.get_folder_visible()
+        || !ui.get_folder_sidebar_visible()
+        || ui.get_folder_search_visible()
+    {
         ui.invoke_focus_editor();
         return;
     }
@@ -283,6 +286,7 @@ pub(crate) fn finish_folder_keyboard_flow(ui: &AppWindow, shared: &Shared) {
         focus_folder_tree_if_visible(ui, shared);
         if ui.get_folder_visible()
             && ui.get_folder_sidebar_visible()
+            && !ui.get_folder_search_visible()
             && let Some(index) = folder_cursor_row_index(shared)
         {
             schedule_folder_row_visible(ui, index);
@@ -439,7 +443,8 @@ pub(crate) fn clear_folder_selection_within(shared: &Shared, root: &Path) {
 /// Keep keyboard focus in the tree after a tree-origin action so repeated
 /// shortcuts work without clicking the row again.
 pub(crate) fn focus_folder_tree_if_visible(ui: &AppWindow, shared: &Shared) {
-    if ui.get_folder_visible() && ui.get_folder_sidebar_visible() {
+    if ui.get_folder_visible() && ui.get_folder_sidebar_visible() && !ui.get_folder_search_visible()
+    {
         sync_folder_root_cursor(ui, shared);
         ui.invoke_focus_folder_tree();
     } else {

@@ -23,6 +23,7 @@ fn activity_rail_groups_document_workspace_and_utility_actions() {
         "icon: Icons.new-file;",
         "icon: Icons.open-file;",
         "icon: Icons.folder-open;",
+        "icon: Icons.search;",
         "icon: Icons.file-tree;",
         "icon: Icons.outline;",
         "icon: Icons.child-nodes;",
@@ -43,8 +44,8 @@ fn activity_rail_groups_document_workspace_and_utility_actions() {
     }
 
     assert!(
-        !rail.contains("icon: Icons.search;"),
-        "find is reached from Ctrl+F, the more menu and the search bar close button instead"
+        rail.contains("root.folder-search-requested();"),
+        "the rail search button must open the folder search pane instead of document find"
     );
     assert!(rail.contains("button-width: Theme.metrics.rail-width;"));
     assert!(rail.contains("show-active-indicator: true;"));
@@ -59,9 +60,29 @@ fn activity_rail_groups_document_workspace_and_utility_actions() {
 #[test]
 fn file_tree_without_a_workspace_opens_the_folder_picker() {
     let rail = rail_source();
-    assert!(compact(rail).contains(&compact(
-        "if (root.folder-visible) {\n            root.folder-sidebar-visible = !root.folder-sidebar-visible;\n            root.focus-editor();\n        } else {\n            root.open-folder-requested();\n        }"
-    )));
+    assert!(compact(rail).contains(&compact("clicked => { root.file-tree-requested(); }")));
+    assert!(
+        compact(rail).contains(&compact("clicked => { root.folder-search-requested(); }")),
+        "the folder search button must delegate to the bridge"
+    );
+    assert!(
+        rail.contains("enabled: root.folder-visible;"),
+        "folder search must be disabled until a folder is open"
+    );
+    let bridge = include_str!("../src/ui_bridge/folder_search.rs");
+    assert!(bridge.contains("choose_workspace_folder(ui, shared);"));
+    let start = bridge
+        .find("pub(crate) fn toggle_folder_search")
+        .expect("toggle_folder_search");
+    let body = &bridge[start..=start + bridge[start..].find("\n}\n").unwrap()];
+    assert!(
+        !body.contains("choose_workspace_folder"),
+        "folder search must not open the folder picker when unavailable"
+    );
+    assert!(
+        body.contains("folder_search_unavailable"),
+        "folder search must report that a folder is required"
+    );
 }
 
 #[test]
@@ -94,8 +115,8 @@ fn side_panels_start_at_the_window_top_and_stop_above_the_status_bar() {
             .lines()
             .filter(|line| line.trim() == "height: root.side-panel-height;")
             .count(),
-        4,
-        "rail, folder pane, folder drag and outline drag must use the shared height"
+        5,
+        "rail, folder pane, folder search pane, folder drag and outline drag must use the shared height"
     );
     assert!(
         crate::ui_source::window().contains("property <length> outline-pane-height:"),

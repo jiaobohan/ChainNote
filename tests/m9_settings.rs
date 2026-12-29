@@ -7,8 +7,9 @@ use std::fs;
 use chainnote::app::i18n::Language;
 use chainnote::app::settings::{
     self, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, DEFAULT_INDENT_WIDTH, DEFAULT_RECENT_MAX,
-    EditorSettings, FolderDisplayMode, RecentSettings, RecoverySettings, SessionSettings, Settings,
-    ThemeChoice, WorkspaceSettings,
+    DEFAULT_SEARCH_MAX_RESULTS, EditorSettings, FolderDisplayMode, MAX_SEARCH_MAX_RESULTS,
+    MIN_SEARCH_MAX_RESULTS, RecentSettings, RecoverySettings, SearchSettings, SessionSettings,
+    Settings, ThemeChoice, WorkspaceSettings,
 };
 
 #[test]
@@ -47,6 +48,7 @@ fn save_and_load_roundtrip() {
             interval_secs: 9,
         },
         recent: RecentSettings { max: 4 },
+        search: SearchSettings { max_results: 2_500 },
     };
     settings::save_to(&path, &settings).unwrap();
     let text = fs::read_to_string(&path).unwrap();
@@ -62,6 +64,7 @@ fn save_and_load_roundtrip() {
     assert!(text.contains("\"source_for_non_markdown\": false"));
     assert!(text.contains("\"syntax_highlighting\": false"));
     assert!(text.contains("\"indent_width\": 2"));
+    assert!(text.contains("\"max_results\": 2500"));
     assert!(!text.to_lowercase().contains("document text"));
 
     let loaded = settings::load_from(&path).unwrap().unwrap();
@@ -580,4 +583,98 @@ fn source_tree(relative: &str) -> String {
     let mut out = String::new();
     visit(&dir, &mut out);
     out
+}
+
+#[test]
+fn search_result_limit_defaults_validates_and_roundtrips() {
+    assert_eq!(
+        Settings::default().search.max_results,
+        DEFAULT_SEARCH_MAX_RESULTS
+    );
+    assert_eq!(DEFAULT_SEARCH_MAX_RESULTS, 1_000);
+    assert_eq!(MIN_SEARCH_MAX_RESULTS, 50);
+    assert_eq!(MAX_SEARCH_MAX_RESULTS, 5_000);
+
+    let directory = tempfile::tempdir().unwrap();
+    let legacy = directory.path().join("legacy.json");
+    fs::write(&legacy, br#"{"version": 2, "theme": "dark"}"#).unwrap();
+    let loaded = settings::load_from(&legacy).unwrap().unwrap();
+    assert_eq!(
+        loaded.settings.search.max_results,
+        DEFAULT_SEARCH_MAX_RESULTS
+    );
+    assert!(loaded.warnings.is_empty());
+
+    let invalid = Settings {
+        search: SearchSettings { max_results: 1 },
+        ..Settings::default()
+    };
+    let (sanitized, warnings) = invalid.sanitized();
+    assert_eq!(sanitized.search.max_results, DEFAULT_SEARCH_MAX_RESULTS);
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("search.max_results"))
+    );
+
+    let custom = Settings {
+        search: SearchSettings { max_results: 2_500 },
+        ..Settings::default()
+    };
+    let path = directory.path().join("config.json");
+    settings::save_to(&path, &custom).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("\"search\""));
+    assert!(text.contains("\"max_results\": 2500"));
+    let reloaded = settings::load_from(&path).unwrap().unwrap();
+    assert_eq!(reloaded.settings, custom);
+    assert!(reloaded.warnings.is_empty());
+}
+
+#[test]
+fn search_result_limit_setting_is_wired_through_ui_and_bridge() {
+    let settings = include_str!("../src/app/settings.rs");
+    let window = crate::ui_source::window();
+    let bridge = source_tree("src/ui_bridge");
+    let po = include_str!("../translations/zh_CN/LC_MESSAGES/chainnote.po").replace("\r\n", "\n");
+
+    for needle in [
+        "pub struct SearchSettings",
+        "pub max_results: usize",
+        "pub const MIN_SEARCH_MAX_RESULTS: usize = 50;",
+        "pub const MAX_SEARCH_MAX_RESULTS: usize = 5_000;",
+        "search: SearchSettings",
+    ] {
+        assert!(settings.contains(needle), "settings.rs missing {needle}");
+    }
+    for needle in [
+        "in-out property <string> settings-search-max-results: \"1000\";",
+        "label: @tr(\"Search result limit\");",
+        "hint: @tr(\"Matches collected before the scan stops\");",
+        "text <=> root.settings-search-max-results;",
+    ] {
+        assert!(window.contains(needle), "app-window.slint missing {needle}");
+    }
+    for needle in [
+        "ui.set_settings_search_max_results(settings.search.max_results.to_string().into());",
+        "ui.set_settings_search_max_results(defaults.search.max_results.to_string().into());",
+        "max_results: search_max_results,",
+        "schedule_folder_search(ui, shared);",
+    ] {
+        assert!(bridge.contains(needle), "ui_bridge missing {needle}");
+    }
+    for (msgid, msgstr) in [
+        ("Search result limit", "搜索结果上限"),
+        (
+            "Matches collected before the scan stops",
+            "达到上限后停止扫描前最多收集的匹配数",
+        ),
+        (
+            "Showing first {count} matches; scan stopped at the limit",
+            "仅显示前 {count} 条匹配；已达上限并停止扫描",
+        ),
+    ] {
+        let entry = format!("msgid \"{msgid}\"\nmsgstr \"{msgstr}\"");
+        assert!(po.contains(&entry), "chainnote.po missing {entry}");
+    }
 }

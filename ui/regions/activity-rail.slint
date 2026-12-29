@@ -16,12 +16,15 @@ export component ActivityRail inherits Rectangle {
     in property <bool> folder-can-reopen;
     in property <bool> folder-document-mode;
     in property <string> folder-last-path;
+    in-out property <bool> folder-search-visible;
     in-out property <bool> folder-sidebar-visible;
     in property <bool> folder-visible;
     in-out property <bool> outline-visible;
     in property <length> side-panel-height;
     callback children-panel-toggle-requested();
+    callback file-tree-requested();
     callback focus-editor();
+    callback folder-search-requested();
     callback new-requested();
     callback open-folder-requested();
     callback open-requested();
@@ -94,22 +97,31 @@ export component ActivityRail inherits Rectangle {
             button-width: Theme.metrics.rail-width;
             visual-size: Theme.metrics.icon-button-size;
             icon-size: Theme.metrics.rail-icon-size;
+            icon: Icons.search;
+            enabled: root.folder-visible;
+            checked: root.folder-visible && root.folder-search-visible;
+            show-active-indicator: true;
+            active-indicator-x: Theme.space.xs;
+            tooltip: !root.folder-visible
+                ? @tr("Open a folder to search")
+                : (root.folder-search-visible ? @tr("Hide folder search (Ctrl+Shift+F)") : @tr("Search in folder (Ctrl+Shift+F)"));
+            tooltip-placement: TooltipPlacement.right;
+            clicked => { root.folder-search-requested(); }
+        }
+        IconButton {
+            button-size: Theme.metrics.rail-button-height;
+            button-width: Theme.metrics.rail-width;
+            visual-size: Theme.metrics.icon-button-size;
+            icon-size: Theme.metrics.rail-icon-size;
             icon: Icons.file-tree;
-            checked: root.folder-visible && root.folder-sidebar-visible;
+            checked: root.folder-visible && root.folder-sidebar-visible && !root.folder-search-visible;
             show-active-indicator: true;
             active-indicator-x: Theme.space.xs;
             tooltip: !root.folder-visible
                 ? @tr("Open a folder to show the file tree")
                 : (root.folder-sidebar-visible ? @tr("Hide file tree (Ctrl+Shift+B)") : @tr("Show file tree (Ctrl+Shift+B)"));
             tooltip-placement: TooltipPlacement.right;
-            clicked => {
-                if (root.folder-visible) {
-                    root.folder-sidebar-visible = !root.folder-sidebar-visible;
-                    root.focus-editor();
-                } else {
-                    root.open-folder-requested();
-                }
-            }
+            clicked => { root.file-tree-requested(); }
         }
         IconButton {
             button-size: Theme.metrics.rail-button-height;

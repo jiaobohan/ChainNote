@@ -171,6 +171,34 @@ pub(crate) fn install_editor_callbacks(ui: &AppWindow, shared: &Shared, ime_time
         }
     });
 
+    ui.on_wysiwyg_content_resized({
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if has_pending_folder_search_scroll(&shared) {
+                on_editor_content_resized(&ui, &shared);
+                return;
+            }
+            if !wysiwyg::has_pending_click_anchor(&shared) {
+                return;
+            }
+            // The callback runs while `ListView` is computing its content
+            // height; defer the pointer-click pixel correction so it does not
+            // create a layout/callback chain.
+            let weak = weak.clone();
+            let shared = shared.clone();
+            Timer::single_shot(Duration::from_millis(0), move || {
+                let Some(ui) = weak.upgrade() else {
+                    return;
+                };
+                wysiwyg::apply_pending_click_anchor(&ui, &shared);
+            });
+        }
+    });
+
     ui.on_wysiwyg_resized({
         let weak = ui.as_weak();
         let shared = shared.clone();

@@ -255,6 +255,7 @@ pub(crate) fn open_settings(ui: &AppWindow, shared: &Shared) {
     ui.set_settings_theme_mode(settings.theme.as_slint_mode());
     ui.set_settings_editor_font(settings.editor.font_family.as_str().into());
     ui.set_settings_editor_size(format_font_size(settings.editor.font_size).into());
+    ui.set_settings_search_max_results(settings.search.max_results.to_string().into());
     ui.set_settings_indent_width(i32::from(settings.editor.indent_width));
     ui.set_settings_word_wrap(settings.editor.word_wrap);
     ui.set_settings_center_layout(settings.editor.center_layout);
@@ -278,6 +279,7 @@ pub(crate) fn reset_settings_dialog(ui: &AppWindow) {
     ui.set_settings_theme_mode(defaults.theme.as_slint_mode());
     ui.set_settings_editor_font(defaults.editor.font_family.as_str().into());
     ui.set_settings_editor_size(format_font_size(defaults.editor.font_size).into());
+    ui.set_settings_search_max_results(defaults.search.max_results.to_string().into());
     ui.set_settings_indent_width(i32::from(defaults.editor.indent_width));
     ui.set_settings_word_wrap(defaults.editor.word_wrap);
     ui.set_settings_center_layout(defaults.editor.center_layout);
@@ -315,6 +317,36 @@ pub(crate) fn apply_settings_from_ui(ui: &AppWindow, shared: &Shared) {
                 &[
                     ("min", settings::MIN_FONT_SIZE.to_string()),
                     ("max", settings::MAX_FONT_SIZE.to_string()),
+                ],
+            )
+            .into(),
+        );
+        return;
+    }
+
+    let raw_search_limit = ui.get_settings_search_max_results();
+    let Ok(search_max_results) = raw_search_limit.as_str().trim().parse::<usize>() else {
+        ui.set_settings_error(
+            i18n::trf(
+                "Search result limit must be a number in {min}–{max}",
+                &[
+                    ("min", settings::MIN_SEARCH_MAX_RESULTS.to_string()),
+                    ("max", settings::MAX_SEARCH_MAX_RESULTS.to_string()),
+                ],
+            )
+            .into(),
+        );
+        return;
+    };
+    if !(settings::MIN_SEARCH_MAX_RESULTS..=settings::MAX_SEARCH_MAX_RESULTS)
+        .contains(&search_max_results)
+    {
+        ui.set_settings_error(
+            i18n::trf(
+                "Search result limit must be between {min} and {max}",
+                &[
+                    ("min", settings::MIN_SEARCH_MAX_RESULTS.to_string()),
+                    ("max", settings::MAX_SEARCH_MAX_RESULTS.to_string()),
                 ],
             )
             .into(),
@@ -364,6 +396,9 @@ pub(crate) fn apply_settings_from_ui(ui: &AppWindow, shared: &Shared) {
             interval_secs: current.recovery.interval_secs,
         },
         recent: current.recent,
+        search: settings::SearchSettings {
+            max_results: search_max_results,
+        },
     };
     apply_settings(ui, shared, settings, true);
     ui.set_settings_visible(false);
@@ -394,6 +429,7 @@ pub(crate) fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings
     let tab_stacking_changed = previous.workspace.tab_stacking != settings.workspace.tab_stacking;
 
     let recovery_changed = previous.recovery != settings.recovery;
+    let search_changed = previous.search != settings.search;
 
     apply_settings_to_ui(ui, &settings);
     *shared.settings.borrow_mut() = settings.clone();
@@ -486,6 +522,10 @@ pub(crate) fn apply_settings(ui: &AppWindow, shared: &Shared, settings: Settings
     }
     if recent_changed {
         refresh_recent(shared);
+    }
+    if search_changed && ui.get_folder_search_visible() && !ui.get_folder_search_query().is_empty()
+    {
+        schedule_folder_search(ui, shared);
     }
     if folder_display_changed || folder_notes_changed {
         schedule_workspace_refresh(ui, shared);
