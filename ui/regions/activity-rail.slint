@@ -5,11 +5,14 @@ import { Theme } from "../theme.slint";
 // width and keeps the primary navigation one click away.
 //
 // Order is intentional:
-//   document commands: New, Open, Find
-//   workspace/panels:  Open folder, File tree, Outline, Child nodes
+//   document commands: New, Open
+//   workspace actions: Open folder, Folder search
+//   panel toggles:     File tree, Outline, Child nodes
 //   utilities:         Reopen (when no workspace), Settings
-// Groups are separated by a short rule; the spacer keeps utilities
-// pinned to the bottom without hard-coded y coordinates.
+// Groups are separated by a short rule; the long-lived panel toggles
+// stay contiguous because they are opened and toggled most often. The
+// spacer keeps utilities pinned to the bottom without hard-coded y
+// coordinates.
 export component ActivityRail inherits Rectangle {
     in property <bool> children-panel-available;
     in property <bool> children-panel-visible;
@@ -108,6 +111,21 @@ export component ActivityRail inherits Rectangle {
             tooltip-placement: TooltipPlacement.right;
             clicked => { root.folder-search-requested(); }
         }
+
+        Rectangle {
+            width: Theme.metrics.rail-width;
+            height: Theme.border.width;
+            background: transparent;
+
+            Rectangle {
+                x: (parent.width - Theme.space.xxxl) / 2;
+                y: 0;
+                width: Theme.space.xxxl;
+                height: Theme.border.width;
+                background: Theme.color.border;
+            }
+        }
+
         IconButton {
             button-size: Theme.metrics.rail-button-height;
             button-width: Theme.metrics.rail-width;

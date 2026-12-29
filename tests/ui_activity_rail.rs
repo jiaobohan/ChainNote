@@ -58,6 +58,29 @@ fn activity_rail_groups_document_workspace_and_utility_actions() {
 }
 
 #[test]
+fn long_lived_panel_toggles_form_one_contiguous_group() {
+    let rail = rail_source();
+    let search = rail
+        .find("icon: Icons.search;")
+        .expect("folder search icon");
+    let file_tree = rail.find("icon: Icons.file-tree;").expect("file tree icon");
+    let outline = rail.find("icon: Icons.outline;").expect("outline icon");
+    let child_nodes = rail
+        .find("icon: Icons.child-nodes;")
+        .expect("child nodes icon");
+
+    assert!(search < file_tree && file_tree < outline && outline < child_nodes);
+    assert!(
+        rail[search..file_tree].contains("background: Theme.color.border;"),
+        "a divider must separate workspace actions from the panel toggles"
+    );
+    assert!(
+        !rail[file_tree..child_nodes].contains("Theme.border.width"),
+        "file tree, outline and child nodes must stay contiguous without dividers"
+    );
+}
+
+#[test]
 fn file_tree_without_a_workspace_opens_the_folder_picker() {
     let rail = rail_source();
     assert!(compact(rail).contains(&compact("clicked => { root.file-tree-requested(); }")));
