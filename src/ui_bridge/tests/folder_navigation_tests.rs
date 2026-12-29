@@ -393,6 +393,23 @@ fn keyboard_menu_opens_navigates_and_returns_focus_to_tree() {
 }
 
 #[test]
+fn file_tree_button_hides_visible_sidebar_even_with_editor_focus() {
+    let (_directory, _root, _shared, ui, _timer) = sample_workspace();
+    assert!(ui.get_folder_sidebar_visible());
+    ui.invoke_focus_editor();
+    assert!(!ui.get_folder_tree_focused());
+
+    ui.invoke_file_tree_requested();
+    assert!(!ui.get_folder_sidebar_visible());
+    assert!(!ui.get_folder_tree_focused());
+    assert!(ui.get_hidden_focused());
+
+    ui.invoke_file_tree_requested();
+    assert!(ui.get_folder_sidebar_visible());
+    assert!(ui.get_folder_tree_focused());
+}
+
+#[test]
 fn shortcut_enters_visible_tree_and_selects_the_active_row() {
     let (_directory, root, shared, ui, _timer) = sample_workspace();
     let beta = root.join("beta.md");

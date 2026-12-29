@@ -561,6 +561,9 @@ pub(crate) fn toggle_folder_search(ui: &AppWindow, shared: &Shared) {
     }
 }
 
+/// Activity-rail file-tree button click: a visible sidebar closes on the
+/// first click regardless of which panel owns focus. The keyboard shortcut
+/// keeps its three-state semantics in `toggle_folder_sidebar`.
 pub(crate) fn toggle_file_tree(ui: &AppWindow, shared: &Shared) {
     if shared.tabs.borrow().is_closing() {
         return;
@@ -569,15 +572,14 @@ pub(crate) fn toggle_file_tree(ui: &AppWindow, shared: &Shared) {
         choose_workspace_folder(ui, shared);
         return;
     }
-    if ui.get_folder_search_visible() {
-        cancel_folder_search(shared);
-        ui.set_folder_search_visible(false);
-        ui.set_folder_sidebar_visible(true);
-        update_folder_search_status(ui, shared);
-        focus_folder_tree_entry(ui, shared);
+    if restore_file_tree_from_search(ui, shared) {
         return;
     }
-    toggle_folder_sidebar(ui, shared);
+    if ui.get_folder_sidebar_visible() {
+        hide_folder_sidebar(ui);
+        return;
+    }
+    show_folder_sidebar(ui, shared);
 }
 
 fn locate_folder_search_match(
