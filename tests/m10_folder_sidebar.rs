@@ -239,3 +239,36 @@ fn folder_rows_follow_the_outline_metrics() {
         );
     }
 }
+
+#[test]
+fn root_cursor_matches_tree_row_selection_geometry() {
+    let folder = crate::ui_source::file("regions/folder-pane.slint");
+    let header = folder
+        .find("folder-root-target := Rectangle")
+        .expect("root target");
+    let end = folder[header..]
+        .find("folder-root-touch := TouchArea")
+        .expect("root touch area");
+    let root = &folder[header..header + end];
+    for needle in [
+        "height: Theme.metrics.tree-row-height;",
+        "border-radius: Theme.radius.md;",
+        "? Theme.color.accent-subtle",
+        "? Theme.border.focus-width",
+        "? Theme.color.focus-ring",
+    ] {
+        assert!(
+            root.contains(needle),
+            "root cursor must match rows: {needle}"
+        );
+    }
+    let table = "padding-left: 6px;\n                padding-right: 6px;";
+    assert!(
+        folder.contains(table),
+        "header padding must inset the root target like the tree rows"
+    );
+    assert!(
+        folder.contains("padding-left: 8px;\n                        padding-right: 4px;"),
+        "root content padding must keep the icon and text aligned"
+    );
+}

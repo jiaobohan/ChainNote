@@ -166,17 +166,20 @@ export component FolderPane inherits Rectangle {
             HorizontalLayout {
                 cross-axis-alignment: center;
                 width: parent.width;
-                padding-left: 14px;
-                padding-right: Theme.space.xs;
+                padding-left: 6px;
+                padding-right: 6px;
                 spacing: Theme.space.xs;
 
                 // The root title is its own hit area. Keeping it in
                 // the layout removes the old hard-coded
-                // `parent.width - 124px` action-width assumption.
+                // `parent.width - 124px` action-width assumption. Its cursor
+                // surface uses the same 30 px row height, 6 px inset and
+                // radius as the tree rows below so root selection reads as a
+                // tree cursor rather than a separate header control.
                 folder-root-target := Rectangle {
                     horizontal-stretch: 1;
-                    height: parent.height;
-                    border-radius: Theme.radius.sm;
+                    height: Theme.metrics.tree-row-height;
+                    border-radius: Theme.radius.md;
                     background: root.folder-tree-focused && root.folder-root-cursor
                         ? Theme.color.accent-subtle
                         : (folder-root-touch.has-hover && !root.folder-drag-active
@@ -193,6 +196,8 @@ export component FolderPane inherits Rectangle {
                     HorizontalLayout {
                         width: 100%;
                         height: 100%;
+                        padding-left: 8px;
+                        padding-right: 4px;
                         spacing: Theme.space.xs;
                         cross-axis-alignment: center;
 
