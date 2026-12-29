@@ -1,0 +1,87 @@
+# Build check pipeline for every branch update on GitHub.
+#
+# Triggered by every push to a branch, so commits mirrored from Gitee by
+# `sync-from-gitee.yml` (which pushes with the SYNC_TOKEN PAT and therefore
+# triggers workflows) and commits pushed directly to GitHub are both checked.
+# Tags are excluded on purpose: `release.yml` re-runs the same gates while
+# packaging. Pushes made with the default GITHUB_TOKEN do not trigger other
+# workflows, so any future automation that pushes commits must keep using a
+# PAT or app token.
+#
+# Both jobs call the same gate scripts as local development
+# (`scripts/check.sh` / `scripts/check.ps1`), so CI and local gates cannot
+# drift. The Linux job runs in a Debian 13 container to match the supported
+# platform; GUI/IME/clean-environment acceptance stays manual and is not
+# replaced by this workflow (see doc/verification.md).
+
+name: Build Check
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  linux-checks:
+    name: Debian 13 checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container: debian:13
+    steps:
+      - name: Install system packages
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git curl build-essential pkg-config \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libfontconfig1-dev libfreetype6-dev \
+            libx11-dev libxcb1-dev libxi-dev libxcursor-dev \
+            libxrandr-dev libxinerama-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libwayland-dev
+
+      - uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+            | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Install pinned toolchain
+        shell: bash
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Quality gates (scripts/check.sh)
+        shell: bash
+        run: scripts/check.sh
+
+  windows-checks:
+    name: Windows checks
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install pinned Rust toolchain
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Quality gates (scripts/check.ps1)
+        shell: powershell
+        run: .\scripts\check.ps1

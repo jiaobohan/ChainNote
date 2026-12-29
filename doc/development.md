@@ -76,8 +76,9 @@ cargo run --release -- fixtures/markdown/kitchen-sink.md
 
 工作流定义位于 `.github/workflows/`：
 
-- `release.yml`：仅 `v*` tag 触发；先校验 tag 与 `Cargo.toml` 版本一致，再在双平台跑门禁、归档自检并发布构建产物；普通 push 与 PR 不构建；
-- `sync-from-gitee.yml`：定时与手动镜像源仓库的分支与 tag（含删除清理）；运行条件、权限与限制见工作流文件自身。
+- `ci.yml`：每次分支 push 与手动触发；含 `sync-from-gitee.yml` 同步推送与直接推送，在 Debian 13 容器与 Windows 上调用 `scripts/check.sh` / `scripts/check.ps1` 执行完整门禁，不打包也不发布；用默认 `GITHUB_TOKEN` 做的推送不会触发其他工作流；
+- `release.yml`：仅 `v*` tag 触发；先校验 tag 与 `Cargo.toml` 版本一致，再在双平台跑门禁、归档自检并发布构建产物；普通 push 与 PR 不打包；
+- `sync-from-gitee.yml`：定时与手动镜像源仓库的 `main` 分支与 tag（含 tag 删除清理）；其他 GitHub 分支不更新也不删除；运行条件、权限与限制见工作流文件自身。
 
 自动化门禁必须执行并通过，本地门禁脚本见 `scripts/check.sh` / `scripts/check.ps1`，发布流程见 `doc/release.md`。
 

@@ -19,7 +19,7 @@ cargo build --release
 
 要求：
 
-- 门禁在本地开发机与 CI 执行；CI 工作流定义、触发条件与运行环境见 `.github/workflows/`，发布流程见 `doc/release.md`；
+- 门禁在本地开发机与 CI 执行；每次分支 push（同步推送与直接推送）由 `.github/workflows/ci.yml` 在 Debian 13 容器与 Windows 上执行完整门禁；工作流定义、触发条件与运行环境见 `.github/workflows/`，发布流程见 `doc/release.md`；
 - 不允许用 `#[allow(...)]` 掩盖新警告，除非在代码注释中说明原因；
 - 测试必须可在干净 checkout 上重复运行；
 - 测试不得依赖网络、真实用户目录或未提交的本地文件；

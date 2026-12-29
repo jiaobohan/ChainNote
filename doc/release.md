@@ -24,7 +24,7 @@ scripts/package-linux.sh              # 需要 appimagetool 才会额外产出 A
 SKIP_APPIMAGE=1 scripts/package-linux.sh
 ```
 
-发布产物由 `v*` tag 触发的 `.github/workflows/release.yml` 构建并发布：工作流先校验 tag 与 `Cargo.toml` 版本一致，再分别运行 `scripts/package-windows.ps1` 与 `scripts/package-linux.sh`（脚本内部先跑门禁、再打包并完成归档自检），最后合并并校验 `SHA256SUMS.txt` 并创建 GitHub Release。上面的命令用于本地预检或复现打包结果；本地 `dist/` 是构建产物，不进入版本库，也不作为发布来源。Debian 13 产物二进制要求 glibc 2.35+，`GLIBC_2.39` 只是弱符号。
+发布产物由 `v*` tag 触发的 `.github/workflows/release.yml` 构建并发布：工作流先校验 tag 与 `Cargo.toml` 版本一致，再分别运行 `scripts/package-windows.ps1` 与 `scripts/package-linux.sh`（脚本内部先跑门禁、再打包并完成归档自检），最后合并并校验 `SHA256SUMS.txt` 并创建 GitHub Release。普通分支推送只由 `.github/workflows/ci.yml` 执行构建检查，不打包也不发布。上面的命令用于本地预检或复现打包结果；本地 `dist/` 是构建产物，不进入版本库，也不作为发布来源。Debian 13 产物二进制要求 glibc 2.35+，`GLIBC_2.39` 只是弱符号。
 
 两个脚本都会先跑 `scripts/check.*`，再按 `packaging/docs.txt` 把 `chainnote(.exe)` 与包内用户文档放进按版本命名的目录，压缩后输出 SHA-256。该清单是包内文档的唯一来源，两个脚本与 `tests/m9_package_docs.rs` 共用；包内只附带用户文档，开发者文档留在仓库。Windows 包使用静态 MSVC CRT，不需要安装 Visual C++ 运行库。
 

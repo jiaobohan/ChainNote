@@ -1,11 +1,12 @@
 # One-way sync from Gitee to GitHub every hour (plus manual runs).
 #
 # The Gitee repository stays the development source of truth: this workflow
-# mirrors every branch and tag from Gitee to the GitHub repository (updates,
-# new refs and deletion of refs removed on Gitee, except the GitHub default
-# branch) so the tag-only release workflow (`release.yml`) can build the tagged
-# commit. Existing GitHub Releases are not deleted by this workflow. The Gitee
-# repository is public and fetched over HTTPS without credentials.
+# force-updates GitHub's `main` branch from Gitee and mirrors every tag
+# (including deletion of tags removed on Gitee) so the tag-only release
+# workflow (`release.yml`) can build the tagged commit. Other GitHub branches
+# are neither updated nor deleted. Existing GitHub Releases are not deleted by
+# this workflow. The Gitee repository is public and fetched over HTTPS without
+# credentials.
 #
 # Pushes made with the default GITHUB_TOKEN do not trigger other workflows, so
 # the sync pushes with the `SYNC_TOKEN` repository secret (fine-grained PAT
@@ -40,7 +41,7 @@ concurrency:
 
 jobs:
   sync:
-    name: Mirror Gitee branches and tags
+    name: Mirror Gitee main branch and tags
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -52,7 +53,7 @@ jobs:
           # the origin URL and makes pushes run as `github-actions[bot]`.
           persist-credentials: false
 
-      - name: Sync branches and tags from Gitee
+      - name: Sync main branch and tags from Gitee
         shell: bash
         env:
           SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
@@ -69,7 +70,7 @@ jobs:
           git remote remove gitee 2>/dev/null || true
           git remote add gitee "$GITEE_REPO"
           git fetch --force --prune --prune-tags gitee \
-            '+refs/heads/*:refs/remotes/gitee/*' \
+            '+refs/heads/main:refs/remotes/gitee/main' \
             '+refs/tags/*:refs/tags/*'
 
           # Use the PAT instead of the default checkout token: pushes made with
@@ -78,40 +79,11 @@ jobs:
             "https://x-access-token:${SYNC_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git config --local --unset-all 'http.https://github.com/.extraheader' 2>/dev/null || true
 
-          # Gitee is the source of truth: force-update branches that exist there.
-          branches=$(git for-each-ref --format='%(refname:strip=3)' refs/remotes/gitee/)
-          if [ -n "$branches" ]; then
-            while IFS= read -r branch; do
-              git push origin --force "refs/remotes/gitee/$branch:refs/heads/$branch"
-            done <<<"$branches"
-          fi
+          # Gitee is the source of truth for `main`; other GitHub branches are
+          # left untouched.
+          git push origin --force "refs/remotes/gitee/main:refs/heads/main"
 
-          # Delete GitHub branches that no longer exist on Gitee; the GitHub
-          # default branch is protected even if it disappears from Gitee.
-          default_branch=$(git ls-remote --symref origin HEAD \
-            | awk '$1 == "ref:" { print $2 }' \
-            | sed 's#^refs/heads/##')
-          remote_branches=$(git ls-remote --heads origin \
-            | awk '{ print $2 }' \
-            | sed 's#^refs/heads/##')
           cleanup_failed=0
-          while IFS= read -r branch; do
-            [ -n "$branch" ] || continue
-            if grep -qxF "$branch" <<<"$branches"; then
-              continue
-            fi
-            if [ "$branch" = "$default_branch" ]; then
-              echo "::warning::Gitee no longer has default branch '$branch'; keeping it on GitHub"
-              continue
-            fi
-            echo "Deleting GitHub branch no longer on Gitee: $branch"
-            # A protected branch rejects the delete; keep going so the tag
-            # sync still runs, then fail the job at the end.
-            if ! git push origin --delete "refs/heads/$branch"; then
-              echo "::warning::Could not delete GitHub branch '$branch' (branch protection?); it is stale on GitHub"
-              cleanup_failed=1
-            fi
-          done <<<"$remote_branches"
 
           # Delete GitHub tags that no longer exist on Gitee (the fetch above
           # already pruned the local tag set to match Gitee).
@@ -135,6 +107,6 @@ jobs:
           git push origin --force --tags
 
           if [ "$cleanup_failed" -ne 0 ]; then
-            echo "::error::Some stale refs could not be deleted (branch/tag protection rules); fix them on GitHub and re-run."
+            echo "::error::Some stale tags could not be deleted (tag protection?); fix them on GitHub and re-run."
             exit 1
           fi
