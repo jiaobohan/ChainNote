@@ -142,6 +142,23 @@ impl WysiwygLayout {
             .any(|(want, diagram)| want != diagram.displayed)
     }
 
+    /// Like [`Self::diagram_focus_would_change`] for an active pointer drag.
+    pub fn diagram_focus_would_change_while_dragging(
+        &self,
+        caret: Option<(usize, usize)>,
+        selection: &Range<usize>,
+    ) -> bool {
+        if self.diagrams.is_empty() {
+            return false;
+        }
+        let active = self.active_caret_for(caret);
+        let normalized = self.normalized_selection(selection.clone());
+        self.desired_diagram_states_while_dragging(active, &normalized)
+            .into_iter()
+            .zip(&self.diagrams)
+            .any(|(want, diagram)| want != diagram.displayed)
+    }
+
     pub(crate) fn active_caret_for(&self, caret: Option<(usize, usize)>) -> Option<ActiveCaret> {
         if self.read_only || self.rows.is_empty() {
             return None;
@@ -172,6 +189,31 @@ impl WysiwygLayout {
         active: Option<ActiveCaret>,
         selection: &Range<usize>,
     ) -> Vec<bool> {
+        self.desired_diagram_states_for(active, selection, false)
+    }
+
+    /// Desired diagram states during a pointer drag.
+    ///
+    /// A drag expands a diagram as soon as the selection touches it. Once
+    /// expanded, it stays open while the pointer gesture remains active even
+    /// if remapping the expanded layout moves the selection endpoint outside
+    /// the block; otherwise every pointer move would collapse and re-expand
+    /// the block and make the endpoint oscillate. The release pass uses the
+    /// ordinary selection-coverage rule again.
+    fn desired_diagram_states_while_dragging(
+        &self,
+        active: Option<ActiveCaret>,
+        selection: &Range<usize>,
+    ) -> Vec<bool> {
+        self.desired_diagram_states_for(active, selection, true)
+    }
+
+    fn desired_diagram_states_for(
+        &self,
+        active: Option<ActiveCaret>,
+        selection: &Range<usize>,
+        keep_expanded_while_selected: bool,
+    ) -> Vec<bool> {
         let caret_offset = active.and_then(|active| {
             self.rows
                 .get(active.row)
@@ -183,10 +225,13 @@ impl WysiwygLayout {
                 let caret_inside = caret_offset.is_some_and(|offset| {
                     offset >= diagram.source.start && offset <= diagram.source.end
                 });
-                let selection_inside = selection.start < selection.end
+                let selection_active = selection.start < selection.end;
+                let selection_inside = selection_active
                     && selection.start < diagram.source.end
                     && selection.end > diagram.source.start;
-                !(caret_inside || selection_inside)
+                let keep_open =
+                    keep_expanded_while_selected && selection_active && !diagram.displayed;
+                !(caret_inside || selection_inside || keep_open)
             })
             .collect()
     }
@@ -317,30 +362,8 @@ impl WysiwygLayout {
         let old_selection = std::mem::replace(&mut self.marker_selection, new_selection.clone());
         self.active = new_active;
 
-        let mut changed: Vec<(usize, usize)> = Vec::new();
-        let mut diagram_toggled = false;
-        if !self.diagrams.is_empty() {
-            let desired = self.desired_diagram_states(new_active, &new_selection);
-            for (index, want) in desired.into_iter().enumerate() {
-                if self.diagrams[index].displayed == want {
-                    continue;
-                }
-                diagram_toggled = true;
-                let placement = self.diagrams[index].clone();
-                for row_index in placement.rows.clone() {
-                    let old_count = self.rows.view_at(row_index).line_count();
-                    changed.push((row_index, old_count));
-                }
-                apply_diagram_state(
-                    &mut self.rows,
-                    &placement,
-                    want,
-                    self.wrap_width,
-                    self.right_padding,
-                );
-                self.diagrams[index].displayed = want;
-            }
-        }
+        let (mut changed, diagram_toggled) =
+            self.apply_desired_diagram_states(new_active, &new_selection, false);
 
         if self.wrap_width.is_some() {
             let old_bounds = self.selection_row_bounds(&old_selection);
@@ -421,6 +444,97 @@ impl WysiwygLayout {
             }
         }
         changed
+    }
+
+    /// Apply the desired diagram card/source states without touching the
+    /// active marker-wrap focus.
+    ///
+    /// Pointer drags use this to expand a selected diagram immediately while
+    /// still deferring active-row marker wrap until the button is released.
+    pub fn set_diagram_focus(
+        &mut self,
+        caret: Option<(usize, usize)>,
+        selection: Range<usize>,
+    ) -> Vec<(usize, usize)> {
+        self.set_diagram_focus_inner(caret, selection, false)
+    }
+
+    /// Apply the diagram state while a pointer drag is active.
+    pub fn set_diagram_focus_while_dragging(
+        &mut self,
+        caret: Option<(usize, usize)>,
+        selection: Range<usize>,
+    ) -> Vec<(usize, usize)> {
+        self.set_diagram_focus_inner(caret, selection, true)
+    }
+
+    fn set_diagram_focus_inner(
+        &mut self,
+        caret: Option<(usize, usize)>,
+        selection: Range<usize>,
+        keep_expanded_while_selected: bool,
+    ) -> Vec<(usize, usize)> {
+        let active = self.active_caret_for(caret);
+        let normalized = self.normalized_selection(selection);
+        let (changed, diagram_toggled) =
+            self.apply_desired_diagram_states(active, &normalized, keep_expanded_while_selected);
+        if changed.is_empty() {
+            return changed;
+        }
+        let mut changed = changed;
+        changed.sort_unstable_by_key(|(row, _)| *row);
+        changed.dedup_by_key(|(row, _)| *row);
+        let rows: Vec<usize> = changed.iter().map(|(row, _)| *row).collect();
+        self.rows.touch_row_indices(&rows);
+        self.total_height = self.rows.total_height();
+        if diagram_toggled {
+            self.content_width = content_width_with_diagrams(
+                &self.rows,
+                &self.diagrams,
+                self.block_left / PADDING_X,
+                self.wrap_width,
+                self.right_padding,
+            );
+        }
+        changed
+    }
+
+    fn apply_desired_diagram_states(
+        &mut self,
+        active: Option<ActiveCaret>,
+        selection: &Range<usize>,
+        keep_expanded_while_selected: bool,
+    ) -> (Vec<(usize, usize)>, bool) {
+        let mut changed = Vec::new();
+        let mut diagram_toggled = false;
+        if self.diagrams.is_empty() {
+            return (changed, diagram_toggled);
+        }
+        let desired = if keep_expanded_while_selected {
+            self.desired_diagram_states_while_dragging(active, selection)
+        } else {
+            self.desired_diagram_states(active, selection)
+        };
+        for (index, want) in desired.into_iter().enumerate() {
+            if self.diagrams[index].displayed == want {
+                continue;
+            }
+            diagram_toggled = true;
+            let placement = self.diagrams[index].clone();
+            for row_index in placement.rows.clone() {
+                let old_count = self.rows.view_at(row_index).line_count();
+                changed.push((row_index, old_count));
+            }
+            apply_diagram_state(
+                &mut self.rows,
+                &placement,
+                want,
+                self.wrap_width,
+                self.right_padding,
+            );
+            self.diagrams[index].displayed = want;
+        }
+        (changed, diagram_toggled)
     }
 
     pub(crate) fn selection_row_bounds(&self, selection: &Range<usize>) -> Option<(usize, usize)> {

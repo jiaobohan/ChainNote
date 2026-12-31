@@ -75,7 +75,7 @@ fn caret_inside_diagram_expands_source_and_leaving_collapses() {
 }
 
 #[test]
-fn selection_spanning_diagram_expands_it_without_a_caret_inside() {
+fn selection_spanning_a_rendered_diagram_expands_it_and_reverses() {
     let mut layout = layout(DIAGRAM);
     let eof = DIAGRAM.len();
     let position = layout.caret_position(eof).unwrap();
@@ -84,11 +84,113 @@ fn selection_spanning_diagram_expands_it_without_a_caret_inside() {
     assert!(layout.diagram_display(0).is_none());
     assert!(!layout.row(1).hidden);
 
-    layout.set_marker_focus(None, 0..0);
+    layout.set_marker_focus(Some((position.row, position.local)), eof..eof);
     assert!(layout.diagram_display(0).is_some());
     assert!(layout.row(1).hidden);
 }
 
+#[test]
+fn diagram_focus_only_update_expands_a_selection() {
+    let mut layout = layout(DIAGRAM);
+    let eof = DIAGRAM.len();
+    let position = layout.caret_position(eof).unwrap();
+    let affected = layout.set_diagram_focus(Some((position.row, position.local)), 0..eof);
+    assert!(!affected.is_empty());
+    assert!(layout.diagram_display(0).is_none());
+    assert!(!layout.row(1).hidden);
+
+    let affected = layout.set_diagram_focus(Some((position.row, position.local)), eof..eof);
+    assert!(!affected.is_empty());
+    assert!(layout.diagram_display(0).is_some());
+    assert!(layout.row(1).hidden);
+}
+
+#[test]
+fn drag_selection_keeps_expanded_diagram_open_until_release() {
+    let source = "```mermaid\nflowchart LR\n    A[开始] --> B[结束]\n```\n\nafter\n";
+    let mut layout = layout(source);
+    let inside = source.find("A[").unwrap();
+    let inside_position = layout.caret_position(inside).unwrap();
+    layout.set_marker_focus(
+        Some((inside_position.row, inside_position.local)),
+        inside..inside,
+    );
+    assert!(layout.diagram_display(0).is_none());
+
+    let after = source.find("after").unwrap();
+    let after_position = layout.caret_position(after + 2).unwrap();
+    let affected = layout.set_diagram_focus_while_dragging(
+        Some((after_position.row, after_position.local)),
+        after..after + 2,
+    );
+    assert!(affected.is_empty());
+    assert!(
+        layout.diagram_display(0).is_none(),
+        "a selection drawn out of an expanded diagram must not collapse it mid-drag"
+    );
+
+    let affected = layout.set_marker_focus(
+        Some((after_position.row, after_position.local)),
+        after..after + 2,
+    );
+    assert!(!affected.is_empty());
+    assert!(
+        layout.diagram_display(0).is_some(),
+        "after the drag ends a selection outside the block restores the card"
+    );
+}
+
+#[test]
+fn collapsed_selection_outside_keeps_a_rendered_diagram_as_a_card() {
+    let source = "```mermaid\nflowchart LR\n    A[开始] --> B[结束]\n```\n\nafter\n";
+    let mut layout = layout(source);
+    let after = source.find("after").unwrap();
+    let position = layout.caret_position(after + 2).unwrap();
+    let affected = layout.set_marker_focus(Some((position.row, position.local)), after..after + 2);
+    assert!(affected.is_empty());
+    assert!(layout.diagram_display(0).is_some());
+    assert!(layout.row(1).hidden);
+}
+
+#[test]
+fn drag_selection_across_a_rendered_diagram_expands_and_remaps_the_pointer() {
+    let source = "第一行前面的文字\n\n```mermaid\nflowchart LR\n    A[开始] --> B[结束]\n```\n\nmermaid后面的第一行文字\nmermaid后面的第二行文字\n";
+    let mut layout = layout(source);
+    let after_start = source.find("mermaid后面的第二行文字").unwrap();
+    let after_row = layout.row_for_offset(after_start);
+    let after_top = layout.visual_top(after_row, 0);
+    let height = layout.total_height;
+    let pressed_visual = 0;
+    let pressed_top = layout.visual_top(0, 0);
+    let pointer_y = after_top + layout.row(after_row).line_height * 0.5;
+    assert_eq!(
+        layout.visual_for_drag(pressed_visual, pointer_y - pressed_top),
+        layout.visual_for_offset(after_start)
+    );
+
+    let after_position = layout.caret_position(after_start).unwrap();
+    let affected = layout.set_marker_focus(
+        Some((after_position.row, after_position.local)),
+        0..after_start,
+    );
+    assert!(!affected.is_empty());
+    assert!(layout.diagram_display(2).is_none());
+    assert!(layout.total_height < height);
+    assert!(!layout.row(3).hidden);
+    // The drag bridge remaps the same content-space pointer y through the
+    // expanded layout and updates the selection endpoint from that row.
+    let remapped = layout
+        .visual_at_content_y(pointer_y)
+        .map(|(row, line)| layout.visual_for_row(row) + line);
+    assert!(remapped.is_some());
+    assert_ne!(layout.visual_top(after_row, 0), after_top);
+
+    let eof = source.len();
+    let eof_position = layout.caret_position(eof).unwrap();
+    layout.set_marker_focus(Some((eof_position.row, eof_position.local)), eof..eof);
+    assert!(layout.diagram_display(2).is_some());
+    assert_eq!(layout.total_height, height);
+}
 #[test]
 fn read_only_preview_keeps_the_diagram_rendered() {
     let source = DIAGRAM;

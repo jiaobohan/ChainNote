@@ -622,6 +622,72 @@ pub(crate) fn rewrap_current(ui: &AppWindow, shared: &Shared) {
     let width = current_wrap_width(ui, shared);
     rewrap(ui, shared, width);
 }
+/// Expand or collapse rendered diagrams during an active pointer drag.
+///
+/// Selection markers and soft-wrap changes stay deferred until release so the
+/// pressed row keeps its model instance and mouse grab, but a diagram card
+/// shown as Markdown source changes only row heights (not the visual-line
+/// count), so it can be updated incrementally while dragging. This keeps the
+/// selected diagram visible as source immediately and makes later drag moves
+/// map their pointer position in the expanded layout.
+pub(crate) fn refresh_pointer_diagram_focus(ui: &AppWindow, shared: &Shared) -> bool {
+    let (cursor, selection, read_only) = {
+        let controller = shared.tabs.borrow();
+        (
+            controller.cursor(),
+            controller.selection(),
+            controller.is_read_only(),
+        )
+    };
+    let (caret, would_change) = {
+        let state = shared.wysiwyg.borrow();
+        let Some(layout) = state.layout.as_ref() else {
+            return false;
+        };
+        if !layout.has_diagrams() {
+            return false;
+        }
+        let caret = layout
+            .caret_position(cursor)
+            .map(|position| (position.row, position.local));
+        let would_change = layout.diagram_focus_would_change_while_dragging(caret, &selection);
+        (caret, would_change)
+    };
+    if !would_change {
+        return false;
+    }
+    let (affected, content_width) = {
+        let mut state = shared.wysiwyg.borrow_mut();
+        let Some(mut layout) = state.layout.take() else {
+            return false;
+        };
+        state.rows_model.detach_layout();
+        let affected = Rc::make_mut(&mut layout).set_diagram_focus_while_dragging(
+            caret,
+            if read_only { 0..0 } else { selection.clone() },
+        );
+        let caret_position = layout
+            .caret_position(cursor)
+            .map_or((0, 0), |position| (position.row, position.local));
+        let content_width = layout.ui_content_width();
+        if affected.is_empty() {
+            state.rows_model.update_layout_keep_syntax(layout.clone());
+        } else {
+            let tail_padding = tail_padding_for(ui, &layout);
+            state.rows_model.notify_active_wrap_change(
+                layout.clone(),
+                selection,
+                caret_position,
+                &affected,
+                tail_padding,
+            );
+        }
+        state.layout = Some(layout);
+        (affected, content_width)
+    };
+    publish_layout_geometry(ui, shared, content_width);
+    !affected.is_empty()
+}
 /// Re-wrap the rows whose revealed marker set changed with the caret.
 ///
 /// Inactive rows measure hidden Markdown markers as zero-width; the caret row

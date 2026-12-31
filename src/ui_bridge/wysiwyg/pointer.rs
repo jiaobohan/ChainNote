@@ -214,20 +214,35 @@ pub(crate) fn toggle_context_task(ui: &AppWindow, shared: &Shared) {
 /// average-height virtual space.
 pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32, y: f32) {
     let row = row.max(0) as usize;
-    let target = {
+    let (target, pointer_y) = {
         let state = shared.wysiwyg.borrow();
-        state
-            .layout
-            .as_ref()
-            .map_or(row, |layout| layout.visual_for_drag(row, y))
+        let Some(layout) = state.layout.as_ref() else {
+            return;
+        };
+        let pressed_y = layout.row_for_visual(row).map_or(y, |(pressed_row, line)| {
+            layout.visual_top(pressed_row, line) + y
+        });
+        (layout.visual_for_drag(row, y), pressed_y)
     };
-    let Some((offset, _)) = row_offset_at(shared, target, drag_content_x(ui, shared, target, x))
-    else {
+    let Some(offset) = drag_offset_at(ui, shared, target, x) else {
         return;
     };
-    let offset = end_preedit_preview_for_offset(ui, shared, offset);
-    cancel_ime_replacement(shared);
     update_drag_cursor(shared, offset);
+    if refresh_pointer_diagram_focus(ui, shared) {
+        let target = {
+            let state = shared.wysiwyg.borrow();
+            let Some(layout) = state.layout.as_ref() else {
+                return;
+            };
+            layout
+                .visual_at_content_y(pointer_y)
+                .map_or(target, |(row, line)| layout.visual_for_row(row) + line)
+        };
+        if let Some(offset) = drag_offset_at(ui, shared, target, x) {
+            update_drag_cursor(shared, offset);
+            refresh_pointer_diagram_focus(ui, shared);
+        }
+    }
     finish_pointer_selection(ui, shared);
 }
 /// Extend the pointer selection from a viewport-space drag position.
@@ -239,7 +254,7 @@ pub(crate) fn handle_row_drag(ui: &AppWindow, shared: &Shared, row: i32, x: f32,
 /// the first laid-out row (see [`viewport_top`]) instead of the real
 /// cumulative heights of `content-y`.
 pub(crate) fn handle_selection_drag_viewport(ui: &AppWindow, shared: &Shared, x: f32, y: f32) {
-    let target = {
+    let (target, pointer_y) = {
         let state = shared.wysiwyg.borrow();
         let Some(layout) = state.layout.as_ref() else {
             return;
@@ -247,19 +262,54 @@ pub(crate) fn handle_selection_drag_viewport(ui: &AppWindow, shared: &Shared, x:
         let Some((first_visual, first_offset)) = viewport_top(ui, layout) else {
             return;
         };
-        layout.visual_at_viewport_y(first_visual, first_offset, y)
+        let Some(target) = layout.visual_at_viewport_y(first_visual, first_offset, y) else {
+            return;
+        };
+        let pointer_y = if first_visual >= layout.visual_line_count() {
+            layout.total_height + first_offset + y
+        } else {
+            layout
+                .row_for_visual(first_visual)
+                .map_or(layout.total_height, |(row, line)| {
+                    layout.visual_top(row, line) + first_offset + y
+                })
+        };
+        (target, pointer_y)
     };
-    let Some(target) = target else {
+    let Some(offset) = drag_offset_at(ui, shared, target, x) else {
         return;
     };
+    update_drag_cursor(shared, offset);
+    if refresh_pointer_diagram_focus(ui, shared) {
+        let target = {
+            let state = shared.wysiwyg.borrow();
+            let Some(layout) = state.layout.as_ref() else {
+                return;
+            };
+            if pointer_y >= layout.total_height {
+                layout.visual_line_count()
+            } else {
+                layout
+                    .visual_at_content_y(pointer_y)
+                    .map_or(layout.visual_line_count(), |(row, line)| {
+                        layout.visual_for_row(row) + line
+                    })
+            }
+        };
+        if let Some(offset) = drag_offset_at(ui, shared, target, x) {
+            update_drag_cursor(shared, offset);
+            refresh_pointer_diagram_focus(ui, shared);
+        }
+    }
+    finish_pointer_selection(ui, shared);
+}
+/// Resolve the source offset under a drag target visual line.
+fn drag_offset_at(ui: &AppWindow, shared: &Shared, target: usize, x: f32) -> Option<usize> {
     let x = drag_content_x(ui, shared, target, x);
-    let Some((offset, _)) = row_offset_at(shared, target, x) else {
-        return;
-    };
+    let (offset, _) = row_offset_at(shared, target, x)?;
     let offset = end_preedit_preview_for_offset(ui, shared, offset);
     cancel_ime_replacement(shared);
-    update_drag_cursor(shared, offset);
-    finish_pointer_selection(ui, shared);
+    Some(offset)
 }
 /// Unpanned content x for a drag target.
 ///
