@@ -170,10 +170,94 @@ fn rewrap_recomputes_the_card_height_without_changing_source_mapping() {
 }
 
 #[test]
-fn edits_in_a_diagram_document_fall_back_to_a_full_rebuild() {
+fn real_edits_in_a_diagram_document_fall_back_to_a_full_rebuild() {
     let mut layout = layout(DIAGRAM);
     assert!(layout.apply_local_edit(0..0, "x").is_none());
+    let body = DIAGRAM.find("A[").unwrap();
+    assert!(layout.apply_local_edit(body..body, "x").is_none());
+    // Fence delimiter rows keep the overlay fallback for previews too.
     assert!(layout.apply_local_preedit(0..0, "x").is_none());
+    // A preview newline can change row indices, so it also falls back.
+    assert!(layout.apply_local_preedit(body..body, "x\n").is_none());
+}
+
+#[test]
+fn preedit_in_prose_around_a_diagram_stays_local_and_reverses() {
+    let source = "前置中文后面的文字\n\n```mermaid\nflowchart LR\n    A[开始] --> B{判断}\n    B --> C[结束]\n```\n\n后续中文后面的文字\n";
+    let mut layout = layout(source);
+    let opening = layout.diagrams[0].opening_row;
+    let diagram_source = layout.diagrams[0].source.clone();
+    assert!(layout.diagram_display(opening).is_some());
+
+    let at = source.find("后面的文字").expect("first prose caret");
+    let position = layout.caret_position(at).expect("prose caret");
+    layout.set_marker_focus(Some((position.row, position.local)), at..at);
+    let original_row = layout.row(position.row).text.clone();
+    let local = at - layout.row(position.row).source_start();
+    let mut with_preedit = original_row.clone();
+    with_preedit.insert_str(local, "zhongwen");
+
+    layout
+        .apply_local_preedit(at..at, "zhongwen")
+        .expect("prose preview before a diagram stays local");
+    assert_eq!(layout.row(position.row).text, with_preedit);
+    assert_eq!(
+        layout.diagrams[0].source.start,
+        diagram_source.start + "zhongwen".len()
+    );
+    assert_eq!(
+        layout.diagrams[0].source.end,
+        diagram_source.end + "zhongwen".len()
+    );
+    assert!(layout.diagram_display(opening).is_some());
+
+    layout
+        .apply_local_preedit(at..at + "zhongwen".len(), "")
+        .expect("reverse preview before a diagram");
+    assert_eq!(layout.row(position.row).text, original_row);
+    assert_eq!(layout.diagrams[0].source, diagram_source);
+
+    let after = source.rfind("后面的文字").expect("second prose caret");
+    let position = layout.caret_position(after).expect("after caret");
+    layout.set_marker_focus(Some((position.row, position.local)), after..after);
+    let after_row = layout.row(position.row).text.clone();
+    layout
+        .apply_local_preedit(after..after, "zhongwen")
+        .expect("prose preview after a diagram stays local");
+    assert_eq!(layout.diagrams[0].source, diagram_source);
+    layout
+        .apply_local_preedit(after..after + "zhongwen".len(), "")
+        .expect("reverse preview after a diagram");
+    assert_eq!(layout.diagrams[0].source, diagram_source);
+    assert_eq!(layout.row(position.row).text, after_row);
+}
+
+#[test]
+fn preedit_inside_an_expanded_diagram_shifts_its_source_range_and_reverses() {
+    let mut layout = layout(DIAGRAM);
+    let diagram_source = layout.diagrams[0].source.clone();
+    let at = DIAGRAM.find("A[").expect("diagram body");
+    let position = layout.caret_position(at).expect("diagram caret");
+    layout.set_marker_focus(Some((position.row, position.local)), at..at);
+    assert!(layout.diagram_display(0).is_none());
+    let original_row = layout.row(position.row).text.clone();
+    let local = at - layout.row(position.row).source_start();
+    let mut with_preedit = original_row.clone();
+    with_preedit.insert(local, 'x');
+
+    layout
+        .apply_local_preedit(at..at, "x")
+        .expect("preview inside an expanded diagram stays local");
+    assert_eq!(layout.row(position.row).text, with_preedit);
+    assert_eq!(layout.diagrams[0].source.start, diagram_source.start);
+    assert_eq!(layout.diagrams[0].source.end, diagram_source.end + 1);
+    assert!(layout.diagram_display(0).is_none());
+
+    layout
+        .apply_local_preedit(at..at + 1, "")
+        .expect("reverse preview inside an expanded diagram");
+    assert_eq!(layout.row(position.row).text, original_row);
+    assert_eq!(layout.diagrams[0].source, diagram_source);
 }
 
 #[test]

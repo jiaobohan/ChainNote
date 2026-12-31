@@ -145,10 +145,14 @@ impl WysiwygLayout {
         if range.is_empty() && replacement.is_empty() {
             return None;
         }
-        // Documents with rendered diagrams always rebuild their layout after
-        // an edit: the incremental fast paths do not maintain diagram row
-        // ranges or card geometry. Documents without diagrams keep them.
-        if !self.diagrams.is_empty() {
+        // Real edits in a document with rendered diagrams always rebuild the
+        // layout: the incremental paths do not maintain diagram block parsing
+        // or card geometry. Temporary IME previews stay local on every row
+        // outside the fences so pinyin keeps its inline body layout instead of
+        // covering following text; they shift the diagram source ranges with
+        // the preview bytes and are reversed before commit. Preview newlines
+        // would change row indices, so those still fall back to the overlay.
+        if !self.diagrams.is_empty() && (!preedit || replacement.contains('\n')) {
             return None;
         }
         if replacement.contains(['\r', '\u{2028}', '\u{2029}'])
@@ -502,6 +506,9 @@ impl WysiwygLayout {
         if byte_delta != 0 && self.table_count > 0 {
             self.shift_tables_from(row_index + 1, byte_delta);
         }
+        if byte_delta != 0 {
+            self.shift_diagrams_for_edit(&range, byte_delta);
+        }
         self.total_height = self.rows.total_height();
         self.source_len = (self.source_len as isize + byte_delta) as usize;
 
@@ -654,6 +661,7 @@ impl WysiwygLayout {
         let table_end = first + table_len;
         if byte_delta != 0 {
             self.shift_tables_from(table_end, byte_delta);
+            self.shift_diagrams_for_edit(&range, byte_delta);
         }
         let mut notify_end = table_end;
         if let Some(after) = self.rows.get(table_end)
@@ -1252,6 +1260,26 @@ impl WysiwygLayout {
             }
         }
         Some((first, last))
+    }
+
+    /// Shift rendered diagram source ranges for a temporary local edit.
+    ///
+    /// Preview edits never add rows, so only absolute byte ranges move: an
+    /// edit before the block shifts both ends and an edit inside an expanded
+    /// block extends or shrinks its end. The reverse preview edit applies the
+    /// opposite delta and restores the original ranges.
+    fn shift_diagrams_for_edit(&mut self, range: &Range<usize>, delta: isize) {
+        if delta == 0 || self.diagrams.is_empty() {
+            return;
+        }
+        for diagram in &mut self.diagrams {
+            if range.end <= diagram.source.start {
+                diagram.source.start = diagram.source.start.saturating_add_signed(delta);
+                diagram.source.end = diagram.source.end.saturating_add_signed(delta);
+            } else if range.start < diagram.source.end {
+                diagram.source.end = diagram.source.end.saturating_add_signed(delta);
+            }
+        }
     }
 
     /// Shift every table grid after `from` by `delta` bytes.

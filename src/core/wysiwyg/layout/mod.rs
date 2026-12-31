@@ -443,7 +443,17 @@ impl WysiwygLayout {
     /// common large-file case) find another row at the old maximum immediately
     /// instead of measuring every row on each shrinking edit.
     pub(crate) fn shrink_content_width(&mut self, _previous_width: f32) {
-        self.content_width = self.rows.max_width(self.right_padding * 2.0);
+        self.content_width = if self.diagrams.is_empty() {
+            self.rows.max_width(self.right_padding * 2.0)
+        } else {
+            content_width_with_diagrams(
+                &self.rows,
+                &self.diagrams,
+                self.block_left / PADDING_X,
+                self.wrap_width,
+                self.right_padding,
+            )
+        };
     }
 
     /// Left edge of the visual writing column (body/heading text edge).
