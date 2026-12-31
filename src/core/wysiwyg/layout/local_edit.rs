@@ -508,6 +508,7 @@ impl WysiwygLayout {
         }
         if byte_delta != 0 {
             self.shift_diagrams_for_edit(&range, byte_delta);
+            self.shift_fenced_code_blocks_for_edit(&range, byte_delta);
         }
         self.total_height = self.rows.total_height();
         self.source_len = (self.source_len as isize + byte_delta) as usize;
@@ -662,6 +663,7 @@ impl WysiwygLayout {
         if byte_delta != 0 {
             self.shift_tables_from(table_end, byte_delta);
             self.shift_diagrams_for_edit(&range, byte_delta);
+            self.shift_fenced_code_blocks_for_edit(&range, byte_delta);
         }
         let mut notify_end = table_end;
         if let Some(after) = self.rows.get(table_end)
@@ -824,6 +826,7 @@ impl WysiwygLayout {
         if self.table_count > 0 {
             self.shift_tables_from(row_index + 2, 1);
         }
+        self.shift_fenced_code_blocks_for_edit(&range, 1);
         self.total_height = self.rows.total_height();
         self.source_len += 1;
         self.active = self.active.map(|active| {
@@ -1026,6 +1029,11 @@ impl WysiwygLayout {
                 sub.set_active_caret(position.row, position.local);
                 Some((position.row, position.local))
             });
+        let mut sub_fenced_blocks = sub.fenced_code_blocks.clone();
+        for block in &mut sub_fenced_blocks {
+            block.source.start += window_start;
+            block.source.end += window_start;
+        }
         let new_visual_count = sub.rows.total_visual();
         let new_height = sub.rows.total_height();
         let (mut shifted, _) = sub.rows.into_rows_and_widths();
@@ -1122,6 +1130,22 @@ impl WysiwygLayout {
         }
         if byte_delta != 0 && self.table_count > 0 {
             self.shift_tables_from(after, byte_delta);
+        }
+        if !self.fenced_code_blocks.is_empty() || !sub_fenced_blocks.is_empty() {
+            let mut retained =
+                Vec::with_capacity(self.fenced_code_blocks.len() + sub_fenced_blocks.len());
+            for mut block in self.fenced_code_blocks.drain(..) {
+                if block.source.end <= window_start {
+                    retained.push(block);
+                } else if block.source.start >= window_end {
+                    block.source.start = block.source.start.saturating_add_signed(byte_delta);
+                    block.source.end = block.source.end.saturating_add_signed(byte_delta);
+                    retained.push(block);
+                }
+            }
+            retained.extend(sub_fenced_blocks);
+            retained.sort_by_key(|block| block.source.start);
+            self.fenced_code_blocks = retained;
         }
         self.table_count = (self.table_count as isize + table_delta) as usize;
         // Keep the row after the window aligned with the new table tail:
@@ -1278,6 +1302,24 @@ impl WysiwygLayout {
                 diagram.source.end = diagram.source.end.saturating_add_signed(delta);
             } else if range.start < diagram.source.end {
                 diagram.source.end = diagram.source.end.saturating_add_signed(delta);
+            }
+        }
+    }
+
+    /// Shift fenced code block source ranges for a local edit or preview.
+    ///
+    /// Row indices are resolved from the ranges on demand, so only absolute
+    /// offsets need to follow the inserted/removed bytes.
+    fn shift_fenced_code_blocks_for_edit(&mut self, range: &Range<usize>, delta: isize) {
+        if delta == 0 || self.fenced_code_blocks.is_empty() {
+            return;
+        }
+        for block in &mut self.fenced_code_blocks {
+            if range.end <= block.source.start {
+                block.source.start = block.source.start.saturating_add_signed(delta);
+                block.source.end = block.source.end.saturating_add_signed(delta);
+            } else if range.start < block.source.end {
+                block.source.end = block.source.end.saturating_add_signed(delta);
             }
         }
     }

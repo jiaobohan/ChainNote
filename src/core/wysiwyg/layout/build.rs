@@ -196,6 +196,7 @@ impl WysiwygLayout {
             read_only: false,
             metadata: None,
             diagrams: Vec::new(),
+            fenced_code_blocks: Vec::new(),
             has_global_definitions: false,
         }
     }
@@ -222,6 +223,7 @@ impl WysiwygLayout {
         };
         let metrics = metrics.sanitized();
         let diagram_specs = collect_diagram_specs(source, &block_spans, font_scale, metrics);
+        let fenced_code_blocks = collect_fenced_code_blocks(source, &block_spans);
         let line_index = LineIndex::new(source);
         let line_starts = line_index.line_starts().to_vec();
 
@@ -931,6 +933,7 @@ impl WysiwygLayout {
             read_only: false,
             metadata,
             diagrams,
+            fenced_code_blocks,
             has_global_definitions,
         }
     }

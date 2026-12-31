@@ -185,6 +185,77 @@ pub(crate) struct CodeBlockSyntax {
     /// Whether the fence info string names the Mermaid diagram renderer.
     pub(crate) mermaid: bool,
 }
+/// One fenced code block whose start/end fence rows can be revealed while the
+/// caret is inside the block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FencedCodeBlock {
+    /// Whole source lines from the opening fence line start through the last
+    /// block line end, excluding a trailing newline.
+    pub(crate) source: Range<usize>,
+    /// Whether the block has a closing fence line.
+    pub(crate) closed: bool,
+}
+/// Collect every fenced code block, including nested, empty and unclosed ones.
+///
+/// Indented code blocks have no opening fence after their container prefix and
+/// are skipped. Only the range and closing-fence flag are kept; rows are
+/// resolved from the source range when needed so local edits only have to shift
+/// offsets instead of maintaining row indices.
+pub(crate) fn collect_fenced_code_blocks(
+    source: &str,
+    block_spans: &[BlockSpan],
+) -> Vec<FencedCodeBlock> {
+    let mut blocks = Vec::new();
+    for span in block_spans {
+        if span.kind != RowKind::CodeBlock {
+            continue;
+        }
+        let block_start = span.range.start.min(source.len());
+        let opening_line_start = source[..block_start]
+            .rfind('\n')
+            .map_or(0, |index| index + 1);
+        let closed = if let Some(code) = span.code.as_ref() {
+            // A fenced block with content already carries the split:
+            // `content.end` stays before the closing fence when one exists and
+            // equals the block end for an unclosed fence.
+            code.content.end < span.range.end
+        } else {
+            // Empty fenced blocks have no content range; indented code blocks
+            // have no opening fence and are skipped here.
+            let opening_line_end = source[opening_line_start..]
+                .find('\n')
+                .map_or(source.len(), |index| opening_line_start + index);
+            let Some(opening_line) = source.get(opening_line_start..opening_line_end) else {
+                continue;
+            };
+            let Some((_, marker, marker_len)) = fence_opening_line(opening_line) else {
+                continue;
+            };
+            let quote_depth = scan_block_prefix(opening_line).quote_depth;
+            fenced_block_is_closed(
+                source,
+                &span.range,
+                opening_line_end,
+                quote_depth,
+                marker,
+                marker_len,
+            )
+        };
+        let mut end = span.range.end.min(source.len());
+        while end > opening_line_start && source.as_bytes().get(end - 1) == Some(&b'\n') {
+            end -= 1;
+        }
+        if end <= opening_line_start {
+            continue;
+        }
+        blocks.push(FencedCodeBlock {
+            source: opening_line_start..end,
+            closed,
+        });
+    }
+    blocks.sort_by_key(|block| block.source.start);
+    blocks
+}
 /// Derive fence/content rows for a fenced code block.
 ///
 /// The opening fence line may carry quote/list prefixes; the closing fence is

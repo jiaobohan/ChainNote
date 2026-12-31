@@ -40,12 +40,24 @@ pub(crate) fn marker_ranges_for_row_state(
     active: Option<ActiveCaret>,
     selection: &Range<usize>,
     read_only: bool,
+    code_fences: Option<CodeFenceRows>,
 ) -> Vec<Range<usize>> {
     if read_only || row.readonly || (active.is_none() && selection.start >= selection.end) {
         return Vec::new();
     }
     if !row.spans.iter().any(|span| span.marker) {
         return Vec::new();
+    }
+    // While the caret is inside a fenced code block, both its opening and
+    // closing fence rows display their source markers so the block boundaries
+    // stay visible without moving onto the fence lines.
+    if active.is_some() && code_fences.is_some_and(|fences| fences.contains(row_index)) {
+        return row
+            .spans
+            .iter()
+            .filter(|span| span.marker)
+            .map(|span| span.range.clone())
+            .collect();
     }
     let mut visible = Vec::new();
     if let Some(active) = active

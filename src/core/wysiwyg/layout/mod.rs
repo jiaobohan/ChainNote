@@ -15,6 +15,17 @@ pub(crate) struct ActiveCaret {
     pub(crate) row: usize,
     pub(crate) local: usize,
 }
+/// Opening/closing fence row indices of the fenced code block under the caret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CodeFenceRows {
+    pub(crate) opening: usize,
+    pub(crate) closing: Option<usize>,
+}
+impl CodeFenceRows {
+    pub(crate) fn contains(self, row: usize) -> bool {
+        row == self.opening || self.closing == Some(row)
+    }
+}
 /// A parsed row/layout snapshot for one document revision.
 #[derive(Debug, Clone)]
 pub struct WysiwygLayout {
@@ -51,6 +62,8 @@ pub struct WysiwygLayout {
     pub(crate) metadata: Option<MetadataInfo>,
     /// Rendered Mermaid diagram blocks, sorted by row order.
     pub(crate) diagrams: Vec<DiagramPlacement>,
+    /// Fenced code block line ranges, sorted by source start.
+    pub(crate) fenced_code_blocks: Vec<FencedCodeBlock>,
     /// Whether the document defines link references or footnotes anywhere.
     ///
     /// Reference definitions resolve inline spans across block boundaries and
@@ -279,6 +292,45 @@ impl WysiwygLayout {
         self.wrap_width
     }
 
+    /// Opening and optional closing fence rows for a caret inside a fenced code
+    /// block.
+    ///
+    /// The range includes the fence lines themselves and is bounded by the
+    /// caret's source offset. Indented code blocks have no fence rows; read-only
+    /// layouts never reveal markers.
+    pub fn code_fence_rows_for_caret(
+        &self,
+        caret: Option<(usize, usize)>,
+    ) -> Option<(usize, Option<usize>)> {
+        let active = self.active_caret_for(caret)?;
+        let rows = self.code_fence_rows_for_active(Some(active))?;
+        Some((rows.opening, rows.closing))
+    }
+
+    pub(crate) fn code_fence_rows_for_active(
+        &self,
+        active: Option<ActiveCaret>,
+    ) -> Option<CodeFenceRows> {
+        let active = active?;
+        if self.fenced_code_blocks.is_empty() {
+            return None;
+        }
+        let row = self.rows.get(active.row)?;
+        let offset = row.source_start() + active.local.min(row.text.len());
+        let index = self
+            .fenced_code_blocks
+            .partition_point(|block| block.source.start <= offset);
+        let block = self.fenced_code_blocks.get(index.checked_sub(1)?)?;
+        if offset > block.source.end {
+            return None;
+        }
+        let opening = self.rows.row_for_offset(block.source.start);
+        let closing = block
+            .closed
+            .then(|| self.rows.row_for_offset(block.source.end.saturating_sub(1)));
+        Some(CodeFenceRows { opening, closing })
+    }
+
     /// Source caret currently used for marker-visibility wrapping.
     pub fn active_caret(&self) -> Option<(usize, usize)> {
         self.active.map(|active| (active.row, active.local))
@@ -365,67 +417,75 @@ impl WysiwygLayout {
         let (mut changed, diagram_toggled) =
             self.apply_desired_diagram_states(new_active, &new_selection, false);
 
-        if self.wrap_width.is_some() {
-            let old_bounds = self.selection_row_bounds(&old_selection);
-            let new_bounds = self.selection_row_bounds(&new_selection);
-            let mut candidates = Vec::new();
-            if let Some(active) = old_active {
-                candidates.push(active.row);
+        let old_fences = self.code_fence_rows_for_active(old_active);
+        let new_fences = self.code_fence_rows_for_active(new_active);
+        let old_bounds = self.selection_row_bounds(&old_selection);
+        let new_bounds = self.selection_row_bounds(&new_selection);
+        let mut candidates = Vec::new();
+        if let Some(active) = old_active {
+            candidates.push(active.row);
+        }
+        if let Some(active) = new_active {
+            candidates.push(active.row);
+        }
+        for fences in [old_fences, new_fences].into_iter().flatten() {
+            candidates.push(fences.opening);
+            if let Some(closing) = fences.closing {
+                candidates.push(closing);
             }
-            if let Some(active) = new_active {
-                candidates.push(active.row);
+        }
+        if old_selection != new_selection {
+            for bounds in [old_bounds, new_bounds].into_iter().flatten() {
+                candidates.push(bounds.0);
+                candidates.push(bounds.1);
             }
-            if old_selection != new_selection {
-                for bounds in [old_bounds, new_bounds].into_iter().flatten() {
-                    candidates.push(bounds.0);
-                    candidates.push(bounds.1);
-                }
-                add_selection_row_difference(&mut candidates, old_bounds, new_bounds);
-                add_selection_row_difference(&mut candidates, new_bounds, old_bounds);
-            }
-            candidates.retain(|&row| row < self.rows.len());
-            candidates.sort_unstable();
-            candidates.dedup();
+            add_selection_row_difference(&mut candidates, old_bounds, new_bounds);
+            add_selection_row_difference(&mut candidates, new_bounds, old_bounds);
+        }
+        candidates.retain(|&row| row < self.rows.len());
+        candidates.sort_unstable();
+        candidates.dedup();
 
-            for row_index in candidates {
-                if self
-                    .diagrams
-                    .iter()
-                    .any(|diagram| diagram.displayed && diagram.rows.contains(&row_index))
-                {
-                    continue;
-                }
-                let (old_visible, new_visible, old_line_count) = {
-                    let row = self.rows.view_at(row_index);
-                    let source_start = row.source_start();
-                    let old_visible = marker_ranges_for_row_state(
-                        &row,
-                        source_start,
-                        row_index,
-                        old_active,
-                        &old_selection,
-                        self.read_only,
-                    );
-                    let new_visible = marker_ranges_for_row_state(
-                        &row,
-                        source_start,
-                        row_index,
-                        new_active,
-                        &new_selection,
-                        self.read_only,
-                    );
-                    (old_visible, new_visible, row.line_count())
-                };
-                if old_visible == new_visible {
-                    continue;
-                }
-                self.rows.row_mut(row_index).apply_wrap(
-                    self.wrap_width,
-                    self.right_padding,
-                    &new_visible,
-                );
-                changed.push((row_index, old_line_count));
+        for row_index in candidates {
+            if self
+                .diagrams
+                .iter()
+                .any(|diagram| diagram.displayed && diagram.rows.contains(&row_index))
+            {
+                continue;
             }
+            let (old_visible, new_visible, old_line_count) = {
+                let row = self.rows.view_at(row_index);
+                let source_start = row.source_start();
+                let old_visible = marker_ranges_for_row_state(
+                    &row,
+                    source_start,
+                    row_index,
+                    old_active,
+                    &old_selection,
+                    self.read_only,
+                    old_fences,
+                );
+                let new_visible = marker_ranges_for_row_state(
+                    &row,
+                    source_start,
+                    row_index,
+                    new_active,
+                    &new_selection,
+                    self.read_only,
+                    new_fences,
+                );
+                (old_visible, new_visible, row.line_count())
+            };
+            if old_visible == new_visible {
+                continue;
+            }
+            self.rows.row_mut(row_index).apply_wrap(
+                self.wrap_width,
+                self.right_padding,
+                &new_visible,
+            );
+            changed.push((row_index, old_line_count));
         }
         if !changed.is_empty() {
             changed.sort_unstable_by_key(|(row, _)| *row);
@@ -639,6 +699,7 @@ impl WysiwygLayout {
         let selection = self.marker_selection.clone();
         let read_only = self.read_only;
         let right_padding = self.right_padding;
+        let code_fences = self.code_fence_rows_for_active(active);
         let diagrams = &self.diagrams;
         let mut diagram_index = 0usize;
         let mut index = 0usize;
@@ -652,6 +713,7 @@ impl WysiwygLayout {
                     active,
                     &selection,
                     read_only,
+                    code_fences,
                 );
                 row.apply_wrap(wrap_width, right_padding, &visible);
                 while diagram_index < diagrams.len() && diagrams[diagram_index].rows.end <= index {

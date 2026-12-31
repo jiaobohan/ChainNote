@@ -1042,6 +1042,14 @@ pub(crate) fn visible_markers_for_row(
     if layout.is_read_only() {
         return Vec::new();
     }
+    // A caret anywhere inside a fenced code block reveals both fence rows so
+    // the block's start (language info) and end stay visible while editing.
+    if let Some((opening, closing)) =
+        layout.code_fence_rows_for_caret(Some((caret_row, caret_local)))
+        && (index == opening || closing == Some(index))
+    {
+        return all_marker_ranges(row.row());
+    }
     let mut visible = Vec::new();
     if index != caret_row {
         if row.setext_underline && setext_underline_is_active(layout, index, caret_row, selection) {

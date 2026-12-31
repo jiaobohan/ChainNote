@@ -1204,6 +1204,158 @@ fn row_styled_text(row: &RichRow) -> Vec<(String, i32)> {
         .collect()
 }
 
+fn rendered_row_text(
+    layout: &WysiwygLayout,
+    index: usize,
+    caret_row: usize,
+    caret_local: usize,
+) -> String {
+    let mut images = ImageCache::default();
+    build_row(
+        layout,
+        index,
+        0,
+        &(0..0),
+        caret_row,
+        caret_local,
+        None,
+        &mut images,
+    )
+    .spans
+    .iter()
+    .map(|span| span.text.to_string())
+    .collect()
+}
+
+#[test]
+fn rendered_code_fences_show_while_caret_is_inside_the_block() {
+    let source = "before\n\n```rust\nlet x = 1;\n```\n\nafter\n";
+    let layout = WysiwygLayout::build(source, &markdown::parse(source));
+    let code = source.find("let x").unwrap();
+    let position = layout.caret_position(code).unwrap();
+    assert_eq!(
+        rendered_row_text(&layout, 2, position.row, position.local),
+        "```rust"
+    );
+    assert_eq!(
+        rendered_row_text(&layout, 4, position.row, position.local),
+        "```"
+    );
+    assert_eq!(
+        rendered_row_text(&layout, 3, position.row, position.local),
+        "let x = 1;"
+    );
+
+    let opening = layout
+        .caret_position(source.find("```rust").unwrap())
+        .unwrap();
+    assert_eq!(
+        rendered_row_text(&layout, 4, opening.row, opening.local),
+        "```",
+        "the caret on the opening fence also shows the closing fence"
+    );
+    let closing = layout
+        .caret_position(source.find("```\n\nafter").unwrap())
+        .unwrap();
+    assert_eq!(
+        rendered_row_text(&layout, 2, closing.row, closing.local),
+        "```rust",
+        "the caret on the closing fence also shows the opening fence"
+    );
+
+    let after = layout
+        .caret_position(source.find("after").unwrap())
+        .unwrap();
+    assert_eq!(rendered_row_text(&layout, 2, after.row, after.local), "");
+    assert_eq!(rendered_row_text(&layout, 4, after.row, after.local), "");
+    assert_eq!(
+        rendered_row_text(&layout, 3, after.row, after.local),
+        "let x = 1;"
+    );
+
+    let mut preview = WysiwygLayout::build(source, &markdown::parse(source));
+    preview.set_read_only(true);
+    assert_eq!(
+        rendered_row_text(&preview, 2, position.row, position.local),
+        ""
+    );
+    assert_eq!(
+        rendered_row_text(&preview, 4, position.row, position.local),
+        ""
+    );
+
+    let mut images = ImageCache::default();
+    let selected = build_row(
+        &layout,
+        2,
+        0,
+        &(code..code + 3),
+        after.row,
+        after.local,
+        None,
+        &mut images,
+    );
+    let selected_text: String = selected
+        .spans
+        .iter()
+        .map(|span| span.text.to_string())
+        .collect();
+    assert_eq!(
+        selected_text, "",
+        "a selection inside the code content does not reveal untouched fence rows"
+    );
+}
+
+#[test]
+fn rendered_code_fences_cover_containers_empty_and_unclosed_blocks() {
+    let quoted = "> ```python\n> def run():\n>     return 1\n> ```\n";
+    let layout = WysiwygLayout::build(quoted, &markdown::parse(quoted));
+    let position = layout
+        .caret_position(quoted.find("def run").unwrap())
+        .unwrap();
+    assert_eq!(
+        rendered_row_text(&layout, 0, position.row, position.local),
+        "> ```python"
+    );
+    assert_eq!(
+        rendered_row_text(&layout, 3, position.row, position.local),
+        "> ```"
+    );
+
+    let listed = "-   ```rust\n    let x = 1;\n    ```\n";
+    let layout = WysiwygLayout::build(listed, &markdown::parse(listed));
+    let position = layout
+        .caret_position(listed.find("let x").unwrap())
+        .unwrap();
+    assert_eq!(
+        rendered_row_text(&layout, 0, position.row, position.local),
+        "-   ```rust"
+    );
+    assert_eq!(
+        rendered_row_text(&layout, 2, position.row, position.local),
+        "    ```"
+    );
+
+    let empty = "```\n```\n";
+    let layout = WysiwygLayout::build(empty, &markdown::parse(empty));
+    assert_eq!(rendered_row_text(&layout, 0, 0, 0), "```");
+    assert_eq!(rendered_row_text(&layout, 1, 0, 0), "```");
+
+    let unclosed = "```rust\ncode\n";
+    let layout = WysiwygLayout::build(unclosed, &markdown::parse(unclosed));
+    let position = layout
+        .caret_position(unclosed.find("code").unwrap())
+        .unwrap();
+    assert_eq!(
+        rendered_row_text(&layout, 0, position.row, position.local),
+        "```rust"
+    );
+    assert_eq!(
+        rendered_row_text(&layout, 1, position.row, position.local),
+        "code"
+    );
+}
+
 #[test]
 fn wysiwyg_fenced_code_blocks_highlight_content_by_fence_language() {
     let source = "```rust\nfn main() { let ok = true; let n = 42; }\n```\n";

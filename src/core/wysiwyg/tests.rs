@@ -113,6 +113,138 @@ fn fenced_code_rows_carry_language_and_content_start() {
 }
 
 #[test]
+fn fenced_code_fences_reveal_while_caret_is_inside_the_block() {
+    let info = format!("```{}", "r".repeat(30));
+    let source = format!("before\n\n{info}\nlet x = 1;\n```\n\nafter\n");
+    let mut layout = wrapped(&source, width_for_columns(16.0));
+    assert_eq!(layout.row(2).line_count(), 1);
+    let code = source.find("let x").unwrap();
+    let position = layout.caret_position(code).unwrap();
+    assert_eq!(
+        layout.code_fence_rows_for_caret(Some((position.row, position.local))),
+        Some((2, Some(4)))
+    );
+    assert_eq!(layout.code_fence_rows_for_caret(None), None);
+
+    let changed = layout.set_marker_focus(Some((position.row, position.local)), 0..0);
+    assert!(changed.iter().any(|(row, _)| *row == 2), "{changed:?}");
+    assert!(changed.iter().any(|(row, _)| *row == 4), "{changed:?}");
+    assert!(
+        layout.row(2).line_count() > 1,
+        "revealed fence source wraps: {:?}",
+        visual_texts(&layout.row(2))
+    );
+
+    let after = source.find("after").unwrap();
+    let position = layout.caret_position(after).unwrap();
+    let changed = layout.set_marker_focus(Some((position.row, position.local)), 0..0);
+    assert!(changed.iter().any(|(row, _)| *row == 2), "{changed:?}");
+    assert!(changed.iter().any(|(row, _)| *row == 4), "{changed:?}");
+    assert_eq!(layout.row(2).line_count(), 1);
+    assert_eq!(layout.code_fence_rows_for_caret(None), None);
+    let after_position = layout.caret_position(after).unwrap();
+    assert_eq!(
+        layout.code_fence_rows_for_caret(Some((after_position.row, after_position.local))),
+        None
+    );
+}
+
+#[test]
+fn code_fence_rows_cover_empty_unclosed_and_container_blocks() {
+    let empty = "```\n```\nafter\n";
+    let built = layout(empty);
+    assert_eq!(
+        built.code_fence_rows_for_caret(Some((0, 0))),
+        Some((0, Some(1)))
+    );
+    let after = built.caret_position(empty.find("after").unwrap()).unwrap();
+    assert_eq!(
+        built.code_fence_rows_for_caret(Some((after.row, after.local))),
+        None
+    );
+
+    let unclosed = "```rust\nlet x = 1;\n";
+    let built = layout(unclosed);
+    let position = built
+        .caret_position(unclosed.find("let x").unwrap())
+        .unwrap();
+    assert_eq!(
+        built.code_fence_rows_for_caret(Some((position.row, position.local))),
+        Some((0, None))
+    );
+
+    let quoted = "> ```rust\n> let x = 1;\n> ```\n";
+    let built = layout(quoted);
+    let position = built.caret_position(quoted.find("let x").unwrap()).unwrap();
+    assert_eq!(
+        built.code_fence_rows_for_caret(Some((position.row, position.local))),
+        Some((0, Some(2)))
+    );
+
+    let listed = "-   ```rust\n    let x = 1;\n    ```\n";
+    let built = layout(listed);
+    let position = built.caret_position(listed.find("let x").unwrap()).unwrap();
+    assert_eq!(
+        built.code_fence_rows_for_caret(Some((position.row, position.local))),
+        Some((0, Some(2)))
+    );
+
+    let indented = "    let x = 1;\n";
+    let built = layout(indented);
+    assert_eq!(built.code_fence_rows_for_caret(Some((0, 0))), None);
+
+    let adjacent = "```a\nx\n```\n```b\ny\n```\n";
+    let built = layout(adjacent);
+    let position = built.caret_position(adjacent.find('y').unwrap()).unwrap();
+    assert_eq!(
+        built.code_fence_rows_for_caret(Some((position.row, position.local))),
+        Some((3, Some(5)))
+    );
+}
+
+#[test]
+fn fenced_code_block_ranges_follow_local_edits() {
+    let source = "before\n\n```rust\nlet x = 1;\n```\n\nafter\n";
+    let code = source.find("let x").unwrap();
+    let mut edited = wrapped(source, width_for_columns(40.0));
+    assert!(edited.apply_local_edit(code..code, "let ").is_some());
+    let inserted = code + "let ".len();
+    let position = edited.caret_position(inserted).unwrap();
+    assert_eq!(
+        edited.code_fence_rows_for_caret(Some((position.row, position.local))),
+        Some((2, Some(4)))
+    );
+
+    let before_end = "before".len();
+    let mut stacked = wrapped(source, width_for_columns(40.0));
+    assert!(
+        stacked
+            .apply_local_edit(before_end..before_end, "\n")
+            .is_some()
+    );
+    let shifted_source = "before\n\n\n```rust\nlet x = 1;\n```\n\nafter\n";
+    let position = stacked
+        .caret_position(shifted_source.find("let x").unwrap())
+        .unwrap();
+    assert_eq!(
+        stacked.code_fence_rows_for_caret(Some((position.row, position.local))),
+        Some((3, Some(5)))
+    );
+
+    let split_at = source.find('x').unwrap();
+    let mut split = wrapped(source, width_for_columns(40.0));
+    assert!(split.apply_local_edit(split_at..split_at, "\n").is_some());
+    let split_source = "before\n\n```rust\nlet \nx = 1;\n```\n\nafter\n";
+    let position = split
+        .caret_position(split_source.find('x').unwrap())
+        .unwrap();
+    assert_eq!(
+        split.code_fence_rows_for_caret(Some((position.row, position.local))),
+        Some((2, Some(5)))
+    );
+}
+
+#[test]
 fn trailing_space_at_heading_end_moves_the_caret() {
     let plain = layout("# 标题\n");
     let spaced = layout("# 标题 \n");
